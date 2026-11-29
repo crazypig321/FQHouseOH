@@ -53,6 +53,8 @@ export function FqSheetOptions(onClose: () => void, height?: SheetSize | Length,
 @ComponentV2
 export struct CommonSheet {
   @Param sheetTitle: ResourceStr = '';
+  /** 标题栏副标题（可选；如目录 sheet 的「双击标题栏滚回顶部」操作提示）。 */
+  @Param sheetSubtitle: string = '';
   /** 标题栏右侧是否显示搜索按钮。 */
   @Param showSearch: boolean = false;
   /** 搜索框是否展开（bottomBuilder）。 */
@@ -112,7 +114,15 @@ export struct CommonSheet {
   @Event selectAllClick: () => void = (): void => {};
   @Event removeClick: () => void = (): void => {};
   @Event commentSortChange: (sort: number) => void = (_sort: number): void => {};
+  /** 双击标题栏回顶（长列表 sheet 传入回调启用；300ms 内两次单击视为双击）。 */
+  @Param doubleTapToTop: boolean = false;
+  @Event titleDoubleTap: () => void = (): void => {};
   @BuilderParam content: () => void;
+
+  /** 上一次标题栏单击时间（300ms 内两次单击视为双击）。 */
+  private lastTitleTapTime: number = 0;
+  /** Sheet 宽度（vp，用于排除右侧菜单按钮区域）。 */
+  private sheetWidthVp: number = 0;
 
   build() {
     HdsNavDestination() {
@@ -162,14 +172,53 @@ export struct CommonSheet {
       return false;
     })
     .titleMode(HdsNavDestinationTitleMode.MODAL)
+    .onTouch((event: TouchEvent): void => {
+      this.handleTouch(event);
+    })
+    .onAreaChange((_old: Area, newArea: Area): void => {
+      if (typeof newArea.width === 'number') {
+        this.sheetWidthVp = newArea.width;
+      }
+    })
     // 内容层透明：sheet 材质（blurStyle/systemMaterial）即唯一可见层，
     // 否则 HdsNavDestination 默认不透明底色盖住材质层，视觉成「两层」
     .backgroundColor(Color.Transparent)
   }
 
+  /** 标题栏区域触摸：双击回顶（对齐 CommonNav；sheet 标题栏带为组件顶部 66vp，
+   *  用组件相对坐标，避开左侧返回键与右侧菜单按钮）。 */
+  private handleTouch(event: TouchEvent): void {
+    if (!this.doubleTapToTop) {
+      return;
+    }
+    if (event.type !== TouchType.Down) {
+      return;
+    }
+    const t: TouchObject = event.touches[0];
+    if (t.y < 0 || t.y > 66) {
+      return;
+    }
+    if (this.showBack && t.x < 72) {
+      return;
+    }
+    if (this.sheetWidthVp > 0 && t.x > this.sheetWidthVp - 130) {
+      return;
+    }
+    const now: number = Date.now();
+    if (this.lastTitleTapTime > 0 && now - this.lastTitleTapTime <= 300) {
+      this.lastTitleTapTime = 0;
+      this.titleDoubleTap();
+    } else {
+      this.lastTitleTapTime = now;
+    }
+  }
+
   private titleBarContent(): TitleBarContentOptions {
     const content: TitleBarContentOptions = {
-      title: { mainTitle: this.sheetTitle },
+      title: {
+        mainTitle: this.sheetTitle,
+        subTitle: this.sheetSubtitle.length > 0 ? this.sheetSubtitle : undefined,
+      },
     };
     if (this.showBack) {
       content.backIcon = {
@@ -204,7 +253,8 @@ export struct CommonSheet {
     if (this.showSort) {
       menus.push({
         content: {
-          icon: this.sortAscending ? $r('sys.symbol.arrow_up') : $r('sys.symbol.arrow_down'),
+          // 正序 text_and_arrow_down / 倒序 text_and_arrow_up（目录排序）
+          icon: this.sortAscending ? $r('sys.symbol.text_and_arrow_down') : $r('sys.symbol.text_and_arrow_up'),
           label: 'sort',
           action: (): void => {
             this.sortClick();

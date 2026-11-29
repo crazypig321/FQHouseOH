@@ -572,9 +572,7 @@ export struct PlayerPage {
   private lastVideoDw: number = 0;
   /** 上一次有效画面高（dh）。 */
   private lastVideoDh: number = 0;
-  /** 全屏顶栏时钟文案（HH:mm；1s tick 仅变化时赋值避免重渲染）。 */
-  @Local fsClockText: string = '';
-  /** 全屏顶栏电量百分比（0-100）。 */
+  /** 全屏顶栏电量百分比（0-100；时钟由 TextClock 自渲染）。 */
   @Local fsBatteryPercent: number = 0;
   /** 全屏顶栏充电中（chargingStatus=ENABLE）。 */
   @Local fsBatteryCharging: boolean = false;
@@ -657,7 +655,7 @@ export struct PlayerPage {
     if (this.danmakuTimer !== 0) {
       clearInterval(this.danmakuTimer);
     }
-    // 全屏顶栏时钟/电量先取一次（不等首个 1s tick）
+    // 全屏顶栏电量先取一次（不等首个 1s tick；时钟由 TextClock 自渲染）
     this.statusTick();
     this.danmakuTimer = setInterval((): void => {
       if (this.pageGone) {
@@ -1669,11 +1667,11 @@ export struct PlayerPage {
 
         // 系统状态（时钟 + 电量图标）：设置按钮前，全屏观看时对齐系统状态栏信息
         Row({ space: 6 }) {
-          Text(this.fsClockText)
+          TextClock()
+            .format('HH:mm')
             .fontSize(14)
             .fontWeight(FontWeight.Medium)
             .fontColor(Color.White)
-            .maxLines(1)
           SymbolGlyph(this.batteryIcon())
             .fontSize(18)
             .fontColor([Color.White])
@@ -2814,17 +2812,8 @@ export struct PlayerPage {
     }
   }
 
-  /** 全屏顶栏状态刷新（1s tick）：时钟/电量仅值变化才赋值，避免整栏重渲染。 */
+  /** 全屏顶栏状态刷新（1s tick）：电量仅值变化才赋值，避免整栏重渲染（时钟由 TextClock 自渲染）。 */
   private statusTick(): void {
-    const now: Date = new Date();
-    const hours: number = now.getHours();
-    const minutes: number = now.getMinutes();
-    const hh: string = hours < 10 ? `0${hours}` : `${hours}`;
-    const mm: string = minutes < 10 ? `0${minutes}` : `${minutes}`;
-    const clock: string = `${hh}:${mm}`;
-    if (clock !== this.fsClockText) {
-      this.fsClockText = clock;
-    }
     const percent: number = batteryInfo.batterySOC;
     if (percent !== this.fsBatteryPercent) {
       this.fsBatteryPercent = percent;

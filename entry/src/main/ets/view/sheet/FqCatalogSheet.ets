@@ -8,7 +8,10 @@
  *   （-1 无阅读位置：隐藏定位按钮/当前章高亮/打开时定位，默认展开首个分组）、
  *   章节进度取值回调（返回空串隐藏进度列）、章节点击回调（宿主负责关 sheet 与跳转）；
  * - openToken 为打开令牌：宿主每次打开目录 +1，组件据此重置搜索/排序并定位当前章
- *   （兼容 bindSheet 内容重建/复用两种挂载方式，首建由 aboutToAppear 兜底）。
+ *   （兼容 bindSheet 内容重建/复用两种挂载方式，首建由 aboutToAppear 兜底）；
+ * - 长目录快速定位：无分组且显示条目 ≥100 时右缘出 AlphabetIndexer 块索引
+ *   （块起点标签 = 章节序号，如 1/101/201…；选块滚动到块起点，列表滚动反向同步选中块）；
+ * - 标题栏双击回顶（CommonSheet doubleTapToTop）；滚动条自动显示。
  */
 
 import { FqChapter } from '../../model/FqModels';
@@ -100,6 +103,14 @@ export struct FqCatalogSheet {
   private nodes: FqCatalogNode[] = [];
   private nodeSource: FqCatalogNodeSource = new FqCatalogNodeSource();
   private scroller: ListScroller = new ListScroller();
+  /** 显示顺序缓存（refreshSource 重建）：索引块映射与滚动定位用。 */
+  private displayed: number[] = [];
+  /** 快速定位索引块标签（起点章节号，如 1/101/201…；空数组隐藏索引条）。 */
+  @Local indexerLabels: string[] = [];
+  /** 索引块起点在 displayed 中的位置（与 indexerLabels 同长）。 */
+  private indexerPositions: number[] = [];
+  /** 索引条当前选中块。 */
+  @Local indexerSelected: number = 0;
 
   aboutToAppear(): void {
     this.refreshSource();
@@ -183,8 +194,10 @@ export struct FqCatalogSheet {
   }
 
   private refreshSource(): void {
-    this.nodes = this.buildNodes(this.displayIndices());
+    this.displayed = this.displayIndices();
+    this.nodes = this.buildNodes(this.displayed);
     this.nodeSource.setItems(this.nodes);
+    this.refreshIndexer();
   }
 
   /** 分组是否展开：搜索中全部展开（保证命中可见），否则手风琴比对 key。 */
@@ -248,6 +261,69 @@ export struct FqCatalogSheet {
       return;
     }
     this.scrollToChapter(this.currentChapterIndex, true);
+  }
+
+  /** 重建快速定位索引：无分组且显示条目 ≥100 时按块生成（块数 ≤18、每块占位 24vp，
+   *  块起点标签 = 起点章节序号，倒序随显示顺序递减）；分组目录（手风琴）/ 条目不足清空隐藏。 */
+  private refreshIndexer(): void {
+    this.indexerLabels = [];
+    this.indexerPositions = [];
+    this.indexerSelected = 0;
+    if (this.displayed.length < 100) {
+      return;
+    }
+    for (const idx of this.displayed) {
+      const chapter: FqChapter | undefined = this.chapters[idx];
+      if (chapter !== undefined && chapter.group.length > 0) {
+        return;
+      }
+    }
+    const steps: number[] = [25, 50, 100, 200, 500, 1000, 2000, 5000];
+    let step: number = 5000;
+    // 块数 ≤18：索引条 itemSize 24，18 块 432vp，600 高的最矮 sheet（内容区约 470vp）也放得下
+    for (const candidate of steps) {
+      if (Math.ceil(this.displayed.length / candidate) <= 18) {
+        step = candidate;
+        break;
+      }
+    }
+    const labels: string[] = [];
+    const positions: number[] = [];
+    for (let pos: number = 0; pos < this.displayed.length; pos += step) {
+      const chapterIndex: number = this.displayed[pos];
+      const chapter: FqChapter | undefined = this.chapters[chapterIndex];
+      if (chapter === undefined) {
+        continue;
+      }
+      positions.push(pos);
+      labels.push(`${chapterIndex + 1}`);
+    }
+    this.indexerLabels = labels;
+    this.indexerPositions = positions;
+    this.indexerSelected = this.indexerBlockAt(this.displayed.indexOf(this.currentChapterIndex));
+  }
+
+  /** 显示位置 → 索引块下标（取起点不超前的最近块；无索引/找不到返回 0）。 */
+  private indexerBlockAt(pos: number): number {
+    let block: number = 0;
+    for (let i: number = 0; i < this.indexerPositions.length; i++) {
+      if (this.indexerPositions[i] <= pos) {
+        block = i;
+      } else {
+        break;
+      }
+    }
+    return block;
+  }
+
+  /** 索引条选块：滚动到块起点章节（长目录快速定位）。 */
+  private indexerSelect(block: number): void {
+    if (block < 0 || block >= this.indexerPositions.length) {
+      return;
+    }
+    this.indexerSelected = block;
+    const pos: number = this.indexerPositions[block];
+    this.scrollToChapter(this.displayed[pos], false);
   }
 
   /** Sheet 标题：总数就绪后带计数（目录 · 123）。 */
@@ -329,6 +405,7 @@ export struct FqCatalogSheet {
   build() {
     CommonSheet({
       sheetTitle: this.sheetTitle(),
+      sheetSubtitle: '双击标题栏滚回顶部',
       showLocate: this.currentChapterIndex >= 0,
       locateClick: (): void => {
         this.locateCurrent();
@@ -338,6 +415,10 @@ export struct FqCatalogSheet {
       sortClick: (): void => {
         this.descending = !this.descending;
         this.refreshSource();
+      },
+      doubleTapToTop: true,
+      titleDoubleTap: (): void => {
+        this.scroller.scrollToIndex(0, true);
       },
     }) {
       Column({ space: 16 }) {
@@ -363,43 +444,76 @@ export struct FqCatalogSheet {
           },
         }).height(36).padding({ right: 20, left: 20, bottom: 10 })
 
-        List({ scroller: this.scroller }) {
-          LazyForEach(this.nodeSource, (node: FqCatalogNode) => {
-            if (node.groupTitle.length > 0) {
-              ListItemGroup({ header: this.GroupHeader(node) }) {
-                if (this.isGroupExpanded(node)) {
-                  LazyForEach(node.childSource, (child: FqCatalogNode) => {
-                    ListItem() {
-                      this.ChapterRow(child)
-                    }
-                  }, (child: FqCatalogNode): string => child.key)
+        // Row 布局：索引条与列表/滚动条互不重叠（间隔由 space 保证）
+        Row({ space: 4 }) {
+          List({ scroller: this.scroller }) {
+            LazyForEach(this.nodeSource, (node: FqCatalogNode) => {
+              if (node.groupTitle.length > 0) {
+                ListItemGroup({ header: this.GroupHeader(node) }) {
+                  if (this.isGroupExpanded(node)) {
+                    LazyForEach(node.childSource, (child: FqCatalogNode) => {
+                      ListItem() {
+                        this.ChapterRow(child)
+                      }
+                    }, (child: FqCatalogNode): string => child.key)
+                  }
+                }
+                .divider({
+                  strokeWidth: 0.5,
+                  color: $r('sys.color.comp_divider'),
+                  startMargin: 20,
+                  endMargin: 20,
+                })
+              } else {
+                ListItem() {
+                  this.ChapterRow(node)
                 }
               }
-              .divider({
-                strokeWidth: 0.5,
-                color: $r('sys.color.comp_divider'),
-                startMargin: 20,
-                endMargin: 20,
-              })
-            } else {
-              ListItem() {
-                this.ChapterRow(node)
+            }, (node: FqCatalogNode): string => node.key)
+          }
+          .contentEndOffset(appState.bottomRect + this.contentEndExtra)
+          .cachedCount(12)
+          .layoutWeight(1)
+          .height('100%')
+          .scrollBar(BarState.Auto)
+          .onScrollIndex((topIndex: number, _endIndex: number): void => {
+            // 扁平目录滚动时同步索引条选中块（起点块就近回退）
+            if (topIndex >= 0 && topIndex < this.nodes.length) {
+              const node: FqCatalogNode = this.nodes[topIndex];
+              if (node.groupTitle.length === 0) {
+                const block: number = this.indexerBlockAt(topIndex);
+                if (block !== this.indexerSelected) {
+                  this.indexerSelected = block;
+                }
               }
             }
-          }, (node: FqCatalogNode): string => node.key)
+          })
+          .divider({
+            strokeWidth: 0.5,
+            color: $r('sys.color.comp_divider'),
+            startMargin: 20,
+            endMargin: 20,
+          })
+
+          if (this.indexerLabels.length > 0) {
+            AlphabetIndexer({ arrayValue: this.indexerLabels, selected: this.indexerSelected })
+              .usingPopup(true)
+              .selectedColor(appState.accentColor)
+              .itemSize(24)
+              .font({ size: 10 })
+              .selectedFont({ size: 10, weight: FontWeight.Medium })
+              .onSelect((block: number): void => {
+                this.indexerSelect(block);
+              })
+              .margin({ right: 4 })
+          }
         }
-        .contentEndOffset(appState.bottomRect + this.contentEndExtra)
-        .cachedCount(12)
         .width('100%')
-        .height('100%')
-        .scrollBar(BarState.Off)
-        .divider({
-          strokeWidth: 0.5,
-          color: $r('sys.color.comp_divider'),
-          startMargin: 20,
-          endMargin: 20,
-        })
+        .layoutWeight(1)
+        .alignItems(VerticalAlign.Center)
       }
+      .width('100%')
+      .height('100%')
     }
   }
 }

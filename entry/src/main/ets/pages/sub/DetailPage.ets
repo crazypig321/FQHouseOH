@@ -27,6 +27,9 @@ import { FqShelfStore, FqShelfItem } from '../../core/FqShelfStore';
 import { FqBrowseStore, FqBrowseItem } from '../../core/FqBrowseStore';
 import { FqDetailCacheEntry, fqDetailCacheGet, fqDetailCacheInit, fqDetailCachePut } from '../../core/FqDetailCache';
 import { FqChapterCacheStore } from '../../core/FqChapterCacheStore';
+import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
+import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
+import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
 import { DialogManager } from '../../utils/DialogUtils';
 import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_READER2 } from '../../model/FqNavModels';
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
@@ -105,6 +108,7 @@ export struct DetailPage {
       FqShelfStore.init(getContext(this));
       FqBrowseStore.init(getContext(this));
       fqDetailCacheInit(getContext(this));
+      this.initProgressStores();
       this.refreshShelfState();
       this.load();
       return;
@@ -112,8 +116,16 @@ export struct DetailPage {
     FqShelfStore.init(getContext(this));
     FqBrowseStore.init(getContext(this));
     fqDetailCacheInit(getContext(this));
+    this.initProgressStores();
     this.refreshShelfState();
     this.load();
+  }
+
+  /** 目录定位要读本机进度（阅读/听书/观看），进页先初始化对应 store（幂等，各页同款）。 */
+  private initProgressStores(): void {
+    FqReaderStore.init(getContext(this));
+    FqAudioHistory.init(getContext(this));
+    FqWatchedStore.init(getContext(this));
   }
 
   build() {
@@ -794,19 +806,52 @@ export struct DetailPage {
     return '书评';
   }
 
-  /** 目录半模态：公共 FqCatalogSheet（无阅读位置，点击章节按类型分流进对应页）。 */
+  /** 目录半模态：公共 FqCatalogSheet（定位按钮按类型读本机进度；点击章节按类型分流进对应页）。 */
   @Builder
   private CatalogSheetBuilder() {
     FqCatalogSheet({
       chapters: this.chapters,
       fontColor: $r('sys.color.font_primary'),
-      currentChapterIndex: -1,
+      currentChapterIndex: this.catalogCurrentIndex(),
       openToken: this.catalogOpenToken,
+      contentEndExtra: appState.bottomRect,
       chapterClick: (index: number): void => {
         this.catalogSheetVisible = false;
         this.openCatalogChapter(index);
       },
     })
+  }
+
+  /** 目录定位下标：阅读/漫画读 FqReaderStore、听书读 FqAudioHistory、短剧/漫剧读
+   *  FqWatchedStore，键均为 shelfId()（与各播放/阅读页持久化键一致）；无有效记录返回 -1（隐藏定位按钮）。 */
+  private catalogCurrentIndex(): number {
+    const id: string = this.shelfId();
+    if (id.length === 0 || this.chapters.length === 0) {
+      return -1;
+    }
+    if (this.itemKind === 'video' || this.itemKind === 'manju') {
+      const watched: FqWatchedProgress | null = FqWatchedStore.progress(id);
+      if (watched !== null && watched.episodeId.length > 0) {
+        for (let i = 0; i < this.chapters.length; i++) {
+          if (this.chapters[i].itemId === watched.episodeId) {
+            return i;
+          }
+        }
+      }
+      return -1;
+    }
+    if (this.itemKind === 'audio') {
+      const record: FqListenRecord | null = FqAudioHistory.get(id);
+      if (record !== null && record.chapterIndex >= 0 && record.chapterIndex < this.chapters.length) {
+        return record.chapterIndex;
+      }
+      return -1;
+    }
+    const progress: FqReaderProgress = FqReaderStore.getProgress(id);
+    if (progress.chapterIndex >= 0 && progress.chapterIndex < this.chapters.length) {
+      return progress.chapterIndex;
+    }
+    return -1;
   }
 
   /** 目录点击按类型分流：小说/漫画 → 阅读页对应章；短剧/漫剧 → 播放页播对应集；

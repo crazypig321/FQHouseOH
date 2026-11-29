@@ -151,8 +151,7 @@ export struct ComicPage {
   @Local nextImages: string[] = [];
   /** 当前页（章内图片下标）。 */
   @Local pageIndex: number = 0;
-  /** 眉脚时钟文本（HH:mm）与电量百分比（-1 未知）。 */
-  @Local footerClock: string = '';
+  /** 眉脚电量百分比（-1 未知；时钟由 TextClock 自渲染）。 */
   @Local batteryLevel: number = -1;
   /** 上下滚动模式：章尾追加中 / 已到最后一话（提示去重）。 */
   @Local verticalAppending: boolean = false;
@@ -864,11 +863,11 @@ export struct ComicPage {
   private slotFooter(slot: number) {
     if (!this.menuVisible && this.slotChapterIndex(slot) >= 0) {
       Row({ space: 5 }) {
-        Text(this.footerClock)
+        TextClock()
+          .format('HH:mm')
           .fontColor(FQ_COMIC_TEXT)
           .fontSize(12)
           .opacity(0.5)
-          .maxLines(1)
         SymbolGlyph(this.batteryIcon())
           .fontSize(14)
           .fontColor([FQ_COMIC_TEXT])
@@ -1582,14 +1581,8 @@ export struct ComicPage {
     return $r('sys.symbol.battery_5percent');
   }
 
-  /** 刷新眉脚时钟与电量（启动时与 30s 定时器调用）。 */
+  /** 刷新眉脚电量（启动时与 30s 定时器调用；时钟由 TextClock 自渲染）。 */
   private refreshFooterStatus(): void {
-    const now: Date = new Date();
-    const hours: number = now.getHours();
-    const minutes: number = now.getMinutes();
-    const hh: string = hours < 10 ? `0${hours}` : `${hours}`;
-    const mm: string = minutes < 10 ? `0${minutes}` : `${minutes}`;
-    this.footerClock = `${hh}:${mm}`;
     this.batteryLevel = batteryInfo.batterySOC;
   }
 

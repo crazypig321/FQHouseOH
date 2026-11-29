@@ -319,8 +319,7 @@ export struct ReaderPage {
   @Local nextLayout: FqChapterLayout | null = null;
   /** 当前页（章内页下标）。 */
   @Local pageIndex: number = 0;
-  /** 眉脚时钟文本（HH:mm）与电量百分比（-1 未知）。 */
-  @Local footerClock: string = '';
+  /** 眉脚电量百分比（-1 未知；时钟由 TextClock 自渲染）。 */
   @Local batteryLevel: number = -1;
   /** 当前页章内偏移（整书页码用）。 */
   @Local shownPageOffset: number = 0;
@@ -977,12 +976,12 @@ export struct ReaderPage {
   private slotFooter(slot: number) {
     if (!this.menuVisible && this.pageForSlot(slot) !== null) {
       Row({ space: 5 }) {
-        Text(this.footerClock)
+        TextClock()
+          .format('HH:mm')
           .fontColor(this.effFontColor())
           .fontSize(12)
           .opacity(0.5)
           .fontFamily(this.readerFontFamily)
-          .maxLines(1)
         SymbolGlyph(this.batteryIcon())
           .fontSize(14)
           .fontColor([this.effFontColor()])
@@ -2642,14 +2641,8 @@ export struct ReaderPage {
     return $r('sys.symbol.battery_5percent');
   }
 
-  /** 刷新眉脚时钟与电量（启动时与 30s 定时器调用）。 */
+  /** 刷新眉脚电量（启动时与 30s 定时器调用；时钟由 TextClock 自渲染）。 */
   private refreshFooterStatus(): void {
-    const now: Date = new Date();
-    const hours: number = now.getHours();
-    const minutes: number = now.getMinutes();
-    const hh: string = hours < 10 ? `0${hours}` : `${hours}`;
-    const mm: string = minutes < 10 ? `0${minutes}` : `${minutes}`;
-    this.footerClock = `${hh}:${mm}`;
     this.batteryLevel = batteryInfo.batterySOC;
   }
 
