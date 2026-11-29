@@ -103,6 +103,8 @@ export struct FqCatalogSheet {
   private nodes: FqCatalogNode[] = [];
   private nodeSource: FqCatalogNodeSource = new FqCatalogNodeSource();
   private scroller: ListScroller = new ListScroller();
+  /** List 当前顶部节点下标（onScrollIndex 维护）：远距离滚动直达防卡顿的距离基准。 */
+  private lastTopIndex: number = 0;
   /** 显示顺序缓存（refreshSource 重建）：索引块映射与滚动定位用。 */
   private displayed: number[] = [];
   /** 快速定位索引块标签（起点章节号，如 1/101/201…；空数组隐藏索引条）。 */
@@ -260,7 +262,9 @@ export struct FqCatalogSheet {
     if (this.currentChapterIndex < 0 || this.currentChapterIndex >= this.chapters.length) {
       return;
     }
-    this.scrollToChapter(this.currentChapterIndex, true);
+    // 远距离直达防卡顿：千章目录平滑滚动会逐行扫过中间行（LazyForEach 反复建/销毁）掉帧
+    const pos: number = this.displayed.indexOf(this.currentChapterIndex);
+    this.scrollToChapter(this.currentChapterIndex, pos < 0 || Math.abs(pos - this.lastTopIndex) <= 100);
   }
 
   /** 重建快速定位索引：无分组且显示条目 ≥100 时按块生成（块数 ≤18、每块占位 24vp，
@@ -405,7 +409,7 @@ export struct FqCatalogSheet {
   build() {
     CommonSheet({
       sheetTitle: this.sheetTitle(),
-      sheetSubtitle: '双击标题栏滚回顶部',
+      sheetSubtitle: '双击标题栏回到顶部',
       showLocate: this.currentChapterIndex >= 0,
       locateClick: (): void => {
         this.locateCurrent();
@@ -418,7 +422,9 @@ export struct FqCatalogSheet {
       },
       doubleTapToTop: true,
       titleDoubleTap: (): void => {
-        this.scroller.scrollToIndex(0, true);
+        // 远距离直达防卡顿：平滑滚动会逐行扫过中间章节（LazyForEach 反复建/销毁行），
+        // 千章目录动画期间主线程过载掉帧；仅近距离保留平滑。
+        this.scroller.scrollToIndex(0, this.lastTopIndex <= 100);
       },
     }) {
       Column({ space: 16 }) {
@@ -477,6 +483,7 @@ export struct FqCatalogSheet {
           .height('100%')
           .scrollBar(BarState.Auto)
           .onScrollIndex((topIndex: number, _endIndex: number): void => {
+            this.lastTopIndex = topIndex;
             // 扁平目录滚动时同步索引条选中块（起点块就近回退）
             if (topIndex >= 0 && topIndex < this.nodes.length) {
               const node: FqCatalogNode = this.nodes[topIndex];
@@ -505,7 +512,7 @@ export struct FqCatalogSheet {
               .onSelect((block: number): void => {
                 this.indexerSelect(block);
               })
-              .margin({ right: 4 })
+              .margin({ right: 10 })
           }
         }
         .width('100%')
