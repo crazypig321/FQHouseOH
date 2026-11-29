@@ -434,6 +434,7 @@ struct Index {
         customThemeId: fqReaderSettingsBus.customThemeId,
         customFonts: fqReaderSettingsBus.customFonts,
         customFontId: fqReaderSettingsBus.customFontId,
+        systemFontFamily: fqReaderSettingsBus.systemFontFamily,
         followThemeBg: fqEffectiveReaderTheme(fqReaderSettingsBus.themeIndex, appState.isDark).background,
         followThemeFont: fqEffectiveReaderTheme(fqReaderSettingsBus.themeIndex, appState.isDark).fontColor,
         fontSizeChange: (delta: number): void => {
@@ -515,6 +516,12 @@ struct Index {
           const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
           if (handler !== null) {
             handler.selectCustomFont(id);
+          }
+        },
+        selectSystemFontChange: (family: string): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.selectSystemFont(family);
           }
         },
         removeCustomFontChange: (id: string): void => {

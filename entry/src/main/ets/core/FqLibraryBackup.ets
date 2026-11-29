@@ -368,6 +368,8 @@ export class FqBackupAppSettings {
   readonly dramaPageEnabled: boolean | null;
   /** 双页栏布局（0 自动 / 1 单栏 / 2 双栏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerColumnMode: number;
+  /** 系统字体族名（fontIndex=4 生效；旧备份无此字段为 null，恢复时跳过不重置本机）。 */
+  readonly readerSystemFontFamily: string | null;
   /** 播放设置段（旧备份无此段时为 null，恢复时跳过播放设置）。 */
   readonly playback: FqBackupPlaybackSettings | null;
 
@@ -384,7 +386,8 @@ export class FqBackupAppSettings {
     readerCustomDialogueColors: string[] | null = null,
     mineSettingsStyle: number = -1,
     dramaPageEnabled: boolean | null = null,
-    readerColumnMode: number = -1) {
+    readerColumnMode: number = -1,
+    readerSystemFontFamily: string | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -406,6 +409,7 @@ export class FqBackupAppSettings {
     this.mineSettingsStyle = mineSettingsStyle;
     this.dramaPageEnabled = dramaPageEnabled;
     this.readerColumnMode = readerColumnMode;
+    this.readerSystemFontFamily = readerSystemFontFamily;
     this.playback = playback;
   }
 }
@@ -658,7 +662,10 @@ export class FqLibraryBackup {
       readerSettings.customDialogueColors,
       FqAppSettingsStore.getMineSettingsStyle(),
       FqAppSettingsStore.getDramaPageEnabled(),
-      readerSettings.columnMode);
+      readerSettings.columnMode,
+      // 系统字体族仅在字体档 4 生效时采集（否则 null，恢复时跳过不重置本机选择）
+      readerSettings.fontIndex === 4 && readerSettings.systemFontFamily.length > 0
+        ? readerSettings.systemFontFamily : null);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -884,6 +891,10 @@ export class FqLibraryBackup {
       }
       settings['readerCustomThemes'] = customThemes;
       settings['readerCustomThemeId'] = data.settings.readerCustomThemeId;
+      // 系统字体族（fontIndex=4 生效；旧备份无此字段跳过）
+      if (data.settings.readerSystemFontFamily !== null) {
+        settings['readerSystemFontFamily'] = data.settings.readerSystemFontFamily;
+      }
       // 对话高亮色（空串 = 关闭；旧备份无此字段）
       settings['readerDialogueHighlightColor'] = data.settings.readerDialogueHighlightColor ?? '';
       // 自定义对话高亮色板（旧备份无此字段跳过）
@@ -1467,6 +1478,15 @@ export class FqLibraryBackup {
           readerThemeIndex = 3;
         }
       }
+      // 系统字体族（旧备份无此字段：null，恢复时跳过；裁空白 + 限长与 store 钳制一致）
+      let readerSystemFontFamily: string | null = null;
+      if (settingsRec['readerSystemFontFamily'] !== undefined) {
+        const sysFamilyRaw: string = fqStr(settingsRec, 'readerSystemFontFamily').trim();
+        if (sysFamilyRaw.length > 64) {
+          throw new Error('备份字段 readerSystemFontFamily 无效');
+        }
+        readerSystemFontFamily = sysFamilyRaw.length > 0 ? sysFamilyRaw : null;
+      }
       settings = new FqBackupAppSettings(themeMode, themeColor, themeCustomColor,
         settingsRec['backgroundAudio'] === true,
         readerFontSize,
@@ -1485,7 +1505,8 @@ export class FqLibraryBackup {
         readerCustomDialogueColors,
         mineSettingsStyle,
         dramaPageEnabled,
-        readerColumnMode);
+        readerColumnMode,
+        readerSystemFontFamily);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1629,8 +1650,17 @@ export class FqLibraryBackup {
         }
         playbackApplied = true;
       }
+      // 系统字体族（旧备份无此字段跳过，不重置本机已有选择；fontIndex=4 时生效）
+      if (settings.readerSystemFontFamily !== null) {
+        FqReaderStore.selectSystemFont(settings.readerSystemFontFamily);
+      }
+      // 字体档 4 但备份未携带系统字体族（旧备份边界）时回退系统默认档
+      const restoreFontIndex: number = settings.readerFontIndex === 4
+        && (settings.readerSystemFontFamily === null
+          || settings.readerSystemFontFamily.length === 0)
+        ? 0 : settings.readerFontIndex;
       FqReaderStore.saveSettings(settings.readerFontSize, settings.readerLineHeight,
-        settings.readerThemeIndex, settings.readerFlipIndex, settings.readerFontIndex,
+        settings.readerThemeIndex, settings.readerFlipIndex, restoreFontIndex,
         settings.readerShowParagraphComment);
       FqReaderStore.saveComicFlip(settings.readerComicFlipIndex);
       // 双页栏布局（旧备份无此字段跳过，不重置本机已有设置）

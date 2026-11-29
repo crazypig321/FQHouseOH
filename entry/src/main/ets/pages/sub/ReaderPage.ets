@@ -30,6 +30,7 @@ import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, fqCustomThemeUseDark, fqCustomThemeBothModesSet } from '../../core/FqReaderStore';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
+import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
@@ -310,6 +311,8 @@ export struct ReaderPage {
   /** 自定义阅读字体列表（fontIndex=3 时经 customFontId 选定生效条目）。 */
   @Local customFonts: FqCustomReaderFont[] = [];
   @Local customFontId: string = '';
+  /** 系统字体族名（fontIndex=4 时生效；系统已装载直接引用，无需拷贝注册）。 */
+  @Local systemFontFamily: string = '';
   /** 当前章分页结果 / 邻章预载缓存（引用替换驱动翻页容器刷新）。 */
   @Local curLayout: FqChapterLayout | null = null;
   @Local prevLayout: FqChapterLayout | null = null;
@@ -424,6 +427,7 @@ export struct ReaderPage {
     this.customThemeId = settings.customThemeId;
     this.customFonts = settings.customFonts;
     this.customFontId = settings.customFontId;
+    this.systemFontFamily = settings.systemFontFamily;
     this.syncReaderColorMode();
     this.filesDir = getContext(this).filesDir;
     // 章页表按 bookId 键隔离（书旗 shuqi: 前缀与番茄互不干扰）
@@ -1178,7 +1182,7 @@ export struct ReaderPage {
             .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
           }
         }, (item: FqVerticalTextItem): string =>
-          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.dialogueHighlightColor}`)
+          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.dialogueHighlightColor}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -2943,6 +2947,10 @@ export struct ReaderPage {
       await this.prepareCustomReaderFont(this.effCustomFontId());
       return;
     }
+    if (effIndex === 4) {
+      await this.prepareSystemReaderFont();
+      return;
+    }
     const option: FqFontOption | undefined = FQ_FONT_OPTIONS[effIndex];
     if (option === undefined) {
       this.readerFontFamily = '';
@@ -3009,6 +3017,66 @@ export struct ReaderPage {
     });
     await this.waitReaderFontUsable(familyName);
     this.readerFontFamily = familyName;
+  }
+
+  /** 系统字体档准备（档 4）：字体服务枚举定位族名对应字体文件，拷沙箱副本后注册
+   *  （对齐档 1/2 拷贝注册模式，绕开 font_config 未收录字体如汉仪旗黑）；
+   *  无文件（不可读的主题字体/仅配置名）时回退直引族名。 */
+  private async prepareSystemReaderFont(): Promise<void> {
+    const family: string = this.systemFontFamily;
+    if (family.length === 0) {
+      this.readerFontFamily = '';
+      return;
+    }
+    const src: string = await fqSystemFontPathOfAsync(family);
+    if (src.length === 0) {
+      this.readerFontFamily = family;
+      return;
+    }
+    const dot: number = src.lastIndexOf('.');
+    const ext: string = dot >= 0 ? src.substring(dot) : '.ttf';
+    const safeName: string = family.replace(/\//g, '_');
+    const target: string = `${this.filesDir}/fq_sysfont_${safeName}${ext}`;
+    this.cleanupStaleSysFontCopies(target);
+    try {
+      if (!ReaderPage.fontCopyValid(target, [src])) {
+        ReaderPage.deleteFileQuietly(target);
+        await fileIo.copyFile(src, target);
+        if (!ReaderPage.fontCopyValid(target, [src])) {
+          ReaderPage.deleteFileQuietly(target);
+          this.readerFontFamily = family;
+          return;
+        }
+      }
+      const familyName: string = `fqsys_${family}`;
+      this.getUIContext().getFont().registerFont({
+        familyName: familyName,
+        familySrc: `file://${target}`,
+      });
+      await this.waitReaderFontUsable(familyName);
+      this.readerFontFamily = familyName;
+    } catch (error) {
+      hilog.warn(0x0001, 'ReaderPage', 'prepareSystemReaderFont failed');
+      this.readerFontFamily = family;
+    }
+  }
+
+  /** 清理旧系统字体沙箱副本（当前目标除外），避免切换字体后残留大文件。 */
+  private cleanupStaleSysFontCopies(keep: string): void {
+    try {
+      const names: string[] = fileIo.listFileSync(this.filesDir);
+      for (const name of names) {
+        if (name.indexOf('fq_sysfont_') !== 0) {
+          continue;
+        }
+        const path: string = `${this.filesDir}/${name}`;
+        if (path !== keep) {
+          ReaderPage.deleteFileQuietly(path);
+        }
+      }
+    } catch (error) {
+      // 目录读取失败忽略
+    }
   }
 
   /** 从选择器 URI 提取文件名（末段，去查询参数；百分号编码解码，坏编码回退原串）。 */
@@ -3081,6 +3149,21 @@ export struct ReaderPage {
     this.applySettingChange(true);
     fqReaderSettingsBus.fontIndex = this.fontIndex;
     fqReaderSettingsBus.customFontId = this.customFontId;
+  }
+
+  /** 选择系统字体（字体档 4）：系统已装载直接引用，保位重排。 */
+  private async selectSystemFont(family: string): Promise<void> {
+    const clean: string = family.trim();
+    if (clean.length === 0 || (this.fontIndex === 4 && this.systemFontFamily === clean)) {
+      return;
+    }
+    this.systemFontFamily = clean;
+    this.fontIndex = 4;
+    FqReaderStore.selectSystemFont(clean);
+    await this.prepareReaderFont();
+    this.applySettingChange(true);
+    fqReaderSettingsBus.fontIndex = this.fontIndex;
+    fqReaderSettingsBus.systemFontFamily = this.systemFontFamily;
   }
 
   /** 长按自定义字体：确认后删除字体文件与条目（删除当前使用项时回退系统字体）。 */
@@ -3175,6 +3258,7 @@ export struct ReaderPage {
     fqReaderSettingsBus.customThemeId = this.customThemeId;
     fqReaderSettingsBus.customFonts = this.customFonts;
     fqReaderSettingsBus.customFontId = this.customFontId;
+    fqReaderSettingsBus.systemFontFamily = this.systemFontFamily;
     fqReaderSettingsBus.handler = {
       changeFontSize: (delta: number): void => {
         this.changeFontSize(delta);
@@ -3221,6 +3305,9 @@ export struct ReaderPage {
       },
       selectCustomFont: (id: string): void => {
         void this.selectCustomFont(id);
+      },
+      selectSystemFont: (family: string): void => {
+        void this.selectSystemFont(family);
       },
       removeCustomFont: (id: string): void => {
         this.confirmRemoveCustomFont(id);

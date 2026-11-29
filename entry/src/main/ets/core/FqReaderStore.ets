@@ -53,7 +53,7 @@ export class FqReaderSettings {
   columnMode: number = 1;
   /** 漫画翻页方式：0 仿真 / 1 覆盖 / 2 上下滚动。 */
   comicFlipIndex: number = 0;
-  /** 字体档位（FQ_FONT_OPTIONS 下标）：0 系统（跟随系统字体设置）/ 1 书宋 / 2 黑体。 */
+  /** 字体档位：0 系统（跟随系统字体设置）/ 1 书宋 / 2 黑体 / 3 自定义（customFontId）/ 4 系统字体（systemFontFamily）。 */
   fontIndex: number = 0;
   /** 段评显示开关（关闭后不显示段评气泡与计数，重新分页）。 */
   showParagraphComment: boolean = true;
@@ -73,6 +73,8 @@ export class FqReaderSettings {
   customFonts: FqCustomReaderFont[] = [];
   /** 当前选中的自定义字体 id（fontIndex=3 时生效；空 = 无选中）。 */
   customFontId: string = '';
+  /** 系统字体族名（fontIndex=4 时生效；font.getUIFontConfig 列出的 family，空 = 未选择）。 */
+  systemFontFamily: string = '';
 }
 
 /** 自定义阅读字体：条目（name 展示名 + fileName 文件名），文件本体存 Download/包名/fonts/。 */
@@ -258,7 +260,7 @@ export class FqReaderStore {
       }
       const fontIndex: Object | undefined = rec['fontIndex'];
       if (typeof fontIndex === 'number') {
-        FqReaderStore.settings.fontIndex = Math.min(3, Math.max(0, Math.trunc(fontIndex)));
+        FqReaderStore.settings.fontIndex = Math.min(4, Math.max(0, Math.trunc(fontIndex)));
       }
       // v2→v3：字体档位重排（系统档提前）——旧 0 书宋→1、旧 1 黑体→2、旧 2 系统→0
       if (typeof version !== 'number' || Math.trunc(version) < 3) {
@@ -364,6 +366,11 @@ export class FqReaderStore {
       if (typeof customFontId === 'string') {
         FqReaderStore.settings.customFontId = customFontId;
       }
+      // 系统字体族名（旧配置无此字段保持默认；裁空白 + 限长 64）
+      const systemFontFamily: Object | undefined = rec['systemFontFamily'];
+      if (typeof systemFontFamily === 'string') {
+        FqReaderStore.settings.systemFontFamily = systemFontFamily.trim().substring(0, 64);
+      }
       // 对话高亮色（旧配置无此字段保持默认关闭；非法值回退关闭）
       const dialogueHighlightColor: Object | undefined = rec['dialogueHighlightColor'];
       if (typeof dialogueHighlightColor === 'string') {
@@ -399,6 +406,11 @@ export class FqReaderStore {
         FqReaderStore.settings.fontIndex = 0;
         FqReaderStore.settings.customFontId = '';
       }
+      // fontIndex=4（系统字体档）但族名为空时回退系统默认档
+      if (FqReaderStore.settings.fontIndex === 4
+        && FqReaderStore.settings.systemFontFamily.length === 0) {
+        FqReaderStore.settings.fontIndex = 0;
+      }
     } catch (error) {
       // 损坏配置按默认处理
     }
@@ -414,7 +426,7 @@ export class FqReaderStore {
     FqReaderStore.settings.lineHeight = fqClampLineHeight(lineHeight);
     FqReaderStore.settings.themeIndex = Math.min(4, Math.max(-1, Math.trunc(themeIndex)));
     FqReaderStore.settings.flipIndex = Math.min(2, Math.max(0, Math.trunc(flipIndex)));
-    FqReaderStore.settings.fontIndex = Math.min(3, Math.max(0, Math.trunc(fontIndex)));
+    FqReaderStore.settings.fontIndex = Math.min(4, Math.max(0, Math.trunc(fontIndex)));
     FqReaderStore.settings.showParagraphComment = showParagraphComment;
     FqReaderStore.persistSettings();
   }
@@ -1039,6 +1051,12 @@ export class FqReaderStore {
     FqReaderStore.persistSettings();
   }
 
+  /** 选中系统字体族（fontIndex 由调用方切到 4；系统已装载，直接引用无需注册）。 */
+  public static selectSystemFont(family: string): void {
+    FqReaderStore.settings.systemFontFamily = family.trim().substring(0, 64);
+    FqReaderStore.persistSettings();
+  }
+
   /** 删除自定义字体条目（Download 文件由调用方删除；若为当前选中同时清空 customFontId）。 */
   public static removeCustomFont(id: string): boolean {
     const next: FqCustomReaderFont[] = [];
@@ -1206,6 +1224,7 @@ export class FqReaderStore {
     }
     rec['customFonts'] = JSON.stringify(fonts);
     rec['customFontId'] = FqReaderStore.settings.customFontId;
+    rec['systemFontFamily'] = FqReaderStore.settings.systemFontFamily;
     try {
       pref.putSync(FQ_READER_KEY_SETTINGS, JSON.stringify(rec));
       pref.flush().catch((_error: BusinessError): void => {

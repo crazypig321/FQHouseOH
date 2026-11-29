@@ -2,12 +2,14 @@
  * 「阅读设置」弹窗内容（经 utils/DialogUtils 的 DialogManager.OpenDialog('阅读设置') 打开，
  * 由宿主页 CustomContentDialog 装配：无标题无按钮仅内容区，悬于工具条上方居中）：
  * 字号+行距同排/主题/字体/翻页/段评/音量键翻页六行；当前值经 @Param 注入、变更经 @Event 回调宿主页；
+ * 字体行：「添加」导入卡片 + 系统字体 Select（首项跟随系统 + 字体服务枚举列表）+ 导入字体横滚 List；
  * 主题行为「添加」固定卡片 + 横向滚动 List + ForEach（@Computed 选项，键含名称/图路径，改名换图即重建）：
  * 预设档 + 自定义主题列表（缩略图按应生效模式取图）；添加卡片固定在前，滑动主题时不随滚动划走；
  * 配色跟随系统深浅色（弹窗卡片为系统色），阅读主题常量集中于此导出供宿主页共用。
  */
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
 import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark } from '../../core/FqReaderStore';
+import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
 import { themeUtils } from '../../utils/ThemeUtils';
@@ -79,6 +81,8 @@ export struct ReaderSettingsDialogContent {
   @Param customFonts: FqCustomReaderFont[] = [];
   /** 当前选中的自定义字体 id（fontIndex=3 时生效）。 */
   @Param customFontId: string = '';
+  /** 系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
+  @Param systemFontFamily: string = '';
   /** 「跟随系统」色卡预览背景（当前生效主题背景）。 */
   @Param followThemeBg: string = '#F6F4EF';
   /** 「跟随系统」色卡预览字色（当前生效主题字色）。 */
@@ -103,6 +107,8 @@ export struct ReaderSettingsDialogContent {
   @Event addCustomFontChange: () => void = (): void => {};
   /** 选中指定自定义字体（fontIndex 切到 3）。 */
   @Event selectCustomFontChange: (id: string) => void = (_id: string): void => {};
+  /** 选择系统字体族（fontIndex 切到 4）。 */
+  @Event selectSystemFontChange: (family: string) => void = (_family: string): void => {};
   /** 长按自定义字体：确认后删除字体文件与条目。 */
   @Event removeCustomFontChange: (id: string) => void = (_id: string): void => {};
 
@@ -112,9 +118,21 @@ export struct ReaderSettingsDialogContent {
   private fontScroller: Scroller = new Scroller();
   /** 自定义对话高亮色板（持久化于 FqReaderStore，弹窗打开时读入）。 */
   @Local customColors: string[] = [];
+  /** 系统字体列表（字体服务 API 枚举，打开时异步拉取，进程内缓存）。 */
+  @Local systemFontEntries: FqSystemFontEntry[] = [];
 
   aboutToAppear(): void {
     this.customColors = FqReaderStore.getCustomDialogueColors();
+    void this.loadSystemFonts();
+  }
+
+  /** 拉取系统字体列表（字体服务 API 主链路，失败回退扫描，均无则空列表）。 */
+  private async loadSystemFonts(): Promise<void> {
+    try {
+      this.systemFontEntries = await fqSystemFontListAsync();
+    } catch (error) {
+      this.systemFontEntries = [];
+    }
   }
 
   /** 双页行说明文案（按当前选中模式，简短说明生效条件）。 */
@@ -242,20 +260,35 @@ export struct ReaderSettingsDialogContent {
           .fontColor(themeUtils.textColor)
           .width(36)
         this.AddFontCard()
-        List({ space: 8, scroller: this.fontScroller }) {
-          ForEach(FQ_FONT_OPTIONS, (option: FqFontOption, index: number) => {
-            ListItem() {
-              Text(option.label)
-                .fontSize(12)
-                .fontColor(this.fontIndex === index ? '#FFFFFF' : themeUtils.textColor)
-                .backgroundColor(this.fontIndex === index ? appState.accentColor : 'transparent')
-                .borderRadius(13)
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                .onClick((): void => {
-                  this.fontChange(index);
-                })
+        Select(this.systemFontSelectOptions())
+          .selected(this.systemFontSelectIndex())
+          .value(this.systemFontSelectValue())
+          .font({ size: 12 })
+          .fontColor(themeUtils.textColor)
+          .optionFont({ size: 14 })
+          .optionFontColor(themeUtils.textColor)
+          .selectedOptionFont({ size: 14 })
+          .selectedOptionFontColor(appState.accentColor)
+          .height(28)
+          .constraintSize({ maxWidth: 150 })
+          .backgroundColor($r('app.color.reader_chip_bg'))
+          .borderRadius(14)
+          .onSelect((index: number, _value: string): void => {
+            if (index <= 0) {
+              this.fontChange(0);
+              return;
             }
-          }, (option: FqFontOption): string => option.label)
+            const entry: FqSystemFontEntry | undefined = this.systemFontEntries[index - 1];
+            if (entry !== undefined) {
+              this.selectSystemFontChange(entry.family);
+            }
+          })
+        List({ space: 8, scroller: this.fontScroller }) {
+          if (this.fontIndex === 1 || this.fontIndex === 2) {
+            ListItem() {
+              this.LegacyFontChip()
+            }
+          }
           ForEach(this.customFonts, (font: FqCustomReaderFont) => {
             ListItem() {
               this.CustomFontChip(font)
@@ -528,23 +561,60 @@ export struct ReaderSettingsDialogContent {
     this.themeScroller.scrollToIndex(index, false, ScrollAlign.AUTO);
   }
 
-  /** 字体列表滚到当前选中项（0..2 预设档按档位定位；3 按选中 id 定位自定义字体；未命中不动）。 */
+  /** 字体列表滚到当前选中项（档 1/2 旧预设 chip 置顶；档 3 按选中 id 定位导入
+   *  字体；跟随系统/系统字体由 Select 呈现，列表无需滚动；未命中不动）。 */
   private scrollToFontSelection(): void {
-    let index: number = this.fontIndex;
-    if (this.fontIndex === 3) {
-      let pos: number = -1;
+    let index: number = -1;
+    if (this.fontIndex === 1 || this.fontIndex === 2) {
+      index = 0;
+    } else if (this.fontIndex === 3) {
       for (let i: number = 0; i < this.customFonts.length; i++) {
         if (this.customFonts[i].id === this.customFontId) {
-          pos = i;
+          index = i;
           break;
         }
       }
-      if (pos < 0) {
-        return;
-      }
-      index = 3 + pos;
+    }
+    if (index < 0) {
+      return;
     }
     this.fontScroller.scrollToIndex(index, false, ScrollAlign.AUTO);
+  }
+
+  /** 系统字体 Select 选项：首项「跟随系统」+ 字体服务枚举的字体列表。 */
+  private systemFontSelectOptions(): SelectOption[] {
+    const options: SelectOption[] = [{ value: '跟随系统' }];
+    for (const entry of this.systemFontEntries) {
+      options.push({ value: entry.family });
+    }
+    return options;
+  }
+
+  /** 系统字体 Select 当前选中下标（0 跟随系统；档 4 按族名定位，未命中回 0）。 */
+  private systemFontSelectIndex(): number {
+    if (this.fontIndex === 4) {
+      for (let i: number = 0; i < this.systemFontEntries.length; i++) {
+        if (this.systemFontEntries[i].family === this.systemFontFamily) {
+          return i + 1;
+        }
+      }
+    }
+    return 0;
+  }
+
+  /** 系统字体 Select 显示文案（跟随系统/系统字体族名/旧预设档/「自定义字体」）。 */
+  private systemFontSelectValue(): string {
+    if (this.fontIndex === 4 && this.systemFontFamily.length > 0) {
+      return this.systemFontFamily;
+    }
+    if (this.fontIndex === 1 || this.fontIndex === 2) {
+      const option: FqFontOption | undefined = FQ_FONT_OPTIONS[this.fontIndex];
+      return option !== undefined ? option.label : '跟随系统';
+    }
+    if (this.fontIndex === 3) {
+      return '自定义字体';
+    }
+    return '跟随系统';
   }
 
   /** 自定义主题缩略图：按当前应生效模式（应用强制深/浅或系统深浅）取背景图。 */
@@ -707,6 +777,21 @@ export struct ReaderSettingsDialogContent {
     .onClick((): void => {
       this.addCustomFontChange();
     })
+  }
+
+  /** 旧预设档 chip（书宋/黑体）：仅当前选中档 1/2 时展示（预设档已并入系统字体
+   *  Select，保留选中态展示避免老设置无选中入口）。 */
+  @Builder
+  private LegacyFontChip() {
+    Text(this.systemFontSelectValue())
+      .fontSize(12)
+      .fontColor('#FFFFFF')
+      .backgroundColor(appState.accentColor)
+      .borderRadius(13)
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .constraintSize({ maxWidth: 120 })
   }
 
   /** 自定义字体 chip：选中高亮（fontIndex=3 且 id 命中），长按删除。 */

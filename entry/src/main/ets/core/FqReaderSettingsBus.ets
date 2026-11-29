@@ -25,6 +25,8 @@ export class FqReaderSettingsBus {
   @Trace customFonts: FqCustomReaderFont[] = [];
   /** 当前选中的自定义字体 id（fontIndex=3 时生效）。 */
   @Trace customFontId: string = '';
+  /** 系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
+  @Trace systemFontFamily: string = '';
   /** 阅读页注册的变更处理器（aboutToAppear 注册、aboutToDisappear 注销）。 */
   public handler: FqReaderSettingsHandler | null = null;
 }
@@ -52,6 +54,8 @@ export interface FqReaderSettingsHandler {
   pickCustomFont: () => void;
   /** 选中指定自定义字体（fontIndex 切到 3）。 */
   selectCustomFont: (id: string) => void;
+  /** 选择系统字体族（fontIndex 切到 4；系统已装载，直接引用）。 */
+  selectSystemFont: (family: string) => void;
   /** 长按自定义字体：确认后删除字体文件与条目（删除当前使用项时回退系统字体）。 */
   removeCustomFont: (id: string) => void;
 }
