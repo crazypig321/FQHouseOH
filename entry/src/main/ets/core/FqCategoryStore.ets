@@ -149,5 +149,25 @@ export const FQ_CHANNEL_TREES: FqCategoryLevel1[][] = [
   FQ_TREE_TEXT, FQ_TREE_TEXT, FQ_TREE_DRAMA, FQ_TREE_DRAMA, FQ_TREE_MANGA, FQ_TREE_AUDIO,
 ];
 
+/**
+ * 男频词表活取更新（FqCategoryFrontStore 调用）：主题/角色/情节组替换为官方
+ * 接口活取组，静态「热门标签」组保留（官方跨维度精选，载荷不含）。
+ * 原位更新 FQ_TREE_TEXT[0]：推荐/小说频道共享同一棵树，弹窗与分类流
+ * 经 FQ_CHANNEL_TREES 引用自动可见；组非法时保持静态词表不变。
+ */
+export function fqUpdateMaleLiveGroups(liveGroups: FqCategoryGroup[]): void {
+  const fallback: FqCategoryLevel1 = FQ_TREE_TEXT[0];
+  if (liveGroups.length === 0) {
+    return;
+  }
+  const groups: FqCategoryGroup[] = fallback.groups.length > 0 ? [fallback.groups[0]] : [];
+  for (const group of liveGroups) {
+    if (group.categories.length > 0) {
+      groups.push(group);
+    }
+  }
+  FQ_TREE_TEXT[0] = new FqCategoryLevel1(fallback.label, groups);
+}
+
 /** 频道名（索引对齐 FQ_CHANNEL_TREES / HomePage FQ_CHANNELS，分类弹窗顶部类目 Select 用）。 */
 export const FQ_CHANNEL_LABELS: string[] = ['推荐', '小说', '短剧', '漫剧', '漫画', '听书'];

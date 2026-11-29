@@ -18,6 +18,7 @@ import { FqHomeFeed, FqHomeRowDataSource, FqHomeSource, FQ_SOURCE_SEARCH, FQ_SOU
 import { FqHomeCache } from '../core/FqHomeCache';
 import { fqDetailCacheGet, fqDetailCacheInit } from '../core/FqDetailCache';
 import { FqCategoryGroup, FqCategoryLevel1, FQ_CHANNEL_TREES } from '../core/FqCategoryStore';
+import { FqCategoryFrontStore } from '../core/FqCategoryFrontStore';
 import { FqMediaItem, fqKindToTab, FqBookDetail } from '../model/FqModels';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { FqMediaCard } from '../view/FqMediaCard';
@@ -106,6 +107,9 @@ export struct HomePage {
   private rowSource: FqHomeRowDataSource = new FqHomeRowDataSource(3);
   private scroller: Scroller = new Scroller();
   private loadToken: number = 0;
+  /** 网格无行（条目全进焦点位或被分类词滤空）时的自动补拉已排程：
+   *  loadingMore 保持常亮直到补出网格行/拉尽，避免加载条反复闪烁。 */
+  private autoMoreScheduled: boolean = false;
   /** 各频道流实例缓存（含翻页游标）；切回频道直接复用，不重新加载。 */
   private channelFeeds: (FqHomeFeed | null)[] = [null, null, null, null, null, null];
   /** 已尝试过高清封面升级的焦点条目（kind:id），会话内不重复请求。 */
@@ -114,6 +118,10 @@ export struct HomePage {
   aboutToAppear(): void {
     FqHomeCache.init(getContext(this));
     fqDetailCacheInit(getContext(this));
+    // 男频分类词表：磁盘缓存秒应用 + 后台活取官方最新（成功原位更新树，
+    // 失败保持静态词表；女生/出版/短剧等其余词表本就静态）。
+    FqCategoryFrontStore.init(getContext(this));
+    FqCategoryFrontStore.refresh(getContext(this));
     const saved: number = FqHomeCache.savedChannelIndex();
     if (saved >= 0 && saved < FQ_CHANNELS.length) {
       this.channelIndex = saved;
@@ -125,6 +133,8 @@ export struct HomePage {
       this.feed.continueFrom(cachedItems);
       this.channelFeeds[this.channelIndex] = this.feed;
       this.applyFeed();
+      // 缓存太少不够焦点位+一排时主动续拉，网格不留空。
+      this.maybeAutoLoadMore(this.loadToken);
     } else {
       this.loadFirst();
     }
@@ -542,16 +552,16 @@ export struct HomePage {
       return [FqHomeSource.pagedSearch(category, 'book')];
     }
     if (this.channelIndex === 2) {
-      return [FqHomeSource.search(category, 11, 'video')];
+      return [FqHomeSource.search(category, 11, 'video', 30)];
     }
     if (this.channelIndex === 3) {
-      return [FqHomeSource.search(category, 11, 'manju')];
+      return [FqHomeSource.search(category, 11, 'manju', 30)];
     }
     if (this.channelIndex === 4) {
-      return [FqHomeSource.search(category, 8, 'manga')];
+      return [FqHomeSource.search(category, 8, 'manga', 30)];
     }
     if (this.channelIndex === 5) {
-      return [FqHomeSource.search(category, 2, 'audio')];
+      return [FqHomeSource.search(category, 2, 'audio', 30)];
     }
     return [FqHomeSource.pagedSearch(category, '')];
   }
@@ -592,6 +602,7 @@ export struct HomePage {
       this.feed = cached;
       this.errorMsg = '';
       this.applyFeed();
+      this.maybeAutoLoadMore(this.loadToken);
       this.scroller.scrollEdge(Edge.Top);
       this.searchBarHidden = false;
       return;
@@ -605,6 +616,7 @@ export struct HomePage {
       this.feed = diskFeed;
       this.errorMsg = '';
       this.applyFeed();
+      this.maybeAutoLoadMore(this.loadToken);
       this.scroller.scrollEdge(Edge.Top);
       this.searchBarHidden = false;
       return;
@@ -646,6 +658,7 @@ export struct HomePage {
   /** 分类流首屏：分类关键词直搜；不写 channelFeeds 与磁盘缓存。 */
   private async loadCategoryFirst(): Promise<void> {
     const token: number = ++this.loadToken;
+    this.autoMoreScheduled = false;
     const category: string = this.currentCategoryWord();
     if (category.length === 0) {
       // 词越界（树被换/组错位）：回退频道默认推荐流，避免 refreshing 卡死。
@@ -656,8 +669,10 @@ export struct HomePage {
     this.loading = true;
     this.loadingMore = false;
     this.errorMsg = '';
-    // 分类词按频道映射搜索源（推荐不限类目；其余限定对应类目）。
-    this.feed = new FqHomeFeed(this.buildCategorySources(category));
+    // 分类词按频道映射搜索源（推荐不限类目；其余限定对应类目）；
+    // feed 携带分类词做客户端过滤（fqapp SearchFilters.tag）：
+    // 分类标签命中才保留，滤掉标题/简介模糊搜索带进来的噪声。
+    this.feed = new FqHomeFeed(this.buildCategorySources(category), category);
     try {
       await FqBackend.get().start(getContext(this));
       await this.feed.loadFirst();
@@ -676,7 +691,10 @@ export struct HomePage {
     } finally {
       if (token === this.loadToken) {
         this.loading = false;
-        this.loadingMore = false;
+        // 自动补拉已排程时保持加载条常亮（finally→回调同帧衔接，不闪烁）。
+        if (!this.autoMoreScheduled) {
+          this.loadingMore = false;
+        }
         this.refreshing = false;
       }
     }
@@ -696,11 +714,28 @@ export struct HomePage {
 
   private applyFeed(): void {
     const items: FqMediaItem[] = this.feed.items();
-    this.spotlightItems = items.slice(0, 3);
-    this.upgradeSpotlightCovers();
+    // 焦点前 3 条内容未变不重赋值，避免补拉循环里 Swiper 反复重建闪烁。
+    const spot: FqMediaItem[] = items.slice(0, 3);
+    if (!this.sameSpotlight(spot)) {
+      this.spotlightItems = spot;
+      this.upgradeSpotlightCovers();
+    }
     this.rowSource.setItems(items);
     this.itemCount = this.feed.totalCount();
     this.hasMore = this.feed.hasMore;
+  }
+
+  /** 焦点条目引用级比较（feed 仅追加，条目不可变，引用相同即内容相同）。 */
+  private sameSpotlight(next: FqMediaItem[]): boolean {
+    if (this.spotlightItems.length !== next.length) {
+      return false;
+    }
+    for (let i: number = 0; i < next.length; i++) {
+      if (this.spotlightItems[i] !== next[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   /** 今日焦点封面高清化：feed 封面仅 240/400px，/api/detail 回 1080px 大图
@@ -753,20 +788,28 @@ export struct HomePage {
     }
   }
 
-  /** 首屏 0 条且仍有游标时自动补拉一页。 */
+  /** 网格仍无行（全量条目 ≤ 焦点位 3 条，或被分类词整页滤空）且仍有游标时
+   *  自动补拉下一页：分类过滤后首屏常只剩焦点几张卡，需主动补出至少一排
+   *  结果。补拉链期间 loadingMore 保持常亮（autoMoreScheduled），不闪烁。 */
   private maybeAutoLoadMore(token: number): void {
-    if (this.feed.totalCount() === 0 && this.feed.hasMore) {
-      setTimeout((): void => {
-        if (token !== this.loadToken) {
-          return;
-        }
-        this.loadMore();
-      }, 500);
+    if (this.autoMoreScheduled || this.feed.totalCount() > 3 || !this.feed.hasMore) {
+      return;
     }
+    this.autoMoreScheduled = true;
+    setTimeout((): void => {
+      this.autoMoreScheduled = false;
+      if (token !== this.loadToken) {
+        return;
+      }
+      // 与 loadMore 开头的置位同帧执行，加载条不闪断。
+      this.loadingMore = false;
+      this.loadMore();
+    }, 500);
   }
 
   private async loadFirst(): Promise<void> {
     const token: number = ++this.loadToken;
+    this.autoMoreScheduled = false;
     const channel: number = this.channelIndex;
     this.loading = true;
     this.loadingMore = false;
@@ -792,7 +835,10 @@ export struct HomePage {
     } finally {
       if (token === this.loadToken) {
         this.loading = false;
-        this.loadingMore = false;
+        // 自动补拉已排程时保持加载条常亮（finally→回调同帧衔接，不闪烁）。
+        if (!this.autoMoreScheduled) {
+          this.loadingMore = false;
+        }
         this.refreshing = false;
       }
     }
@@ -808,7 +854,7 @@ export struct HomePage {
     try {
       // 冷启动缓存态首次触底时 loadFirst 未跑过，需先确保后端就绪。
       await FqBackend.get().start(getContext(this));
-      const added: number = await this.feed.loadMore();
+      let added: number = await this.feed.loadMore();
       if (token !== this.loadToken) {
         return;
       }
@@ -816,18 +862,24 @@ export struct HomePage {
       if (added > 0 && this.categoryIndex === 0) {
         FqHomeCache.saveFeedItems(channel, this.feed.items());
       }
-      this.maybeAutoLoadMore(token);
-      // 整页被去重（缓存已覆盖该页）且仍有源可拉：短延迟后自动续拉下一页。
-      if (added === 0 && this.feed.hasMore) {
-        setTimeout((): void => {
-          if (token !== this.loadToken) {
-            return;
-          }
-          this.loadMore();
-        }, 100);
+      // 整页被去重/分类词滤空且仍有源可拉：同一次调用内连续拉下一页
+      //（单飞行程，加载条不反复开关）；连拉若干页仍空则交给
+      // maybeAutoLoadMore 按 500ms 节奏续链或等下次触底。
+      let scan: number = 0;
+      while (added === 0 && this.feed.hasMore && token === this.loadToken && scan < 8) {
+        scan += 1;
+        added = await this.feed.loadMore();
+        if (token !== this.loadToken) {
+          return;
+        }
+        this.applyFeed();
+        if (added > 0 && this.categoryIndex === 0) {
+          FqHomeCache.saveFeedItems(channel, this.feed.items());
+        }
       }
+      this.maybeAutoLoadMore(token);
     } finally {
-      if (token === this.loadToken) {
+      if (token === this.loadToken && !this.autoMoreScheduled) {
         this.loadingMore = false;
       }
     }

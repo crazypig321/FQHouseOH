@@ -447,10 +447,13 @@ export class FqBackend {
     return fqParseSeriesFeed(payload);
   }
 
-  /** 搜索（/api/v1/search，按 tab_type 取分栏）。 */
-  public async searchTabs(query: string, tabType: number, offset: number): Promise<FqSearchTab[]> {
+  /** 搜索（/api/v1/search，按 tab_type 取分栏）。
+   * count：单页拉取条数（上游 1..50 有效，实测 30 可用）；默认 10 对齐 fqapp。 */
+  public async searchTabs(query: string, tabType: number, offset: number,
+    count: number = 10): Promise<FqSearchTab[]> {
+    const safeCount: number = count < 1 ? 10 : (count > 50 ? 50 : count);
     const encoded: string = `query=${encodeURIComponent(query)}&tab_type=${tabType}`
-      + `&offset=${offset < 0 ? 0 : offset}&count=10`;
+      + `&offset=${offset < 0 ? 0 : offset}&count=${safeCount}`;
     const payload: Record<string, Object> = await this.getJson('/api/v1/search', encoded);
     return fqParseSearchTabs(payload, tabType);
   }

@@ -45,6 +45,8 @@ export class FqHomeSource {
   readonly fallbackMode: number;
   readonly fallbackQuery: string;
   readonly fallbackTabType: number;
+  /** v1 search 阶段单页拉取条数（上游 count 参数）：分类流用 30 减少翻页往返。 */
+  readonly searchCount: number;
   /** 当前阶段。 */
   mode: number;
   tabType: number;
@@ -59,7 +61,8 @@ export class FqHomeSource {
   loaded: boolean;
 
   constructor(mode: number, tabType: number, query: string, forcedKind: string,
-    fallbackMode: number, fallbackQuery: string, fallbackTabType: number) {
+    fallbackMode: number, fallbackQuery: string, fallbackTabType: number,
+    searchCount: number = 10) {
     this.primaryMode = mode;
     this.primaryTabType = tabType;
     this.primaryQuery = query;
@@ -67,6 +70,7 @@ export class FqHomeSource {
     this.fallbackMode = fallbackMode;
     this.fallbackQuery = fallbackQuery;
     this.fallbackTabType = fallbackTabType;
+    this.searchCount = searchCount;
     this.mode = mode;
     this.tabType = tabType;
     this.query = query;
@@ -89,8 +93,9 @@ export class FqHomeSource {
       fallbackMode, fallbackQuery, fallbackTabType);
   }
 
-  public static search(query: string, tabType: number, forcedKind: string): FqHomeSource {
-    return new FqHomeSource(FQ_SOURCE_SEARCH, tabType, query, forcedKind, -1, '', 0);
+  public static search(query: string, tabType: number, forcedKind: string,
+    count: number = 10): FqHomeSource {
+    return new FqHomeSource(FQ_SOURCE_SEARCH, tabType, query, forcedKind, -1, '', 0, count);
   }
 
   /** 纯旧版页码搜索源（首页频道分类模式：分类关键词直搜，无推荐阶段）。 */
@@ -123,14 +128,46 @@ export class FqHomeSource {
 /** 一个频道的聚合流：多源加载、交错合并、去重。 */
 export class FqHomeFeed {
   private readonly sources: FqHomeSource[];
+  /** 分类词过滤（fqapp SearchFilters.tag）：非空时按 fqapp 规则过滤已加载
+   *  条目——分类标签非空必须命中分类词，无分类标签才回退标题匹配；
+   *  上游不支持按分类下推搜索，过滤在客户端加载后进行（翻页新条目同样过滤）。 */
+  private readonly tagFilter: string;
   private merged: FqMediaItem[] = [];
   private seen: Set<string> = new Set<string>();
   private exhausted: boolean = false;
   private pendingErrorMessage: string = '';
   private moreErrorMessage: string = '';
 
-  constructor(sources: FqHomeSource[]) {
+  constructor(sources: FqHomeSource[], tagFilter: string = '') {
     this.sources = sources;
+    this.tagFilter = tagFilter;
+  }
+
+  /** 分类词过滤（fqapp SearchFilters.matches 的 tag 段）。 */
+  private applyTagFilter(items: FqMediaItem[]): FqMediaItem[] {
+    if (this.tagFilter.length === 0) {
+      return items;
+    }
+    const out: FqMediaItem[] = [];
+    for (const item of items) {
+      const hit: boolean = item.categories.length > 0
+        ? this.categoryHit(item.categories)
+        : item.title.includes(this.tagFilter);
+      if (hit) {
+        out.push(item);
+      }
+    }
+    return out;
+  }
+
+  /** 分类 chips 任一包含分类词即命中（fqapp categories.any(contains)）。 */
+  private categoryHit(categories: string[]): boolean {
+    for (const category of categories) {
+      if (category.includes(this.tagFilter)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** 冷启动秒显：把持久化条目灌入 merged/seen，翻页源保持未加载态；
@@ -249,7 +286,9 @@ export class FqHomeFeed {
 
   private async loadSourceSafe(source: FqHomeSource, groups: FqMediaItem[][]): Promise<boolean> {
     try {
-      const items: FqMediaItem[] = await this.loadSource(source);
+      // 过滤放在 stage 返回后：stage 内部 hasMore 判定仍用原始条目，
+      // 整页被分类词滤空时游标照常推进（客户端过滤不阻断翻页）。
+      const items: FqMediaItem[] = this.applyTagFilter(await this.loadSource(source));
       source.loaded = true;
       if (items.length > 0) {
         groups.push(items);
@@ -397,10 +436,14 @@ export class FqHomeFeed {
 
   /** v1 /api/v1/search 游标阶段（漫画/漫剧/短剧）。
    * 分栏标题是频道名（短剧/漫画/漫剧）而非检索词，不做标题匹配：
-   * 聚合各分栏按 kind 过滤，翻页游标取首个命中分栏。 */
+   * 聚合各分栏按 kind 过滤，翻页游标取首个命中分栏。
+   * hasMore 对齐 fqapp `_searchProgress`（漫剧/漫画/听书分支）：只看分栏游标
+   * 是否推进（tab.hasMore && next > offset），与 kind 过滤后剩多少无关——
+   * 漫剧分类词偏视频向时整页 0 条漫剧也不能判死源，游标照常推进继续扫。 */
   private async loadCursorStage(source: FqHomeSource): Promise<FqMediaItem[]> {
     const backend: FqBackend = FqBackend.get();
-    const tabs: FqSearchTab[] = await backend.searchTabs(source.query, source.tabType, source.offset);
+    const tabs: FqSearchTab[] =
+      await backend.searchTabs(source.query, source.tabType, source.offset, source.searchCount);
     const items: FqMediaItem[] = [];
     let hasMore: boolean = false;
     let nextOffset: number = 0;
@@ -409,16 +452,12 @@ export class FqHomeFeed {
       for (const item of matched) {
         items.push(item);
       }
-      if (matched.length > 0 && !hasMore) {
-        hasMore = tab.hasMore;
+      if (!hasMore && tab.hasMore && tab.nextOffset > source.offset) {
+        hasMore = true;
         nextOffset = tab.nextOffset;
       }
     }
-    if (items.length === 0) {
-      source.hasMore = false;
-      return items;
-    }
-    if (hasMore && nextOffset > source.offset) {
+    if (hasMore) {
       source.offset = nextOffset;
     } else {
       source.hasMore = false;
@@ -576,9 +615,30 @@ export class FqHomeRowDataSource implements IDataSource {
     }
   }
 
-  /** 整体替换（首屏/切换频道）。 */
+  /** 整体替换（首屏/切换频道）。内容不变不通知、纯追加按索引增量通知
+   *  （onDataAdd），避免补拉循环里整网格 onDataReloaded 重建导致封面闪烁；
+   *  仅前缀失配（换源/清空）才整体 reload。 */
   setItems(items: FqMediaItem[]): void {
+    const oldTotal: number = Math.max(0, this.items.length - this.startSkip);
+    let prefix: number = 0;
+    const maxPrefix: number = Math.min(this.items.length, items.length);
+    while (prefix < maxPrefix && this.items[prefix] === items[prefix]) {
+      prefix += 1;
+    }
+    if (this.items.length === items.length && prefix === items.length) {
+      return;
+    }
+    const appendOnly: boolean = prefix === this.items.length && items.length > this.items.length;
     this.items = items;
+    if (appendOnly) {
+      const newTotal: number = Math.max(0, items.length - this.startSkip);
+      for (let index: number = oldTotal; index < newTotal; index++) {
+        for (const listener of this.listeners) {
+          listener.onDataAdd(index);
+        }
+      }
+      return;
+    }
     this.notifyReload();
   }
 
