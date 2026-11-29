@@ -477,7 +477,7 @@ export struct FqCatalogSheet {
               }
             }, (node: FqCatalogNode): string => node.key)
           }
-          .contentEndOffset(appState.bottomRect + this.contentEndExtra)
+          .contentEndOffset(this.contentEndExtra)
           .cachedCount(12)
           .layoutWeight(1)
           .height('100%')
