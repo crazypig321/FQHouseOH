@@ -13,6 +13,7 @@ import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFon
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
 import { themeUtils } from '../../utils/ThemeUtils';
+import { selectImmersiveModifier } from '../../utils/ModifierUtils';
 import { DialogManager } from '../../utils/DialogUtils';
 import { SettingChip } from '../CommonCom';
 
@@ -283,6 +284,7 @@ export struct ReaderSettingsDialogContent {
               this.selectSystemFontChange(entry.family);
             }
           })
+          .attributeModifier(selectImmersiveModifier)
         List({ space: 8, scroller: this.fontScroller }) {
           if (this.fontIndex === 1 || this.fontIndex === 2) {
             ListItem() {
