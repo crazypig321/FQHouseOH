@@ -22,6 +22,7 @@ import { fileIo as fs, picker } from '@kit.CoreFileKit';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { appState } from '../../entryability/AppState';
 import { FqChangelogSheet } from '../../view/sheet/FqChangelogSheet';
+import { FQ_DISCLAIMER_PARAGRAPHS } from '../../view/dialog/DisclaimerDialogContent';
 
 const FQ_ABOUT_TAG: string = 'FqAboutPage';
 const FQ_ABOUT_TOP_INSET: number = 56;
@@ -519,13 +520,7 @@ export struct AboutPage {
       },
     }) {
       List({ space: 12 }) {
-        ForEach([
-          '1. 本应用仅供个人学习、研究和技术交流使用，严禁用于任何商业用途或违法用途。',
-          '2. 应用内的书籍、短剧、漫剧、漫画、听书等内容均来自第三方网络接口聚合，本应用不存储、不制作、不修改、不传播任何内容。',
-          '3. 用户使用本应用所产生的一切行为及其后果，均由用户自行承担，与开发者无关。',
-          '4. 若本应用侵犯了任何第三方权益，请通过原项目仓库 Issue 联系处理，收到反馈后将及时移除相关内容。',
-          '5. 使用本应用即表示你已阅读并同意以上条款；请遵守你所在地区的相关法律法规。',
-        ], (paragraph: string) => {
+        ForEach(FQ_DISCLAIMER_PARAGRAPHS, (paragraph: string) => {
           ListItem() {
             Text(paragraph)
               .fontSize(13.5)

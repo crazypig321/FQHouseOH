@@ -54,6 +54,8 @@ export const ROUTE_HONGGUO_IMPORT: string = 'hongguoImport';
 export const ROUTE_TTS_SETTINGS: string = 'ttsSettings';
 /** 本地接口页（设置-服务-本地接口，接口地址/局域网共享/可用端点，对齐 fqapp ApiServicePage）。 */
 export const ROUTE_API_SERVICE: string = 'apiService';
+/** 使用技巧页（设置-关于-使用技巧，常用操作图文说明）。 */
+export const ROUTE_TIPS: string = 'tips';
 
 /** 详情页跳转参数（push 前由来源页赋值，详情页 aboutToAppear 读取）。 */
 export class DetailNavParams {

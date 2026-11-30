@@ -22,6 +22,7 @@ import { GroupNameDialogContent } from '../view/dialog/GroupNameDialogContent';
 import { GroupPasswordDialogContent } from '../view/dialog/GroupPasswordDialogContent';
 import { SortJumpDialogContent } from '../view/dialog/SortJumpDialogContent';
 import { HomeCategoryDialogContent } from '../view/dialog/HomeCategoryDialogContent';
+import { DisclaimerDialogContent } from '../view/dialog/DisclaimerDialogContent';
 import { HongguoQrDialogContent } from '../view/dialog/HongguoQrDialogContent';
 import { HongguoSmsLoginDialogContent } from '../view/dialog/HongguoSmsLoginDialogContent';
 import { FqPlaybackBall } from '../view/FqPlaybackBall';
@@ -143,6 +144,8 @@ struct Index {
         this.readerThemeEditorDialog.open()
       } else if (DialogManager.dialogChangeKey === '首页分类') {
         this.homeCategoryDialog.open()
+      } else if (DialogManager.dialogChangeKey === '免责声明') {
+        this.disclaimerDialog.open()
       } else {
         this.dataDialog.open()
       }
@@ -155,11 +158,13 @@ struct Index {
         this.readerThemeEditorDialog.close()
       } else if (DialogManager.dialogChangeKey === '首页分类') {
         this.homeCategoryDialog.close()
+      } else if (DialogManager.dialogChangeKey === '免责声明') {
+        this.disclaimerDialog.close()
       } else {
         this.dataDialog.close()
       }
     })
-    this.checkChangelogOnLaunch()
+    this.checkDisclaimerOnLaunch()
     // 应用流转目标端：待恢复接续载荷 → 延迟待 Navigation 挂载后推入对应场景页面
     if (FqContinueKit.hasPending()) {
       setTimeout((): void => {
@@ -199,6 +204,63 @@ struct Index {
     } catch (error) {
       // 版本号读取失败不弹
     }
+  }
+
+  /**
+   * 首次启动免责声明（checkChangelogOnLaunch 之前的门禁）：
+   * - 已同意过（disclaimerAccepted）→ 直接走更新日志流程；
+   * - 老版本升级用户（此前启动过、changelogShownVersion 非空）→ 静默视为已同意，不打扰；
+   * - 首次安装（两者皆空）→ 弹免责声明弹窗，同意后记录并继续走更新日志流程，
+   *   不同意弹「退出应用」确认，退出或重新弹回免责声明（点外部/返回不关闭，必须二选一）。
+   */
+  private checkDisclaimerOnLaunch(): void {
+    if (FqAppSettingsStore.isDisclaimerAccepted()) {
+      this.checkChangelogOnLaunch()
+      return
+    }
+    if (FqAppSettingsStore.getChangelogShownVersion().length > 0) {
+      // 老版本升级用户：此前已在正常使用，静默视为已同意
+      FqAppSettingsStore.setDisclaimerAccepted(true)
+      this.checkChangelogOnLaunch()
+      return
+    }
+    // 首次安装：延迟弹出，等待主页渲染完成
+    setTimeout((): void => {
+      this.showDisclaimerDialog()
+    }, 600)
+  }
+
+  /** 弹首次免责声明：同意 → 记录 + 继续更新日志流程；不同意 → 退出确认。 */
+  private showDisclaimerDialog(): void {
+    DialogManager.ShowDisclaimer(
+      (): void => {
+        FqAppSettingsStore.setDisclaimerAccepted(true)
+        setTimeout((): void => {
+          this.checkChangelogOnLaunch()
+        }, 400)
+      },
+      (): void => {
+        this.confirmExitAfterDisagree()
+      })
+  }
+
+  /** 不同意免责声明 → 「退出应用」确认：确认退出终止应用；取消/关闭确认弹窗后回到免责声明。 */
+  private confirmExitAfterDisagree(): void {
+    // 关闭确认弹窗的各条路径（取消按钮/点外部/返回）一律弹回免责声明
+    DialogManager.onDialogClosed = (): void => {
+      this.showDisclaimerDialog()
+    }
+    DialogManager.ShowConfirm('退出应用', '不同意免责声明将无法使用本应用，确定退出吗？', '退出',
+      (): void => {
+        // 退出路径：解除弹回，直接终止应用
+        DialogManager.onDialogClosed = null
+        const context: common.UIAbilityContext | null = appState.abilityContext
+        if (context !== null) {
+          context.terminateSelf().catch((): void => {
+          })
+        }
+      }, '继续使用', (): void => {
+      })
   }
 
   /** 全局播控球显隐：播放器/听书页经 CommonNav onShown 置 hidePlaybackBall。 */
@@ -409,6 +471,30 @@ struct Index {
     },
   });
 
+  /** 「免责声明」弹窗（首次启动）：同意/不同意二选一，点外部/返回不关闭；
+   *  不同意走退出确认链路（confirmExitAfterDisagree）。 */
+  private disclaimerDialog: CustomDialogController = new CustomDialogController({
+    builder: CustomContentDialog({
+      primaryTitle: '免责声明',
+      contentBuilder: (): void => {
+        this.DialogContentBuilder('免责声明')
+      },
+      buttons: DialogManager.DialogButtons('免责声明'),
+      contentAreaPadding: { top: 15, bottom: 15, left: 24, right: 24 },
+    }),
+    autoCancel: false,
+    onWillDismiss: (dialog: DismissDialogAction): void => {
+      // 首次免责声明必须选择同意/不同意，返回键不关闭
+    },
+    onWillAppear: (): void => {
+      appState.pushForegroundBlur()
+    },
+    onWillDisappear: (): void => {
+      appState.popForegroundBlur()
+      DialogManager.DisappearDialog('免责声明')
+    },
+  });
+
   /** 弹窗中间自定义组件（按 DialogManager 标识分发）。 */
   @Builder
   DialogContentBuilder(key: string) {
@@ -419,6 +505,8 @@ struct Index {
         .width('100%')
     } else if (key === '首页分类') {
       HomeCategoryDialogContent()
+    } else if (key === '免责声明') {
+      DisclaimerDialogContent()
     } else if (key === '阅读设置') {
       ReaderSettingsDialogContent({
         fontSize: fqReaderSettingsBus.fontSize,

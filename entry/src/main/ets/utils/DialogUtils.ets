@@ -107,6 +107,12 @@ export class DialogManager {
   private static homeCategoryPick:
     ((channel: number, l1: number, group: number, word: number, source: number) => void) | null = null;
 
+  // ===== 免责声明弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
+  /** 免责声明同意回调（点「同意」后执行；不同意/关闭不触发）。 */
+  private static disclaimerAgree: (() => void) | null = null;
+  /** 免责声明不同意回调（点「不同意」后执行；同意/关闭不触发）。 */
+  private static disclaimerDisagree: (() => void) | null = null;
+
   // ===== 自定义阅读主题编辑弹窗参数（独立宿主弹窗，打开前由调用方赋值，关闭后自动清空） =====
   /** 编辑中主题名称（输入框双向值）。 */
   public static readerThemeName: string = '';
@@ -306,6 +312,30 @@ export class DialogManager {
     DialogManager.CloseDialog();
     if (cb !== null) {
       cb(channel, l1, group, word, source);
+    }
+  }
+
+  /** 免责声明弹窗（首次启动）：onAgree 点「同意」后执行，onDisagree 点「不同意」后执行
+   *  （弹窗点外部/返回不关闭，必须二选一）。 */
+  public static ShowDisclaimer(onAgree: () => void, onDisagree: () => void): void {
+    DialogManager.disclaimerAgree = onAgree;
+    DialogManager.disclaimerDisagree = onDisagree;
+    DialogManager.OpenDialog('免责声明');
+  }
+
+  /** 免责声明「同意」按钮（宿主按钮 action 调用，弹窗自动关闭）。 */
+  public static AgreeDisclaimer(): void {
+    const cb: (() => void) | null = DialogManager.disclaimerAgree;
+    if (cb !== null) {
+      cb();
+    }
+  }
+
+  /** 免责声明「不同意」按钮（宿主按钮 action 调用，弹窗自动关闭）。 */
+  public static DisagreeDisclaimer(): void {
+    const cb: (() => void) | null = DialogManager.disclaimerDisagree;
+    if (cb !== null) {
+      cb();
     }
   }
 
@@ -523,6 +553,27 @@ export class DialogManager {
 
   /** 弹窗底部按钮（宿主渲染时读取；CustomContentDialog 点击按钮后自动关闭）。 */
   public static DialogButtons(key: string): Array<ButtonOptions> {
+    // 免责声明：不同意（退出链路）/ 同意（主按钮），点外部/返回不关闭，必须二选一
+    if (key === '免责声明') {
+      const disagree: ButtonOptions = {
+        value: '不同意',
+        fontColor: appState.accentColor,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        action: (): void => {
+          DialogManager.DisagreeDisclaimer();
+        }
+      };
+      const agree: ButtonOptions = {
+        value: '同意',
+        fontColor: Color.White,
+        background: appState.accentColor,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        action: (): void => {
+          DialogManager.AgreeDisclaimer();
+        }
+      };
+      return [disagree, agree];
+    }
     if (key === '通用确认' || key === '自定义颜色' ||
       key === '选择WebDAV备份' || key === '备份保留数量' || key === '自定义主题编辑' ||
       key === '章节缓存限制' || key === '分组命名' || key === '跳转排序' || key === '分组密码') {
@@ -734,6 +785,11 @@ export class DialogManager {
       DialogManager.homeCategoryWord = 0;
       DialogManager.homeCategorySource = 1;
       DialogManager.homeCategoryPick = null;
+    }
+    // 免责声明弹窗参数一次性，关闭后清理（按钮动作已触发对应回调）
+    if (key === '免责声明') {
+      DialogManager.disclaimerAgree = null;
+      DialogManager.disclaimerDisagree = null;
     }
     // 红果扫码登录弹窗参数一次性，关闭后清理（取消/关闭不触发成功回调）
     if (key === '红果扫码登录') {

@@ -19,6 +19,9 @@
  *   开=经代理下载更新包，关=直连）；
  * - changelogShownVersion：更新日志已展示到的版本号（空 = 尚未记录，首次安装）；
  *   Index 冷启动比对当前版本号，不同则自动弹出更新日志 sheet；
+ * - disclaimerAccepted：免责声明已同意（false = 首次安装未同意）：Index 冷启动
+ *   未同意时弹免责声明弹窗，同意后不再弹（与 changelogShownVersion 同为
+ *   首启簿记，不进备份恢复链路）；
  * - startupTabIndexV2：启动默认展示页（主 Tab 下标 0-4 = 首页/短剧/书架/我的/设置，默认 0 首页；
  *   短剧 Tab 插入后换新键，旧键 startupTabIndex 0-3 在 init 时重映射迁移）；
  *   Index 冷启动按此初始化 HdsTabs/PC Tabs 与 appState.currTabsIndex；
@@ -37,8 +40,8 @@
  *   手动下载不受影响）；
  * - videoQualityPref：视频清晰度偏好档名（'' 跟随默认最高档 / 360P-4K 白名单；
  *   播放页清晰度菜单切换即写入，下次进页沿用；白名单见 FQ_VIDEO_QUALITY_PREF_WHITELIST）；
- * - videoFanqieOnly：仅番茄源播放（默认关 = 智能：红果优先、异常自动回退番茄；
- *   开 = 播放页目录/取流/缓存全程番茄链路，不尝试红果）。
+ * - videoFanqieOnly：仅番茄源播放（默认开 = 固定番茄链路；
+ *   关 = 智能：红果优先、异常自动回退番茄）。
  * - videoHgSignSdk：hg源签名方式（默认关 = 默认签名：内置固定签名参数三门直连，
  *   SDK v5 全模拟链仅作三门全失败后的兜底；开 = 特殊签名：SDK v5 实时签名优先，
  *   失败回退三门；播放设置菜单切换，取流请求 sign=sdk 透传后端）。
@@ -65,6 +68,7 @@ const FQ_SETTINGS_KEY_PIP_VIDEO: string = 'pipVideo';
 const FQ_SETTINGS_KEY_DIRECT_READ: string = 'directRead';
 const FQ_SETTINGS_KEY_UPDATE_PROXY: string = 'updateProxyDownload';
 const FQ_SETTINGS_KEY_CHANGELOG_SHOWN: string = 'changelogShownVersion';
+const FQ_SETTINGS_KEY_DISCLAIMER_ACCEPTED: string = 'disclaimerAccepted';
 const FQ_SETTINGS_KEY_STARTUP_TAB: string = 'startupTabIndexV2';
 /** 短剧 Tab 插入前的旧启动页键（0-3；init 读到时重映射迁移到新键）。 */
 const FQ_SETTINGS_KEY_STARTUP_TAB_LEGACY: string = 'startupTabIndex';
@@ -169,6 +173,8 @@ export class FqAppSettingsStore {
   private static directRead: boolean = false;
   private static updateProxyDownload: boolean = false;
   private static changelogShownVersion: string = '';
+  /** 免责声明已同意（首启簿记，不进备份链路；false = 首次安装未同意）。 */
+  private static disclaimerAccepted: boolean = false;
   /** 启动默认展示页（主 Tab 下标 0-4；Index 冷启动初始化 Tab 用）。 */
   private static startupTabIndex: number = 0;
   /** 首页样式（0 今日焦点 / 1 排行榜 / 2 共存；appState.homeStyle 响应式联动）。 */
@@ -207,8 +213,8 @@ export class FqAppSettingsStore {
   private static videoHwdec: boolean = true;
   /** 视频清晰度偏好档名（'' = 跟随默认最高可用档；白名单外值回退 ''）。 */
   private static videoQualityPref: string = '';
-  /** 仅番茄源播放（false = 智能红果优先自动回退；true = 播放页全程番茄链路）。 */
-  private static videoFanqieOnly: boolean = false;
+  /** 仅番茄源播放（false = 智能红果优先自动回退；true = 播放页全程番茄链路）。默认开（默认源）。 */
+  private static videoFanqieOnly: boolean = true;
   /** hg源签名方式（false = 默认签名三门直连 SDK 兜底；true = 特殊签名 SDK 优先）。 */
   private static videoHgSignSdk: boolean = false;
   /** 弹幕开关（fqapp key_enable_danmaku_by_user 默认开）。 */
@@ -264,6 +270,10 @@ export class FqAppSettingsStore {
       const rawShown: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_CHANGELOG_SHOWN, '');
       if (typeof rawShown === 'string') {
         FqAppSettingsStore.changelogShownVersion = rawShown;
+      }
+      const rawDisclaimer: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_DISCLAIMER_ACCEPTED, false);
+      if (typeof rawDisclaimer === 'boolean') {
+        FqAppSettingsStore.disclaimerAccepted = rawDisclaimer;
       }
       const rawStartupTab: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_STARTUP_TAB, -1);
       if (typeof rawStartupTab === 'number' && rawStartupTab >= 0
@@ -371,7 +381,7 @@ export class FqAppSettingsStore {
         && FQ_VIDEO_QUALITY_PREF_WHITELIST.indexOf(rawQualityPref) >= 0) {
         FqAppSettingsStore.videoQualityPref = rawQualityPref;
       }
-      const rawFanqieOnly: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_VIDEO_FANQIE_ONLY, false);
+      const rawFanqieOnly: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_VIDEO_FANQIE_ONLY, true);
       if (typeof rawFanqieOnly === 'boolean') {
         FqAppSettingsStore.videoFanqieOnly = rawFanqieOnly;
       }
@@ -631,6 +641,28 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_CHANGELOG_SHOWN, version);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 免责声明是否已同意（false = 首次安装未同意，Index 冷启动据此弹免责声明）。 */
+  public static isDisclaimerAccepted(): boolean {
+    return FqAppSettingsStore.disclaimerAccepted;
+  }
+
+  /** 标记免责声明已同意（首启同意后写入，之后冷启动不再弹）。 */
+  public static setDisclaimerAccepted(accepted: boolean): void {
+    FqAppSettingsStore.disclaimerAccepted = accepted;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_DISCLAIMER_ACCEPTED, accepted);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

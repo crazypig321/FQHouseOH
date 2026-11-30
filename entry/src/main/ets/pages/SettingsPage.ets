@@ -12,7 +12,7 @@
 import { CommonNav } from '../view/CommonNav';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
 import { common, Want } from '@kit.AbilityKit';
-import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_PROFILE } from '../model/FqNavModels';
+import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_PROFILE, ROUTE_TIPS } from '../model/FqNavModels';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import {
   FQ_THEME_DARK,
@@ -90,7 +90,7 @@ export struct SettingsPage {
   @Local themeMode: number = FQ_THEME_FOLLOW;
   @Local backgroundAudio: boolean = true;
   @Local pipVideo: boolean = false;
-  @Local fanqieOnly: boolean = false;
+  @Local fanqieOnly: boolean = true;
   /** hg源签名方式（false 默认签名 / true 特殊签名；偏好经 FqAppSettingsStore 持久化）。 */
   @Local hgSignSdk: boolean = false;
   @Local startupTab: number = 0;
@@ -206,6 +206,12 @@ export struct SettingsPage {
           this.SectionHeader('关于')
           FqSettingsCard() {
             this.AboutEntryRow()
+            this.RowDivider()
+            this.SettingRow($r('sys.symbol.lightbulb'), '#FFF59E0B', '使用技巧',
+              '双击标题栏回顶、书架批量操作、播放源等技巧说明', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_TIPS);
+              })
           }
         }
         .padding({ left: 16, right: 16, top: 10, bottom: 40 })
