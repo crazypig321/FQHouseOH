@@ -92,6 +92,14 @@ export struct HomeCategoryDialogContent {
       .width('100%')
       .height(FQ_PANE_HEIGHT)
       .alignItems(VerticalAlign.Top)
+
+      // 底部操作提示：取消分类回到频道默认流的入口在首页频道条，弹窗内无取消项。
+      Text('取消分类只需重新点击首页任一类目即可')
+        .fontSize(11)
+        .fontColor($r('sys.color.font_tertiary'))
+        .width('100%')
+        .textAlign(TextAlign.Center)
+        .margin({ top: 12 })
     }
     .width('100%')
   }

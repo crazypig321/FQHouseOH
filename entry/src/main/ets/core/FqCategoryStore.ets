@@ -6,9 +6,9 @@
  * FQ_CHANNELS：推荐/小说/短剧/漫剧/漫画/听书）：
  * - 推荐/小说：男生/女生/出版（.label 同名 txt；点击结果是否限类目由
  *   HomePage 分类源映射决定，树本身不携带搜索信息）；
- * - 短剧/漫剧：双源。番茄源（默认）为静态 cjs 官方词表（男频/女频 ×
+ * - 短剧/漫剧：双源。番茄源（默认）为静态 cjs 官方词表（男生/女生 ×
  *   主题/设定/背景，内容走 t11 搜索）；果子源为 landpage 筛选面板活取树
- *   （男频/女频 × 主题/设定/背景/推荐/时间，词 id 服务端下发，见
+ *   （男生/女生 × 主题/设定/背景/推荐/时间，词 id 服务端下发，见
  *   fqUpdateHgPanel / fqHgPanelTree，内容走 hongguo native discovery）；
  * - 漫画：男生/女生，二级组保持现有人工组（热门/男频/女频）；
  * - 听书：男生/女生，二级组用 听书分类.txt（其他）。
@@ -132,10 +132,10 @@ const FQ_TREE_TEXT: FqCategoryLevel1[] = [
   fqLevel1('出版', FQ_PUBLISH_LINES),
 ];
 
-/** 短剧/漫剧番茄源树（男频/女频共用 cjs 官方词表；果子源为 live 面板树）。 */
+/** 短剧/漫剧番茄源树（男生/女生共用 cjs 官方词表；果子源为 live 面板树）。 */
 const FQ_TREE_DRAMA: FqCategoryLevel1[] = [
-  fqLevel1('男频', FQ_DRAMA_LINES),
-  fqLevel1('女频', FQ_DRAMA_LINES),
+  fqLevel1('男生', FQ_DRAMA_LINES),
+  fqLevel1('女生', FQ_DRAMA_LINES),
 ];
 
 /** 漫画树（男生/女生，组词仅热门）。 */
@@ -281,7 +281,7 @@ export function fqHgPanelFresh(genre: string): boolean {
     && Date.now() - entry.fetchedAt < FQ_HG_PANEL_FRESH_MS;
 }
 
-/** 果子源 live 分类树（弹窗展示用：男频/女频 × 面板组词表；未就绪返回空）。 */
+/** 果子源 live 分类树（弹窗展示用：男生/女生 × 面板组词表；未就绪返回空）。 */
 export function fqHgPanelTree(genre: string): FqCategoryLevel1[] {
   const entry: FqHgPanelEntry | undefined = FQ_HG_PANELS.get(genre);
   if (entry === undefined || entry.groups.length === 0) {
@@ -294,8 +294,8 @@ export function fqHgPanelTree(genre: string): FqCategoryLevel1[] {
       typeof label === 'string' ? label : group.param, group.names));
   }
   return [
-    new FqCategoryLevel1('男频', groups),
-    new FqCategoryLevel1('女频', groups),
+    new FqCategoryLevel1('男生', groups),
+    new FqCategoryLevel1('女生', groups),
   ];
 }
 
