@@ -532,6 +532,46 @@ export class FqHongguoGridPage {
   }
 }
 
+/** hg源 landpage 面板词（selector_rows 行内词项：id = selector_item_id）。 */
+export class FqHgPanelWord {
+  readonly id: string;
+  readonly name: string;
+
+  constructor(id: string, name: string) {
+    this.id = id;
+    this.name = name;
+  }
+}
+
+/** hg源 landpage 面板行（{type, label, items}；type 为 landpage 维度名，
+ * 如 category_dim_theme / sort / online_time / gender）。 */
+export class FqHgPanelRow {
+  readonly type: string;
+  readonly label: string;
+  readonly words: FqHgPanelWord[];
+
+  constructor(type: string, label: string, words: FqHgPanelWord[]) {
+    this.type = type;
+    this.label = label;
+    this.words = words;
+  }
+}
+
+/** hg源 landpage 维度分类一页（/api/v1/hongguo/native/discovery）：条目为
+ * 服务端按维度过滤的结果 + hasMore 翻页 + page 1 附带的筛选面板 rows
+ * （构建果子源分类树，兼作果子源可用性探测）。 */
+export class FqHongguoDiscoveryPage {
+  readonly items: FqMediaItem[];
+  readonly hasMore: boolean;
+  readonly rows: FqHgPanelRow[];
+
+  constructor(items: FqMediaItem[], hasMore: boolean, rows: FqHgPanelRow[]) {
+    this.items = items;
+    this.hasMore = hasMore;
+    this.rows = rows;
+  }
+}
+
 /**
  * 短剧关联原著（/api/v1/series/{id} 的 data.video_relate_book.book_info，
  * 官方 SaasBookInfo 子集：book_id/book_name/thumb_url）。剧无原著关联为 null。

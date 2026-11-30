@@ -37,6 +37,9 @@ import {
   FqEpisodeVariant,
   FqHomePage,
   FqHongguoChapters,
+  FqHongguoDiscoveryPage,
+  FqHgPanelRow,
+  FqHgPanelWord,
   FqHongguoMap,
   FqMediaItem,
   FqRankBoard,
@@ -2122,6 +2125,48 @@ export function fqParseHongguoItems(payload: Record<string, Object>, kind: strin
     ));
   }
   return out;
+}
+
+/**
+ * hg源 landpage 维度分类一页（/api/v1/hongguo/native/discovery）：items 复用
+ * fqParseHongguoItems（结果已服务端按维度过滤），rows 为 page 1 附带的筛选
+ * 面板（selector_rows → {type, label, items: {id, name}}），缺失回退空数组
+ * （调用方静态兜底）。
+ */
+export function fqParseHongguoDiscovery(payload: Record<string, Object>,
+  kind: string): FqHongguoDiscoveryPage {
+  const items: FqMediaItem[] = fqParseHongguoItems(payload, kind);
+  const rows: FqHgPanelRow[] = [];
+  const rawRows: Object[] | null = fqAsArray(payload['rows']);
+  if (rawRows !== null) {
+    for (const rowEntry of rawRows) {
+      const rowRec: Record<string, Object> | null = fqAsRecord(rowEntry);
+      if (rowRec === null) {
+        continue;
+      }
+      const type: string = fqStr(rowRec, 'type').trim();
+      const label: string = fqStr(rowRec, 'label').trim();
+      const words: FqHgPanelWord[] = [];
+      const rawWords: Object[] | null = fqAsArray(rowRec['items']);
+      if (rawWords !== null) {
+        for (const wordEntry of rawWords) {
+          const wordRec: Record<string, Object> | null = fqAsRecord(wordEntry);
+          if (wordRec === null) {
+            continue;
+          }
+          const id: string = fqStr(wordRec, 'id').trim();
+          const name: string = fqStr(wordRec, 'name').trim();
+          if (id.length > 0 && name.length > 0) {
+            words.push(new FqHgPanelWord(id, name));
+          }
+        }
+      }
+      if (type.length > 0 && words.length > 0) {
+        rows.push(new FqHgPanelRow(type, label, words));
+      }
+    }
+  }
+  return new FqHongguoDiscoveryPage(items, payload['hasMore'] === true, rows);
 }
 
 /** 红果集 vid：videoUrl 'hongguo-cenc://<vid>' 优先，回退 id 末段（sid:vid）。 */

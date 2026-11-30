@@ -18,7 +18,7 @@ import { FqKeyStore } from './FqKeyStore';
 import {   fqParseAuthorProfile, fqParseBookComments, fqParseBookDetail, fqParseChapterCommentPage, fqParseChapterIdeaCounts, fqParseChapterIdeaMeta, fqParseChapterSummaries,
   fqParseCommentReplies,
   fqParseDanmaku, fqParseDirectory, fqParseEpisodeComments, fqParseEpisodeSource, fqParseHomepage,
-  fqParseHongguoChapters, fqParseHongguoItems, fqParseHongguoMedia, fqHongguoQualityHeight,
+  fqParseHongguoChapters, fqParseHongguoDiscovery, fqParseHongguoItems, fqParseHongguoMedia, fqHongguoQualityHeight,
   fqParseHongguoMap, fqParseParagraphCommentPage, fqParseRankBoard, fqParseRankCatalog,
   fqParseSearchTabs, fqParseSeriesFeed, fqParseSeriesRelateBook, fqParseRelatedSeries, fqLegacyChapterText, fqNormalizeChapterWithIdx, fqParseNovelChapter,
   fqParseHotSearch,
@@ -50,6 +50,7 @@ import {
   FqEpisodeVariant,
   FqHomePage,
   FqHongguoChapters,
+  FqHongguoDiscoveryPage,
   FqHongguoGridPage,
   FqHongguoMap,
   FqHotSearchEntry,
@@ -741,6 +742,22 @@ export class FqBackend {
     const payload: Record<string, Object> = await this.hongguoHealthRequest(
       '/api/v1/hongguo/native/catalog', query);
     return new FqHongguoGridPage(fqParseHongguoItems(payload, kind), payload['hasMore'] === true);
+  }
+
+  /** hg源 landpage 维度分类一页（/api/v1/hongguo/native/discovery?genre=&gender=
+   * &theme=&role=&epoch=&sort=&online_time=&page=）：条目为服务端按维度过滤的
+   * 结果（无客户端二次过滤）；page 1 附带筛选面板 rows（构建果子源分类树，
+   * 兼作果子源可用性探测）。失败/熔断抛错，调用方显错可重试（不回退番茄）。
+   * genre：'short_play'（短剧）/'comic_series'（漫剧）；query 为维度参数串
+   * （gender/theme/role/epoch/sort/online_time，值已 encodeURIComponent）。 */
+  public async hongguoDiscoveryPage(genre: string, query: string, page: number,
+    kind: string): Promise<FqHongguoDiscoveryPage> {
+    const fullQuery: string = `genre=${encodeURIComponent(genre)}`
+      + (query.length > 0 ? `&${query}` : '')
+      + `&page=${page < 1 ? 1 : page}`;
+    const payload: Record<string, Object> = await this.hongguoHealthRequest(
+      '/api/v1/hongguo/native/discovery', fullQuery);
+    return fqParseHongguoDiscovery(payload, kind);
   }
 
   /** 红果原生目录（detail，会话缓存幂等；dramaId 为纯数字 id，内部补

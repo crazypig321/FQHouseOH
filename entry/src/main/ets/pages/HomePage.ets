@@ -17,7 +17,8 @@ import { FqBackend, fqErrorMessage } from '../core/FqBackend';
 import { FqHomeFeed, FqHomeRowDataSource, FqHomeSource, FQ_SOURCE_SEARCH, FQ_SOURCE_SEARCH_PAGED } from '../core/FqHomeFeed';
 import { FqHomeCache } from '../core/FqHomeCache';
 import { fqDetailCacheGet, fqDetailCacheInit } from '../core/FqDetailCache';
-import { FqCategoryGroup, FqCategoryLevel1, FQ_CHANNEL_TREES } from '../core/FqCategoryStore';
+import { FqCategoryGroup, FqCategoryLevel1, FQ_CHANNEL_TREES,
+  fqHgGenderId, fqHgGroupParams, fqHgPanelTree, fqHgWordId } from '../core/FqCategoryStore';
 import { FqCategoryFrontStore } from '../core/FqCategoryFrontStore';
 import { FqMediaItem, fqKindToTab, FqBookDetail } from '../model/FqModels';
 import { BusinessError } from '@kit.BasicServicesKit';
@@ -90,6 +91,8 @@ export struct HomePage {
   @Local channelIndex: number = 0;
   /** 当前分类三级词下标：0 = 全部（频道默认推荐流），>0 = 当前组 categories 下标 + 1。 */
   @Local categoryIndex: number = 0;
+  /** 当前分类内容源（0 = 果子源，1 = 默认源；仅短剧/漫剧有效）。 */
+  @Local categorySource: number = 1;
   /** 当前二级组下标（分类弹窗左侧栏）。 */
   @Local groupIndex: number = 0;
   /** 当前频道分类树的一级下标（弹窗顶部横向 tab）。 */
@@ -295,7 +298,7 @@ export struct HomePage {
       return;
     }
     this.refreshing = true;
-    if (this.categoryIndex > 0) {
+    if (this.categoryIndex > 0 || this.isHgDiscovery()) {
       this.loadCategoryFirst();
     } else {
       this.loadFirst();
@@ -478,18 +481,24 @@ export struct HomePage {
     return `值得一看的${channel.label}`;
   }
 
-  /** 标题栏副标题：分类态显示「当前分类：一级名/词」。 */
+  /** 标题栏副标题：分类态显示「当前分类：源名 － 词」（词缺省显示源/一级）。 */
   private titleSubTitle(): ResourceStr | undefined {
     if (this.categoryIndex <= 0) {
-      return undefined;
+      return this.isHgDiscovery() ? `当前分类：${this.hgSourceLabel()}` : undefined;
     }
     const word: string = this.currentCategoryWord();
-    return word.length > 0 ? `当前分类：${this.novelLevel1().label} － ${word}` : undefined;
+    if (word.length === 0) {
+      return undefined;
+    }
+    if (this.isHgDiscovery()) {
+      return `当前分类：${this.hgSourceLabel()} － ${word}`;
+    }
+    return `当前分类：${this.novelLevel1().label} － ${word}`;
   }
 
   /** 失败/空态重试：按当前模式分派首屏加载。 */
   private retryLoadFirst(): void {
-    if (this.categoryIndex > 0) {
+    if (this.categoryIndex > 0 || this.isHgDiscovery()) {
       this.loadCategoryFirst();
     } else {
       this.loadFirst();
@@ -507,14 +516,36 @@ export struct HomePage {
     this.loadToken += 1;
     this.channelIndex = index;
     this.categoryIndex = 0;
+    this.categorySource = 1;
     this.groupIndex = 0;
     this.novelL1 = 0;
     FqHomeCache.saveChannelIndex(index);
     this.activateDefaultFeed();
   }
 
-  /** 当前频道分类树（FQ_CHANNEL_TREES 与 FQ_CHANNELS 同序）。 */
+  /** 当前分类是否走果子源 landpage 维度分类（短剧/漫剧选了果子源）。 */
+  private isHgDiscovery(): boolean {
+    return this.categorySource === 0 && (this.channelIndex === 2 || this.channelIndex === 3);
+  }
+
+  /** 短剧/漫剧 → landpage genre。 */
+  private hgGenre(): string {
+    return this.channelIndex === 3 ? 'comic_series' : 'short_play';
+  }
+
+  /** 分类态标题栏内容源名（果子源 = landpage 面板树；默认源 = 番茄词表搜索）。 */
+  private hgSourceLabel(): string {
+    return this.isHgDiscovery() ? '果子源' : '默认源';
+  }
+
+  /** 当前频道分类树（短剧/漫剧果子源 = landpage 面板树，其余静态树）。 */
   private channelTree(): FqCategoryLevel1[] {
+    if (this.isHgDiscovery()) {
+      const live: FqCategoryLevel1[] = fqHgPanelTree(this.hgGenre());
+      if (live.length > 0) {
+        return live;
+      }
+    }
     if (this.channelIndex > 0 && this.channelIndex < FQ_CHANNEL_TREES.length) {
       return FQ_CHANNEL_TREES[this.channelIndex];
     }
@@ -545,9 +576,15 @@ export struct HomePage {
     return '';
   }
 
-  /** 分类词搜索源：按频道映射类目（推荐 = 页码搜索不限类目；小说 = book 页码；
-   *  短剧/漫剧/漫画/听书 = v1 游标搜索，t 值与频道 feed 兜底一致）。 */
+  /** 分类词搜索源：短剧/漫剧果子源走 landpage 维度分类（服务端过滤，无
+   *  tagFilter）；其余按频道映射类目（推荐 = 页码搜索不限类目；小说 = book
+   *  页码；短剧/漫剧默认源 = 番茄 t11 游标搜索；漫画/听书 = v1 游标搜索，
+   *  t 值与频道 feed 兜底一致）。 */
   private buildCategorySources(category: string): FqHomeSource[] {
+    if (this.isHgDiscovery()) {
+      return [FqHomeSource.hongguoDiscovery(this.hgGenre(), this.hgDimsQuery(category),
+        this.channelIndex === 3 ? 'manju' : 'video')];
+    }
     if (this.channelIndex === 1) {
       return [FqHomeSource.pagedSearch(category, 'book')];
     }
@@ -566,19 +603,37 @@ export struct HomePage {
     return [FqHomeSource.pagedSearch(category, '')];
   }
 
-  /** 打开「分类」弹窗（右上角分类按钮）：当前类目/一级/组/词传入，选词回本页。 */
+  /** 果子源维度参数串（gender 恒有；选中词按组映射 landpage 维度词 id）。 */
+  private hgDimsQuery(word: string): string {
+    const parts: string[] = [`gender=${fqHgGenderId(this.novelL1)}`];
+    if (word.length > 0) {
+      const genre: string = this.hgGenre();
+      const params: string[] = fqHgGroupParams(genre);
+      if (this.groupIndex >= 0 && this.groupIndex < params.length) {
+        const id: string = fqHgWordId(genre, this.groupIndex, word);
+        if (id.length > 0) {
+          parts.push(`${params[this.groupIndex]}=${encodeURIComponent(id)}`);
+        }
+      }
+    }
+    return parts.join('&');
+  }
+
+  /** 打开「分类」弹窗（右上角分类按钮）：当前类目/一级/组/词/源传入，选词回本页。 */
   private openCategoryDialog(): void {
     DialogManager.ShowHomeCategory(this.channelIndex, this.novelL1, this.groupIndex, this.categoryIndex,
-      (channel: number, l1: number, group: number, word: number): void => {
-        this.applyCategoryPick(channel, l1, group, word);
+      this.categorySource, (channel: number, l1: number, group: number, word: number,
+        source: number): void => {
+        this.applyCategoryPick(channel, l1, group, word, source);
       });
   }
 
-  /** 分类弹窗选词回调：channel 可与当前类目不同（弹窗内切了类目 Select），
-   *  先同步频道条再进分类流；word 1 基（0 = 全部 = 该类目默认推荐流）。 */
-  private applyCategoryPick(channel: number, l1: number, group: number, word: number): void {
-    if (channel === this.channelIndex && this.novelL1 === l1 && this.groupIndex === group
-      && this.categoryIndex === word) {
+  /** 分类弹窗选词回调：channel/source 可与当前不同（弹窗内切了类目 Select/
+   *  内容源），先同步频道条/源再进分类流；word 1 基（0 = 全部）。 */
+  private applyCategoryPick(channel: number, l1: number, group: number, word: number,
+    source: number): void {
+    if (channel === this.channelIndex && this.categorySource === source && this.novelL1 === l1
+      && this.groupIndex === group && this.categoryIndex === word) {
       return;
     }
     if (channel !== this.channelIndex) {
@@ -586,6 +641,7 @@ export struct HomePage {
       this.channelIndex = channel;
       FqHomeCache.saveChannelIndex(channel);
     }
+    this.categorySource = source;
     this.novelL1 = l1;
     this.groupIndex = group;
     this.enterCategory(word);
@@ -632,11 +688,12 @@ export struct HomePage {
     this.loadFirst();
   }
 
-  /** 切换分类展示：0 = 频道默认推荐流；>0 = 当前组第 index 个分类词（跨组强制重载）。 */
+  /** 切换分类展示：0 = 频道默认推荐流（果子源 0 = landpage 基础流：
+   *  genre+gender 无词）；>0 = 当前组第 index 个分类词（跨组强制重载）。 */
   private enterCategory(index: number): void {
     this.loadToken += 1;
     this.categoryIndex = index;
-    if (index === 0) {
+    if (index === 0 && !this.isHgDiscovery()) {
       this.activateDefaultFeed();
       return;
     }
@@ -655,12 +712,15 @@ export struct HomePage {
     this.loadCategoryFirst();
   }
 
-  /** 分类流首屏：分类关键词直搜；不写 channelFeeds 与磁盘缓存。 */
+  /** 分类流首屏：短剧/漫剧果子源走 landpage 维度分类（服务端过滤，无
+   *  tagFilter）；其余分类关键词直搜 + 客户端 tagFilter。不写 channelFeeds
+   *  与磁盘缓存。 */
   private async loadCategoryFirst(): Promise<void> {
     const token: number = ++this.loadToken;
     this.autoMoreScheduled = false;
     const category: string = this.currentCategoryWord();
-    if (category.length === 0) {
+    const discovery: boolean = this.isHgDiscovery();
+    if (category.length === 0 && !discovery) {
       // 词越界（树被换/组错位）：回退频道默认推荐流，避免 refreshing 卡死。
       this.categoryIndex = 0;
       this.activateDefaultFeed();
@@ -669,10 +729,10 @@ export struct HomePage {
     this.loading = true;
     this.loadingMore = false;
     this.errorMsg = '';
-    // 分类词按频道映射搜索源（推荐不限类目；其余限定对应类目）；
-    // feed 携带分类词做客户端过滤（fqapp SearchFilters.tag）：
+    // 果子源：服务端已按维度精确过滤，feed 不带分类词过滤；
+    // 其余频道：feed 携带分类词做客户端过滤（fqapp SearchFilters.tag）：
     // 分类标签命中才保留，滤掉标题/简介模糊搜索带进来的噪声。
-    this.feed = new FqHomeFeed(this.buildCategorySources(category), category);
+    this.feed = new FqHomeFeed(this.buildCategorySources(category), discovery ? '' : category);
     try {
       await FqBackend.get().start(getContext(this));
       await this.feed.loadFirst();
@@ -686,7 +746,7 @@ export struct HomePage {
       if (token !== this.loadToken) {
         return;
       }
-      FqLog.w('home', `分类「${category}」加载失败: ${fqErrorMessage(error)}`);
+      FqLog.w('home', `分类「${category.length > 0 ? category : this.hgSourceLabel()}」加载失败: ${fqErrorMessage(error)}`);
       this.errorMsg = fqErrorMessage(error);
     } finally {
       if (token === this.loadToken) {
@@ -859,7 +919,7 @@ export struct HomePage {
         return;
       }
       this.applyFeed();
-      if (added > 0 && this.categoryIndex === 0) {
+      if (added > 0 && this.categoryIndex === 0 && !this.isHgDiscovery()) {
         FqHomeCache.saveFeedItems(channel, this.feed.items());
       }
       // 整页被去重/分类词滤空且仍有源可拉：同一次调用内连续拉下一页
@@ -873,7 +933,7 @@ export struct HomePage {
           return;
         }
         this.applyFeed();
-        if (added > 0 && this.categoryIndex === 0) {
+        if (added > 0 && this.categoryIndex === 0 && !this.isHgDiscovery()) {
           FqHomeCache.saveFeedItems(channel, this.feed.items());
         }
       }

@@ -6,11 +6,16 @@
  * FQ_CHANNELS：推荐/小说/短剧/漫剧/漫画/听书）：
  * - 推荐/小说：男生/女生/出版（.label 同名 txt；点击结果是否限类目由
  *   HomePage 分类源映射决定，树本身不携带搜索信息）；
- * - 短剧/漫剧：男生/女生，二级组用 短剧分类.txt（情节/主题/背景/角色）；
+ * - 短剧/漫剧：双源。番茄源（默认）为静态 cjs 官方词表（男频/女频 ×
+ *   主题/设定/背景，内容走 t11 搜索）；果子源为 landpage 筛选面板活取树
+ *   （男频/女频 × 主题/设定/背景/推荐/时间，词 id 服务端下发，见
+ *   fqUpdateHgPanel / fqHgPanelTree，内容走 hongguo native discovery）；
  * - 漫画：男生/女生，二级组保持现有人工组（热门/男频/女频）；
  * - 听书：男生/女生，二级组用 听书分类.txt（其他）。
  * 出版词表每组首个「全部」与弹窗自带「全部」chip 语义重复，转写时剔除。
  */
+
+import { FqHgPanelRow } from '../model/FqModels';
 
 /** 分类二级组（弹窗左侧栏项）：label 组名 + categories 三级词。 */
 export class FqCategoryGroup {
@@ -102,12 +107,12 @@ const FQ_PUBLISH_LINES: string[] = [
   '政治军事:政治理论 党政图书 军事理论',
 ];
 
-/** 短剧/漫剧二级组（.label/短剧分类.txt）。 */
+/** 短剧/漫剧番茄源分类词（fqapp 官方分类页 cjs 词表转写：
+ *  主题 29 / 设定 42 / 背景 11，男女频共用；内容源为番茄 t11 搜索）。 */
 const FQ_DRAMA_LINES: string[] = [
-  '情节:都市爱情 女性成长 都市日常 都市脑洞 家庭伦理 奇幻脑洞 奇幻爱情 剧情 都市玄幻 古风爱情 战神归来 宫斗宅斗 玄幻仙侠 古风权谋 种田经营 年代爱情 赘婿逆袭 青春 历史古代 无敌神医 悬疑推理 志怪 民国爱情 悬疑情感 婚姻生活 悬疑灵异 乡村爱情 现言甜宠 犯罪 仙侠爱情 现言虐恋 法律正义 搞笑轻松 刑侦破案 抗战谍战 江湖武侠 民国传奇 动作 体育竞技 末世求生 友情岁月 医疗 科幻 荒野求生 冒险 恐怖惊悚',
-  '主题:打脸虐渣 逆袭 马甲 日久生情 重生 穿越 系统 亲情 反转 先婚后爱 家长里短 闪婚 暗恋成真 穿书 破镜重圆 追妻 极品亲戚 强者回归 豪门恩怨 异能 传承觉醒 虐恋 欢喜冤家 奇幻 喜剧 甜宠 读心术 天下无敌 青梅竹马 玄学 追妻火葬场 一见钟情 灰姑娘 替嫁 直播 双向奔赴 前世今生 双向救赎 年龄差 商业联姻 黄昏恋 灵魂互换 锦鲤 家国情怀 女扮男装 权臣篡位 分家争产 强取豪夺 暴富 交换人生 黑道 仙凡恋 绝地逃生 逼婚 父子情 逃婚 家族诅咒 生存游戏 快穿 擂台比武 帮派纷争 网恋奔现 江湖侠义 网络暴力 仙魔大战 寻宝探险 相濡以沫 嫡庶之争 AI觉醒 争霸',
-  '背景:现代 都市 乡村 古代 年代 架空 职场 豪门 民国 校园 宫廷 娱乐圈 异界 方言 军阀 末世 朝堂 史诗奇幻 幻想空间 荒岛 海岛',
-  '角色:总裁 大男主 大女主 女强 萌宝 群像 小人物 神豪 真假千金 医生 古灵精怪 强强联合 王爷 皇帝 神医 姐弟恋 大小姐 婆媳 王妃 业界精英 天才 福宝 高冷禁欲 太子 捞偏门 女帝 律师 公主 龙王 反派主角 战神 皇后 萌宠 替身 落魄千金 乖乖女 世子 甜妹 少帅 皇子 大叔 仙门弟子 病娇 校花 帝王 仙尊 嫔妃 厨娘 主播 刺客杀手 家庭主妇 后妈 痞少 腹黑 特工 嘴硬心软 戏精 影后 毒舌 校草 武林高手 美强惨 御姐 书生 黑客 作精 拳击手 丧尸 热血硬汉 特种兵 太后 神童 校霸 法医',
+  '主题:现言 女性成长 脑洞 奇幻 玄幻 古言 战神 宫斗 仙侠 权谋 种田 年代爱情 悬疑 喜剧 青春 志怪 民国爱情 灵异 家国情怀 法律 刑侦 抗战 武侠 民国传奇 动作 求生 科幻 恐怖 商战',
+  '设定:打脸虐渣 大男主 大女主 马甲 重生 穿越 系统 先婚后爱 家长里短 小人物 破镜重圆 神豪 豪门 强者回归 异能 传承觉醒 虐恋 医生 强强联合 赘婿逆袭 甜宠 娱乐圈 神医 青梅竹马 姐弟恋 玄学 追妻火葬场 业界精英 一见钟情 福宝 捞偏门 反派主角 萌宠 方言 双向救赎 白月光 灵魂互换 病娇 暴富 黑道 丧尸 特种兵',
+  '背景:现代 都市 古代 乡村 年代 架空 职场 民国 校园 宫廷 荒岛',
 ];
 
 /** 听书二级组（.label/听书分类.txt）。 */
@@ -127,10 +132,10 @@ const FQ_TREE_TEXT: FqCategoryLevel1[] = [
   fqLevel1('出版', FQ_PUBLISH_LINES),
 ];
 
-/** 短剧/漫剧共用树（男生/女生，组词用短剧分类.txt）。 */
+/** 短剧/漫剧番茄源树（男频/女频共用 cjs 官方词表；果子源为 live 面板树）。 */
 const FQ_TREE_DRAMA: FqCategoryLevel1[] = [
-  fqLevel1('男生', FQ_DRAMA_LINES),
-  fqLevel1('女生', FQ_DRAMA_LINES),
+  fqLevel1('男频', FQ_DRAMA_LINES),
+  fqLevel1('女频', FQ_DRAMA_LINES),
 ];
 
 /** 漫画树（男生/女生，组词仅热门）。 */
@@ -171,3 +176,154 @@ export function fqUpdateMaleLiveGroups(liveGroups: FqCategoryGroup[]): void {
 
 /** 频道名（索引对齐 FQ_CHANNEL_TREES / HomePage FQ_CHANNELS，分类弹窗顶部类目 Select 用）。 */
 export const FQ_CHANNEL_LABELS: string[] = ['推荐', '小说', '短剧', '漫剧', '漫画', '听书'];
+
+// ---------------------------------------------------------------------------
+// 果子源 landpage 筛选面板（live 树：词 id 服务端下发，短剧/漫剧共用结构）
+// ---------------------------------------------------------------------------
+
+/** landpage 面板行 type → discovery 查询参数名（即弹窗组键）。 */
+const FQ_HG_ROW_PARAMS: Record<string, string> = {
+  'category_dim_theme': 'theme',
+  'category_dim_role': 'role',
+  'category_dim_epoch': 'epoch',
+  'sort': 'sort',
+  'online_time': 'online_time',
+};
+
+/** 果子源弹窗组序（组名固定：主题/设定/背景/推荐/时间）。 */
+const FQ_HG_GROUP_ORDER: string[] = ['theme', 'role', 'epoch', 'sort', 'online_time'];
+const FQ_HG_GROUP_LABELS: Record<string, string> = {
+  'theme': '主题', 'role': '设定', 'epoch': '背景', 'sort': '推荐', 'online_time': '时间',
+};
+
+/** 果子源一级固定两项（landpage gender 维度）：男频 id=1 / 女频 id=0（实测面板）。 */
+const FQ_HG_GENDER_IDS: string[] = ['1', '0'];
+
+/** 面板新鲜窗口：与 rust landpage 页缓存一致（5 分钟内弹窗不重探）。 */
+const FQ_HG_PANEL_FRESH_MS: number = 5 * 60 * 1000;
+
+/** 果子源一个面板组：discovery 参数名 + 词表 + 平行词 id 表。 */
+class FqHgPanelGroup {
+  readonly param: string;
+  readonly names: string[];
+  readonly ids: string[];
+
+  constructor(param: string, names: string[], ids: string[]) {
+    this.param = param;
+    this.names = names;
+    this.ids = ids;
+  }
+}
+
+/** 果子源一个频道的面板缓存（genre → 组表 + 拉取时刻）。 */
+class FqHgPanelEntry {
+  readonly groups: FqHgPanelGroup[];
+  readonly fetchedAt: number;
+
+  constructor(groups: FqHgPanelGroup[], fetchedAt: number) {
+    this.groups = groups;
+    this.fetchedAt = fetchedAt;
+  }
+}
+
+/** 果子源面板缓存（genre：'short_play'/'comic_series'）。 */
+const FQ_HG_PANELS: Map<string, FqHgPanelEntry> = new Map<string, FqHgPanelEntry>();
+
+/**
+ * landpage 筛选面板回写（分类弹窗探测 / discovery 首页调用）：按
+ * FQ_HG_GROUP_ORDER 组序从面板行提取组（词 id 服务端下发，白名单行外
+ * 跳过），覆盖该 genre 旧面板。rows 为空保持旧面板不变。
+ */
+export function fqUpdateHgPanel(genre: string, rows: FqHgPanelRow[]): void {
+  if (rows.length === 0) {
+    return;
+  }
+  const groups: FqHgPanelGroup[] = [];
+  for (const param of FQ_HG_GROUP_ORDER) {
+    let row: FqHgPanelRow | null = null;
+    for (const entry of rows) {
+      if (FQ_HG_ROW_PARAMS[entry.type] === param) {
+        row = entry;
+        break;
+      }
+    }
+    if (row === null) {
+      continue;
+    }
+    const names: string[] = [];
+    const ids: string[] = [];
+    for (const word of row.words) {
+      if (word.id.length > 0 && word.name.length > 0) {
+        names.push(word.name);
+        ids.push(word.id);
+      }
+    }
+    if (names.length > 0) {
+      groups.push(new FqHgPanelGroup(param, names, ids));
+    }
+  }
+  if (groups.length === 0) {
+    return;
+  }
+  FQ_HG_PANELS.set(genre, new FqHgPanelEntry(groups, Date.now()));
+}
+
+/** 果子源面板是否已就绪（弹窗源可选依据；genre 未探测过 = false）。 */
+export function fqHgPanelReady(genre: string): boolean {
+  const entry: FqHgPanelEntry | undefined = FQ_HG_PANELS.get(genre);
+  return entry !== undefined && entry.groups.length > 0;
+}
+
+/** 果子源面板是否新鲜（5 分钟内；弹窗据此决定是否重探）。 */
+export function fqHgPanelFresh(genre: string): boolean {
+  const entry: FqHgPanelEntry | undefined = FQ_HG_PANELS.get(genre);
+  return entry !== undefined && entry.groups.length > 0
+    && Date.now() - entry.fetchedAt < FQ_HG_PANEL_FRESH_MS;
+}
+
+/** 果子源 live 分类树（弹窗展示用：男频/女频 × 面板组词表；未就绪返回空）。 */
+export function fqHgPanelTree(genre: string): FqCategoryLevel1[] {
+  const entry: FqHgPanelEntry | undefined = FQ_HG_PANELS.get(genre);
+  if (entry === undefined || entry.groups.length === 0) {
+    return [];
+  }
+  const groups: FqCategoryGroup[] = [];
+  for (const group of entry.groups) {
+    const label: Object | undefined = FQ_HG_GROUP_LABELS[group.param];
+    groups.push(new FqCategoryGroup(
+      typeof label === 'string' ? label : group.param, group.names));
+  }
+  return [
+    new FqCategoryLevel1('男频', groups),
+    new FqCategoryLevel1('女频', groups),
+  ];
+}
+
+/** 果子源组序 discovery 参数名（groupIndex → theme/role/epoch/sort/online_time）。 */
+export function fqHgGroupParams(genre: string): string[] {
+  const entry: FqHgPanelEntry | undefined = FQ_HG_PANELS.get(genre);
+  if (entry === undefined) {
+    return [];
+  }
+  const params: string[] = [];
+  for (const group of entry.groups) {
+    params.push(group.param);
+  }
+  return params;
+}
+
+/** 果子源词 → landpage 词 id（groupIndex 组内按词名匹配；未命中空串）。 */
+export function fqHgWordId(genre: string, groupIndex: number, name: string): string {
+  const entry: FqHgPanelEntry | undefined = FQ_HG_PANELS.get(genre);
+  if (entry === null || entry === undefined || groupIndex < 0 || groupIndex >= entry.groups.length) {
+    return '';
+  }
+  const group: FqHgPanelGroup = entry.groups[groupIndex];
+  const index: number = group.names.indexOf(name);
+  return index >= 0 ? group.ids[index] : '';
+}
+
+/** 果子源一级 → landpage gender 词 id（l1Index 0=男频 1=女频）。 */
+export function fqHgGenderId(l1Index: number): string {
+  return l1Index === 1 ? FQ_HG_GENDER_IDS[1] : FQ_HG_GENDER_IDS[0];
+}

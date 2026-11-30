@@ -16,13 +16,17 @@
 
 import { FqBackend, FqRequestError, fqErrorMessage } from './FqBackend';
 import { FqLog } from './FqLogStore';
-import { FqHomePage, FqHongguoGridPage, FqMediaItem, FqSearchTab } from '../model/FqModels';
+import { fqUpdateHgPanel } from './FqCategoryStore';
+import { FqHomePage, FqHongguoDiscoveryPage, FqHongguoGridPage, FqMediaItem, FqSearchTab } from '../model/FqModels';
 
 export const FQ_SOURCE_HOMEPAGE: number = 0;
 export const FQ_SOURCE_SEARCH: number = 1;
 export const FQ_SOURCE_SEARCH_PAGED: number = 2;
 /** 红果原生 catalog 源（query 字段承载 category，page 字段翻页）。 */
 export const FQ_SOURCE_HONGGUO_CATALOG: number = 3;
+/** hg源 landpage 维度分类源（短剧/漫剧分类流）：hgChannel 承载 landpage
+ * genre（short_play/comic_series），query 承载维度参数串。 */
+export const FQ_SOURCE_HONGGUO_DISCOVERY: number = 5;
 
 /**
  * 走官方第二段（series-feed/cell/change）分页的 homepage 频道（fqapp
@@ -57,6 +61,8 @@ export class FqHomeSource {
   sessionId: string;
   /** 官方第二段 cell（cell_id_str）；跨刷新缓存（fqapp `_seriesCellIds` 语义）。 */
   cellId: string;
+  /** hg源源：landpage genre（'short_play'/'comic_series'），其余源为空串。 */
+  hgChannel: string = '';
   hasMore: boolean;
   loaded: boolean;
 
@@ -110,6 +116,18 @@ export class FqHomeSource {
     fallbackMode: number, fallbackQuery: string, fallbackTabType: number): FqHomeSource {
     return new FqHomeSource(FQ_SOURCE_HONGGUO_CATALOG, 0, category, forcedKind,
       fallbackMode, fallbackQuery, fallbackTabType);
+  }
+
+  /** hg源 landpage 维度分类源（短剧/漫剧分类流）：genre 为 landpage 频道
+   *  （'short_play'/'comic_series'），query 为维度参数串（gender/theme/role/
+   *  epoch/sort/online_time），page 递增 + hasMore 翻页；结果服务端按维度
+   *  精确过滤，无番茄兜底（失败显错可重试）。 */
+  public static hongguoDiscovery(genre: string, query: string,
+    forcedKind: string): FqHomeSource {
+    const source: FqHomeSource =
+      new FqHomeSource(FQ_SOURCE_HONGGUO_DISCOVERY, 0, query, forcedKind, -1, '', 0);
+    source.hgChannel = genre;
+    return source;
   }
 
   /** 回到初始阶段（loadFirst/restore 前调用）。 */
@@ -306,6 +324,9 @@ export class FqHomeFeed {
   }
 
   private async loadSource(source: FqHomeSource): Promise<FqMediaItem[]> {
+    if (source.mode === FQ_SOURCE_HONGGUO_DISCOVERY) {
+      return await this.loadHongguoDiscoveryStage(source);
+    }
     if (source.mode === FQ_SOURCE_HONGGUO_CATALOG) {
       try {
         return await this.loadHongguoCatalogStage(source);
@@ -413,7 +434,6 @@ export class FqHomeFeed {
     }
   }
 
-  /** 旧版 /api/search 页码阶段：hasMore = 本页有匹配条目（fqapp `_searchProgress` 非 漫画/漫剧 分支）。 */
   /** 红果 catalog 阶段：page 递增 + hasMore 翻页（FqBackend.hongguoGridPage
    *  内置健康熔断：熔断期请求直接抛错，由 loadSource 转入番茄兜底）。 */
   private async loadHongguoCatalogStage(source: FqHomeSource): Promise<FqMediaItem[]> {
@@ -422,6 +442,20 @@ export class FqHomeFeed {
       await backend.hongguoGridPage(source.query, source.page, source.forcedKind);
     source.hasMore = page.hasMore;
     source.page += 1;
+    return page.items;
+  }
+
+  /** hg源 landpage 维度分类阶段：page 递增 + hasMore 翻页（服务端按维度
+   *  精确过滤，无客户端二次过滤）；首页顺带回写筛选面板（果子源分类树活取）。 */
+  private async loadHongguoDiscoveryStage(source: FqHomeSource): Promise<FqMediaItem[]> {
+    const backend: FqBackend = FqBackend.get();
+    const page: FqHongguoDiscoveryPage =
+      await backend.hongguoDiscoveryPage(source.hgChannel, source.query, source.page, source.forcedKind);
+    source.hasMore = page.hasMore;
+    source.page += 1;
+    if (page.rows.length > 0) {
+      fqUpdateHgPanel(source.hgChannel, page.rows);
+    }
     return page.items;
   }
 
