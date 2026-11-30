@@ -2100,6 +2100,8 @@ export function fqParseHongguoItems(payload: Record<string, Object>, kind: strin
     }
     const parsedScore: number = Number.parseFloat(fqStr(rec, 'score').trim());
     const score: number = Number.isNaN(parsedScore) ? 0 : Math.min(10, Math.max(0, parsedScore));
+    // 封面角标（tag_info：上新/爆款渐变标签，landpage 透传；无则不显示）。
+    const tag: FqMediaTag | null = fqParseMediaTag(fqMapFrom(rec['tag_info']));
     const releaseStatus: string = fqStr(rec, 'releaseStatus').trim();
     const creationStatus: number = releaseStatus === 'finished' ? 0
       : releaseStatus === 'ongoing' ? 1 : -1;
@@ -2117,7 +2119,7 @@ export function fqParseHongguoItems(payload: Record<string, Object>, kind: strin
       id,
       '',
       0,
-      null,
+      tag,
       'hongguo',
       creationStatus,
       categories,
