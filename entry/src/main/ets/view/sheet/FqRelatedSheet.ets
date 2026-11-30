@@ -48,11 +48,11 @@ export struct FqRelatedList {
 
           Text('重试')
             .fontSize(14)
-            .fontColor(this.dark ? Color.White : '#FFFA6725')
+            .fontColor(this.dark ? Color.White : appState.accentColor)
             .borderRadius(16)
             .border({
               width: 1,
-              color: this.dark ? Color.White : '#FFFA6725',
+              color: this.dark ? Color.White : appState.accentColor,
             })
             .padding({ left: 20, right: 20, top: 6, bottom: 6 })
             .onClick((): void => {

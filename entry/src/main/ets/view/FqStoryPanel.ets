@@ -11,6 +11,7 @@
 
 import { FqChapter, FqChapterDataSource } from '../model/FqModels';
 import { appState } from '../entryability/AppState';
+import { FqColorUtils } from '../utils/FqColorUtils';
 
 /** 官方长剧分页粒度（gj3/o.java:731 setGroupByCount(30)）。 */
 const FQ_STORY_PAGE_SIZE: number = 30;
@@ -94,8 +95,8 @@ export struct FqStoryPanel {
             ? $r('sys.symbol.bookshelf_badge_checkmark_fill')
             : $r('sys.symbol.bookshelf_badge_plus'))
             .fontSize(20)
-            // 未在架颜色跟随系统字色（深色模式写死 #FF1B1B1B 会看不见）；在架保持官方橙
-            .fontColor([this.favoriteActive ? '#FFFA6725' : $r('sys.color.font_tertiary')])
+            // 未在架颜色跟随系统字色；在架跟随全局主题色
+            .fontColor([this.favoriteActive ? appState.accentColor : $r('sys.color.font_tertiary')])
             .padding({ left: 8, right: 8, top: 6, bottom: 6 })
             .onClick((): void => {
               const toggle: (() => void) | null = this.onToggleFavorite;
@@ -108,7 +109,7 @@ export struct FqStoryPanel {
         // 定位当前集（scope 图标，滚动当前集竖直居中；同系列入口之前）
         SymbolGlyph($r('sys.symbol.scope'))
           .fontSize(18)
-          .fontColor(['#FFFA6725'])
+          .fontColor([appState.accentColor])
           .padding({ left: 8, right: 8, top: 6, bottom: 6 })
           .onClick((): void => {
             this.scroller.scrollToIndex(this.currentIndex, false, ScrollAlign.CENTER);
@@ -118,7 +119,7 @@ export struct FqStoryPanel {
         if (this.onOpenRelatedSeries !== null) {
           Text('同系列')
             .fontSize(14)
-            .fontColor('#FFFA6725')
+            .fontColor(appState.accentColor)
             .padding({ left: 16, right: 16, top: 8, bottom: 8 })
             .onClick((): void => {
               const open: (() => void) | null = this.onOpenRelatedSeries;
@@ -161,11 +162,10 @@ export struct FqStoryPanel {
                     .fontColor(this.tileTextColor(index))
 
                   if (index === this.currentIndex) {
-                    // 当前集右上 12×12 播放角标（官方 video_playing_orange.json，
-                    // 本地以静态三角替代）
+                    // 当前集右上 12×12 播放角标（跟随全局主题色）
                     SymbolGlyph($r('sys.symbol.play_fill'))
                       .fontSize(11)
-                      .fontColor(['#FFFA6725'])
+                      .fontColor([appState.accentColor])
                       .margin(4)
                   }
                 }
@@ -177,7 +177,9 @@ export struct FqStoryPanel {
               .width('100%')
               .aspectRatio(53 / 52)
               .borderRadius(8)
-              .backgroundColor(index === this.currentIndex ? '#1AFA6725' : $r('sys.color.comp_background_list_card'))
+              .backgroundColor(index === this.currentIndex
+                ? FqColorUtils.withOpacity(appState.accentColor, 0.1)
+                : $r('sys.color.comp_background_list_card'))
               .onClick((): void => {
                 this.onSelectEpisode(index);
               })
@@ -225,7 +227,7 @@ export struct FqStoryPanel {
           .width(64)
           .height(86)
           .borderRadius(6)
-          .backgroundColor('#FFEDEDF0')
+          .backgroundColor($r('sys.color.comp_background_secondary'))
           .justifyContent(FlexAlign.Center)
         }
         Column({ space: 6 }) {
@@ -302,10 +304,10 @@ export struct FqStoryPanel {
     .align(Alignment.Start)
   }
 
-  /** 格子文字色：当前集橙、已看（按集 itemId 记录，与下标无关）灰、普通黑。 */
+  /** 格子文字色：当前集主题色、已看（按集 itemId 记录，与下标无关）灰、普通系统字色。 */
   private tileTextColor(index: number): ResourceColor {
     if (index === this.currentIndex) {
-      return '#FFFA6725';
+      return appState.accentColor;
     }
     const episode: FqChapter | undefined = this.episodes[index];
     if (episode !== undefined && this.watchedIds.has(episode.itemId)) {

@@ -95,6 +95,7 @@ const FQ_SETTINGS_KEY_VIDEO_HG_SIGN_SDK: string = 'videoHgSignSdk';
 const FQ_SETTINGS_KEY_VIDEO_DANMAKU_ON: string = 'videoDanmakuOn';
 const FQ_SETTINGS_KEY_VIDEO_PLAYBACK_RATE: string = 'videoPlaybackRate';
 const FQ_SETTINGS_KEY_VIDEO_FILL_SCREEN: string = 'videoFillScreen';
+const FQ_SETTINGS_KEY_PERSONAL_RECOMMEND: string = 'personalRecommend';
 
 /** 章节自动缓存大小上限默认值（MB）。 */
 export const FQ_CHAPTER_CACHE_LIMIT_DEFAULT_MB: number = 80;
@@ -223,6 +224,8 @@ export class FqAppSettingsStore {
   private static videoPlaybackRate: number = 1.0;
   /** 画面铺满（panscan 裁剪填满；关 = 原始比例留黑边）。 */
   private static videoFillScreen: boolean = false;
+  /** 按账号个性化推荐开关（开 = 使用本机已登录红果/番茄 Cookie 请求推荐流）。 */
+  private static personalRecommend: boolean = false;
 
   public static init(context: common.Context): void {
     if (FqAppSettingsStore.pref !== null) {
@@ -403,6 +406,10 @@ export class FqAppSettingsStore {
       if (typeof rawFillScreen === 'boolean') {
         FqAppSettingsStore.videoFillScreen = rawFillScreen;
       }
+      const rawPersonalRec: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_PERSONAL_RECOMMEND, false);
+      if (typeof rawPersonalRec === 'boolean') {
+        FqAppSettingsStore.personalRecommend = rawPersonalRec;
+      }
     } catch (error) {
       // 损坏数据按默认值处理
     }
@@ -413,6 +420,7 @@ export class FqAppSettingsStore {
     appState.homeStyle = FqAppSettingsStore.homeStyle;
     appState.mineSettingsStyle = FqAppSettingsStore.mineSettingsStyle;
     appState.dramaPageEnabled = FqAppSettingsStore.dramaPageEnabled;
+    appState.personalRecommend = FqAppSettingsStore.personalRecommend;
   }
 
   /** 当前深色模式档位（0 跟随系统 / 1 浅色 / 2 深色）。 */
@@ -1116,6 +1124,27 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(key, value);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  public static getPersonalRecommend(): boolean {
+    return FqAppSettingsStore.personalRecommend;
+  }
+
+  public static setPersonalRecommend(enabled: boolean): void {
+    FqAppSettingsStore.personalRecommend = enabled;
+    appState.personalRecommend = enabled;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_PERSONAL_RECOMMEND, enabled);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

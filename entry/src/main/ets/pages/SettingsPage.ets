@@ -12,7 +12,7 @@
 import { CommonNav } from '../view/CommonNav';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
 import { common, Want } from '@kit.AbilityKit';
-import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_PROFILE, ROUTE_TIPS } from '../model/FqNavModels';
+import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_PROFILE, ROUTE_HONGGUO_IMPORT, ROUTE_TIPS } from '../model/FqNavModels';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import {
   FQ_THEME_DARK,
@@ -163,6 +163,8 @@ export struct SettingsPage {
             this.VideoSourceRow()
             this.RowDivider()
             this.HgSignRow()
+            this.RowDivider()
+            this.PersonalRecommendRow()
             this.RowDivider()
             this.SettingRow($r('sys.symbol.waveform_headphones'), '#FF8B5CF6', '离线朗读',
               '朗读音色下载与语速设置', '', true,
@@ -763,6 +765,45 @@ export struct SettingsPage {
     .width('100%')
     .onClick((): void => {
       this.openMineSettingsStyleMenu();
+    })
+  }
+
+  /** 账号个性化推荐行（Toggle + 点整行直达红果账号登录页）。 */
+  @Builder
+  private PersonalRecommendRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.person_crop_circle_fill'))
+          .fontSize(17)
+          .fontColor(['#FFFF7A3D'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FFFF7A3D', 0.12))
+
+      Column({ space: 3 }) {
+        Text('账号个性化推荐')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('按已登录红果/番茄账号推荐短剧（点此管理登录）')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: appState.personalRecommend })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          FqAppSettingsStore.setPersonalRecommend(isOn);
+        })
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+    .onClick((): void => {
+      NavPathUtils.push(ROUTE_HONGGUO_IMPORT);
     })
   }
 

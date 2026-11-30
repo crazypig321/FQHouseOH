@@ -7,9 +7,8 @@
 import { FqSettingRow } from '../FqSettingRow';
 import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { appState } from '../../entryability/AppState';
+import { FqColorUtils } from '../../utils/FqColorUtils';
 
-/** 官方短剧橙（当前倍速/滑杆 block/选中轨道）。 */
-const FQ_STORY_ORANGE: string = '#FFFA6725';
 /** 解码方式菜单锚点（右侧当前值 + 箭头触发）。 */
 const FQ_SETTINGS_HWDEC_ANCHOR_ID: string = 'player_settings_hwdec_anchor';
 /** 铺满屏幕菜单锚点（右侧当前值 + 箭头）。 */
@@ -151,8 +150,8 @@ export struct FqPlayerSettingsPanel {
               .height(30)
               .showSteps(true)
               .stepColor(this.dark ? FQ_DARK_TRACK : $r('sys.color.comp_background_tertiary'))
-              .blockColor(FQ_STORY_ORANGE)
-              .selectedColor('#33FA6725')
+              .blockColor(appState.accentColor)
+              .selectedColor(FqColorUtils.withOpacity(appState.accentColor, 0.2))
               .trackColor(this.dark ? FQ_DARK_TRACK : $r('sys.color.comp_background_tertiary'))
               .onChange((value: number, mode: SliderChangeMode): void => {
                 if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
@@ -168,7 +167,7 @@ export struct FqPlayerSettingsPanel {
                 Text(fqSpeedStepLabel(step))
                   .fontSize(7)
                   .fontWeight(this.isCurrentSpeedStep(step) ? FontWeight.Bold : FontWeight.Normal)
-                  .fontColor(this.isCurrentSpeedStep(step) ? FQ_STORY_ORANGE :
+                  .fontColor(this.isCurrentSpeedStep(step) ? appState.accentColor :
                     (this.dark ? FQ_DARK_TERTIARY_TEXT : $r('sys.color.font_tertiary')))
               }, (step: number) => `${step}`)
             }
@@ -206,7 +205,7 @@ export struct FqPlayerSettingsPanel {
         } else if (item.key === 'danmaku') {
           // 弹幕开关：Switch（宿主 toggleDanmaku，含官方 Toast 文案）
           Toggle({ type: ToggleType.Switch, isOn: this.danmakuOn })
-            .selectedColor(FQ_STORY_ORANGE)
+            .selectedColor(appState.accentColor)
             .onChange((isOn: boolean): void => {
               if (isOn !== this.danmakuOn) {
                 this.danmakuToggle(isOn);

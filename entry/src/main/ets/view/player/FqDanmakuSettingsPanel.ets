@@ -12,9 +12,8 @@ import {
   FQ_DANMAKU_LINE_SPACE_LABELS,
 } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
+import { FqColorUtils } from '../../utils/FqColorUtils';
 
-/** 官方短剧橙（滑杆 block/选中/当前值文本）。 */
-const FQ_STORY_ORANGE: string = '#FFFA6725';
 /** 深色宿主卡片底。 */
 const FQ_DARK_CARD_BG: string = '#26FFFFFF';
 /** 深色宿主分隔线。 */
@@ -154,7 +153,7 @@ export struct FqDanmakuSettingsPanel {
                 .layoutWeight(1)
 
               Toggle({ type: ToggleType.Switch, isOn: this.bgTransparent })
-                .selectedColor(FQ_STORY_ORANGE)
+                .selectedColor(appState.accentColor)
                 .onChange((isOn: boolean): void => {
                   this.bgTransparentChange(isOn);
                 })
@@ -226,7 +225,7 @@ struct FqDanmakuSliderRow {
         Text(this.valueLabel)
           .fontSize(15)
           .fontWeight(FontWeight.Medium)
-          .fontColor(FQ_STORY_ORANGE)
+          .fontColor(appState.accentColor)
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
@@ -242,8 +241,8 @@ struct FqDanmakuSliderRow {
         .height(30)
         .showSteps(this.showTicks)
         .stepColor(this.dark ? FQ_DARK_TRACK : $r('sys.color.comp_background_tertiary'))
-        .blockColor(FQ_STORY_ORANGE)
-        .selectedColor('#33FA6725')
+        .blockColor(appState.accentColor)
+        .selectedColor(FqColorUtils.withOpacity(appState.accentColor, 0.2))
         .trackColor(this.dark ? FQ_DARK_TRACK : $r('sys.color.comp_background_tertiary'))
         .onChange((sliderValue: number, mode: SliderChangeMode): void => {
           if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {

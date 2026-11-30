@@ -14,7 +14,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqMediaItem, FqRankCatalog, FqRankCategory, FqRankEntry, FqRankTab } from '../model/FqModels';
-import { fqAsArray, fqAsRecord, fqNum, fqParseObject, fqStr } from './FqJson';
+import { fqAsArray, fqAsInt, fqAsRecord, fqBool, fqNum, fqParseObject, fqStr } from './FqJson';
 import { fqParseMediaTag } from './FqParser';
 
 const FQ_CACHE_STORE_NAME: string = 'fq_home_cache';
@@ -92,11 +92,11 @@ export class FqHomeCache {
     return `${FqHomeCache.filesDir}/${FQ_FEED_DIR}/ch_${channelIndex}.json`;
   }
 
-  /** 保存某频道当前列表（截断上限；失败静默，下次成功覆盖）。 */
-  public static saveFeedItems(channelIndex: number, items: FqMediaItem[]): void {
-    if (FqHomeCache.filesDir.length === 0 || items.length === 0) {
-      return;
-    }
+  private static dramaFeedPath(): string {
+    return `${FqHomeCache.filesDir}/${FQ_FEED_DIR}/drama_feed.json`;
+  }
+
+  private static serializeItems(items: FqMediaItem[]): Record<string, Object>[] {
     const recs: Record<string, Object>[] = [];
     const count: number = Math.min(items.length, FQ_FEED_MAX_ITEMS);
     for (let i = 0; i < count; i++) {
@@ -114,7 +114,13 @@ export class FqHomeCache {
         'seriesId': item.seriesId,
         'episodeId': item.episodeId,
         'followerCount': item.followerCount,
+        'source': item.source,
+        'creationStatus': item.creationStatus,
+        'aiGenerated': item.aiGenerated,
       };
+      if (item.categories.length > 0) {
+        rec['categories'] = item.categories;
+      }
       if (item.tag !== null) {
         // 促销角标一并落盘（fqapp toJson 保留 tag），冷启动缓存同样带角标
         const tagRec: Record<string, Object> = {
@@ -126,32 +132,64 @@ export class FqHomeCache {
       }
       recs.push(rec);
     }
-    const payload: Record<string, Object> = {
-      'channel': channelIndex,
-      'items': recs,
-    };
-    let file: fs.File | null = null;
-    try {
-      fs.mkdirSync(`${FqHomeCache.filesDir}/${FQ_FEED_DIR}`, true);
-    } catch (error) {
-      // 已存在
+    return recs;
+  }
+
+  private static deserializeItems(rawItems: Object[] | null): FqMediaItem[] {
+    if (rawItems === null) {
+      return [];
     }
-    try {
-      file = fs.openSync(FqHomeCache.feedPath(channelIndex),
-        fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
-      fs.writeSync(file.fd, JSON.stringify(payload));
-      fs.closeSync(file);
-    } catch (error) {
-      const err = error as BusinessError;
-      hilog.warn(0x0001, TAG, `saveFeedItems failed: ch=${channelIndex} code=${err.code}`);
-      if (file !== null) {
-        try {
-          fs.closeSync(file);
-        } catch (closeError) {
-          // 忽略
+    const items: FqMediaItem[] = [];
+    for (const raw of rawItems) {
+      const rec: Record<string, Object> | null = fqAsRecord(raw);
+      if (rec === null) {
+        continue;
+      }
+      const id: string = fqStr(rec, 'id');
+      if (id.length === 0) {
+        continue;
+      }
+      const rawCats: Object[] | null = fqAsArray(rec['categories']);
+      const categories: string[] = [];
+      if (rawCats !== null) {
+        for (const cat of rawCats) {
+          if (typeof cat === 'string' && cat.length > 0) {
+            categories.push(cat);
+          }
         }
       }
+      const source: string = fqStr(rec, 'source');
+      items.push(new FqMediaItem(id,
+        fqStr(rec, 'title'),
+        fqStr(rec, 'cover'),
+        fqStr(rec, 'author'),
+        fqStr(rec, 'badge'),
+        fqStr(rec, 'ep'),
+        fqStr(rec, 'kind'),
+        fqNum(rec, 'score'),
+        fqStr(rec, 'intro'),
+        fqStr(rec, 'seriesId'),
+        fqStr(rec, 'episodeId'),
+        fqNum(rec, 'followerCount'),
+        fqParseMediaTag(fqAsRecord(rec['tag'])),
+        source.length > 0 ? source : 'fanqie',
+        fqAsInt(rec['creationStatus'], -1),
+        categories,
+        fqBool(rec, 'aiGenerated')));
     }
+    return items;
+  }
+
+  /** 保存某频道当前列表（截断上限；失败静默，下次成功覆盖）。 */
+  public static saveFeedItems(channelIndex: number, items: FqMediaItem[]): void {
+    if (FqHomeCache.filesDir.length === 0 || items.length === 0) {
+      return;
+    }
+    const payload: Record<string, Object> = {
+      'channel': channelIndex,
+      'items': FqHomeCache.serializeItems(items),
+    };
+    FqHomeCache.writeCacheFile(FqHomeCache.feedPath(channelIndex), JSON.stringify(payload));
   }
 
   /** 读取某频道持久化列表；无缓存/损坏返回空数组。 */
@@ -169,35 +207,36 @@ export class FqHomeCache {
     if (payload === null) {
       return [];
     }
-    const rawItems: Object[] | null = fqAsArray(payload['items']);
-    if (rawItems === null) {
+    return FqHomeCache.deserializeItems(fqAsArray(payload['items']));
+  }
+
+  /** 保存短剧「推荐」流首屏缓存（含分类与 AI 声明字段；冷启秒显海报封面避免干等黑屏）。 */
+  public static saveDramaFeedItems(items: FqMediaItem[]): void {
+    if (FqHomeCache.filesDir.length === 0 || items.length === 0) {
+      return;
+    }
+    const payload: Record<string, Object> = {
+      'items': FqHomeCache.serializeItems(items),
+    };
+    FqHomeCache.writeCacheFile(FqHomeCache.dramaFeedPath(), JSON.stringify(payload));
+  }
+
+  /** 读取短剧「推荐」流持久化缓存；无缓存/损坏返回空数组。 */
+  public static loadDramaFeedItems(): FqMediaItem[] {
+    if (FqHomeCache.filesDir.length === 0) {
       return [];
     }
-    const items: FqMediaItem[] = [];
-    for (const raw of rawItems) {
-      const rec: Record<string, Object> | null = fqAsRecord(raw);
-      if (rec === null) {
-        continue;
-      }
-      const id: string = fqStr(rec, 'id');
-      if (id.length === 0) {
-        continue;
-      }
-      items.push(new FqMediaItem(id,
-        fqStr(rec, 'title'),
-        fqStr(rec, 'cover'),
-        fqStr(rec, 'author'),
-        fqStr(rec, 'badge'),
-        fqStr(rec, 'ep'),
-        fqStr(rec, 'kind'),
-        fqNum(rec, 'score'),
-        fqStr(rec, 'intro'),
-        fqStr(rec, 'seriesId'),
-        fqStr(rec, 'episodeId'),
-        fqNum(rec, 'followerCount'),
-        fqParseMediaTag(fqAsRecord(rec['tag']))));
+    let text: string = '';
+    try {
+      text = fs.readTextSync(FqHomeCache.dramaFeedPath());
+    } catch (error) {
+      return [];
     }
-    return items;
+    const payload: Record<string, Object> | null = fqParseObject(text);
+    if (payload === null) {
+      return [];
+    }
+    return FqHomeCache.deserializeItems(fqAsArray(payload['items']));
   }
 
   // -------------------------------------------------------------------------
