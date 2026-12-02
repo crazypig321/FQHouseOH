@@ -1,8 +1,13 @@
 /**
  * 短剧页（主 Tab 第 2 位，对齐 fqapp drama_page.dart 五频道结构）：
- * - 频道条：推荐 / 看剧 / 漫剧 / 最近 / 收藏（tab 16→24sp 动画 + 底部指示条）；
- *   顶部悬浮搜索行（漫剧频道进搜索漫剧类目，其余进短剧类目）；
- * - 推荐：全屏竖向 Swiper 逐卡切换（mpv surface 静态铺底 contain 居中，
+ * - 顶部走 CommonNav 标题栏：标题行整行搜索框（stackBuilder，无标题文本/返回键，
+ *   漫剧频道进搜索漫剧类目，其余进短剧类目）+ bottomBuilder 频道条
+ *   （推荐 / 看剧 / 漫剧 / 最近 / 收藏，tab 16→24sp 动画 + 底部指示条）；
+ *   最近/收藏频道 bottomBuilder 追加筛选行（全部/短剧/漫剧）；
+ *   推荐频道标题栏常驻模糊（BlurStrategy.ENABLE，Swiper 不触发自适应模糊），
+ *   其余频道随列表滚动自适应；非推荐频道列表经 contentStartOffset/contentEndOffset
+ *   避让顶部标题栏与底部手势条，网格用 LazyForEach 按需加载；
+ * - 推荐：竖向 Swiper 逐卡切换（mpv surface 静态铺底 contain 居中，
  *   活动卡封面隐藏露出画面，触底预取；频道切走整体隐藏并暂停存档、
  *   切回续播，surface 不销毁保活）；
  *   信息层（官方 cjc.xml）：药丸行（观看全集 / 选集）+ 剧名行（进详情）+
@@ -20,8 +25,9 @@
  */
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { TitleBarContentOptions, BlurStrategy } from '@kit.UIDesignKit';
 import { CommonNav } from '../view/CommonNav';
-import { CommonLoading } from '../view/CommonCom';
+import { CommonSearch, CommonLoading } from '../view/CommonCom';
 import { FqMediaItem, FqChapter, fqKindToTab } from '../model/FqModels';
 import { fqIsDramaTabActive } from '../model/FqTabsModels';
 import { PlayerNavParams, SearchNavParams, fqPushBookOrDetail, ROUTE_PLAYER, ROUTE_SEARCH } from '../model/FqNavModels';
@@ -46,14 +52,24 @@ const FQ_DRAMA_CHANNELS: string[] = ['推荐', '看剧', '漫剧', '最近', '�
 /** 最近频道筛选（0 全部 / 1 短剧 / 2 漫剧）。 */
 const FQ_RECENT_FILTERS: string[] = ['全部', '短剧', '漫剧'];
 
-/** 顶部搜索行高（fqapp _dramaSearchRowHeight）。 */
-const FQ_DRAMA_SEARCH_ROW_HEIGHT: number = 51;
-
 /** 频道条高（fqapp _dramaStripBaseHeight）。 */
 const FQ_DRAMA_STRIP_HEIGHT: number = 38;
 
-/** 顶部悬浮层总高（搜索行 + 频道条）。 */
-const FQ_DRAMA_CHROME_HEIGHT: number = FQ_DRAMA_SEARCH_ROW_HEIGHT + FQ_DRAMA_STRIP_HEIGHT;
+/** HDS 标题栏标题行高（MINI 模式）。 */
+const FQ_DRAMA_TITLE_ROW_HEIGHT: number = 56;
+
+/** 最近/收藏筛选行高。 */
+const FQ_DRAMA_FILTER_ROW_HEIGHT: number = 30;
+
+/** bottomBuilder 行间距与留白。 */
+const FQ_DRAMA_CHROME_GAP: number = 4;
+
+/** 标题栏 bottomBuilder 高（频道条）。 */
+const FQ_DRAMA_CHROME_HEIGHT: number = FQ_DRAMA_STRIP_HEIGHT + FQ_DRAMA_CHROME_GAP;
+
+/** 标题栏 bottomBuilder 高（频道条 + 最近/收藏筛选行）。 */
+const FQ_DRAMA_CHROME_FILTER_HEIGHT: number =
+  FQ_DRAMA_CHROME_HEIGHT + FQ_DRAMA_CHROME_GAP + FQ_DRAMA_FILTER_ROW_HEIGHT;
 
 /** 边看边缓存日志标签（与播放页共用）。 */
 const FQ_AUTO_CACHE_LOG_TAG: string = 'FqAutoCache';
@@ -93,6 +109,104 @@ class FqDramaGridState {
   fanqieOnly: boolean = false;
 }
 
+/** 看剧/漫剧网格 LazyForEach 数据源：纯追加按索引增量通知（onDataAdd），
+ *  前缀失配（换源/清空/筛选）才整体 reload，避免条目多时整网格重建闪烁卡顿。 */
+class FqDramaItemsDataSource implements IDataSource {
+  private items: FqMediaItem[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): FqMediaItem {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) === -1) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+
+  setItems(items: FqMediaItem[]): void {
+    let prefix: number = 0;
+    const maxPrefix: number = Math.min(this.items.length, items.length);
+    while (prefix < maxPrefix && this.items[prefix] === items[prefix]) {
+      prefix += 1;
+    }
+    if (this.items.length === items.length && prefix === items.length) {
+      return;
+    }
+    const appendOnly: boolean = prefix === this.items.length && items.length > this.items.length;
+    this.items = items;
+    if (appendOnly) {
+      for (let index: number = prefix; index < items.length; index++) {
+        for (const listener of this.listeners) {
+          listener.onDataAdd(index);
+        }
+      }
+      return;
+    }
+    for (const listener of this.listeners) {
+      listener.onDataReloaded();
+    }
+  }
+}
+
+/** 最近/收藏网格 LazyForEach 数据源（同款增量通知策略）。 */
+class FqDramaCardsDataSource implements IDataSource {
+  private cards: FqDramaHistoryCardData[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  totalCount(): number {
+    return this.cards.length;
+  }
+
+  getData(index: number): FqDramaHistoryCardData {
+    return this.cards[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) === -1) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+
+  setCards(cards: FqDramaHistoryCardData[]): void {
+    if (this.cards.length === cards.length) {
+      let same: boolean = true;
+      for (let index: number = 0; index < cards.length; index++) {
+        if (this.cards[index] !== cards[index]) {
+          same = false;
+          break;
+        }
+      }
+      if (same) {
+        return;
+      }
+    }
+    this.cards = cards;
+    for (const listener of this.listeners) {
+      listener.onDataReloaded();
+    }
+  }
+}
+
 /** 海报卡副标题（fqapp「分类·集数」：首个分类 + 集数，空回退类型名）。 */
 function fqDramaGridSubLabel(item: FqMediaItem): string {
   const parts: string[] = [];
@@ -113,6 +227,7 @@ function fqDramaGridSubLabel(item: FqMediaItem): string {
 @ComponentV2
 struct FqDramaPosterGrid {
   @Param grid: FqDramaGridState = new FqDramaGridState();
+  @Param itemsSource: FqDramaItemsDataSource = new FqDramaItemsDataSource();
   @Param lanes: number = 2;
   @Param emptyText: string = '暂无内容';
   @Param topInset: number = 0;
@@ -171,7 +286,7 @@ struct FqDramaPosterGrid {
       .alignItems(HorizontalAlign.Center)
     } else {
       List({ space: 12 }) {
-        ForEach(this.grid.items, (item: FqMediaItem) => {
+        LazyForEach(this.itemsSource, (item: FqMediaItem) => {
           ListItem() {
             Column() {
               Image(FqBackend.get().resourceUrl(item.cover))
@@ -218,6 +333,7 @@ struct FqDramaPosterGrid {
       }
       .width('100%')
       .height('100%')
+      .cachedCount(3)
       .lanes(this.lanes, 12)
       .padding({ left: 16, right: 16 })
       .contentStartOffset(this.topInset)
@@ -235,6 +351,7 @@ struct FqDramaPosterGrid {
 @ComponentV2
 struct FqDramaHistoryGrid {
   @Param cards: FqDramaHistoryCardData[] = [];
+  @Param cardsSource: FqDramaCardsDataSource = new FqDramaCardsDataSource();
   @Param lanes: number = 3;
   @Param emptyText: string = '暂无内容';
   @Param topInset: number = 0;
@@ -256,7 +373,7 @@ struct FqDramaHistoryGrid {
       .alignItems(HorizontalAlign.Center)
     } else {
       List({ space: 12 }) {
-        ForEach(this.cards, (card: FqDramaHistoryCardData) => {
+        LazyForEach(this.cardsSource, (card: FqDramaHistoryCardData) => {
           ListItem() {
             Column() {
               Stack() {
@@ -320,6 +437,7 @@ struct FqDramaHistoryGrid {
       }
       .width('100%')
       .height('100%')
+      .cachedCount(3)
       .lanes(this.lanes, 12)
       .padding({ left: 16, right: 16 })
       .contentStartOffset(this.topInset)
@@ -355,6 +473,16 @@ export struct DramaPage {
   @Local favoriteCards: FqDramaHistoryCardData[] = [];
   /** 收藏频道筛选下标（FQ_RECENT_FILTERS 序）。 */
   @Local favoriteFilterIndex: number = 0;
+  /** 标题栏 op 缓存（同筛选行档位复用，避免换 content 对象致 HDS 重建 bottomBuilder 打断动画）。 */
+  private cachedTitleBarOp: TitleBarContentOptions | undefined = undefined;
+  /** 缓存 op 对应的「最近/收藏筛选行」档位。 */
+  private cachedChromeFilterRow: boolean = false;
+  /** 看剧/漫剧网格 LazyForEach 数据源（与 grid.items 同步）。 */
+  private watchSource: FqDramaItemsDataSource = new FqDramaItemsDataSource();
+  private manjuSource: FqDramaItemsDataSource = new FqDramaItemsDataSource();
+  /** 最近/收藏网格 LazyForEach 数据源（与 recentCards/favoriteCards 同步）。 */
+  private recentSource: FqDramaCardsDataSource = new FqDramaCardsDataSource();
+  private favoriteSource: FqDramaCardsDataSource = new FqDramaCardsDataSource();
   /** 选集半模态显隐（推荐频道信息层「选集」药丸）。 */
   @Local catalogSheetVisible: boolean = false;
   /** 切离推荐频道时的自暂停（切回自动续播；用户手动暂停不置位）。 */
@@ -606,6 +734,7 @@ export struct DramaPage {
         return;
       }
       grid.items = feed.items();
+      this.gridSource(grid).setItems(grid.items);
       grid.hasMore = feed.hasMore;
     } catch (error) {
       if (token !== grid.token) {
@@ -633,6 +762,7 @@ export struct DramaPage {
         return;
       }
       grid.items = feed.items();
+      this.gridSource(grid).setItems(grid.items);
       grid.hasMore = feed.hasMore;
       // 翻页失败可见（fqapp：失败页不能静默谎称已到底），整页错误 + 重试。
       if (feed.moreError.length > 0 && !feed.hasMore) {
@@ -645,6 +775,21 @@ export struct DramaPage {
     } finally {
       grid.moreInFlight = false;
     }
+  }
+
+  /** 看剧/漫剧网格 → 对应 LazyForEach 数据源。 */
+  private gridSource(grid: FqDramaGridState): FqDramaItemsDataSource {
+    return grid === this.watchGrid ? this.watchSource : this.manjuSource;
+  }
+
+  /** 看剧/漫剧频道列表顶部避让：状态栏 + 标题行 + bottomBuilder 频道条 + 间隙。 */
+  private gridTopAvoid(): number {
+    return appState.topRect + FQ_DRAMA_TITLE_ROW_HEIGHT + FQ_DRAMA_CHROME_HEIGHT + FQ_DRAMA_CHROME_GAP;
+  }
+
+  /** 最近/收藏频道列表顶部避让：状态栏 + 标题行 + bottomBuilder 频道条与筛选行 + 间隙。 */
+  private filterTopAvoid(): number {
+    return appState.topRect + FQ_DRAMA_TITLE_ROW_HEIGHT + FQ_DRAMA_CHROME_FILTER_HEIGHT + FQ_DRAMA_CHROME_GAP;
   }
 
   /** 看剧网格源：「自动切换」= 红果 catalog 优先 + 番茄 t8 兜底；
@@ -766,6 +911,7 @@ export struct DramaPage {
         record.episodeIndex >= 0 ? `已看到第${record.episodeIndex + 1}集` : ''));
     }
     this.recentCards = cards;
+    this.recentSource.setCards(cards);
   }
 
   /** 收藏频道：书架短剧/漫剧 → 卡片（按筛选过滤；观看历史补「已看到第N集」副标题）。 */
@@ -790,6 +936,7 @@ export struct DramaPage {
       cards.push(new FqDramaHistoryCardData(entry.id, entry.kind, entry.title, entry.cover, subtitle));
     }
     this.favoriteCards = cards;
+    this.favoriteSource.setCards(cards);
   }
 
   /** 收藏频道筛选切换。 */
@@ -1284,11 +1431,6 @@ export struct DramaPage {
     return appState.bottomRect + 84;
   }
 
-  /** 网格频道顶部避让（状态栏 + 顶部悬浮层 + 间距）。 */
-  private gridTopInset(): number {
-    return appState.topRect + FQ_DRAMA_CHROME_HEIGHT + 8;
-  }
-
   /** 画面 contain 矩形宽（整页区域，比例回退 9:16）。 */
   private videoRectWidth(): number {
     const dw: number = this.player.state.videoParams.dw;
@@ -1320,11 +1462,6 @@ export struct DramaPage {
     return (this.layoutH - this.videoRectHeight()) * FQ_DRAMA_LANDSCAPE_LIFT;
   }
 
-  /** 当前是否处于深底沉浸视频面（仅推荐频道 0；看剧/漫剧/最近/收藏跟随应用深浅色与品牌渐变）。 */
-  private isDarkFeedMode(): boolean {
-    return this.channelIndex === 0;
-  }
-
   /** 按当前前台可见播放态同步屏幕常亮（走 FqWindowManager 按 owner 持锁，避免与播放页互踩）。 */
   private syncKeepScreenOn(forceReassert: boolean = false): void {
     const shouldKeep: boolean = fqIsDramaTabActive()
@@ -1339,7 +1476,6 @@ export struct DramaPage {
     * 最近/收藏频道顺带刷新（从播放页返回进度/历史可能已变）。 */
   private onVisibleAreaChanged(currentRatio: number): void {
     this.pageVisible = currentRatio > 0;
-    FqWindowManager.syncStatusBarColor();
     if (this.pageVisible) {
       if (this.visibilityPaused && this.channelIndex === 0 && fqIsDramaTabActive()) {
         this.visibilityPaused = false;
@@ -1387,12 +1523,10 @@ export struct DramaPage {
       } else if (this.channelIndex === 4) {
         this.FavoriteChannel()
       }
-      // 顶部悬浮层（搜索行 + 频道条）
-      this.TopChrome()
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(this.isDarkFeedMode() ? Color.Black : Color.Transparent)
+    .backgroundColor(this.channelIndex === 0 ? Color.Black : Color.Transparent)
     .bindSheet(this.catalogSheetVisible, this.CatalogSheetBuilder(),
       FqSheetOptions((): void => {
         this.closeCatalogSheet();
@@ -1504,9 +1638,10 @@ export struct DramaPage {
   private WatchGridChannel() {
     FqDramaPosterGrid({
       grid: this.watchGrid,
+      itemsSource: this.watchSource,
       lanes: 3,
       emptyText: '暂无短剧',
-      topInset: this.gridTopInset(),
+      topInset: this.gridTopAvoid(),
       bottomInset: this.bottomInset(),
       retryClick: (): void => {
         this.loadGridFirst(this.watchGrid);
@@ -1525,9 +1660,10 @@ export struct DramaPage {
   private ManjuGridChannel() {
     FqDramaPosterGrid({
       grid: this.manjuGrid,
+      itemsSource: this.manjuSource,
       lanes: 3,
       emptyText: '暂无漫剧',
-      topInset: this.gridTopInset(),
+      topInset: this.gridTopAvoid(),
       bottomInset: this.bottomInset(),
       retryClick: (): void => {
         this.loadGridFirst(this.manjuGrid);
@@ -1541,159 +1677,132 @@ export struct DramaPage {
     })
   }
 
-  /** 最近频道：筛选 chips + 观看历史网格（3 列）。 */
+  /** 最近频道：观看历史网格（3 列；筛选行在标题栏 bottomBuilder）。 */
   @Builder
   private RecentChannel() {
-    Column() {
-      Row({ space: 8 }) {
-        ForEach(FQ_RECENT_FILTERS, (label: string, index: number) => {
-          Text(label)
-            .fontSize(12)
-            .fontWeight(this.recentFilterIndex === index ? FontWeight.Bold : FontWeight.Normal)
-            .fontColor(this.recentFilterIndex === index ? Color.White : $r('sys.color.font_secondary'))
-            .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-            .borderRadius(14)
-            .backgroundColor(this.recentFilterIndex === index
-              ? appState.accentColor : $r('sys.color.comp_background_tertiary'))
-            .onClick((): void => {
-              this.selectRecentFilter(index);
-            })
-        }, (label: string) => label)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 4, bottom: 8 })
-      FqDramaHistoryGrid({
-        cards: this.recentCards,
-        lanes: 3,
-        emptyText: '暂无观看记录',
-        bottomInset: this.bottomInset(),
-        cardClick: (card: FqDramaHistoryCardData): void => {
-          this.openHistoryCard(card);
-        },
-      })
-        .layoutWeight(1)
-    }
-    .width('100%')
-    .height('100%')
-    .padding({ top: appState.topRect + FQ_DRAMA_CHROME_HEIGHT + 4 })
+    FqDramaHistoryGrid({
+      cards: this.recentCards,
+      cardsSource: this.recentSource,
+      lanes: 3,
+      emptyText: '暂无观看记录',
+      topInset: this.filterTopAvoid(),
+      bottomInset: this.bottomInset(),
+      cardClick: (card: FqDramaHistoryCardData): void => {
+        this.openHistoryCard(card);
+      },
+    })
   }
 
-  /** 收藏频道：筛选 chips + 书架短剧/漫剧网格（3 列）。 */
+  /** 收藏频道：书架短剧/漫剧网格（3 列；筛选行在标题栏 bottomBuilder）。 */
   @Builder
   private FavoriteChannel() {
-    Column() {
-      Row({ space: 8 }) {
-        ForEach(FQ_RECENT_FILTERS, (label: string, index: number) => {
-          Text(label)
-            .fontSize(12)
-            .fontWeight(this.favoriteFilterIndex === index ? FontWeight.Bold : FontWeight.Normal)
-            .fontColor(this.favoriteFilterIndex === index ? Color.White : $r('sys.color.font_secondary'))
-            .padding({ left: 12, right: 12, top: 5, bottom: 5 })
-            .borderRadius(14)
-            .backgroundColor(this.favoriteFilterIndex === index
-              ? appState.accentColor : $r('sys.color.comp_background_tertiary'))
-            .onClick((): void => {
-              this.selectFavoriteFilter(index);
-            })
-        }, (label: string) => label)
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-      .padding({ left: 16, right: 16, top: 4, bottom: 8 })
-      FqDramaHistoryGrid({
-        cards: this.favoriteCards,
-        lanes: 3,
-        emptyText: this.favoriteEmptyText(),
-        bottomInset: this.bottomInset(),
-        cardClick: (card: FqDramaHistoryCardData): void => {
-          this.openHistoryCard(card);
+    FqDramaHistoryGrid({
+      cards: this.favoriteCards,
+      cardsSource: this.favoriteSource,
+      lanes: 3,
+      emptyText: this.favoriteEmptyText(),
+      topInset: this.filterTopAvoid(),
+      bottomInset: this.bottomInset(),
+      cardClick: (card: FqDramaHistoryCardData): void => {
+        this.openHistoryCard(card);
+      },
+    })
+  }
+
+  /** 标题栏 stackBuilder：标题行整行搜索框（点击进搜索页，漫剧频道提示语不同）。 */
+  @Builder
+  private TitleRowSearch() {
+    Row() {
+      CommonSearch({
+        searchValue: '',
+        placeholderValue: this.channelIndex === 2 ? '搜索漫剧' : '搜索短剧',
+        isFocusable: false,
+        isDefaultFocus: false,
+        click: (): void => {
+          this.openSearch();
         },
       })
-        .layoutWeight(1)
+        .width('100%')
+        .height(36)
     }
     .width('100%')
     .height('100%')
-    .padding({ top: appState.topRect + FQ_DRAMA_CHROME_HEIGHT + 4 })
+    .padding({ left: 16, right: 16 })
+    .alignItems(VerticalAlign.Center)
   }
 
-  /** 顶部悬浮层：搜索行（51）+ 频道条（38），状态栏下对齐；推荐频道暗色遮罩保证状态栏/顶栏可读，
-   *  其余频道跟随系统深浅色与微弱毛玻璃底避免滚动封面叠字。 */
+  /** 标题栏 bottomBuilder：频道条；最近/收藏频道下追加筛选行。 */
   @Builder
-  private TopChrome() {
-    Column() {
-      // 搜索行（半透明胶囊，漫剧频道提示语不同）
-      Row() {
-        Row({ space: 6 }) {
-          SymbolGlyph($r('sys.symbol.magnifyingglass'))
-            .fontSize(15)
-            .fontColor([this.isDarkFeedMode() ? '#CCFFFFFF' : $r('sys.color.icon_secondary')])
-          Text(this.channelIndex === 2 ? '搜索漫剧' : '搜索短剧')
-            .fontSize(13)
-            .fontColor(this.isDarkFeedMode() ? '#CCFFFFFF' : $r('sys.color.font_tertiary'))
-        }
-        .layoutWeight(1)
-        .height(36)
-        .borderRadius(18)
-        .backgroundColor(this.isDarkFeedMode() ? '#2E000000' : $r('sys.color.comp_background_tertiary'))
-        .border({ width: 0.5, color: this.isDarkFeedMode() ? '#26FFFFFF' : $r('sys.color.comp_divider') })
-        .padding({ left: 14, right: 14 })
-        .alignItems(VerticalAlign.Center)
-        .onClick((): void => {
-          this.openSearch();
-        })
-      }
-      .width('100%')
-      .height(FQ_DRAMA_SEARCH_ROW_HEIGHT)
-      .padding({ left: 16, right: 16 })
-      .alignItems(VerticalAlign.Center)
-      .onClick((): void => {
-        this.openSearch();
-      })
-      // 频道条（tab 16→24sp 动画 180ms + 3dp 主题色指示条）
+  private ChromeBar() {
+    Column({ space: FQ_DRAMA_CHROME_GAP }) {
+      // 频道条（tab 16→24sp 动画 180ms + 主题色指示条）
       Scroll() {
         Row() {
           ForEach(FQ_DRAMA_CHANNELS, (label: string, index: number) => {
             this.ChannelTab(label, index)
           }, (label: string) => label)
         }
-        .padding({ left: 16, right: 16 })
       }
       .width('100%')
       .height(FQ_DRAMA_STRIP_HEIGHT)
       .scrollable(ScrollDirection.Horizontal)
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
+      // 最近/收藏频道筛选行（全部/短剧/漫剧）
+      if (this.channelIndex === 3 || this.channelIndex === 4) {
+        this.FilterChipRow()
+      }
     }
     .width('100%')
-    .padding({ top: appState.topRect })
-    .backgroundBlurStyle(this.isDarkFeedMode() ? BlurStyle.NONE : BlurStyle.Thin)
-    .linearGradient(this.topChromeGradient())
-    .layoutGravity(LocalizedAlignment.TOP)
+    .padding({ left: 16, right: 16, bottom: FQ_DRAMA_CHROME_GAP })
   }
 
-  /** 推荐频道顶部暗色渐变遮罩（保障亮色画面下白色状态栏与搜索/频道条清晰可读）。 */
-  private topChromeGradient(): LinearGradientOptions | undefined {
-    if (!this.isDarkFeedMode()) {
-      return undefined;
+  /** 最近/收藏频道筛选 chips（全部/短剧/漫剧，随当前频道分派）。 */
+  @Builder
+  private FilterChipRow() {
+    Row({ space: 8 }) {
+      ForEach(FQ_RECENT_FILTERS, (label: string, index: number) => {
+        Text(label)
+          .fontSize(12)
+          .fontWeight(this.channelFilterIndex() === index ? FontWeight.Bold : FontWeight.Normal)
+          .fontColor(this.channelFilterIndex() === index ? Color.White : $r('sys.color.font_secondary'))
+          .padding({ left: 12, right: 12, top: 5, bottom: 5 })
+          .borderRadius(14)
+          .backgroundColor(this.channelFilterIndex() === index
+            ? appState.accentColor : $r('sys.color.comp_background_tertiary'))
+          .onClick((): void => {
+            this.selectChannelFilter(index);
+          })
+      }, (label: string) => label)
     }
-    const options: LinearGradientOptions = {
-      angle: 180,
-      colors: [['#73000000', 0], ['#00000000', 1]],
-    };
-    return options;
+    .width('100%')
+    .height(FQ_DRAMA_FILTER_ROW_HEIGHT)
+    .alignItems(VerticalAlign.Center)
   }
 
-  /** 频道条单 tab（字号/主题色指示条动画；推荐频道白字、其余频道随系统深浅色）。 */
+  /** 最近/收藏频道当前筛选下标。 */
+  private channelFilterIndex(): number {
+    return this.channelIndex === 3 ? this.recentFilterIndex : this.favoriteFilterIndex;
+  }
+
+  /** 最近/收藏频道筛选点击分派。 */
+  private selectChannelFilter(index: number): void {
+    if (this.channelIndex === 3) {
+      this.selectRecentFilter(index);
+    } else {
+      this.selectFavoriteFilter(index);
+    }
+  }
+
+  /** 频道条单 tab（字号 16→24sp 动画 180ms + 主题色指示条）。 */
   @Builder
   private ChannelTab(label: string, index: number) {
     Column() {
       Text(label)
         .fontSize(this.channelIndex === index ? 24 : 16)
         .fontWeight(this.channelIndex === index ? FontWeight.Bold : FontWeight.Normal)
-        .fontColor(this.isDarkFeedMode()
-          ? (this.channelIndex === index ? Color.White : '#B3FFFFFF')
-          : (this.channelIndex === index ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')))
+        .fontColor(this.channelIndex === index
+          ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
         .maxLines(1)
         .animation({ duration: 180, curve: Curve.EaseOut })
         .height(32)
@@ -1979,12 +2088,36 @@ export struct DramaPage {
     .height('100%')
   }
 
+  /** 标题栏 op：无标题文本，标题行整行为搜索框（stackBuilder，无返回键）+
+   * bottomBuilder 频道条（最近/收藏追加筛选行）。
+   * 按筛选行档位缓存复用同一对象，避免每次渲染换 content 致 HDS 重建 bottomBuilder。 */
+  private titleBarOpNow(): TitleBarContentOptions {
+    const filterRow: boolean = this.channelIndex === 3 || this.channelIndex === 4;
+    if (this.cachedTitleBarOp === undefined || this.cachedChromeFilterRow !== filterRow) {
+      this.cachedChromeFilterRow = filterRow;
+      const content: TitleBarContentOptions = {};
+      content.stackBuilder = (): void => {
+        this.TitleRowSearch();
+      };
+      content.bottomBuilder = {
+        builder: (): void => {
+          this.ChromeBar();
+        },
+        height: filterRow ? FQ_DRAMA_CHROME_FILTER_HEIGHT : FQ_DRAMA_CHROME_HEIGHT,
+      };
+      this.cachedTitleBarOp = content;
+    }
+    return this.cachedTitleBarOp;
+  }
+
   build() {
     CommonNav({
       embedded: true,
-      hideTitleBar: true,
-      showBrandGradient: !this.isDarkFeedMode(),
-      pageBackgroundColor: this.isDarkFeedMode() ? Color.Black : undefined,
+      isHideBackButton: true,
+      titleBarOp: this.titleBarOpNow(),
+      isSearchBarScroller: false,
+      // 推荐频道：Swiper 不触发自适应模糊，常驻模糊保证顶栏可读；其余频道随滚动自适应
+      blurStrategy: this.channelIndex === 0 ? BlurStrategy.ENABLE : BlurStrategy.ADAPTIVE,
       onShown: (): void => {
         this.onPageShown();
       },

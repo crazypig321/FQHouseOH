@@ -80,6 +80,8 @@ export struct CommonNav {
   @Param showBrandGradient: boolean = true
   /** nav标题栏模糊度 */
   @Param navBlurRadius: number = 30
+  /** 标题栏模糊策略：ADAPTIVE 随滚动自适应；短剧页推荐频道等内容不滚动的场景传 ENABLE 常驻模糊 */
+  @Param blurStrategy: BlurStrategy = BlurStrategy.ADAPTIVE
   /** tab遮罩高度 */
   @Param tabMaskHeight: number = 56
   /** 播控球声明（球体已上移 Index 全局层）：播放器/听书等自身页面传 false，
@@ -218,7 +220,7 @@ export struct CommonNav {
             backgroundColor: FqColorUtils.withOpacity(appState.accentColor, 0.1),
             maskExtraHeight: this.scrollMaskExtraHeight, blurRadius: this.navBlurRadius }
         },
-        blurStrategy: BlurStrategy.ADAPTIVE,
+        blurStrategy: this.blurStrategy,
         systemMaterialEffect: {
           materialType: appState.materialType,
           materialLevel: appState.materialLevel
