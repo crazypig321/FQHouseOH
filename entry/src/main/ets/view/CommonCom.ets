@@ -14,6 +14,7 @@ export struct CommonSearch {
   @Param isFocusable: boolean = true;
   @Param isDefaultFocus: boolean = true;
   @Param bgColor: ResourceColor = Color.Transparent
+  @Param isShowModifier: boolean = true
   /**
    * 焦点定位 id：必须由使用方传入且保持稳定。
    * 标题栏等 titleBar 内容变化会使 HdsTitleBar 重新执行底部插槽 builder，
@@ -48,7 +49,7 @@ export struct CommonSearch {
         icon: new SymbolGlyphModifier($r('sys.symbol.xmark')).fontColor([$r('sys.color.font_tertiary')])
       })
       .searchButton('搜索', { fontColor: appState.accentColor })
-      .attributeModifier(searchImmersiveModifier)
+      .attributeModifier(this.isShowModifier ? searchImmersiveModifier : undefined)
       .placeholderColor($r('sys.color.font_tertiary'))
       .placeholderFont({ size: 14, weight: 400 })
       .backgroundColor(this.bgColor)

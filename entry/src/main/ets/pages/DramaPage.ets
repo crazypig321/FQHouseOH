@@ -2,8 +2,9 @@
  * 短剧页（主 Tab 第 2 位，对齐 fqapp drama_page.dart 五频道结构）：
  * - 顶部走 CommonNav 标题栏：标题行整行搜索框（stackBuilder，无标题文本/返回键，
  *   漫剧频道进搜索漫剧类目，其余进短剧类目）+ bottomBuilder 频道条
- *   （推荐 / 看剧 / 漫剧 / 最近 / 收藏，tab 16→24sp 动画 + 底部指示条）；
- *   最近/收藏频道 bottomBuilder 追加筛选行（全部/短剧/漫剧）；
+ *   （推荐 / 看剧 / 漫剧 / 最近 / 收藏，tab 16→24sp 动画 + 底部指示条，
+ *   选中主题色；双击已选标签回顶——近距离平滑、远距离直接跳顶对齐目录 sheet）；
+ *   最近/收藏频道 bottomBuilder 追加筛选行（全部/短剧/漫剧，未选中沉浸材质）；
  *   推荐频道标题栏常驻模糊（BlurStrategy.ENABLE，Swiper 不触发自适应模糊），
  *   其余频道随列表滚动自适应；非推荐频道列表经 contentStartOffset/contentEndOffset
  *   避让顶部标题栏与底部手势条，网格用 LazyForEach 按需加载；
@@ -41,6 +42,7 @@ import { FqDramaCacheStore } from '../core/FqDramaCacheStore';
 import { fqAudioSession } from '../core/FqAudioSession';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { FqWindowManager } from '../utils/FqWindowManager';
+import { textImmersiveModifier } from '../utils/ModifierUtils';
 import { appState, AppState } from '../entryability/AppState';
 import { FqStoryPanel } from '../view/FqStoryPanel';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
@@ -61,15 +63,23 @@ const FQ_DRAMA_TITLE_ROW_HEIGHT: number = 56;
 /** 最近/收藏筛选行高。 */
 const FQ_DRAMA_FILTER_ROW_HEIGHT: number = 30;
 
-/** bottomBuilder 行间距与留白。 */
+/** bottomBuilder 行间距与底部留白。 */
 const FQ_DRAMA_CHROME_GAP: number = 4;
 
+/** 搜索框与频道条的间隔。 */
+const FQ_DRAMA_CHROME_TOP_GAP: number = 10;
+
 /** 标题栏 bottomBuilder 高（频道条）。 */
-const FQ_DRAMA_CHROME_HEIGHT: number = FQ_DRAMA_STRIP_HEIGHT + FQ_DRAMA_CHROME_GAP;
+const FQ_DRAMA_CHROME_HEIGHT: number =
+  FQ_DRAMA_CHROME_TOP_GAP + FQ_DRAMA_STRIP_HEIGHT + FQ_DRAMA_CHROME_GAP;
 
 /** 标题栏 bottomBuilder 高（频道条 + 最近/收藏筛选行）。 */
 const FQ_DRAMA_CHROME_FILTER_HEIGHT: number =
   FQ_DRAMA_CHROME_HEIGHT + FQ_DRAMA_CHROME_GAP + FQ_DRAMA_FILTER_ROW_HEIGHT;
+
+/** 双击标签回顶：滚动距离不超过该值平滑回顶，超过直接跳顶
+ *  （对齐目录 sheet 双击标题栏：远距离平滑滚动会逐行扫过中间条目，LazyForEach 反复建/销毁掉帧）。 */
+const FQ_DRAMA_TOP_SMOOTH_MAX: number = 1200;
 
 /** 边看边缓存日志标签（与播放页共用）。 */
 const FQ_AUTO_CACHE_LOG_TAG: string = 'FqAutoCache';
@@ -228,6 +238,7 @@ function fqDramaGridSubLabel(item: FqMediaItem): string {
 struct FqDramaPosterGrid {
   @Param grid: FqDramaGridState = new FqDramaGridState();
   @Param itemsSource: FqDramaItemsDataSource = new FqDramaItemsDataSource();
+  @Param scroller: Scroller = new Scroller();
   @Param lanes: number = 2;
   @Param emptyText: string = '暂无内容';
   @Param topInset: number = 0;
@@ -285,7 +296,7 @@ struct FqDramaPosterGrid {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
     } else {
-      List({ space: 12 }) {
+      List({ space: 12, scroller: this.scroller }) {
         LazyForEach(this.itemsSource, (item: FqMediaItem) => {
           ListItem() {
             Column() {
@@ -352,6 +363,7 @@ struct FqDramaPosterGrid {
 struct FqDramaHistoryGrid {
   @Param cards: FqDramaHistoryCardData[] = [];
   @Param cardsSource: FqDramaCardsDataSource = new FqDramaCardsDataSource();
+  @Param scroller: Scroller = new Scroller();
   @Param lanes: number = 3;
   @Param emptyText: string = '暂无内容';
   @Param topInset: number = 0;
@@ -372,7 +384,7 @@ struct FqDramaHistoryGrid {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
     } else {
-      List({ space: 12 }) {
+      List({ space: 12, scroller: this.scroller }) {
         LazyForEach(this.cardsSource, (card: FqDramaHistoryCardData) => {
           ListItem() {
             Column() {
@@ -483,6 +495,13 @@ export struct DramaPage {
   /** 最近/收藏网格 LazyForEach 数据源（与 recentCards/favoriteCards 同步）。 */
   private recentSource: FqDramaCardsDataSource = new FqDramaCardsDataSource();
   private favoriteSource: FqDramaCardsDataSource = new FqDramaCardsDataSource();
+  /** 各频道列表滚动器（双击已选标签回顶）。 */
+  private watchScroller: Scroller = new Scroller();
+  private manjuScroller: Scroller = new Scroller();
+  private recentScroller: Scroller = new Scroller();
+  private favoriteScroller: Scroller = new Scroller();
+  /** 上一次已选标签单击时间（300ms 内两次单击视为双击，对齐 CommonNav/CommonSheet）。 */
+  private lastChannelTabTapTime: number = 0;
   /** 选集半模态显隐（推荐频道信息层「选集」药丸）。 */
   @Local catalogSheetVisible: boolean = false;
   /** 切离推荐频道时的自暂停（切回自动续播；用户手动暂停不置位）。 */
@@ -780,6 +799,54 @@ export struct DramaPage {
   /** 看剧/漫剧网格 → 对应 LazyForEach 数据源。 */
   private gridSource(grid: FqDramaGridState): FqDramaItemsDataSource {
     return grid === this.watchGrid ? this.watchSource : this.manjuSource;
+  }
+
+  /** 当前频道列表滚动器（推荐频道无列表返回 null）。 */
+  private channelScroller(): Scroller | null {
+    if (this.channelIndex === 1) {
+      return this.watchScroller;
+    }
+    if (this.channelIndex === 2) {
+      return this.manjuScroller;
+    }
+    if (this.channelIndex === 3) {
+      return this.recentScroller;
+    }
+    if (this.channelIndex === 4) {
+      return this.favoriteScroller;
+    }
+    return null;
+  }
+
+  /** 频道标签点击：未选中切换频道；已选中 300ms 内再点回顶。 */
+  private handleChannelTabClick(index: number): void {
+    if (index !== this.channelIndex) {
+      this.selectChannel(index);
+      return;
+    }
+    const now: number = Date.now();
+    if (this.lastChannelTabTapTime > 0 && now - this.lastChannelTabTapTime <= 300) {
+      this.lastChannelTabTapTime = 0;
+      this.scrollChannelToTop();
+    } else {
+      this.lastChannelTabTapTime = now;
+    }
+  }
+
+  /** 双击已选标签回顶：近距离平滑回滚，远距离直接跳顶
+   *  （对齐目录 sheet 双击标题栏：远距离平滑滚动逐行扫过中间条目，LazyForEach 反复建/销毁掉帧）。 */
+  private scrollChannelToTop(): void {
+    const scroller: Scroller | null = this.channelScroller();
+    if (scroller === null) {
+      return;
+    }
+    const offset: OffsetResult = scroller.currentOffset();
+    scroller.scrollTo({
+      xOffset: 0,
+      yOffset: 0,
+      animation: offset.yOffset <= FQ_DRAMA_TOP_SMOOTH_MAX
+        ? { duration: 300, curve: Curve.EaseOut } : undefined,
+    });
   }
 
   /** 看剧/漫剧频道列表顶部避让：状态栏 + 标题行 + bottomBuilder 频道条 + 间隙。 */
@@ -1639,6 +1706,7 @@ export struct DramaPage {
     FqDramaPosterGrid({
       grid: this.watchGrid,
       itemsSource: this.watchSource,
+      scroller: this.watchScroller,
       lanes: 3,
       emptyText: '暂无短剧',
       topInset: this.gridTopAvoid(),
@@ -1661,6 +1729,7 @@ export struct DramaPage {
     FqDramaPosterGrid({
       grid: this.manjuGrid,
       itemsSource: this.manjuSource,
+      scroller: this.manjuScroller,
       lanes: 3,
       emptyText: '暂无漫剧',
       topInset: this.gridTopAvoid(),
@@ -1683,6 +1752,7 @@ export struct DramaPage {
     FqDramaHistoryGrid({
       cards: this.recentCards,
       cardsSource: this.recentSource,
+      scroller: this.recentScroller,
       lanes: 3,
       emptyText: '暂无观看记录',
       topInset: this.filterTopAvoid(),
@@ -1699,6 +1769,7 @@ export struct DramaPage {
     FqDramaHistoryGrid({
       cards: this.favoriteCards,
       cardsSource: this.favoriteSource,
+      scroller: this.favoriteScroller,
       lanes: 3,
       emptyText: this.favoriteEmptyText(),
       topInset: this.filterTopAvoid(),
@@ -1711,12 +1782,14 @@ export struct DramaPage {
 
   /** 标题栏 stackBuilder：标题行整行搜索框（点击进搜索页，漫剧频道提示语不同）。 */
   @Builder
-  private TitleRowSearch() {
+  private TitleRowSearch(index: number) {
     Row() {
       CommonSearch({
         searchValue: '',
         placeholderValue: this.channelIndex === 2 ? '搜索漫剧' : '搜索短剧',
         isFocusable: false,
+        isShowModifier: index != 0,
+        bgColor: index === 0 ? $r('sys.color.comp_background_secondary') : Color.Transparent,
         isDefaultFocus: false,
         click: (): void => {
           this.openSearch();
@@ -1754,10 +1827,15 @@ export struct DramaPage {
       }
     }
     .width('100%')
-    .padding({ left: 16, right: 16, bottom: FQ_DRAMA_CHROME_GAP })
+    .padding({
+      top: FQ_DRAMA_CHROME_TOP_GAP,
+      left: 16,
+      right: 16,
+      bottom: FQ_DRAMA_CHROME_GAP,
+    })
   }
 
-  /** 最近/收藏频道筛选 chips（全部/短剧/漫剧，随当前频道分派）。 */
+  /** 最近/收藏频道筛选 chips（全部/短剧/漫剧，随当前频道分派；未选中沉浸材质）。 */
   @Builder
   private FilterChipRow() {
     Row({ space: 8 }) {
@@ -1769,7 +1847,9 @@ export struct DramaPage {
           .padding({ left: 12, right: 12, top: 5, bottom: 5 })
           .borderRadius(14)
           .backgroundColor(this.channelFilterIndex() === index
-            ? appState.accentColor : $r('sys.color.comp_background_tertiary'))
+            ? appState.accentColor : Color.Transparent)
+          .animation({ duration: 180, curve: Curve.EaseOut })
+          .attributeModifier(this.channelFilterIndex() === index ? undefined : textImmersiveModifier)
           .onClick((): void => {
             this.selectChannelFilter(index);
           })
@@ -1794,7 +1874,7 @@ export struct DramaPage {
     }
   }
 
-  /** 频道条单 tab（字号 16→24sp 动画 180ms + 主题色指示条）。 */
+  /** 频道条单 tab（字号 16→24sp 动画 180ms；选中主题色 + 指示条；双击已选回顶）。 */
   @Builder
   private ChannelTab(label: string, index: number) {
     Column() {
@@ -1802,7 +1882,7 @@ export struct DramaPage {
         .fontSize(this.channelIndex === index ? 24 : 16)
         .fontWeight(this.channelIndex === index ? FontWeight.Bold : FontWeight.Normal)
         .fontColor(this.channelIndex === index
-          ? $r('sys.color.font_primary') : $r('sys.color.font_secondary'))
+          ? appState.accentColor : $r('sys.color.font_secondary'))
         .maxLines(1)
         .animation({ duration: 180, curve: Curve.EaseOut })
         .height(32)
@@ -1816,7 +1896,7 @@ export struct DramaPage {
     .padding({ left: 14, right: 14 })
     .alignItems(HorizontalAlign.Center)
     .onClick((): void => {
-      this.selectChannel(index);
+      this.handleChannelTabClick(index);
     })
   }
 
@@ -2097,7 +2177,7 @@ export struct DramaPage {
       this.cachedChromeFilterRow = filterRow;
       const content: TitleBarContentOptions = {};
       content.stackBuilder = (): void => {
-        this.TitleRowSearch();
+        this.TitleRowSearch(this.channelIndex);
       };
       content.bottomBuilder = {
         builder: (): void => {
@@ -2117,7 +2197,7 @@ export struct DramaPage {
       titleBarOp: this.titleBarOpNow(),
       isSearchBarScroller: false,
       // 推荐频道：Swiper 不触发自适应模糊，常驻模糊保证顶栏可读；其余频道随滚动自适应
-      blurStrategy: this.channelIndex === 0 ? BlurStrategy.ENABLE : BlurStrategy.ADAPTIVE,
+      blurStrategy: this.channelIndex === 0 ? BlurStrategy.DISABLE : BlurStrategy.ADAPTIVE,
       onShown: (): void => {
         this.onPageShown();
       },
