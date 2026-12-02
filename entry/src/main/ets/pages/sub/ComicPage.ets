@@ -24,7 +24,7 @@ import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
-import { ComicNavParams, ROUTE_CACHED_COMICS } from '../../model/FqNavModels';
+import { ComicNavParams, ROUTE_CACHED_COMICS, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
@@ -421,6 +421,9 @@ export struct ComicPage {
       barForegroundColor: Color.White,
       readerBarClick: (key: string): void => {
         this.onReadBarAction(key);
+      },
+      onTitleTap: (): void => {
+        this.openDetailFromTitle();
       },
       backPressed: (): boolean => this.handleBackPressed(),
       onShown: (): void => {
@@ -1950,6 +1953,21 @@ export struct ComicPage {
     this.shelfRefresh += 1;
     this.rebuildTitleBar();
     promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+  }
+
+  /** 标题栏单击：进本漫画详情页（栈顶下一层已是同漫画详情页时直接返回，避免重复压栈）。 */
+  private openDetailFromTitle(): void {
+    const names: string[] = appState.pageInfos.getAllPathName();
+    if (names.length >= 2 && names[names.length - 2] === ROUTE_DETAIL && DetailNavParams.id === this.bookId) {
+      NavPathUtils.pop();
+      return;
+    }
+    DetailNavParams.id = this.bookId;
+    DetailNavParams.kind = 'manga';
+    DetailNavParams.title = this.bookTitle;
+    DetailNavParams.cover = this.bookCover;
+    DetailNavParams.shuqi = false;
+    NavPathUtils.push(ROUTE_DETAIL);
   }
 
   /** 漫评半模态：公共 FqCommentSheet（首拉 Loading / 错误重试 / 空态 / 分页列表）。 */

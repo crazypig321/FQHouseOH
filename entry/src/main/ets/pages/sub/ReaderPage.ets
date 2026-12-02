@@ -37,7 +37,8 @@ import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqChapterCacheStore, FqCachedCatalog } from '../../core/FqChapterCacheStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
-import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN } from '../../model/FqNavModels';
+import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
+import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
@@ -687,6 +688,9 @@ export struct ReaderPage {
       readBarKind: 'reader',
       readerBarClick: (key: string): void => {
         this.onReadBarAction(key);
+      },
+      onTitleTap: (): void => {
+        this.openDetailFromTitle();
       },
       backPressed: (): boolean => this.handleBackPressed(),
       onShown: (): void => {
@@ -3974,6 +3978,27 @@ export struct ReaderPage {
     this.shelfRefresh += 1;
     this.rebuildTitleBar();
     promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+  }
+
+  /** 标题栏单击：进本书详情页（本地导入书无详情不响应；书旗剥前缀走书旗详情链路；
+   *  栈顶下一层已是同书详情页时直接返回，避免重复压栈——PlayerPage 作品详情同款）。 */
+  private openDetailFromTitle(): void {
+    if (FqLocalBookStore.isLocalBookId(this.bookId)) {
+      return;
+    }
+    const shuqi: boolean = fqIsShuqiBookId(this.bookId);
+    const detailId: string = shuqi ? fqShuqiRawBookId(this.bookId) : this.bookId;
+    const names: string[] = appState.pageInfos.getAllPathName();
+    if (names.length >= 2 && names[names.length - 2] === ROUTE_DETAIL && DetailNavParams.id === detailId) {
+      NavPathUtils.pop();
+      return;
+    }
+    DetailNavParams.id = detailId;
+    DetailNavParams.kind = shuqi ? 'book' : this.kind;
+    DetailNavParams.title = this.bookTitle;
+    DetailNavParams.cover = this.readerCover;
+    DetailNavParams.shuqi = shuqi;
+    NavPathUtils.push(ROUTE_DETAIL);
   }
 
   /** 目录半模态：公共 FqCatalogSheet（搜索/排序/定位/进度自理）。 */

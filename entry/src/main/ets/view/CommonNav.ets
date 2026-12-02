@@ -97,6 +97,9 @@ export struct CommonNav {
   /** NavDestination 隐藏回调（每次 onHidden 触发，含被新页面压栈覆盖）。 */
   @Event onHidden: () => void = (): void => {}
 
+  /** 标题栏单击回调（标题栏可见时点击标题带，避开返回键/菜单按钮；阅读/漫画页跳详情页）。 */
+  @Event onTitleTap: () => void = (): void => {}
+
   /** readerBar点击回调 */
   @Event readerBarClick: (key: string) => void
 
@@ -106,6 +109,10 @@ export struct CommonNav {
   private lastTitleTapTime: number = 0;
   /** 页面宽度（vp，用于排除右侧菜单按钮区域） */
   private pageWidthVp: number = 0;
+  /** 标题栏单击：Down 落在标题带内的触点 x（-1 未起手/已消费）。 */
+  private titleTapDownX: number = -1;
+  /** 标题栏单击：Down 触点 y（Up 位移校验用）。 */
+  private titleTapDownY: number = 0;
 
   aboutToAppear(): void {
     // PC 布局 pop 退场后全局透明度停在 0，而 push(replacePath) 不触发 customNavContentTransition
@@ -145,6 +152,49 @@ export struct CommonNav {
     } else {
       this.lastTitleTapTime = now;
     }
+  }
+
+  /** 标题栏单击：Down 记录标题带内触点，Up 位移小视为单击 → onTitleTap。
+   *  仅标题栏可见（!hideTitleBar）时响应；HDS 标题栏为 native 组件无标题点击 API，
+   *  与双击回顶同款触带检测（标题栏触摸会传到 HdsNavDestination 的 onTouch）。 */
+  private handleTitleTapTouch(event: TouchEvent): void {
+    if (this.hideTitleBar) {
+      return;
+    }
+    if (event.type === TouchType.Down) {
+      const down: TouchObject = event.touches[0];
+      this.titleTapDownX = this.inTitleTapBand(down) ? down.x : -1;
+      this.titleTapDownY = down.y;
+      return;
+    }
+    if (event.type !== TouchType.Up && event.type !== TouchType.Cancel) {
+      return;
+    }
+    const downX: number = this.titleTapDownX;
+    const downY: number = this.titleTapDownY;
+    this.titleTapDownX = -1;
+    if (event.type === TouchType.Cancel || downX < 0 || event.changedTouches.length === 0) {
+      return;
+    }
+    const up: TouchObject = event.changedTouches[0];
+    // 位移超阈值视为滑动/拖拽，不触发单击
+    if (Math.abs(up.x - downX) <= 10 && Math.abs(up.y - downY) <= 10 && this.inTitleTapBand(up)) {
+      this.onTitleTap();
+    }
+  }
+
+  /** 触点是否落在标题栏单击带：标题栏 56vp 高度带内，避开左侧返回键与右侧菜单按钮。 */
+  private inTitleTapBand(t: TouchObject): boolean {
+    if (t.y < appState.topRect || t.y > appState.topRect + 56) {
+      return false;
+    }
+    if (!this.isHideBackButton && t.x < 72) {
+      return false;
+    }
+    if (this.pageWidthVp > 0 && t.x > this.pageWidthVp - 130) {
+      return false;
+    }
+    return true;
   }
 
   @Monitor('isShowBarController')
@@ -234,6 +284,7 @@ export struct CommonNav {
     .hideBackButton(this.isHideBackButton)
     .onTouch((event: TouchEvent): void => {
       this.handleTouch(event);
+      this.handleTitleTapTouch(event);
     })
     .onAreaChange((_old: Area, newArea: Area): void => {
       if (typeof newArea.width === 'number') {
