@@ -32,6 +32,11 @@ import {
   FqHongguoSavedSession,
   FqHongguoSessionStore,
 } from '../../core/FqHongguoImport';
+import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
+import {
+  FqAccountRecommendStatus,
+  fqGetAccountRecommendStatus,
+} from '../../core/FqPersonalRecommend';
 
 /** 顶部内容起始偏移（标题栏下方）。 */
 const FQ_HONGGUO_IMPORT_TOP_INSET: number = 56;
@@ -92,6 +97,8 @@ export struct HongguoImportPage {
   @Local loggedIn: boolean = false;
   /** 读取成功的云端收藏（待确认合并）。 */
   @Local favorites: FqHongguoFavorite[] | null = null;
+  /** 当前可用于个性化推荐的账号状态文案。 */
+  @Local recStatusText: string = '未检测到已登录账号，请先在上方登录红果账号';
 
   aboutToAppear(): void {
     // 恢复本机留存的登录态与最近一次收藏预览（filesDir 持久化，退出页面不丢失）
@@ -103,6 +110,7 @@ export struct HongguoImportPage {
         this.favorites = saved.favorites;
       }
     }
+    this.refreshRecommendStatus();
   }
 
   aboutToDisappear(): void {
@@ -152,6 +160,15 @@ export struct HongguoImportPage {
               '选择本页导出的红果收藏 JSON 文件', (): void => {
                 this.runFileImport();
               })
+          }
+        }
+
+        ListItem() {
+          this.SectionHeader('账号个性化推荐')
+        }
+        ListItem() {
+          FqHongguoImportCard() {
+            this.PersonalRecommendCardContent()
           }
         }
 
@@ -297,7 +314,22 @@ export struct HongguoImportPage {
     this.cookie = cookie;
     this.loggedIn = true;
     this.persistSession();
+    this.refreshRecommendStatus();
     this.runFetch(cookie);
+  }
+
+  /** 刷新账号推荐可用状态文案（仅在端侧内存检查登录态，不暴露 Cookie）。 */
+  private refreshRecommendStatus(): void {
+    const status: FqAccountRecommendStatus = fqGetAccountRecommendStatus(getContext(this));
+    if (status.activeSource === 'hongguo') {
+      this.recStatusText = status.fanqieLoggedIn
+        ? '当前生效：红果账号（同时检测到番茄账号，优先红果）'
+        : '当前生效：红果账号（凭证仅留存本机私有目录）';
+    } else if (status.activeSource === 'fanqie') {
+      this.recStatusText = '当前生效：番茄账号（未登录红果时自动使用番茄）';
+    } else {
+      this.recStatusText = '未检测到已登录账号，请先在上方登录红果账号';
+    }
   }
 
   /** 读取云端收藏 → 预览。 */
@@ -470,6 +502,7 @@ export struct HongguoImportPage {
         this.cookie = '';
         this.loggedIn = false;
         this.favorites = null;
+        this.refreshRecommendStatus();
         this.messageIsError = false;
         this.message = '已退出红果账号，下次导入需重新登录。';
       });
@@ -487,6 +520,42 @@ export struct HongguoImportPage {
   // ---------------------------------------------------------------------------
   // 视图
   // ---------------------------------------------------------------------------
+
+  /** 账号个性化推荐开关卡片。 */
+  @Builder
+  private PersonalRecommendCardContent() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.person_crop_circle_fill'))
+          .fontSize(17)
+          .fontColor(['#FFFF7A3D'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FFFF7A3D', 0.12))
+
+      Column({ space: 3 }) {
+        Text('按账号个性化推荐')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text(this.recStatusText)
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: appState.personalRecommend })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          FqAppSettingsStore.setPersonalRecommend(isOn);
+        })
+    }
+    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+    .width('100%')
+  }
 
   @Builder
   private SectionHeader(title: string) {

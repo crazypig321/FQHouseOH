@@ -11,6 +11,7 @@
  */
 
 import { appState } from '../../entryability/AppState';
+import { FqColorUtils } from '../../utils/FqColorUtils';
 import { CommonSheet } from './CommonSheet';
 import {
   FqCacheTaskView,
@@ -23,9 +24,6 @@ import {
 
 /** 缓存分页条粒度（与选集面板 FqStoryPanel 一致 30/段）。 */
 const FQ_CACHE_PAGE_SIZE: number = 30;
-
-/** 主题橙（选中/任务态/下载按钮）。 */
-const FQ_CACHE_ORANGE: string = '#FFFA6725';
 
 @ComponentV2
 export struct FqCacheSheet {
@@ -161,7 +159,7 @@ export struct FqCacheSheet {
       Row() {
         Text(this.allSelected() ? '取消全选' : '全选')
           .fontSize(14)
-          .fontColor(this.pendingCount() === 0 ? $r('sys.color.font_tertiary') : FQ_CACHE_ORANGE)
+          .fontColor(this.pendingCount() === 0 ? $r('sys.color.font_tertiary') : appState.accentColor)
           .padding({ left: 4, right: 4, top: 10, bottom: 10 })
           .onClick((): void => {
             this.toggleSelectAll();
@@ -174,7 +172,7 @@ export struct FqCacheSheet {
           .height(36)
           .fontSize(14)
           .fontColor(Color.White)
-          .backgroundColor(this.selectedIds.size > 0 ? FQ_CACHE_ORANGE : '#33000000')
+          .backgroundColor(this.selectedIds.size > 0 ? appState.accentColor : '#33000000')
           .enabled(this.selectedIds.size > 0)
           .onClick((): void => {
             this.confirmDownload();
@@ -233,7 +231,7 @@ export struct FqCacheSheet {
     .padding({ left: 6, right: 6 })
     .borderRadius(8)
     .backgroundColor(this.cellBg(item))
-    .border({ width: this.cellSelected(item) ? 1 : 0, color: FQ_CACHE_ORANGE })
+    .border({ width: this.cellSelected(item) ? 1 : 0, color: appState.accentColor })
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .onClick((): void => {
@@ -388,19 +386,19 @@ export struct FqCacheSheet {
       if (task.status === FQ_CACHE_TASK_FAILED) {
         return '#FFD33918';
       }
-      return FQ_CACHE_ORANGE;
+      return appState.accentColor;
     }
     if (this.selectedIds.has(item.itemId)) {
-      return FQ_CACHE_ORANGE;
+      return appState.accentColor;
     }
     return $r('sys.color.font_primary');
   }
 
-  /** 缓存格底色：任务/选中橙 8% 底，其余浅色黑 6% 底。 */
+  /** 缓存格底色：任务/选中主题色 8% 底，其余系统卡片底。 */
   private cellBg(item: FqChapter): ResourceColor {
     if (!this.downloadedIds.has(item.itemId)
       && (this.taskViewOf(item.itemId) !== null || this.selectedIds.has(item.itemId))) {
-      return '#14FA6725';
+      return FqColorUtils.withOpacity(appState.accentColor, 0.08);
     }
     return $r('sys.color.comp_background_list_card');
   }

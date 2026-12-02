@@ -22,6 +22,7 @@ import { useSidebarLayout } from '../utils/BreakpointUtils';
 import { LengthMetrics } from '@kit.ArkUI';
 import { themeUtils } from '../utils/ThemeUtils';
 import { FqColorUtils } from '../utils/FqColorUtils';
+import { FqWindowManager } from '../utils/FqWindowManager';
 
 export function titleBarOf(mainTitle: ResourceStr, subTitle?: ResourceStr,
   menus?: Array<HdsNavigationMenuItemOptions>, bottomBuilder?: BottomBuilderParams): TitleBarContentOptions {
@@ -255,6 +256,9 @@ export struct CommonNav {
       // 向全局播控球（Index 层）声明本页是否隐藏球体
       appState.hidePlaybackBall = !this.showPlaybackBall;
       this.onShown()
+      if (!this.embedded) {
+        FqWindowManager.syncStatusBarColor();
+      }
     })
     .onHidden(() => {
       // 隐藏球体的页面（播放器/听书）离开时复位全局标记：
@@ -263,6 +267,12 @@ export struct CommonNav {
         appState.hidePlaybackBall = false;
       }
       this.onHidden()
+      if (!this.embedded) {
+        FqWindowManager.syncStatusBarColor();
+        setTimeout((): void => {
+          FqWindowManager.syncStatusBarColor();
+        }, 0);
+      }
     })
     .dynamicHideTitleBar({
       hideBottomBuilder: this.isSearchBarScroller,

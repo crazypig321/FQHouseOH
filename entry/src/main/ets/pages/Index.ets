@@ -35,7 +35,8 @@ import { useSidebarLayout } from '../utils/BreakpointUtils';
 import { PcMainLayout } from '../view/pcUI/PcMainLayout';
 import { FqContinueKit } from '../utils/continue/FqContinueKit';
 import { FqShareKit } from '../utils/share/FqShareKit';
-import { fqPhysicalIndexOf, fqVisibleTabIndexes, fqIsDramaTabActive } from '../model/FqTabsModels';
+import { fqPhysicalIndexOf, fqVisibleTabIndexes, fqIsDramaDarkSurfaceActive } from '../model/FqTabsModels';
+import { FqWindowManager } from '../utils/FqWindowManager';
 
 @Entry
 @ComponentV2
@@ -115,10 +116,17 @@ struct Index {
     return useSidebarLayout(appState.WidthBp, appState.windowWidthVp, appState.displayWidthVp);
   }
 
-  /** 底栏渐变遮罩：短剧页（沉浸视频流）透明不遮画面，其余 Tab 用默认渐变。 */
+  /** 底栏渐变遮罩：仅短剧「推荐」沉浸视频流透明不遮画面，其余频道与 Tab 用默认渐变。 */
   @Computed
   get tabGradientMask(): HdsTabsBackgroundStyle | undefined {
-    return fqIsDramaTabActive() ? { maskColor: Color.Transparent } : undefined;
+    return fqIsDramaDarkSurfaceActive() ? { maskColor: Color.Transparent } : undefined;
+  }
+
+  /** 主 Tab / 短剧频道 / Tab 显示设置变化时同步状态栏前景色（深底白字 / 浅底黑字）。 */
+  @Monitor('appStateUse.currTabsIndex', 'appStateUse.dramaChannelIndex',
+    'appStateUse.dramaPageEnabled', 'appStateUse.mineSettingsStyle')
+  onMainTabSurfaceChange(): void {
+    FqWindowManager.setMainTabDark(fqIsDramaDarkSurfaceActive());
   }
 
   aboutToAppear(): void {
@@ -128,6 +136,7 @@ struct Index {
     this.mainTabIndex = fqPhysicalIndexOf(startupTab, appState.mineSettingsStyle);
     this.currentLogicalTab = fqVisibleTabIndexes(appState.mineSettingsStyle)[this.mainTabIndex] ?? 0;
     appState.currTabsIndex = this.mainTabIndex;
+    FqWindowManager.setMainTabDark(fqIsDramaDarkSurfaceActive());
     appState.switchMainTab = (index: number): void => {
       // index 为逻辑下标（MENU_CONFIG 序），按当前显示样式映射为物理下标再切换
       const physical: number = fqPhysicalIndexOf(index, appState.mineSettingsStyle);

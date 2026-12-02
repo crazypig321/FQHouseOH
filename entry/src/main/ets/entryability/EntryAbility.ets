@@ -47,6 +47,7 @@ import { themeUtils } from '../utils/ThemeUtils';
 import { FqSmartReach } from '../utils/FqSmartReach';
 import { FqContinueKit } from '../utils/continue/FqContinueKit';
 import { FqShareKit } from '../utils/share/FqShareKit';
+import { FqWindowManager } from '../utils/FqWindowManager';
 
 const DOMAIN = 0x0000;
 
@@ -159,6 +160,7 @@ export default class EntryAbility extends UIAbility {
   private applyColorMode(colorMode: ConfigurationConstant.ColorMode): void {
     appState.isDark = colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
     themeUtils.colorModeChange(colorMode);
+    FqWindowManager.syncStatusBarColor(true);
   }
 
   private syncColorMode(): void {
@@ -169,6 +171,7 @@ export default class EntryAbility extends UIAbility {
       appState.isDark = isDark;
       themeUtils.colorModeChange(isDark ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
         : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
+      FqWindowManager.syncStatusBarColor(true);
     } catch (error) {
       // 读取失败保持默认浅色
     }
@@ -185,6 +188,7 @@ export default class EntryAbility extends UIAbility {
       const listener: mediaquery.MediaQueryListener =
         mediaquery.matchMediaSync('(dark-mode: true)');
       appState.isDark = listener.matches;
+      FqWindowManager.syncStatusBarColor(true);
       hilog.info(DOMAIN, 'testTag', 'dark-mode matches: %{public}s', `${listener.matches}`);
       listener.on('change', (result: mediaquery.MediaQueryResult) => {
         const isDark: boolean = result.matches === true;
@@ -221,6 +225,7 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
       // 沉浸式：页面铺满全屏（状态栏与底部手势区由组件自行避让）
       const mainWindow: window.Window = windowStage.getMainWindowSync();
+      FqWindowManager.attachWindow(mainWindow);
       this.watchColorMode();
       // 屏幕物理尺寸入全局状态（供阅读器排版视口等使用）
       const displayData: display.Display = display.getDefaultDisplaySync();
@@ -262,6 +267,7 @@ export default class EntryAbility extends UIAbility {
         try {
           mainWindow.on('windowStatusChange', (status: window.WindowStatusType): void => {
             appState.windowStatus = status;
+            FqWindowManager.syncStatusBarColor(true);
           });
         } catch (error) {
           // 不支持窗口形态监听的设备忽略
@@ -332,6 +338,9 @@ export default class EntryAbility extends UIAbility {
     // Ability has brought to foreground
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onForeground');
     appState.appInBackground = false;
+    // 退后台后系统会自动回收常亮锁，切回前台按活跃播放态重申常亮并刷新状态栏前景色
+    FqWindowManager.syncStatusBarColor(true);
+    FqWindowManager.reassertKeepScreenOn();
   }
 
   onBackground(): void {

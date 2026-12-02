@@ -12,9 +12,9 @@ export interface MenuItem {
 }
 
 export function tabBarSymbolOf(item: MenuItem): TabBarSymbol {
-  // 短剧页（沉浸黑底、底栏渐变遮罩透明）未选中图标固定用深色模式的浅色，
-  // 其余 Tab 跟随系统深浅色
-  const normalColor: ResourceColor = fqIsDramaTabActive()
+  // 仅短剧页「推荐」全屏黑底视频流时未选中图标用浅色，
+  // 短剧页其他频道（看剧/漫剧/最近/收藏）及所有其余 Tab 均跟随系统深浅色
+  const normalColor: ResourceColor = fqIsDramaDarkSurfaceActive()
     ? '#E6FFFFFF' : $r('sys.color.icon_primary');
   const normal: SymbolGlyphModifier = new SymbolGlyphModifier(item.icon)
     .renderingStrategy(SymbolRenderingStrategy.SINGLE)
@@ -85,10 +85,16 @@ export function fqLogicalIndexOf(physicalIndex: number, style: number): number {
   return visible[physicalIndex] ?? 0;
 }
 
-/** 当前主 Tab 是否停在短剧页（短剧页关闭时恒 false；底栏配色/渐变遮罩判断用）。 */
+/** 当前主 Tab 是否停在短剧页（短剧页关闭时恒 false）。 */
 export function fqIsDramaTabActive(): boolean {
   if (!appState.dramaPageEnabled) {
     return false;
   }
   return fqLogicalIndexOf(appState.currTabsIndex, appState.mineSettingsStyle) === 1;
+}
+
+/** 当前是否停在短剧页的深底沉浸视频面（仅短剧 Tab 激活且停在推荐频道 0；
+ *  其余频道跟随应用深浅色，底栏与状态栏与其他主 Tab 一致）。 */
+export function fqIsDramaDarkSurfaceActive(): boolean {
+  return fqIsDramaTabActive() && appState.dramaChannelIndex === 0;
 }

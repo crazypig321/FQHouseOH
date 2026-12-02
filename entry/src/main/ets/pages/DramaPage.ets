@@ -19,13 +19,14 @@
  *   切后台走 backgroundPauseHandlers（不自动恢复）；常亮跟随可见性。
  */
 
-import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { CommonNav } from '../view/CommonNav';
 import { CommonLoading } from '../view/CommonCom';
 import { FqMediaItem, FqChapter, fqKindToTab } from '../model/FqModels';
+import { fqIsDramaTabActive } from '../model/FqTabsModels';
 import { PlayerNavParams, SearchNavParams, fqPushBookOrDetail, ROUTE_PLAYER, ROUTE_SEARCH } from '../model/FqNavModels';
 import { FqHomeFeed, FqHomeSource, FQ_SOURCE_SEARCH_PAGED, FQ_SOURCE_SEARCH } from '../core/FqHomeFeed';
+import { FqHomeCache } from '../core/FqHomeCache';
 import { FqBackend, fqErrorMessage } from '../core/FqBackend';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../core/FqWatchedStore';
 import { FqShelfStore } from '../core/FqShelfStore';
@@ -33,6 +34,7 @@ import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
 import { FqDramaCacheStore } from '../core/FqDramaCacheStore';
 import { fqAudioSession } from '../core/FqAudioSession';
 import { NavPathUtils } from '../utils/NavPathUtils';
+import { FqWindowManager } from '../utils/FqWindowManager';
 import { appState, AppState } from '../entryability/AppState';
 import { FqStoryPanel } from '../view/FqStoryPanel';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
@@ -107,7 +109,7 @@ function fqDramaGridSubLabel(item: FqMediaItem): string {
   return parts.join('·');
 }
 
-/** 看剧/漫剧海报网格（深色卡：封面 + 剧名 + 「分类·集数」；点击直进播放页）。 */
+/** 看剧/漫剧海报网格（跟随应用深浅色与主色调：封面 + 剧名 + 「分类·集数」；点击直进播放页）。 */
 @ComponentV2
 struct FqDramaPosterGrid {
   @Param grid: FqDramaGridState = new FqDramaGridState();
@@ -122,10 +124,10 @@ struct FqDramaPosterGrid {
   build() {
     if (this.grid.loading && this.grid.items.length === 0) {
       Column({ space: 12 }) {
-        CommonLoading({ loadColor: Color.White })
+        CommonLoading({ loadColor: appState.accentColor })
         Text('正在加载…')
           .fontSize(14)
-          .fontColor('#B3FFFFFF')
+          .fontColor($r('sys.color.font_secondary'))
       }
       .width('100%')
       .height('100%')
@@ -138,16 +140,15 @@ struct FqDramaPosterGrid {
       Column({ space: 16 }) {
         Text(this.grid.errorMsg)
           .fontSize(14)
-          .fontColor('#B3FFFFFF')
+          .fontColor($r('sys.color.font_secondary'))
           .textAlign(TextAlign.Center)
           .padding({ left: 24, right: 24 })
         Button('重试')
           .fontSize(14)
           .fontColor(Color.White)
-          .backgroundColor(Color.Transparent)
-          .borderRadius(17)
-          .border({ width: 1, color: '#80FFFFFF' })
-          .padding({ left: 22, right: 22, top: 6, bottom: 6 })
+          .backgroundColor(appState.accentColor)
+          .borderRadius(18)
+          .padding({ left: 24, right: 24, top: 7, bottom: 7 })
           .onClick((): void => {
             this.retryClick();
           })
@@ -161,7 +162,7 @@ struct FqDramaPosterGrid {
       Column() {
         Text(this.emptyText)
           .fontSize(14)
-          .fontColor('#B3FFFFFF')
+          .fontColor($r('sys.color.font_secondary'))
       }
       .width('100%')
       .height('100%')
@@ -176,13 +177,15 @@ struct FqDramaPosterGrid {
               Image(FqBackend.get().resourceUrl(item.cover))
                 .width('100%')
                 .aspectRatio(0.72)
-                .borderRadius(8)
+                .borderRadius(10)
                 .objectFit(ImageFit.Cover)
                 .draggable(false)
-                .backgroundColor('#1AFFFFFF')
+                .backgroundColor($r('sys.color.comp_background_secondary'))
+                .border({ width: 0.5, color: $r('sys.color.comp_divider') })
               Text(item.title)
                 .fontSize(13)
-                .fontColor('#E6FFFFFF')
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .textAlign(TextAlign.Start)
@@ -190,7 +193,7 @@ struct FqDramaPosterGrid {
                 .margin({ top: 6 })
               Text(fqDramaGridSubLabel(item))
                 .fontSize(11)
-                .fontColor('#80FFFFFF')
+                .fontColor($r('sys.color.font_secondary'))
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .textAlign(TextAlign.Start)
@@ -205,7 +208,7 @@ struct FqDramaPosterGrid {
         if (this.grid.hasMore) {
           ListItem() {
             Column() {
-              CommonLoading({ loadColor: Color.White })
+              CommonLoading({ sizeValue: 20, loadColor: appState.accentColor })
             }
             .height(48)
             .width('100%')
@@ -228,7 +231,7 @@ struct FqDramaPosterGrid {
   }
 }
 
-/** 最近/收藏网格（fqapp _HistoryCard：封面 + 中央播放 + 漫剧角标 + 「已看到第N集」）。 */
+/** 最近/收藏网格（跟随应用深浅色：封面 + 中央播放 + 漫剧角标 + 「已看到第N集」）。 */
 @ComponentV2
 struct FqDramaHistoryGrid {
   @Param cards: FqDramaHistoryCardData[] = [];
@@ -244,7 +247,7 @@ struct FqDramaHistoryGrid {
       Column() {
         Text(this.emptyText)
           .fontSize(14)
-          .fontColor('#B3FFFFFF')
+          .fontColor($r('sys.color.font_secondary'))
       }
       .width('100%')
       .height('100%')
@@ -260,10 +263,11 @@ struct FqDramaHistoryGrid {
                 Image(FqBackend.get().resourceUrl(card.cover))
                   .width('100%')
                   .aspectRatio(0.714)
-                  .borderRadius(8)
+                  .borderRadius(10)
                   .objectFit(ImageFit.Cover)
                   .draggable(false)
-                  .backgroundColor('#1AFFFFFF')
+                  .backgroundColor($r('sys.color.comp_background_secondary'))
+                  .border({ width: 0.5, color: $r('sys.color.comp_divider') })
                 Row() {
                   SymbolGlyph($r('sys.symbol.play_fill'))
                     .fontSize(18)
@@ -282,7 +286,7 @@ struct FqDramaHistoryGrid {
                     .fontColor(Color.White)
                     .padding({ left: 6, right: 6, top: 2, bottom: 2 })
                     .borderRadius(4)
-                    .backgroundColor('#66000000')
+                    .backgroundColor('#99000000')
                     .layoutGravity(LocalizedAlignment.TOP_START)
                     .margin(6)
                 }
@@ -290,7 +294,8 @@ struct FqDramaHistoryGrid {
               .width('100%')
               Text(card.title)
                 .fontSize(13)
-                .fontColor('#E6FFFFFF')
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .textAlign(TextAlign.Start)
@@ -299,7 +304,7 @@ struct FqDramaHistoryGrid {
               if (card.subtitle.length > 0) {
                 Text(card.subtitle)
                   .fontSize(11)
-                  .fontColor('#80FFFFFF')
+                  .fontColor($r('sys.color.font_secondary'))
                   .maxLines(1)
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .textAlign(TextAlign.Start)
@@ -373,6 +378,8 @@ export struct DramaPage {
   private feed: FqHomeFeed = new FqHomeFeed([
     FqHomeSource.homepageFallback(16, 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0),
   ]);
+  /** 建流时的「按账号个性化推荐」档位（切换开关回页后自动重拉推荐流）。 */
+  private feedPersonalFlag: boolean = appState.personalRecommend;
   /** feed 首屏加载令牌（销毁后旧请求作废）。 */
   private feedToken: number = 0;
   /** 翻页进行中（触底预取防重入）。 */
@@ -419,14 +426,24 @@ export struct DramaPage {
   private visibilityPaused: boolean = false;
   /** 切后台主动暂停回调（EntryAbility onBackground 调用）。 */
   private backgroundPause: () => void = (): void => {};
-  /** 主窗口（常亮开关用）。 */
-  private mainWin: window.Window | null = null;
+  /** 播放中常亮重申时间戳（20s 一次，抵御系统媒体中断后自动回收常亮锁）。 */
+  private lastKeepScreenReassertAt: number = 0;
   /** 页面布局宽（vp；视频 contain 矩形用）。 */
   @Local layoutW: number = 0;
   /** 页面布局高（vp）。 */
   @Local layoutH: number = 0;
 
+  /** 播放器播放/缓冲状态变化时同步屏幕常亮（播放恢复或缓冲结束重申常亮，暂停释放）。 */
+  @Monitor('player.state.playing', 'player.state.buffering')
+  onPlayerStateChange(): void {
+    const resuming: boolean = this.player.state.playing && !this.player.state.buffering;
+    this.syncKeepScreenOn(resuming);
+  }
+
   aboutToAppear(): void {
+    appState.dramaChannelIndex = this.channelIndex;
+    this.feedPersonalFlag = appState.personalRecommend;
+    FqHomeCache.init(getContext(this));
     FqWatchedStore.init(getContext(this));
     FqShelfStore.init(getContext(this));
     this.player.stream.eof.listen((eof: boolean): void => {
@@ -438,20 +455,34 @@ export struct DramaPage {
       if (pos > 0 && !this.episodeLoading) {
         this.hasDisplayed = true;
         this.videoStarted = true;
+        const now: number = Date.now();
+        if (now - this.lastKeepScreenReassertAt >= 20000) {
+          this.lastKeepScreenReassertAt = now;
+          this.syncKeepScreenOn(true);
+        }
       }
     });
     // 切后台主动暂停（图标/状态一致，回前台不自动恢复）
     this.backgroundPause = (): void => {
       this.player.pause();
       this.saveCurrentProgress();
+      FqWindowManager.setKeepScreenOn('drama_feed', false);
     };
     appState.backgroundPauseHandlers.push(this.backgroundPause);
-    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
-      this.mainWin = win;
-    }).catch((): void => {
-      // 常亮设置失败不影响播放
-    });
-    this.loadFeed();
+    // 冷启动优先读本地首屏缓存：秒出上次海报与信息层并立即起播，不再空等纯黑加载页
+    const cachedItems: FqMediaItem[] = FqHomeCache.loadDramaFeedItems();
+    if (cachedItems.length > 0) {
+      this.feed.continueFrom(cachedItems);
+      this.feedItems = cachedItems;
+      this.feedLoading = false;
+      this.feedErrorMsg = '';
+      this.activate(0);
+      if (cachedItems.length <= 2) {
+        void this.loadMoreFeed();
+      }
+    } else {
+      this.loadFeed();
+    }
   }
 
   aboutToDisappear(): void {
@@ -469,7 +500,7 @@ export struct DramaPage {
     }
     this.markCurrentWatched();
     this.saveCurrentProgress();
-    this.setKeepScreenOn(false);
+    FqWindowManager.setKeepScreenOn('drama_feed', false);
     this.player.stop();
     this.player.destroy();
   }
@@ -488,6 +519,7 @@ export struct DramaPage {
       this.feedItems = this.feed.items();
       this.feedLoading = false;
       if (this.feedItems.length > 0) {
+        FqHomeCache.saveDramaFeedItems(this.feedItems);
         this.activate(0);
       }
     } catch (error) {
@@ -499,6 +531,17 @@ export struct DramaPage {
     }
   }
 
+  /** 保存当前起点的推荐流缓存（优先从当前播放卡往后保存，下次冷启直接衔接新鲜剧目）。 */
+  private persistFeedCache(): void {
+    if (this.feedItems.length === 0) {
+      return;
+    }
+    const start: number = this.activeIndex > 0 && this.activeIndex < this.feedItems.length
+      ? this.activeIndex : 0;
+    const tail: FqMediaItem[] = this.feedItems.slice(start);
+    FqHomeCache.saveDramaFeedItems(tail.length > 0 ? tail : this.feedItems);
+  }
+
   /** feed 翻页预取（邻卡触发）。失败不静默：fqapp 翻页失败整页报错 + 点击重试。 */
   private async loadMoreFeed(): Promise<void> {
     if (this.loadMoreInFlight || !this.feed.hasMore) {
@@ -507,13 +550,20 @@ export struct DramaPage {
     this.loadMoreInFlight = true;
     const token: number = this.feedToken;
     try {
-      await this.feed.loadMore();
+      await FqBackend.get().start(getContext(this));
+      let added: number = await this.feed.loadMore();
+      let scan: number = 0;
+      while (added === 0 && this.feed.hasMore && token === this.feedToken && scan < 3) {
+        scan += 1;
+        added = await this.feed.loadMore();
+      }
       if (token !== this.feedToken) {
         return;
       }
       const items: FqMediaItem[] = this.feed.items();
       if (items.length > this.feedItems.length) {
         this.feedItems = items;
+        this.persistFeedCache();
       }
       // 翻页失败可见（fqapp：state.error 换错误页，不能静默谎称已到底）。
       if (this.feed.moreError.length > 0 && !this.feed.hasMore) {
@@ -613,10 +663,30 @@ export struct DramaPage {
       : FqHomeSource.hongguoCatalog('comic_series', 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)];
   }
 
+  /** 检查「账号个性化推荐」开关变化：仅在短剧页重新可见时刷新推荐流与网格，避免后台偷播。 */
+  private syncPersonalRecommendChange(): void {
+    if (this.feedPersonalFlag === appState.personalRecommend) {
+      return;
+    }
+    this.feedPersonalFlag = appState.personalRecommend;
+    this.watchGrid.loaded = false;
+    this.manjuGrid.loaded = false;
+    this.loadToken += 1;
+    this.player.stop();
+    this.feedItems = [];
+    this.activeIndex = -1;
+    this.activeContentId = '';
+    this.videoStarted = false;
+    this.tabPaused = false;
+    this.channelPaused = false;
+    this.loadFeed();
+  }
+
   /** 主 Tab 切换：切走暂停存档（tabPaused），切回短剧主 Tab 自动续播。 */
   @Monitor('appStateUse.currTabsIndex')
   onMainTabChange(): void {
-    if (appState.currTabsIndex === 1) {
+    if (fqIsDramaTabActive()) {
+      this.syncPersonalRecommendChange();
       // 切回短剧 Tab：设置里「视频播放源」档位变化时重建当前网格频道数据
       if (this.channelIndex === 1) {
         this.ensureGrid(this.watchGrid, this.watchGridSources());
@@ -627,10 +697,14 @@ export struct DramaPage {
         this.tabPaused = false;
         if (this.channelIndex === 0) {
           this.player.play();
+          FqWindowManager.setKeepScreenOn('drama_feed', this.pageVisible && !appState.appInBackground, true);
+          return;
         }
       }
+      this.syncKeepScreenOn(true);
       return;
     }
+    FqWindowManager.setKeepScreenOn('drama_feed', false);
     if (this.player.state.playing) {
       this.tabPaused = true;
       this.player.pause();
@@ -647,7 +721,9 @@ export struct DramaPage {
     }
     const wasFeed: boolean = this.channelIndex === 0;
     this.channelIndex = index;
+    appState.dramaChannelIndex = index;
     if (wasFeed) {
+      FqWindowManager.setKeepScreenOn('drama_feed', false);
       if (this.player.state.playing) {
         this.channelPaused = true;
         this.player.pause();
@@ -659,6 +735,9 @@ export struct DramaPage {
       this.channelPaused = false;
       this.visibilityPaused = false;
       this.player.play();
+      FqWindowManager.setKeepScreenOn('drama_feed', this.shouldAutoPlay(), true);
+    } else {
+      this.syncKeepScreenOn(index === 0);
     }
     if (index === 1) {
       // 看剧网格：「自动切换」红果 catalog 优先（ID 与番茄互通），失败/熔断回退番茄 t8；
@@ -787,6 +866,7 @@ export struct DramaPage {
       this.loadMoreFeed();
     }
     this.activate(index);
+    this.persistFeedCache();
   }
 
   /** 激活一卡：结算旧剧进度 → 拉目录 → 定位续播集 → 起播。 */
@@ -936,7 +1016,7 @@ export struct DramaPage {
     * 条件不满足时加载完成只 open 不起播（避免切页/切频道后仍有声音）。 */
   private shouldAutoPlay(): boolean {
     return this.channelIndex === 0
-      && appState.currTabsIndex === 1
+      && fqIsDramaTabActive()
       && this.pageVisible
       && !appState.appInBackground;
   }
@@ -952,6 +1032,9 @@ export struct DramaPage {
     const autoplay: boolean = this.shouldAutoPlay();
     if (this.surfaceReady) {
       this.player.open(media, autoplay);
+      if (autoplay) {
+        FqWindowManager.setKeepScreenOn('drama_feed', true, true);
+      }
     } else {
       this.pendingOpenMedia = media;
       this.pendingOpenAutoplay = autoplay;
@@ -959,7 +1042,7 @@ export struct DramaPage {
     if (!autoplay) {
       if (this.channelIndex !== 0) {
         this.channelPaused = true;
-      } else if (appState.currTabsIndex !== 1) {
+      } else if (!fqIsDramaTabActive()) {
         this.tabPaused = true;
       } else if (!this.pageVisible) {
         this.visibilityPaused = true;
@@ -976,7 +1059,11 @@ export struct DramaPage {
     const pending: Media | null = this.pendingOpenMedia;
     if (pending !== null) {
       this.pendingOpenMedia = null;
-      this.player.open(pending, this.pendingOpenAutoplay);
+      const autoplay: boolean = this.pendingOpenAutoplay && this.shouldAutoPlay();
+      this.player.open(pending, autoplay);
+      if (autoplay) {
+        FqWindowManager.setKeepScreenOn('drama_feed', true, true);
+      }
     }
   }
 
@@ -991,7 +1078,9 @@ export struct DramaPage {
     } else {
       this.player.playOrPause();
     }
-    this.showFeedback(!wasPlaying);
+    const nowPlaying: boolean = !wasPlaying;
+    this.showFeedback(nowPlaying);
+    FqWindowManager.setKeepScreenOn('drama_feed', nowPlaying && this.shouldAutoPlay(), nowPlaying);
     if (wasPlaying) {
       this.saveCurrentProgress();
     }
@@ -1231,24 +1320,33 @@ export struct DramaPage {
     return (this.layoutH - this.videoRectHeight()) * FQ_DRAMA_LANDSCAPE_LIFT;
   }
 
-  /** 常亮开关（失败静默）。 */
-  private setKeepScreenOn(on: boolean): void {
-    if (this.mainWin !== null) {
-      this.mainWin.setWindowKeepScreenOn(on).catch((): void => {
-        // 常亮设置失败不影响播放
-      });
-    }
+  /** 当前是否处于深底沉浸视频面（仅推荐频道 0；看剧/漫剧/最近/收藏跟随应用深浅色与品牌渐变）。 */
+  private isDarkFeedMode(): boolean {
+    return this.channelIndex === 0;
   }
 
-  /** 可见性变化：隐藏时自暂停（visibilityPaused 置位）+ 关常亮；可见时续播 + 开常亮；
+  /** 按当前前台可见播放态同步屏幕常亮（走 FqWindowManager 按 owner 持锁，避免与播放页互踩）。 */
+  private syncKeepScreenOn(forceReassert: boolean = false): void {
+    const shouldKeep: boolean = fqIsDramaTabActive()
+      && this.channelIndex === 0
+      && this.pageVisible
+      && !appState.appInBackground
+      && this.player.state.playing;
+    FqWindowManager.setKeepScreenOn('drama_feed', shouldKeep, forceReassert);
+  }
+
+  /** 可见性变化：隐藏时自暂停（visibilityPaused 置位）+ 释放本页常亮；可见时续播 + 同步常亮与状态栏；
     * 最近/收藏频道顺带刷新（从播放页返回进度/历史可能已变）。 */
   private onVisibleAreaChanged(currentRatio: number): void {
     this.pageVisible = currentRatio > 0;
+    FqWindowManager.syncStatusBarColor();
     if (this.pageVisible) {
-      this.setKeepScreenOn(true);
-      if (this.visibilityPaused && this.channelIndex === 0 && appState.currTabsIndex === 1) {
+      if (this.visibilityPaused && this.channelIndex === 0 && fqIsDramaTabActive()) {
         this.visibilityPaused = false;
         this.player.play();
+        FqWindowManager.setKeepScreenOn('drama_feed', !appState.appInBackground, true);
+      } else {
+        this.syncKeepScreenOn(true);
       }
       if (this.channelIndex === 3) {
         this.refreshRecentCards();
@@ -1257,7 +1355,7 @@ export struct DramaPage {
       }
       return;
     }
-    this.setKeepScreenOn(false);
+    FqWindowManager.setKeepScreenOn('drama_feed', false);
     if (this.player.state.playing) {
       this.visibilityPaused = true;
       this.player.pause();
@@ -1294,7 +1392,7 @@ export struct DramaPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(Color.Black)
+    .backgroundColor(this.isDarkFeedMode() ? Color.Black : Color.Transparent)
     .bindSheet(this.catalogSheetVisible, this.CatalogSheetBuilder(),
       FqSheetOptions((): void => {
         this.closeCatalogSheet();
@@ -1310,7 +1408,7 @@ export struct DramaPage {
     Column() {
       if (this.feedLoading) {
       Column({ space: 12 }) {
-        CommonLoading({ loadColor: Color.White })
+        CommonLoading({ loadColor: appState.accentColor })
         Text('正在加载短剧…')
           .fontSize(14)
           .fontColor('#B3FFFFFF')
@@ -1329,10 +1427,9 @@ export struct DramaPage {
         Button('重试')
           .fontSize(14)
           .fontColor(Color.White)
-          .backgroundColor(Color.Transparent)
-          .borderRadius(17)
-          .border({ width: 1, color: '#80FFFFFF' })
-          .padding({ left: 22, right: 22, top: 6, bottom: 6 })
+          .backgroundColor(appState.accentColor)
+          .borderRadius(18)
+          .padding({ left: 24, right: 24, top: 7, bottom: 7 })
           .onClick((): void => {
             this.loadFeed();
           })
@@ -1453,10 +1550,11 @@ export struct DramaPage {
           Text(label)
             .fontSize(12)
             .fontWeight(this.recentFilterIndex === index ? FontWeight.Bold : FontWeight.Normal)
-            .fontColor(this.recentFilterIndex === index ? Color.White : '#80FFFFFF')
+            .fontColor(this.recentFilterIndex === index ? Color.White : $r('sys.color.font_secondary'))
             .padding({ left: 12, right: 12, top: 5, bottom: 5 })
             .borderRadius(14)
-            .backgroundColor(this.recentFilterIndex === index ? '#33FFFFFF' : Color.Transparent)
+            .backgroundColor(this.recentFilterIndex === index
+              ? appState.accentColor : $r('sys.color.comp_background_tertiary'))
             .onClick((): void => {
               this.selectRecentFilter(index);
             })
@@ -1490,10 +1588,11 @@ export struct DramaPage {
           Text(label)
             .fontSize(12)
             .fontWeight(this.favoriteFilterIndex === index ? FontWeight.Bold : FontWeight.Normal)
-            .fontColor(this.favoriteFilterIndex === index ? Color.White : '#80FFFFFF')
+            .fontColor(this.favoriteFilterIndex === index ? Color.White : $r('sys.color.font_secondary'))
             .padding({ left: 12, right: 12, top: 5, bottom: 5 })
             .borderRadius(14)
-            .backgroundColor(this.favoriteFilterIndex === index ? '#33FFFFFF' : Color.Transparent)
+            .backgroundColor(this.favoriteFilterIndex === index
+              ? appState.accentColor : $r('sys.color.comp_background_tertiary'))
             .onClick((): void => {
               this.selectFavoriteFilter(index);
             })
@@ -1518,25 +1617,26 @@ export struct DramaPage {
     .padding({ top: appState.topRect + FQ_DRAMA_CHROME_HEIGHT + 4 })
   }
 
-  /** 顶部悬浮层：搜索行（51）+ 频道条（38），状态栏下对齐。 */
+  /** 顶部悬浮层：搜索行（51）+ 频道条（38），状态栏下对齐；推荐频道暗色遮罩保证状态栏/顶栏可读，
+   *  其余频道跟随系统深浅色与微弱毛玻璃底避免滚动封面叠字。 */
   @Builder
   private TopChrome() {
     Column() {
-      // 搜索行（fqapp _TopBar：半透明胶囊，漫剧频道提示语不同）
+      // 搜索行（半透明胶囊，漫剧频道提示语不同）
       Row() {
         Row({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.magnifyingglass'))
             .fontSize(15)
-            .fontColor(['#99FFFFFF'])
+            .fontColor([this.isDarkFeedMode() ? '#CCFFFFFF' : $r('sys.color.icon_secondary')])
           Text(this.channelIndex === 2 ? '搜索漫剧' : '搜索短剧')
             .fontSize(13)
-            .fontColor('#99FFFFFF')
+            .fontColor(this.isDarkFeedMode() ? '#CCFFFFFF' : $r('sys.color.font_tertiary'))
         }
         .layoutWeight(1)
         .height(36)
         .borderRadius(18)
-        .backgroundColor('#2E000000')
-        .border({ width: 0.5, color: '#26FFFFFF' })
+        .backgroundColor(this.isDarkFeedMode() ? '#2E000000' : $r('sys.color.comp_background_tertiary'))
+        .border({ width: 0.5, color: this.isDarkFeedMode() ? '#26FFFFFF' : $r('sys.color.comp_divider') })
         .padding({ left: 14, right: 14 })
         .alignItems(VerticalAlign.Center)
         .onClick((): void => {
@@ -1550,7 +1650,7 @@ export struct DramaPage {
       .onClick((): void => {
         this.openSearch();
       })
-      // 频道条（fqapp：tab 16→24sp 动画 180ms easeOutCubic + 3dp 指示条）
+      // 频道条（tab 16→24sp 动画 180ms + 3dp 主题色指示条）
       Scroll() {
         Row() {
           ForEach(FQ_DRAMA_CHANNELS, (label: string, index: number) => {
@@ -1567,17 +1667,33 @@ export struct DramaPage {
     }
     .width('100%')
     .padding({ top: appState.topRect })
+    .backgroundBlurStyle(this.isDarkFeedMode() ? BlurStyle.NONE : BlurStyle.Thin)
+    .linearGradient(this.topChromeGradient())
     .layoutGravity(LocalizedAlignment.TOP)
   }
 
-  /** 频道条单 tab（字号/指示条动画）。 */
+  /** 推荐频道顶部暗色渐变遮罩（保障亮色画面下白色状态栏与搜索/频道条清晰可读）。 */
+  private topChromeGradient(): LinearGradientOptions | undefined {
+    if (!this.isDarkFeedMode()) {
+      return undefined;
+    }
+    const options: LinearGradientOptions = {
+      angle: 180,
+      colors: [['#73000000', 0], ['#00000000', 1]],
+    };
+    return options;
+  }
+
+  /** 频道条单 tab（字号/主题色指示条动画；推荐频道白字、其余频道随系统深浅色）。 */
   @Builder
   private ChannelTab(label: string, index: number) {
     Column() {
       Text(label)
         .fontSize(this.channelIndex === index ? 24 : 16)
         .fontWeight(this.channelIndex === index ? FontWeight.Bold : FontWeight.Normal)
-        .fontColor(this.channelIndex === index ? Color.White : '#99FFFFFF')
+        .fontColor(this.isDarkFeedMode()
+          ? (this.channelIndex === index ? Color.White : '#B3FFFFFF')
+          : (this.channelIndex === index ? $r('sys.color.font_primary') : $r('sys.color.font_secondary')))
         .maxLines(1)
         .animation({ duration: 180, curve: Curve.EaseOut })
         .height(32)
@@ -1585,7 +1701,7 @@ export struct DramaPage {
         .width(16)
         .height(3)
         .borderRadius(2)
-        .backgroundColor(this.channelIndex === index ? Color.White : Color.Transparent)
+        .backgroundColor(this.channelIndex === index ? appState.accentColor : Color.Transparent)
         .animation({ duration: 180, curve: Curve.EaseOut })
     }
     .padding({ left: 14, right: 14 })
@@ -1675,7 +1791,7 @@ export struct DramaPage {
           .padding({ left: 12, right: 12 })
           .trackThickness(2)
           .trackColor('#4DFFFFFF')
-          .selectedColor('#1AFFFFFF')
+          .selectedColor(appState.accentColor)
           .blockColor(Color.White)
           .blockSize({ width: 8, height: 8 })
           .layoutGravity(LocalizedAlignment.BOTTOM)
@@ -1700,7 +1816,7 @@ export struct DramaPage {
             Row({ space: 5 }) {
               SymbolGlyph($r('sys.symbol.play_fill'))
                 .fontSize(12)
-                .fontColor([Color.White])
+                .fontColor([appState.accentColor])
               Text(this.pillLabel(item))
                 .fontSize(13)
                 .fontWeight(FontWeight.Bold)
@@ -1818,19 +1934,21 @@ export struct DramaPage {
       }
       .layoutGravity(LocalizedAlignment.BOTTOM)
       .padding({ left: 12, right: 12, bottom: this.bottomInset() + 28 })
-      // 加载遮罩（官方 opening：目录/集流取流中）
+      // 加载提示胶囊（目录/集流取流中）：紧凑半透明浮层居中，不整屏压黑遮盖封面海报
       if (index === this.activeIndex && (this.directoryLoading || this.episodeLoading)) {
-        Column({ space: 14 }) {
-          CommonLoading({ loadColor: Color.White })
+        Column({ space: 10 }) {
+          CommonLoading({ sizeValue: 28, loadColor: appState.accentColor })
           Text('视频加载中，请稍后')
-            .fontSize(13)
-            .fontColor('#B3FFFFFF')
+            .fontSize(12)
+            .fontColor('#E6FFFFFF')
         }
-        .width('100%')
-        .height('100%')
+        .padding({ left: 18, right: 18, top: 14, bottom: 14 })
+        .borderRadius(16)
         .backgroundColor('#8C000000')
         .justifyContent(FlexAlign.Center)
         .alignItems(HorizontalAlign.Center)
+        .layoutGravity(LocalizedAlignment.CENTER)
+        .hitTestBehavior(HitTestMode.None)
       }
       // 错误遮罩（目录/集流失败：重试按层分派）
       if (index === this.activeIndex && this.episodeErrorMsg.length > 0) {
@@ -1843,10 +1961,9 @@ export struct DramaPage {
           Button('重试')
             .fontSize(14)
             .fontColor(Color.White)
-            .backgroundColor(Color.Transparent)
-            .borderRadius(17)
-            .border({ width: 1, color: '#80FFFFFF' })
-            .padding({ left: 22, right: 22, top: 6, bottom: 6 })
+            .backgroundColor(appState.accentColor)
+            .borderRadius(18)
+            .padding({ left: 24, right: 24, top: 7, bottom: 7 })
             .onClick((): void => {
               this.retryActive();
             })
@@ -1866,8 +1983,8 @@ export struct DramaPage {
     CommonNav({
       embedded: true,
       hideTitleBar: true,
-      showBrandGradient: false,
-      pageBackgroundColor: Color.Black,
+      showBrandGradient: !this.isDarkFeedMode(),
+      pageBackgroundColor: this.isDarkFeedMode() ? Color.Black : undefined,
       onShown: (): void => {
         this.onPageShown();
       },

@@ -120,12 +120,12 @@ import { NavPathUtils } from '../../utils/NavPathUtils';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { FqContinueKit } from '../../utils/continue/FqContinueKit';
 import { FqShareKit } from '../../utils/share/FqShareKit';
+import { FqColorUtils } from '../../utils/FqColorUtils';
+import { FqWindowManager } from '../../utils/FqWindowManager';
 import { appState } from '../../entryability/AppState';
 
 /** 官方竖屏播放页底部信息/进度/选集区高度（PlayerVideoLayout bottom 163）。 */
 const FQ_STORY_BOTTOM_INSET: number = 163;
-/** 官方短剧橙（#FFFA6725：进度线/当前集/角标）。 */
-const FQ_STORY_ORANGE: string = '#FFFA6725';
 /** 全屏控件自动隐藏延时（官方横屏 3s，_scheduleHide）。 */
 const FQ_FS_HIDE_MS: number = 3000;
 /** 播放设置倍速滑杆范围与步进（0.5-2.0、步进 0.25）。 */
@@ -576,11 +576,33 @@ export struct PlayerPage {
   @Local fsBatteryPercent: number = 0;
   /** 全屏顶栏充电中（chargingStatus=ENABLE）。 */
   @Local fsBatteryCharging: boolean = false;
+  /** NavDestination 当前是否被覆盖/隐藏（onHidden 置 true、onShown 置 false）。 */
+  private pageHidden: boolean = false;
+  /** 播放中常亮心跳计数（20s 一次重申常亮，抵御系统媒体中断后自动回收常亮锁）。 */
+  private keepScreenTick: number = 0;
 
   /** episodes 整体替换时同步 LazyForEach 数据源（aboutToAppear/loadChapters 赋值均触发）。 */
   @Monitor('episodes')
   onEpisodesChange(): void {
     this.episodeSource.reload(this.episodes);
+  }
+
+  /** 播放/缓冲状态变化时同步屏幕常亮（播放恢复或缓冲结束重申常亮，暂停/出错释放）。 */
+  @Monitor('player.state.playing', 'player.state.buffering')
+  onPlayerKeepScreenStateChange(): void {
+    const resuming: boolean = this.player.state.playing && !this.player.state.buffering;
+    this.syncKeepScreenOn(resuming);
+  }
+
+  /** 按前台可见性与活跃播放/加载态同步屏幕常亮（走集中 owner 锁，避免与短剧页互踩）。 */
+  private syncKeepScreenOn(forceReassert: boolean = false): void {
+    const activePlayback: boolean = this.errorMsg.length === 0
+      && (this.player.state.playing || this.loading);
+    const shouldKeep: boolean = !this.pageGone
+      && !this.pageHidden
+      && !appState.appInBackground
+      && activePlayback;
+    FqWindowManager.setKeepScreenOn('player', shouldKeep, forceReassert);
   }
 
   aboutToAppear(): void {
@@ -732,13 +754,15 @@ export struct PlayerPage {
       this.syncMediaState(false);
     };
     appState.backgroundPauseHandlers.push(this.backgroundPause);
-    // 播放页常亮：进入开 keepScreenOn（播放视频不熄屏），离页恢复；
+    // 播放页常亮与深底白色状态栏：走集中管理器按 owner 持锁（避免与短剧页互踩）；
     // 同时监听 PC 窗口形态变化（全屏播放中按 ESC 系统窗口化时同步退出全屏）
+    this.pageHidden = false;
+    FqWindowManager.setRouteDarkStatusBar('player', true);
+    FqWindowManager.setKeepScreenOn('player', true, true);
     window.getLastWindow(getContext(this)).then((win: window.Window): void => {
-      win.setWindowKeepScreenOn(true);
       win.on('windowStatusChange', this.onWindowStatusChange);
     }).catch((): void => {
-      // 常亮设置失败不影响播放
+      // 监听注册失败不影响播放
     });
     // 画中画：设置开启且系统支持时前台创建控制器（退后台自动小窗续播）
     this.setupPip();
@@ -809,11 +833,11 @@ export struct PlayerPage {
         // 恢复失败交由系统窗口销毁兜底
       });
     }
-    // 播放页常亮恢复 + 画中画控制器销毁（停自动拉起/事件订阅/小窗）；
-    // 同时注销 PC 窗口形态变化监听
+    // 播放页常亮与深底状态栏释放 + 仅注销本页窗口形态监听（避免误清 EntryAbility 全局监听）
+    FqWindowManager.setRouteDarkStatusBar('player', false);
+    FqWindowManager.setKeepScreenOn('player', false);
     window.getLastWindow(getContext(this)).then((win: window.Window): void => {
-      win.setWindowKeepScreenOn(false);
-      win.off('windowStatusChange');
+      win.off('windowStatusChange', this.onWindowStatusChange);
     }).catch((): void => {
       // 恢复失败交由系统窗口销毁兜底
     });
@@ -829,15 +853,27 @@ export struct PlayerPage {
       pageBackgroundColor: Color.Black,
       showPlaybackBall: false,
       onShown: (): void => {
+        this.pageHidden = false;
         appState.hidePcSideNav = true;
         // 清屏态被压栈后返回：重新隐藏 PC 窗口顶栏（画面保持铺满）
         appState.hidePcTitleBar = this.cleanScreen;
+        FqWindowManager.setRouteDarkStatusBar('player', true);
+        if (this.fullScreen) {
+          window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+            win.setWindowSystemBarEnable([]);
+          }).catch((): void => {
+          });
+        }
+        this.syncKeepScreenOn(true);
         this.onNavPipShown();
       },
       onHidden: (): void => {
+        this.pageHidden = true;
         appState.hidePcSideNav = false;
         // 被压栈时覆盖页需要窗口顶栏，清屏返回时 onShown 再恢复
         appState.hidePcTitleBar = false;
+        FqWindowManager.setRouteDarkStatusBar('player', false);
+        FqWindowManager.setKeepScreenOn('player', false);
         this.onNavPipHidden();
       },
       backPressed: (): boolean => {
@@ -1387,7 +1423,7 @@ export struct PlayerPage {
       .height(30)
       .trackThickness(4)
       .trackColor('rgba(255,255,255,0.3)')
-      .selectedColor(FQ_STORY_ORANGE)
+      .selectedColor(appState.accentColor)
       .blockColor(Color.White)
       .blockSize({ width: 14, height: 14 })
       .onChange((value: number, mode: SliderChangeMode) => {
@@ -2106,7 +2142,7 @@ export struct PlayerPage {
     .padding({ left: 6, right: 6 })
     .borderRadius(8)
     .backgroundColor(this.cacheCellBg(episode, dark))
-    .border({ width: this.cacheCellSelected(episode) ? 1 : 0, color: FQ_STORY_ORANGE })
+    .border({ width: this.cacheCellSelected(episode) ? 1 : 0, color: appState.accentColor })
     .justifyContent(FlexAlign.Center)
     .alignItems(VerticalAlign.Center)
     .onClick((): void => {
@@ -2314,19 +2350,19 @@ export struct PlayerPage {
       if (task.status === DramaDownloadStatus.Failed) {
         return '#FFD33918';
       }
-      return FQ_STORY_ORANGE;
+      return appState.accentColor;
     }
     if (this.cacheSelectedIds.has(episode.itemId)) {
-      return FQ_STORY_ORANGE;
+      return appState.accentColor;
     }
     return dark ? Color.White : $r('sys.color.font_primary');
   }
 
-  /** 缓存格底色：任务/选中橙 8% 底，其余浅色黑 6% / 深色白 15% 底。 */
+  /** 缓存格底色：任务/选中主题色 8% 底，其余浅色黑 6% / 深色白 15% 底。 */
   private cacheCellBg(episode: FqChapter, dark: boolean): ResourceColor {
     if (!this.cacheDownloadedIds.has(episode.itemId)
       && (this.dl.taskOf(episode.itemId) !== null || this.cacheSelectedIds.has(episode.itemId))) {
-      return '#14FA6725';
+      return FqColorUtils.withOpacity(appState.accentColor, 0.08);
     }
     return dark ? FQ_DARK_CARD_BG : '#0F000000';
   }
@@ -2799,7 +2835,7 @@ export struct PlayerPage {
     this.media.ensureCoverLoaded(this.coverUrl);
     this.media.syncPlayback(false, this.player.state.playing, this.player.state.speed,
       this.player.state.position);
-    // 播放中累计视听统计（每 15s 落一次按书+全局）
+    // 播放中累计视听统计（每 15s 落一次按书+全局），并按 20s 心跳重申常亮防系统超时回收
     if (this.player.state.playing) {
       this.statsSec += 1;
       if (this.statsSec >= 15) {
@@ -2807,8 +2843,19 @@ export struct PlayerPage {
         FqReadStatsStore.addBookSeconds(PlayerNavParams.contentId, 15,
           PlayerNavParams.kind, PlayerNavParams.title, PlayerNavParams.cover);
       }
+      if (!this.pageHidden && !appState.appInBackground && this.errorMsg.length === 0) {
+        this.keepScreenTick += 1;
+        if (this.keepScreenTick >= 20) {
+          this.keepScreenTick = 0;
+          FqWindowManager.setKeepScreenOn('player', true, true);
+        }
+      }
     } else {
       this.statsSec = 0;
+      this.keepScreenTick = 0;
+      if (!this.loading) {
+        FqWindowManager.setKeepScreenOn('player', false);
+      }
     }
   }
 
@@ -2957,7 +3004,8 @@ export struct PlayerPage {
               .justifyContent(FlexAlign.Center)
               .alignItems(VerticalAlign.Center)
               .borderRadius(8)
-              .backgroundColor(index === this.index ? '#1AFA6725' : '#26FFFFFF')
+              .backgroundColor(index === this.index
+                ? FqColorUtils.withOpacity(appState.accentColor, 0.1) : '#26FFFFFF')
               .onClick((): void => {
                 this.closeSidePanel();
                 this.loadEpisode(index);
@@ -3252,7 +3300,8 @@ export struct PlayerPage {
               .justifyContent(FlexAlign.Center)
               .alignItems(VerticalAlign.Center)
               .borderRadius(8)
-              .backgroundColor(index === this.index ? '#1AFA6725' : '#26FFFFFF')
+              .backgroundColor(index === this.index
+                ? FqColorUtils.withOpacity(appState.accentColor, 0.1) : '#26FFFFFF')
               .onClick((): void => {
                 this.loadEpisode(index);
               })
@@ -3453,6 +3502,12 @@ export struct PlayerPage {
       showManage: true,
       manageClick: (): void => {
         this.closeSidePanel();
+        if (this.fullScreen) {
+          window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+            win.setWindowSystemBarEnable(['status', 'navigation']);
+          }).catch((): void => {
+          });
+        }
         NavPathUtils.push(ROUTE_CACHED_DRAMAS);
       },
       showClose: true,
@@ -3500,7 +3555,7 @@ export struct PlayerPage {
       Row() {
         Text(this.cacheAllSelected() ? '取消全选' : '全选')
           .fontSize(14)
-          .fontColor(this.cachePendingCount() === 0 ? FQ_DARK_TERTIARY_TEXT : FQ_STORY_ORANGE)
+          .fontColor(this.cachePendingCount() === 0 ? FQ_DARK_TERTIARY_TEXT : appState.accentColor)
           .padding({ left: 4, right: 4, top: 10, bottom: 10 })
           .onClick((): void => {
             this.toggleCacheSelectAll();
@@ -3513,7 +3568,7 @@ export struct PlayerPage {
           .height(36)
           .fontSize(14)
           .fontColor(Color.White)
-          .backgroundColor(this.cacheSelectedIds.size > 0 ? FQ_STORY_ORANGE : '#33000000')
+          .backgroundColor(this.cacheSelectedIds.size > 0 ? appState.accentColor : '#33000000')
           .enabled(this.cacheSelectedIds.size > 0)
           .onClick((): void => {
             this.confirmCacheDownload(this.cacheSelectedIdList());
@@ -3553,10 +3608,10 @@ export struct PlayerPage {
     .scrollBar(BarState.Off)
   }
 
-  /** 侧边栏选集格文字色：当前集橙、已看（按集 itemId 记录）灰、普通白。 */
+  /** 侧边栏选集格文字色：当前集主题色、已看（按集 itemId 记录）灰、普通白。 */
   private sideEpisodeColor(index: number): ResourceColor {
     if (index === this.index) {
-      return FQ_STORY_ORANGE;
+      return appState.accentColor;
     }
     const episode: FqChapter | undefined = this.episodes[index];
     if (episode !== undefined && this.watchedIds.has(episode.itemId)) {
@@ -4648,6 +4703,7 @@ export struct PlayerPage {
       this.pendingOpenMedia = null;
       this.player.open(pending);
       this.loading = false;
+      this.syncKeepScreenOn(true);
     }
   }
 
@@ -4668,6 +4724,9 @@ export struct PlayerPage {
       this.player.open(startSec > 0
         ? new Media(url, { start: startSec, decryptionKey: keyHex })
         : new Media(url, { decryptionKey: keyHex }));
+      if (!this.pageGone && !this.pageHidden && !appState.appInBackground) {
+        FqWindowManager.setKeepScreenOn('player', true, true);
+      }
     } else {
       this.pendingOpenMedia = startSec > 0
         ? new Media(url, { start: startSec, decryptionKey: keyHex })
@@ -5368,8 +5427,10 @@ export struct PlayerPage {
     }
     const nowPlaying: boolean = !wasPlaying;
     this.centerBtnVisible = true;
-    // AVSession 播放态立即同步（意图优先，绕过 mpv 状态异步）
+    // AVSession 播放态与屏幕常亮立即同步（意图优先，绕过 mpv 状态异步）
     this.syncMediaState(nowPlaying);
+    FqWindowManager.setKeepScreenOn('player',
+      nowPlaying && !this.pageGone && !this.pageHidden && !appState.appInBackground, nowPlaying);
     if (wasPlaying) {
       // 点击后进入暂停：按钮常驻
       this.cancelCenterHide();

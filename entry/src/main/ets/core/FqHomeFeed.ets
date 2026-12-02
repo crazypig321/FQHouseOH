@@ -18,6 +18,8 @@ import { FqBackend, FqRequestError, fqErrorMessage } from './FqBackend';
 import { FqLog } from './FqLogStore';
 import { fqUpdateHgPanel } from './FqCategoryStore';
 import { FqHomePage, FqHongguoDiscoveryPage, FqHongguoGridPage, FqMediaItem, FqSearchTab } from '../model/FqModels';
+import { appState } from '../entryability/AppState';
+import { fqFetchPersonalHomepage, fqFetchPersonalSeriesFeed } from './FqPersonalRecommend';
 
 export const FQ_SOURCE_HOMEPAGE: number = 0;
 export const FQ_SOURCE_SEARCH: number = 1;
@@ -364,6 +366,37 @@ export class FqHomeFeed {
     return await this.loadCursorStage(source);
   }
 
+  private async fetchHomepage(tabType: number, offset: number, sessionId: string): Promise<FqHomePage> {
+    if (appState.personalRecommend && appState.abilityContext !== null) {
+      try {
+        const personal: FqHomePage | null =
+          await fqFetchPersonalHomepage(appState.abilityContext, tabType, offset, sessionId);
+        if (personal !== null && (personal.items.length > 0 || personal.cellId.length > 0)) {
+          return personal;
+        }
+      } catch (error) {
+        FqLog.w('home', `账号推荐首段失败，回退匿名流(t${tabType}): ${fqErrorMessage(error)}`);
+      }
+    }
+    return await FqBackend.get().homepagePage(tabType, offset, sessionId);
+  }
+
+  private async fetchSeriesFeed(tabType: number, cellId: string, offset: number,
+    sessionId: string): Promise<FqHomePage> {
+    if (appState.personalRecommend && appState.abilityContext !== null) {
+      try {
+        const personal: FqHomePage | null =
+          await fqFetchPersonalSeriesFeed(appState.abilityContext, tabType, cellId, offset, sessionId);
+        if (personal !== null && personal.items.length > 0) {
+          return personal;
+        }
+      } catch (error) {
+        FqLog.w('home', `账号推荐分页失败，回退匿名流(t${tabType}): ${fqErrorMessage(error)}`);
+      }
+    }
+    return await FqBackend.get().seriesFeedPage(tabType, cellId, offset, sessionId);
+  }
+
   /**
    * homepage 推荐阶段（fqapp `homepagePage` 两段语义）：
    * - series-flow 频道（t5/t8）：第一段只负责开 cell（cell_id_str + session），
@@ -371,11 +404,10 @@ export class FqHomeFeed {
    * - 其余频道：tab 游标推进，游标停走转入 search 兜底（fqapp recommendExhausted）。
    */
   private async loadHomepageStage(source: FqHomeSource): Promise<FqMediaItem[]> {
-    const backend: FqBackend = FqBackend.get();
     const seriesFlow: boolean = FQ_SERIES_FLOW_TABS.indexOf(source.tabType) >= 0;
     // 已知 cell 的翻页：第二段游标与第一段不是一回事，直接打第二段。
     if (seriesFlow && source.offset > 0 && source.cellId.length > 0) {
-      const flow: FqHomePage = await backend.seriesFeedPage(
+      const flow: FqHomePage = await this.fetchSeriesFeed(
         source.tabType, source.cellId, source.offset, source.sessionId);
       if (flow.items.length > 0) {
         this.advanceSeriesCursor(source, flow);
@@ -383,7 +415,7 @@ export class FqHomeFeed {
       }
       // 第二段空页：退回第一段结果。
     }
-    const page: FqHomePage = await backend.homepagePage(source.tabType, source.offset, source.sessionId);
+    const page: FqHomePage = await this.fetchHomepage(source.tabType, source.offset, source.sessionId);
     const items: FqMediaItem[] = this.applyForcedKind(page.items, source.forcedKind);
     if (!seriesFlow) {
       if (page.nextOffset > 0) {
@@ -404,7 +436,7 @@ export class FqHomeFeed {
         source.cellId = cellId;
         const sessionId: string = source.sessionId.length > 0 ? source.sessionId : page.sessionId;
         const flow: FqHomePage =
-          await backend.seriesFeedPage(source.tabType, cellId, source.offset, sessionId);
+          await this.fetchSeriesFeed(source.tabType, cellId, source.offset, sessionId);
         if (flow.items.length > 0) {
           this.advanceSeriesCursor(source, flow);
           return this.applyForcedKind(flow.items, source.forcedKind);

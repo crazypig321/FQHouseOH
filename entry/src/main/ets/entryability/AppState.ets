@@ -114,6 +114,15 @@ export class AppState {
    *  持久化于 FqAppSettingsStore，写入统一走 FqAppSettingsStore.setDramaPageEnabled）。 */
   @Trace dramaPageEnabled: boolean = true;
 
+  /** 按账号个性化推荐开关（开=携带本机已登录红果/番茄 Cookie 走纯 ArkTS 签名直连上游推荐流；
+   *  关或未登录时回退匿名流；持久化于 FqAppSettingsStore）。 */
+  @Trace personalRecommend: boolean = false;
+
+  /** 短剧页当前频道下标（0 推荐 / 1 看剧 / 2 漫剧 / 3 最近 / 4 收藏）：
+   *  仅 0（推荐全屏视频流）为深底沉浸面，1-4 跟随应用深浅色与主题色渐变；
+   *  底栏渐变遮罩/图标配色与状态栏前景色据此联动。 */
+  @Trace dramaChannelIndex: number = 0;
+
   /** 静默检查更新发现的 GitHub 新版本号（空 = 暂无更新；设置页「关于」红点与关于页新版本标签共用）。 */
   @Trace latestVersion: string = '';
 
