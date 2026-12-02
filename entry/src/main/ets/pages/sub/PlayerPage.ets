@@ -5005,14 +5005,19 @@ export struct PlayerPage {
       this.refreshLockVisibility();
       return;
     }
-    if (this.speedBoost || event === undefined || event.fingerList.length === 0) {
+    if (this.speedBoost || event === undefined) {
+      return;
+    }
+    // 真机偶发 fingerList 元素为 undefined（jscrash 2026-12-03），缺指直接忽略
+    const fingerX: number | undefined = event.fingerList[0]?.globalX;
+    if (fingerX === undefined) {
       return;
     }
     // 仅屏幕右侧生效（globalX 与 display 宽同取当前方向、统一换算 vp）
     const displayData: display.Display = display.getDefaultDisplaySync();
     const density: number = displayData.densityPixels > 0 ? displayData.densityPixels : 1;
     const widthVp: number = displayData.width / density;
-    if (event.fingerList[0].globalX < widthVp / 2) {
+    if (fingerX < widthVp / 2) {
       return;
     }
     const current: number = this.player.state.speed;
@@ -5043,7 +5048,13 @@ export struct PlayerPage {
       return;
     }
     if (this.sheetVisible || this.settingsVisible || this.commentSheetVisible ||
-      this.sidePanel.length > 0 || event === undefined || event.fingerList.length === 0) {
+      this.sidePanel.length > 0 || event === undefined) {
+      return;
+    }
+    // 真机偶发 fingerList 元素为 undefined（jscrash 2026-12-03），缺指直接忽略
+    const fingerX: number | undefined = event.fingerList[0]?.globalX;
+    const fingerY: number | undefined = event.fingerList[0]?.globalY;
+    if (fingerX === undefined || fingerY === undefined) {
       return;
     }
     // 非全屏：整个视频区竖滑 = 切集（上滑下一集 / 下滑上一集）
@@ -5056,7 +5067,7 @@ export struct PlayerPage {
     const displayData: display.Display = display.getDefaultDisplaySync();
     const density: number = displayData.densityPixels > 0 ? displayData.densityPixels : 1;
     const widthVp: number = displayData.width / density;
-    const globalX: number = event.fingerList[0].globalX;
+    const globalX: number = fingerX;
     if (globalX > widthVp / 3 && globalX < widthVp * 2 / 3) {
       this.startEpisodeSwipe(event);
       return;
@@ -5069,7 +5080,7 @@ export struct PlayerPage {
       const current: number = this.player.state.volume;
       this.adjustStartValue = current > 100 ? 100 : (current < 0 ? 0 : current);
     }
-    this.adjustStartY = event.fingerList[0].globalY;
+    this.adjustStartY = fingerY;
     this.gestureAdjustPercent = this.adjustStartValue;
   }
 
@@ -5082,13 +5093,18 @@ export struct PlayerPage {
       this.updateEpisodeSwipe(event);
       return;
     }
-    if (this.gestureAdjust.length === 0 || event === undefined || event.fingerList.length === 0) {
+    if (this.gestureAdjust.length === 0 || event === undefined) {
+      return;
+    }
+    // 真机偶发 fingerList 元素为 undefined（jscrash 2026-12-03），缺指直接忽略
+    const fingerY: number | undefined = event.fingerList[0]?.globalY;
+    if (fingerY === undefined) {
       return;
     }
     const displayData: display.Display = display.getDefaultDisplaySync();
     const density: number = displayData.densityPixels > 0 ? displayData.densityPixels : 1;
     const heightVp: number = displayData.height / density;
-    const dy: number = this.adjustStartY - event.fingerList[0].globalY;
+    const dy: number = this.adjustStartY - fingerY;
     const delta: number = heightVp > 0 ? dy / (heightVp * FQ_ADJUST_FULL_SWIPE) * 100 : 0;
     let value: number = this.adjustStartValue + delta;
     if (value < 0) {
@@ -5162,7 +5178,12 @@ export struct PlayerPage {
   /** 切集竖滑起始：记录起点并亮出初始提示（整页跟手，切不切集松手判定）。 */
   private startEpisodeSwipe(event?: GestureEvent): void {
     this.resetEpisodeSwipeState();
-    if (!this.episodeSwipeReady() || event === undefined || event.fingerList.length === 0) {
+    if (!this.episodeSwipeReady() || event === undefined) {
+      return;
+    }
+    // 真机偶发 fingerList 元素为 undefined（jscrash 2026-12-03），缺指直接忽略
+    const fingerY: number | undefined = event.fingerList[0]?.globalY;
+    if (fingerY === undefined) {
       return;
     }
     // 挤掉上一轮调节浮层（两浮层同居中会叠影）
@@ -5171,7 +5192,7 @@ export struct PlayerPage {
       this.gestureAdjust = '';
     }
     this.episodeSwipeActive = true;
-    this.episodeSwipeStartY = event.fingerList[0].globalY;
+    this.episodeSwipeStartY = fingerY;
     this.episodeSwipeHint = this.episodeSwipeHintText(0);
   }
 
@@ -5180,11 +5201,15 @@ export struct PlayerPage {
    * 亮方向文案；无上/下一集方向橡皮筋阻尼（拉不动）。
    */
   private updateEpisodeSwipe(event?: GestureEvent): void {
-    if (!this.episodeSwipeActive ||
-      event === undefined || event.fingerList.length === 0) {
+    if (!this.episodeSwipeActive || event === undefined) {
       return;
     }
-    const dy: number = this.episodeSwipeStartY - event.fingerList[0].globalY;
+    // 真机偶发 fingerList 元素为 undefined（jscrash 2026-12-03），缺指直接忽略
+    const fingerY: number | undefined = event.fingerList[0]?.globalY;
+    if (fingerY === undefined) {
+      return;
+    }
+    const dy: number = this.episodeSwipeStartY - fingerY;
     this.episodeSwipeLastDy = dy;
     const canNext: boolean = this.index + 1 < this.episodes.length;
     const canPrev: boolean = this.index > 0;
