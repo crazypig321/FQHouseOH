@@ -1,9 +1,10 @@
 # FQHouseOH workspace.
 #
-# `rust/` is vendored from fqapp (E:\next\crazypig\fqapp\rust) and must stay
-# diff-minimal against its source of truth; all FQHouseOH-specific code lives
-# in `crates/`. The only accepted patch inside `rust/` is the core_log cfg in
-# rust/src/api/mod.rs (OHOS file logging).
+# `rust/` (fqapi_core) is a git submodule of the private backend repo
+# FQHouseOH_Core (ssh://git@gitea.dyyhome.fun:37261/crazypig321/FQHouseOH_Core.git).
+# The sources are vendored from fqapp (E:\next\crazypig\Gitea\fqapp\rust) and must
+# stay diff-minimal against their source of truth; FQHouseOH-specific additions
+# live in endpoints/hongguo/ and the sdk_* modules (see AGENTS.md).
 #
 # Build entry point for the OpenHarmony arm64 artifact:
 #   scripts/build_rust_ohos.ps1

@@ -1,3 +1,6 @@
 [submodule "mpv-arkts"]
 	path = mpv-arkts
 	url = git@github.com:mpv-ohos/mpv-arkts.git
+[submodule "rust"]
+	path = rust
+	url = ssh://git@gitea.dyyhome.fun:37261/crazypig321/FQHouseOH_Core.git
