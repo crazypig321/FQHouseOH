@@ -4061,7 +4061,7 @@ export struct PlayerPage {
     if (position > 0) {
       this.pendingResumeSec = position;
     }
-    this.loadEpisode(this.index);
+    this.loadEpisode(this.index, true);
   }
 
   /**
@@ -4504,7 +4504,7 @@ export struct PlayerPage {
    * 连续降级达上限本场不再尝试红果；番茄会话 / 仅番茄开关走流式直连
    * （对齐 fqapp player 恒 mode=stream：后端只解析 CDN 直链与 CENC key，
    * 不整集代下载，起播快且不易后端 500）。 */
-  private async fetchEpisodeSource(index: number): Promise<FqEpisodeSource> {
+  private async fetchEpisodeSource(index: number, refresh: boolean = false): Promise<FqEpisodeSource> {
     const episode: FqChapter | undefined = this.episodes[index];
     if (episode === undefined) {
       throw new FqRequestError('暂无剧集', 502);
@@ -4516,7 +4516,7 @@ export struct PlayerPage {
         try {
           const source: FqEpisodeSource = await FqBackend.get().hongguoEpisodeSource(
             PlayerNavParams.contentId, chapterJson, index,
-            fqHongguoQualityHeight(this.qualityPreference), this.title);
+            fqHongguoQualityHeight(this.qualityPreference), this.title, refresh || attempt > 0);
           this.hongguoStreamFailCount = 0;
           return source;
         } catch (error) {
@@ -4537,8 +4537,10 @@ export struct PlayerPage {
     return FqBackend.get().episodeSourceStream(episode.itemId, this.tab, this.qualityPreference);
   }
 
-  /** 加载并起播一集（/api/content 取流 → mpv open）。 */
-  private async loadEpisode(index: number): Promise<void> {
+  /** 加载并起播一集（/api/content 取流 → mpv open）。refresh 为播放失败
+   * 重试/切清晰度档专用：跳过后端 5 分钟取流缓存强制重取（换签名换 CDN
+   * 边缘），正常切集/连播不传保持缓存秒开。 */
+  private async loadEpisode(index: number, refresh: boolean = false): Promise<void> {
     const episode: FqChapter | undefined = this.episodes[index];
     if (episode === undefined) {
       return;
@@ -4601,10 +4603,11 @@ export struct PlayerPage {
       } else {
         await FqBackend.get().start(getContext(this));
         this.resolveCover();
-        // 预热命中（fqapp _takeWarm）：免取流直接用预取地址
-        let source: FqEpisodeSource | null = this.takeWarmSource(episode.itemId);
+        // 预热命中（fqapp _takeWarm）：免取流直接用预取地址；refresh 重试
+        // 例外（坏地址重试不作废预热但本次绕开，强制重取新流换边缘）
+        let source: FqEpisodeSource | null = refresh ? null : this.takeWarmSource(episode.itemId);
         if (source === null) {
-          source = await this.fetchEpisodeSource(index);
+          source = await this.fetchEpisodeSource(index, refresh);
         }
         playUrl = source.url;
         playKeyHex = source.keyHex;
@@ -5757,12 +5760,13 @@ export struct PlayerPage {
     }
   }
 
-  /** 失败重试：无目录先拉目录，否则重取当前集。 */
+  /** 失败重试：无目录先拉目录，否则重取当前集（refresh 强制重取新流，
+   * 换签名换 CDN 边缘——坏地址在 5 分钟缓存期内点重试才救得回来）。 */
   private retry(): void {
     if (this.episodes.length === 0) {
       this.loadEpisodes();
     } else {
-      this.loadEpisode(this.index);
+      this.loadEpisode(this.index, true);
     }
   }
 

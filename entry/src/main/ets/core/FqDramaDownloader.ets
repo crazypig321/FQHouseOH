@@ -81,6 +81,9 @@ export class FqDramaDownloadTask implements FqCacheTaskView {
   public readonly hongguoChapterJson: string;
   /** 取流返回的实际下载档名（完成时写入缓存记录；上游不带档位时为空）。 */
   public servedQuality: string = '';
+  /** runTask 执行次数（重试/续传复跑会自增）：>1 时红果取流传 refresh
+   * 跳过后端 5 分钟缓存强制重取，换签名换 CDN 边缘（对齐播放链路重试）。 */
+  public attempts: number = 0;
   @Trace public status: DramaDownloadStatus = DramaDownloadStatus.Waiting;
   @Trace public receivedBytes: number = 0;
   @Trace public totalBytes: number = 0;
@@ -350,6 +353,7 @@ export class FqDramaDownloader {
     }
     task.status = DramaDownloadStatus.Downloading;
     task.errorText = '';
+    task.attempts += 1;
     const partPath: string = FqDramaCacheStore.partPath(task.itemId);
     const client: http.HttpRequest = http.createHttp();
     this.clients.set(task.itemId, client);
@@ -365,11 +369,12 @@ export class FqDramaDownloader {
         return;
       }
       // 红果会话走代下载链路（mode=download：后端整集代下载回 /src/ 明文）；
-      // 番茄会话走 /api/content 代下载链路（.part 断点续传两者共用）
+      // 番茄会话走 /api/content 代下载链路（.part 断点续传两者共用）；
+      // 重跑（重试/续传，attempts>1）传 refresh 跳后端取流缓存换新地址
       const source = task.hongguoChapterJson.length > 0
         ? await FqBackend.get().hongguoEpisodeSourceDownload(task.seriesId,
           task.hongguoChapterJson, task.index - 1, fqHongguoQualityHeight(task.quality),
-          task.seriesTitle)
+          task.seriesTitle, task.attempts > 1)
         : await FqBackend.get().episodeSource(task.itemId, fqKindToTab(task.kind), task.quality);
       task.servedQuality = source.quality;
       if (task.status !== DramaDownloadStatus.Downloading) {

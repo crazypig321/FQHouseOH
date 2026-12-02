@@ -790,15 +790,17 @@ export class FqBackend {
   /** 红果取流（同源贯穿：仅红果目录会话调用；失败不跨源回退，调用方重试）。
    * chapterJson 为会话章节串（番茄目录数字 itemId 构建；rawByIndex 快照），
    * qualityHeight 为短边像素（fqHongguoQualityHeight 换算；0 = 默认最高档）；
-   * url 为 Go 本地流代理绝对地址，mpv 直连。 */
+   * url 为 Go 本地流代理绝对地址，mpv 直连。refresh 为播放失败重试专用：
+   * 跳过后端 5 分钟取流缓存强制重取（换签名换 CDN 边缘），正常切集不传。 */
   public async hongguoEpisodeSource(dramaId: string, chapterJson: string, index: number,
-    qualityHeight: number, title: string = ''): Promise<FqEpisodeSource> {
+    qualityHeight: number, title: string = '', refresh: boolean = false): Promise<FqEpisodeSource> {
     const query: string = `drama_id=${encodeURIComponent(`hongguo:${dramaId}`)}`
       + `&chapter=${encodeURIComponent(chapterJson)}`
       + `&index=${index < 0 ? 0 : index}`
       + `&quality=${qualityHeight < 0 ? 0 : qualityHeight}`
       + (FqAppSettingsStore.isVideoHgSignSdk() ? '&sign=sdk' : '')
-      + (title.length > 0 ? `&title=${encodeURIComponent(title)}` : '');
+      + (title.length > 0 ? `&title=${encodeURIComponent(title)}` : '')
+      + (refresh ? '&refresh=1' : '');
     const payload: Record<string, Object> = await this.hongguoHealthRequest(
       '/api/v1/hongguo/native/media', query);
     const source: FqEpisodeSource = fqParseHongguoMedia(payload);
@@ -812,10 +814,12 @@ export class FqBackend {
    *  再整集代下载（CENC 密文 + key sidecar 落 src/），url 为 /src/ 明文本地
    *  相对路径（resourceUrl 锚定后由下载器直存，播放免密钥）。后台下载不走
    *  熔断读门（播放侧熔断时批量下载不整批 503 秒失败），成败仍计入
-   *  HgHealth；瞬时失败（429/500/502）按退避静默重试，整链失败才计一次。 */
+   *  HgHealth；瞬时失败（429/500/502）按退避静默重试，整链失败才计一次。
+   *  重试（调用方传 refresh 或退避重试）带 refresh=1 跳后端 5 分钟取流缓存
+   *  强制重取，换签名换 CDN 边缘（对齐听书链路 2026-11-29 的修复模式）。 */
   public async hongguoEpisodeSourceDownload(dramaId: string, chapterJson: string, index: number,
-    qualityHeight: number, title: string = ''): Promise<FqEpisodeSource> {
-    const query: string = `drama_id=${encodeURIComponent(`hongguo:${dramaId}`)}`
+    qualityHeight: number, title: string = '', refresh: boolean = false): Promise<FqEpisodeSource> {
+    const baseQuery: string = `drama_id=${encodeURIComponent(`hongguo:${dramaId}`)}`
       + `&chapter=${encodeURIComponent(chapterJson)}`
       + `&index=${index < 0 ? 0 : index}`
       + `&quality=${qualityHeight < 0 ? 0 : qualityHeight}`
@@ -832,6 +836,7 @@ export class FqBackend {
           setTimeout(resolve, FQ_HONGGUO_DOWNLOAD_RETRY_DELAYS_MS[attempt - 1]);
         });
       }
+      const query: string = baseQuery + ((refresh || attempt > 0) ? '&refresh=1' : '');
       try {
         const payload: Record<string, Object> = await this.getJson(
           '/api/v1/hongguo/native/media', query, FQ_HONGGUO_DOWNLOAD_TIMEOUT_MS);
