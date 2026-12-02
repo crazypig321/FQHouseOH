@@ -366,6 +366,8 @@ export class FqBackupAppSettings {
   readonly mineSettingsStyle: number;
   /** 启用短剧页开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly dramaPageEnabled: boolean | null;
+  /** 账号个性化推荐开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly personalRecommend: boolean | null;
   /** 双页栏布局（0 自动 / 1 单栏 / 2 双栏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerColumnMode: number;
   /** 系统字体族名（fontIndex=4 生效；旧备份无此字段为 null，恢复时跳过不重置本机）。 */
@@ -387,7 +389,8 @@ export class FqBackupAppSettings {
     mineSettingsStyle: number = -1,
     dramaPageEnabled: boolean | null = null,
     readerColumnMode: number = -1,
-    readerSystemFontFamily: string | null = null) {
+    readerSystemFontFamily: string | null = null,
+    personalRecommend: boolean | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -410,6 +413,7 @@ export class FqBackupAppSettings {
     this.dramaPageEnabled = dramaPageEnabled;
     this.readerColumnMode = readerColumnMode;
     this.readerSystemFontFamily = readerSystemFontFamily;
+    this.personalRecommend = personalRecommend;
     this.playback = playback;
   }
 }
@@ -665,7 +669,8 @@ export class FqLibraryBackup {
       readerSettings.columnMode,
       // 系统字体族仅在字体档 4 生效时采集（否则 null，恢复时跳过不重置本机选择）
       readerSettings.fontIndex === 4 && readerSettings.systemFontFamily.length > 0
-        ? readerSettings.systemFontFamily : null);
+        ? readerSettings.systemFontFamily : null,
+      FqAppSettingsStore.getPersonalRecommend());
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -905,6 +910,10 @@ export class FqLibraryBackup {
       // 启用短剧页开关（旧备份无此字段跳过）
       if (data.settings.dramaPageEnabled !== null) {
         settings['dramaPageEnabled'] = data.settings.dramaPageEnabled;
+      }
+      // 账号个性化推荐开关（旧备份无此字段跳过）
+      if (data.settings.personalRecommend !== null) {
+        settings['personalRecommend'] = data.settings.personalRecommend;
       }
       if (data.settings.playback !== null) {
         const playback: Record<string, Object> = {};
@@ -1404,6 +1413,9 @@ export class FqLibraryBackup {
       // 启用短剧页开关（旧备份无此字段：null，恢复时跳过不重置本机）
       const dramaPageEnabled: boolean | null = settingsRec['dramaPageEnabled'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'dramaPageEnabled');
+      // 账号个性化推荐开关（旧备份无此字段：null，恢复时跳过不重置本机）
+      const personalRecommend: boolean | null = settingsRec['personalRecommend'] === undefined ? null
+        : fqBackupCheckBool(settingsRec, 'personalRecommend');
       // 双页栏布局（旧备份无此字段：-1，恢复时跳过不重置本机）
       const readerColumnMode: number = settingsRec['readerColumnMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerColumnMode', 0, 2);
@@ -1506,7 +1518,8 @@ export class FqLibraryBackup {
         mineSettingsStyle,
         dramaPageEnabled,
         readerColumnMode,
-        readerSystemFontFamily);
+        readerSystemFontFamily,
+        personalRecommend);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1683,6 +1696,10 @@ export class FqLibraryBackup {
       // 启用短剧页开关（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.dramaPageEnabled !== null) {
         FqAppSettingsStore.setDramaPageEnabled(settings.dramaPageEnabled);
+      }
+      // 账号个性化推荐开关（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.personalRecommend !== null) {
+        FqAppSettingsStore.setPersonalRecommend(settings.personalRecommend);
       }
       // 自定义阅读主题：先写回内嵌背景图文件（本机已有同名文件保留现状），
       // 再按模式校验重建条目（无内嵌数据的旧备份仍走沙箱文件存在性校验）
