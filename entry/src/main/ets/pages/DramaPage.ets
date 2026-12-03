@@ -29,15 +29,16 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { TitleBarContentOptions, BlurStrategy } from '@kit.UIDesignKit';
 import { CommonNav } from '../view/CommonNav';
 import { CommonSearch, CommonLoading } from '../view/CommonCom';
-import { FqMediaItem, FqChapter, fqKindToTab } from '../model/FqModels';
+import { FqMediaItem, FqChapter, FqEpisodeSource, fqKindToTab } from '../model/FqModels';
 import { fqIsDramaTabActive } from '../model/FqTabsModels';
 import { PlayerNavParams, SearchNavParams, fqPushBookOrDetail, ROUTE_PLAYER, ROUTE_SEARCH } from '../model/FqNavModels';
 import { FqHomeFeed, FqHomeSource, FQ_SOURCE_SEARCH_PAGED, FQ_SOURCE_SEARCH } from '../core/FqHomeFeed';
 import { FqHomeCache } from '../core/FqHomeCache';
-import { FqBackend, fqErrorMessage } from '../core/FqBackend';
+import { FqBackend, FqRequestError, fqErrorMessage } from '../core/FqBackend';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../core/FqWatchedStore';
 import { FqShelfStore } from '../core/FqShelfStore';
 import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
+import { fqHongguoQualityHeight } from '../core/FqParser';
 import { fqPersonalRecommendMode } from '../core/FqPersonalRecommend';
 import { FqDramaCacheStore } from '../core/FqDramaCacheStore';
 import { fqAudioSession } from '../core/FqAudioSession';
@@ -84,6 +85,9 @@ const FQ_DRAMA_TOP_SMOOTH_MAX: number = 1200;
 
 /** 边看边缓存日志标签（与播放页共用）。 */
 const FQ_AUTO_CACHE_LOG_TAG: string = 'FqAutoCache';
+
+/** 红果内联取流连续降级上限（与播放页 FQ_HONGGUO_STREAM_FALLBACK_MAX 同值）。 */
+const FQ_HONGGUO_STREAM_FALLBACK_MAX: number = 3;
 
 /** 横屏片源 contain 居中后的上移比例（占剩余黑边高度；竖屏片源居中不动）。 */
 const FQ_DRAMA_LANDSCAPE_LIFT: number = 0.15;
@@ -571,6 +575,8 @@ export struct DramaPage {
   private streamProxyFallbackTried: boolean = false;
   /** 本次加载的起播偏移（流式起播失败回退代理时沿用）。 */
   private currentLoadStartSec: number = -1;
+  /** 红果内联取流连续降级计数（达上限本场不再尝试红果；成功清零，切卡重置）。 */
+  private hongguoStreamFailCount: number = 0;
   /** 已展开简介的条目 id（点击「展开/收起」增删）。 */
   @Local expandedIntroIds: string[] = [];
   /** 可见性自暂停（切 Tab/路由压顶）：回到可见自动续播；用户手动暂停不置位。 */
@@ -1149,6 +1155,7 @@ export struct DramaPage {
     this.videoStarted = false;
     this.seekPreview = -1;
     this.episodeErrorMsg = '';
+    this.hongguoStreamFailCount = 0;
     this.directoryLoading = true;
     try {
       await FqBackend.get().start(getContext(this));
@@ -1196,9 +1203,10 @@ export struct DramaPage {
   }
 
   /**
-    * 加载并起播一集（本地缓存 → 流式直连 → 失败回退后端代理整集下载）：
-    * 流式直连对齐 fqapp mode=stream（CDN 直链 + mpv decryption_key 边下边解密），
-    * 不等后端整集下载即可秒开；startSec > 0 偏移起播。
+    * 加载并起播一集（本地缓存 → 红果内联取流 → 番茄流式直连 → 失败回退
+    * 后端代理整集下载）：番茄流式直连对齐 fqapp mode=stream（CDN 直链 +
+    * mpv decryption_key 边下边解密），不等后端整集下载即可秒开；startSec > 0
+    * 偏移起播。
     */
   private async loadActiveEpisode(index: number, startSec: number): Promise<void> {
     const item: FqMediaItem | undefined = this.feedItems[this.activeIndex];
@@ -1227,6 +1235,46 @@ export struct DramaPage {
     }
     try {
       await FqBackend.get().start(getContext(this));
+      // 红果内联取流（对齐播放页 fetchEpisodeSource 的红果链，上游 fqapp
+      // 无此逻辑，同步时严禁丢弃）：番茄流式被身份级控空时（2026-12-03
+      // 真机实测 fq 链 74 连空、hg 链 SDK 兜底持续可用，vid 跨源一致）
+      // 推荐页内联先走红果；跳过 hongguoDramaChapters 可用性探测省滑动
+      // 延迟，连败计数器控重试预算，失败降级番茄流。熔断（503）不重试。
+      if (!FqAppSettingsStore.getVideoFanqieOnly()
+        && this.hongguoStreamFailCount < FQ_HONGGUO_STREAM_FALLBACK_MAX
+        && /^[0-9]+$/.test(episode.itemId)) {
+        const chapterTitle: string = episode.title.length > 0 ? episode.title : `第${index + 1}集`;
+        const chapterJson: string = `{"id":"hongguo:${item.id}:${episode.itemId}"`
+          + `,"title":${JSON.stringify(chapterTitle)},"videoUrl":"hongguo-cenc://${episode.itemId}"}`;
+        for (let attempt: number = 0; attempt < 2; attempt++) {
+          try {
+            const hgSource: FqEpisodeSource = await FqBackend.get().hongguoEpisodeSource(
+              item.id, chapterJson, index,
+              fqHongguoQualityHeight(FqAppSettingsStore.getVideoQualityPref()),
+              item.title, attempt > 0);
+            if (token !== this.loadToken) {
+              return;
+            }
+            this.hongguoStreamFailCount = 0;
+            this.beginPlayback(hgSource.url, startSec, hgSource.keyHex);
+            return;
+          } catch (error) {
+            if (token !== this.loadToken) {
+              return;
+            }
+            if (attempt === 0 && !(error instanceof FqRequestError && error.statusCode === 503)) {
+              await new Promise<void>((resolve: () => void): void => {
+                setTimeout(resolve, 600);
+              });
+              continue;
+            }
+            break;
+          }
+        }
+        this.hongguoStreamFailCount++;
+        hilog.warn(0x0001, FQ_AUTO_CACHE_LOG_TAG,
+          'hongguo inline stream fallback to fanqie, item %{public}s', item.id);
+      }
       const source = await FqBackend.get().episodeSourceStream(episode.itemId,
         fqKindToTab(item.kind), FqAppSettingsStore.getVideoQualityPref());
       if (token !== this.loadToken) {
