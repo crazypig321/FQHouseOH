@@ -29,14 +29,14 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { TitleBarContentOptions, BlurStrategy } from '@kit.UIDesignKit';
 import { CommonNav } from '../view/CommonNav';
 import { CommonSearch, CommonLoading } from '../view/CommonCom';
-import { FqMediaItem, FqChapter, FqEpisodeSource, fqKindToTab } from '../model/FqModels';
+import { FqMediaItem, FqChapter, FqEpisodeSource, FqRelatedSeries, fqKindToTab } from '../model/FqModels';
 import { fqIsDramaTabActive } from '../model/FqTabsModels';
 import { PlayerNavParams, SearchNavParams, fqPushBookOrDetail, ROUTE_PLAYER, ROUTE_SEARCH } from '../model/FqNavModels';
 import { FqHomeFeed, FqHomeSource, FQ_SOURCE_SEARCH_PAGED, FQ_SOURCE_SEARCH } from '../core/FqHomeFeed';
 import { FqHomeCache } from '../core/FqHomeCache';
 import { FqBackend, FqRequestError, fqErrorMessage } from '../core/FqBackend';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../core/FqWatchedStore';
-import { FqShelfStore } from '../core/FqShelfStore';
+import { FqShelfStore, FqShelfItem } from '../core/FqShelfStore';
 import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
 import { fqHongguoQualityHeight } from '../core/FqParser';
 import { fqPersonalRecommendMode } from '../core/FqPersonalRecommend';
@@ -47,6 +47,7 @@ import { FqWindowManager } from '../utils/FqWindowManager';
 import { textImmersiveModifier } from '../utils/ModifierUtils';
 import { appState, AppState } from '../entryability/AppState';
 import { FqStoryPanel } from '../view/FqStoryPanel';
+import { FqRelatedSheet } from '../view/sheet/FqRelatedSheet';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
 import { Player, PlayerSurface, Media, PlayerConfig } from '@mpv-ohos/mpv-arkts';
 
@@ -509,6 +510,18 @@ export struct DramaPage {
   private lastChannelTabTapTime: number = 0;
   /** 选集半模态显隐（推荐频道信息层「选集」药丸）。 */
   @Local catalogSheetVisible: boolean = false;
+  /** 书架状态刷新令牌（toggle 后 +1 驱动 activeInShelf 重算）。 */
+  @Local shelfRefresh: number = 0;
+  /** 同系列半模态显隐（选集面板「同系列」呼出）。 */
+  @Local relatedSheetVisible: boolean = false;
+  /** 同系列列表（/api/v1/series/{id}/related）。 */
+  @Local relatedList: FqRelatedSeries[] = [];
+  /** 同系列加载中。 */
+  @Local relatedLoading: boolean = false;
+  /** 同系列错误文案（空 = 无错）。 */
+  @Local relatedErrorMsg: string = '';
+  /** 同系列加载令牌（切卡/重试作废旧请求）。 */
+  private relatedLoadToken: number = 0;
   /** 切离推荐频道时的自暂停（切回自动续播；用户手动暂停不置位）。 */
   private channelPaused: boolean = false;
   /** 主 Tab 切走时的自暂停（切回短剧主 Tab 自动续播）。 */
@@ -1489,6 +1502,77 @@ export struct DramaPage {
     this.catalogSheetVisible = false;
   }
 
+  /** 活动剧是否在书架（选集面板收藏按钮状态）。 */
+  @Computed
+  get activeInShelf(): boolean {
+    const tick: number = this.shelfRefresh;
+    return tick >= 0 && FqShelfStore.contains(this.activeContentId);
+  }
+
+  /** 选集面板收藏：一键加入/移出书架（对齐播放页 toggleShelf）。 */
+  private toggleActiveShelf(): void {
+    const item: FqMediaItem | null = this.activeItem();
+    if (item === null || this.activeContentId.length === 0) {
+      return;
+    }
+    const added: boolean = FqShelfStore.toggle(
+      new FqShelfItem(this.activeContentId, item.kind, item.title, item.cover));
+    this.shelfRefresh += 1;
+    this.getUIContext().getPromptAction()
+      .showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+  }
+
+  /** 打开同系列半模态（选集面板「同系列」；加载失败落错误态可重试）。 */
+  private openActiveRelatedSeries(): void {
+    this.loadActiveRelatedSeries();
+    this.getUIContext().animateTo({ duration: 200 }, (): void => {
+      this.relatedSheetVisible = true;
+    });
+  }
+
+  /** 关闭同系列半模态。 */
+  private closeRelatedSheet(): void {
+    this.relatedSheetVisible = false;
+  }
+
+  /** 加载活动剧同系列列表（失败落错误态可重试；切卡作废旧请求）。 */
+  private async loadActiveRelatedSeries(): Promise<void> {
+    const seriesId: string = this.activeContentId;
+    if (seriesId.length === 0) {
+      return;
+    }
+    const token: number = ++this.relatedLoadToken;
+    this.relatedLoading = true;
+    this.relatedErrorMsg = '';
+    try {
+      await FqBackend.get().start(getContext(this));
+      const list: FqRelatedSeries[] = await FqBackend.get().relatedSeries(seriesId);
+      if (token !== this.relatedLoadToken) {
+        return;
+      }
+      this.relatedLoading = false;
+      this.relatedList = list;
+    } catch (error) {
+      if (token !== this.relatedLoadToken) {
+        return;
+      }
+      this.relatedLoading = false;
+      this.relatedErrorMsg = fqErrorMessage(error);
+    }
+  }
+
+  /** 选中间系列剧 → 该剧详情页（对齐播放页 switchRelatedSeries 语义：
+    * 旧剧暂停、进度已存；不可播条目不响应）。 */
+  private openRelatedDetail(entry: FqRelatedSeries): void {
+    if (entry.unavailable || entry.id.length === 0) {
+      return;
+    }
+    this.closeRelatedSheet();
+    this.player.pause();
+    this.saveCurrentProgress();
+    fqPushBookOrDetail(entry.id, entry.kind, entry.title, entry.cover);
+  }
+
   /** 重试：feed 失败重拉首屏；目录失败重激活本卡；集流失败重拉本集。 */
   private retryActive(): void {
     if (this.feedItems.length === 0) {
@@ -1686,6 +1770,15 @@ export struct DramaPage {
       } else if (this.channelIndex === 4) {
         this.FavoriteChannel()
       }
+      // 同系列 sheet 常驻宿主：选集面板「同系列」呼出（对齐播放页 1×1 隐形宿主写法）
+      Column()
+        .width(1)
+        .height(1)
+        .hitTestBehavior(HitTestMode.None)
+        .bindSheet(this.relatedSheetVisible, this.RelatedSheetBuilder(),
+          FqSheetOptions((): void => {
+            this.closeRelatedSheet();
+          }, 600, false))
     }
     .width('100%')
     .height('100%')
@@ -1996,7 +2089,7 @@ export struct DramaPage {
     }
   }
 
-  /** 选集半模态：FqStoryPanel（剧信息头 + 已看标记 + 30 集分页 + 选集切集）。 */
+  /** 选集半模态：FqStoryPanel（剧信息头 + 收藏/同系列/已看标记 + 30 集分页 + 选集切集）。 */
   @Builder
   private CatalogSheetBuilder() {
     FqStoryPanel({
@@ -2007,9 +2100,40 @@ export struct DramaPage {
       seriesCover: this.activeCover(),
       seriesIntro: this.activeIntro(),
       episodeLabel: `共${this.activeEpisodes.length}集`,
+      showFavorite: true,
+      favoriteActive: this.activeInShelf,
+      onToggleFavorite: (): void => {
+        this.toggleActiveShelf();
+      },
+      onOpenRelatedSeries: (): void => {
+        this.openActiveRelatedSeries();
+      },
+      onOpenSeries: (): void => {
+        this.closeCatalogSheet();
+        this.openDetail();
+      },
       onSelectEpisode: (index: number): void => {
         this.closeCatalogSheet();
         this.loadActiveEpisode(index, -1);
+      },
+    })
+  }
+
+  /** 同系列半模态（公共 FqRelatedSheet：加载/错误重试/空态/双列卡片）。 */
+  @Builder
+  private RelatedSheetBuilder() {
+    FqRelatedSheet({
+      items: this.relatedList,
+      loading: this.relatedLoading,
+      errorMsg: this.relatedErrorMsg,
+      closeClick: (): void => {
+        this.closeRelatedSheet();
+      },
+      retryClick: (): void => {
+        this.loadActiveRelatedSeries();
+      },
+      itemClick: (entry: FqRelatedSeries): void => {
+        this.openRelatedDetail(entry);
       },
     })
   }
