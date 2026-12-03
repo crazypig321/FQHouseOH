@@ -49,7 +49,7 @@ class FqChannelDef {
   }
 }
 
-/** 短剧/漫剧频道是否改用红果目录源（红果账号个性化推荐生效时）。 */
+/** 短剧/漫剧频道是否改用红果子源（landpage 维度分类，红果账号个性化推荐生效时）。 */
 function fqHomeUsesHongguoAccount(): boolean {
   const context = appState.abilityContext;
   return context !== null && fqPersonalRecommendMode(context) === 'hongguo';
@@ -67,10 +67,10 @@ const FQ_CHANNELS: FqChannelDef[] = [
     FqHomeSource.homepageFallback(2, 'book', FQ_SOURCE_SEARCH_PAGED, '小说', 0),
   ]),
   new FqChannelDef('短剧', (): FqHomeSource[] => fqHomeUsesHongguoAccount()
-    ? [FqHomeSource.hongguoCatalog('short_play', 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)]
+    ? [FqHomeSource.hongguoDiscovery('short_play', '', 'video')]
     : [FqHomeSource.homepageFallback(8, 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)]),
   new FqChannelDef('漫剧', (): FqHomeSource[] => fqHomeUsesHongguoAccount()
-    ? [FqHomeSource.hongguoCatalog('comic_series', 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)]
+    ? [FqHomeSource.hongguoDiscovery('comic_series', '', 'manju')]
     : [FqHomeSource.homepageFallback(24, 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)]),
   new FqChannelDef('漫画', (): FqHomeSource[] => [FqHomeSource.search('漫画', 8, 'manga')]),
   new FqChannelDef('听书', (): FqHomeSource[] => [

@@ -1860,11 +1860,33 @@ export struct DramaPage {
   @Builder
   private ChromeBar() {
     Column({ space: FQ_DRAMA_CHROME_GAP }) {
-      // 频道条（tab 16→24sp 动画 180ms + 主题色指示条）
+      // 频道条（tab 16→24sp 动画 180ms + 主题色指示条）；
+      // tab UI 直接内联（@Builder 值传参不随 channelIndex 变化重渲染，动画/选中不刷新）
       Scroll() {
         Row() {
           ForEach(FQ_DRAMA_CHANNELS, (label: string, index: number) => {
-            this.ChannelTab(label, index)
+            Column() {
+              Text(label)
+                .fontSize(this.channelIndex === index ? 24 : 16)
+                .fontWeight(this.channelIndex === index ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(this.channelIndex === index
+                  ? appState.accentColor
+                  : (this.channelIndex === 0 ? '#B3FFFFFF' : $r('sys.color.font_secondary')))
+                .maxLines(1)
+                .animation({ duration: 180, curve: Curve.EaseOut })
+                .height(32)
+              Row()
+                .width(16)
+                .height(3)
+                .borderRadius(2)
+                .backgroundColor(this.channelIndex === index ? appState.accentColor : Color.Transparent)
+                .animation({ duration: 180, curve: Curve.EaseOut })
+            }
+            .padding({ left: 14, right: 14 })
+            .alignItems(HorizontalAlign.Center)
+            .onClick((): void => {
+              this.handleChannelTabClick(index);
+            })
           }, (label: string) => label)
         }
       }
@@ -1924,34 +1946,6 @@ export struct DramaPage {
     } else {
       this.selectFavoriteFilter(index);
     }
-  }
-
-  /** 频道条单 tab（字号 16→24sp 动画 180ms；选中主题色 + 指示条；双击已选回顶）。
-   *  推荐频道黑底恒深色：未选中 tab 固定浅色字；其余频道未选中跟随系统次级字色。 */
-  @Builder
-  private ChannelTab(label: string, index: number) {
-    Column() {
-      Text(label)
-        .fontSize(this.channelIndex === index ? 24 : 16)
-        .fontWeight(this.channelIndex === index ? FontWeight.Bold : FontWeight.Normal)
-        .fontColor(this.channelIndex === index
-          ? appState.accentColor
-          : (this.channelIndex === 0 ? '#B3FFFFFF' : $r('sys.color.font_secondary')))
-        .maxLines(1)
-        .animation({ duration: 180, curve: Curve.EaseOut })
-        .height(32)
-      Row()
-        .width(16)
-        .height(3)
-        .borderRadius(2)
-        .backgroundColor(this.channelIndex === index ? appState.accentColor : Color.Transparent)
-        .animation({ duration: 180, curve: Curve.EaseOut })
-    }
-    .padding({ left: 14, right: 14 })
-    .alignItems(HorizontalAlign.Center)
-    .onClick((): void => {
-      this.handleChannelTabClick(index);
-    })
   }
 
   /** 选集半模态：FqStoryPanel（剧信息头 + 已看标记 + 30 集分页 + 选集切集）。 */
