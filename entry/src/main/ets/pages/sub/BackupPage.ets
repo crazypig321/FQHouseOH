@@ -149,7 +149,14 @@ export struct BackupPage {
               '扫码或验证码登录红果账号，把云端收藏的短剧/漫剧合并到本机书架', (): void => {
                 NavPathUtils.push(ROUTE_HONGGUO_IMPORT);
               })
-            this.RowDivider()
+          }
+        }
+
+        ListItem() {
+          this.SectionHeader('个性化推荐')
+        }
+        ListItem() {
+          FqBackupCard() {
             this.PersonalRecommendRow()
             if (this.recBothLoggedIn && appState.personalRecommend) {
               this.RowDivider()
@@ -483,6 +490,16 @@ export struct BackupPage {
   @Builder
   private RecAccountRow() {
     Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.portrait'))
+          .fontSize(17)
+          .fontColor(['#FFFF7A3D'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FFFF7A3D', 0.12))
+
       Column({ space: 3 }) {
         Text('推荐账号')
           .fontSize(14.5)
@@ -503,7 +520,7 @@ export struct BackupPage {
         .fontColor([$r('sys.color.font_tertiary')])
     }
     .id(FQ_REC_ACCOUNT_ANCHOR_ID)
-    .padding({ left: 60, right: 14, top: 11, bottom: 11 })
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
     .width('100%')
     .enabled(this.busy.length === 0)
     .onClick((): void => {

@@ -49,6 +49,44 @@ struct FqWebDavCard {
   }
 }
 
+/**
+ * 配置输入行（标签 + 输入框，输入即保存）。
+ * 独立子组件 @Param 绑定（不能用按值传参的 @Builder：首次填写时参数快照为
+ * 空串，busy/message 分支切换引发 List 重渲染会用过期空串重置输入框并触发
+ * onChange('') 把已填配置清空落盘——「首次配置后点恢复丢配置」即此因）。
+ */
+@ComponentV2
+struct FqWebDavConfigRow {
+  @Param label: string = '';
+  @Param text: string = '';
+  @Param placeholder: string = '';
+  @Param isPassword: boolean = false;
+  @Event onTextChange: (value: string) => void = (_value: string): void => {
+  };
+
+  build() {
+    Row({ space: 12 }) {
+      Text(this.label)
+        .fontSize(14.5)
+        .fontColor($r('sys.color.font_primary'))
+        .width(80)
+      TextInput({ text: this.text, placeholder: this.placeholder })
+        .layoutWeight(1)
+        .fontSize(14)
+        .fontColor($r('sys.color.font_primary'))
+        .placeholderColor($r('sys.color.font_tertiary'))
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .type(this.isPassword ? InputType.Password : InputType.Normal)
+        .onChange((value: string): void => {
+          this.onTextChange(value);
+        })
+    }
+    .padding({ left: 14, right: 14 })
+    .height(56)
+    .width('100%')
+  }
+}
+
 @ComponentV2
 export struct WebdavPage {
   private scroller: Scroller = new Scroller();
@@ -93,32 +131,36 @@ export struct WebdavPage {
         }
         ListItem() {
           FqWebDavCard() {
-            this.ConfigRow('服务器地址', this.url, 'https://dav.example.com/dav/', false,
-              (value: string): void => {
+            FqWebDavConfigRow({ label: '服务器地址', text: this.url,
+              placeholder: 'https://dav.example.com/dav/', isPassword: false,
+              onTextChange: (value: string): void => {
                 this.url = value;
                 FqWebDavConfigStore.setUrl(value);
                 this.scheduleConnCheck();
-              })
+              } })
             this.RowDivider()
-            this.ConfigRow('备份路径', this.path, '可选，如 /backups', false,
-              (value: string): void => {
+            FqWebDavConfigRow({ label: '备份路径', text: this.path,
+              placeholder: '可选，如 /backups', isPassword: false,
+              onTextChange: (value: string): void => {
                 this.path = value;
                 FqWebDavConfigStore.setPath(value);
-              })
+              } })
             this.RowDivider()
-            this.ConfigRow('用户名', this.username, '可选', false,
-              (value: string): void => {
+            FqWebDavConfigRow({ label: '用户名', text: this.username,
+              placeholder: '可选', isPassword: false,
+              onTextChange: (value: string): void => {
                 this.username = value;
                 FqWebDavConfigStore.setUsername(value);
                 this.scheduleConnCheck();
-              })
+              } })
             this.RowDivider()
-            this.ConfigRow('密码', this.password, '可选', true,
-              (value: string): void => {
+            FqWebDavConfigRow({ label: '密码', text: this.password,
+              placeholder: '可选', isPassword: true,
+              onTextChange: (value: string): void => {
                 this.password = value;
                 FqWebDavConfigStore.setPassword(value);
                 this.scheduleConnCheck();
-              })
+              } })
           }
         }
 
@@ -409,29 +451,6 @@ export struct WebdavPage {
       .strokeWidth(0.6)
       .color($r('sys.color.comp_divider'))
       .margin({ left: 14, right: 14 })
-  }
-
-  /** 配置输入行（标签 + 输入框，输入即保存）。 */
-  @Builder
-  private ConfigRow(label: string, value: string, placeholder: string,
-    isPassword: boolean, onChange: (value: string) => void) {
-    Row({ space: 12 }) {
-      Text(label)
-        .fontSize(14.5)
-        .fontColor($r('sys.color.font_primary'))
-        .width(80)
-      TextInput({ text: value, placeholder: placeholder })
-        .layoutWeight(1)
-        .fontSize(14)
-        .fontColor($r('sys.color.font_primary'))
-        .placeholderColor($r('sys.color.font_tertiary'))
-        .backgroundColor($r('sys.color.comp_background_tertiary'))
-        .type(isPassword ? InputType.Password : InputType.Normal)
-        .onChange(onChange)
-    }
-    .padding({ left: 14, right: 14 })
-    .height(56)
-    .width('100%')
   }
 
   /** 操作行（彩色图标块 + 标题/副标题 + 箭头；busy 期间禁用）。 */
