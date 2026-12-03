@@ -93,6 +93,8 @@ export struct SettingsPage {
   @Local fanqieOnly: boolean = true;
   /** hg源签名方式（false 默认签名 / true 特殊签名；偏好经 FqAppSettingsStore 持久化）。 */
   @Local hgSignSdk: boolean = false;
+  /** 跨季续播（开 = 本季最后一集播完自动接播同系列下一季）。 */
+  @Local crossSeasonNext: boolean = false;
   @Local startupTab: number = 0;
   @Local homeStyle: number = FQ_HOME_STYLE_SPOTLIGHT;
   @Local mineSettingsStyle: number = FQ_MINE_STYLE_SEPARATE;
@@ -103,6 +105,7 @@ export struct SettingsPage {
     this.pipVideo = FqAppSettingsStore.isPipVideoEnabled();
     this.fanqieOnly = FqAppSettingsStore.getVideoFanqieOnly();
     this.hgSignSdk = FqAppSettingsStore.isVideoHgSignSdk();
+    this.crossSeasonNext = FqAppSettingsStore.isVideoCrossSeasonNext();
     this.startupTab = FqAppSettingsStore.getStartupTabIndex();
     this.homeStyle = FqAppSettingsStore.getHomeStyle();
     this.mineSettingsStyle = FqAppSettingsStore.getMineSettingsStyle();
@@ -159,6 +162,8 @@ export struct SettingsPage {
             this.BackgroundAudioRow()
             this.RowDivider()
             this.PipVideoRow()
+            this.RowDivider()
+            this.CrossSeasonRow()
             this.RowDivider()
             this.VideoSourceRow()
             this.RowDivider()
@@ -942,6 +947,43 @@ export struct SettingsPage {
         .onChange((isOn: boolean): void => {
           this.pipVideo = isOn;
           FqAppSettingsStore.setPipVideoEnabled(isOn);
+        })
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+  }
+
+  /** 跨季续播行（Toggle 开关：开 = 本季最后一集播完自动接播同系列下一季）。 */
+  @Builder
+  private CrossSeasonRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.rectangle_stack'))
+          .fontSize(17)
+          .fontColor(['#FF8B5A2B'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FF8B5A2B', 0.12))
+
+      Column({ space: 3 }) {
+        Text('跨季续播')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('开启后本季播完自动接播同系列下一季')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.crossSeasonNext })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          this.crossSeasonNext = isOn;
+          FqAppSettingsStore.setVideoCrossSeasonNext(isOn);
         })
     }
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })

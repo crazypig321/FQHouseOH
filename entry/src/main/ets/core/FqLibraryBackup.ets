@@ -306,6 +306,8 @@ export class FqBackupPlaybackSettings {
   readonly videoPlaybackRate: number | null;
   /** 画面铺满（null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly videoFillScreen: boolean | null;
+  /** 跨季续播（null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  readonly videoCrossSeasonNext: boolean | null;
 
   constructor(danmakuAlphaPercent: number, danmakuSpeedTier: number, danmakuLineCount: number,
     danmakuLineSpaceTier: number, danmakuSizeTier: number, danmakuBgTransparent: boolean,
@@ -313,7 +315,7 @@ export class FqBackupPlaybackSettings {
     dramaAutoCacheWifiOnly: boolean, pipVideo: boolean, ttsPerson: number, ttsRate: number,
     videoFanqieOnly: boolean | null = null, videoHgSignSdk: boolean | null = null,
     videoDanmakuOn: boolean | null = null, videoPlaybackRate: number | null = null,
-    videoFillScreen: boolean | null = null) {
+    videoFillScreen: boolean | null = null, videoCrossSeasonNext: boolean | null = null) {
     this.danmakuAlphaPercent = danmakuAlphaPercent;
     this.danmakuSpeedTier = danmakuSpeedTier;
     this.danmakuLineCount = danmakuLineCount;
@@ -332,6 +334,7 @@ export class FqBackupPlaybackSettings {
     this.videoDanmakuOn = videoDanmakuOn;
     this.videoPlaybackRate = videoPlaybackRate;
     this.videoFillScreen = videoFillScreen;
+    this.videoCrossSeasonNext = videoCrossSeasonNext;
   }
 }
 
@@ -647,7 +650,8 @@ export class FqLibraryBackup {
       FqAppSettingsStore.isVideoHgSignSdk(),
       FqAppSettingsStore.isVideoDanmakuOn(),
       FqAppSettingsStore.getVideoPlaybackRate(),
-      FqAppSettingsStore.isVideoFillScreen());
+      FqAppSettingsStore.isVideoFillScreen(),
+      FqAppSettingsStore.isVideoCrossSeasonNext());
     const settings: FqBackupAppSettings = new FqBackupAppSettings(
       FqAppSettingsStore.getThemeMode(),
       FqAppSettingsStore.getThemeColor(),
@@ -944,6 +948,7 @@ export class FqLibraryBackup {
         playback['videoDanmakuOn'] = data.settings.playback.videoDanmakuOn === true;
         playback['videoPlaybackRate'] = data.settings.playback.videoPlaybackRate ?? 1;
         playback['videoFillScreen'] = data.settings.playback.videoFillScreen === true;
+        playback['videoCrossSeasonNext'] = data.settings.playback.videoCrossSeasonNext === true;
         settings['playback'] = playback;
       }
       root['settings'] = settings;
@@ -1483,6 +1488,9 @@ export class FqLibraryBackup {
         // 画面铺满（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）
         const pbFillScreen: boolean | null = pbRec['videoFillScreen'] === undefined ? null
           : fqBackupCheckBool(pbRec, 'videoFillScreen');
+        // 跨季续播（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）
+        const pbCrossSeason: boolean | null = pbRec['videoCrossSeasonNext'] === undefined ? null
+          : fqBackupCheckBool(pbRec, 'videoCrossSeasonNext');
         playback = new FqBackupPlaybackSettings(pbAlpha, pbSpeed, pbLines, pbSpace, pbSize,
           fqBackupCheckBool(pbRec, 'danmakuBgTransparent'),
           fqBackupCheckBool(pbRec, 'videoHwdec'),
@@ -1496,7 +1504,8 @@ export class FqLibraryBackup {
           pbHgSignSdk,
           pbDanmakuOn,
           pbPlaybackRate,
-          pbFillScreen);
+          pbFillScreen,
+          pbCrossSeason);
       }
       // 旧备份（v1/v2）主题档位迁移：2=夜间→3，3=自定义→4；v3 备份已是新档位。
       let readerThemeIndex: number =
@@ -1679,6 +1688,10 @@ export class FqLibraryBackup {
         // 画面铺满（旧备份无此字段为 null，跳过不重置本机已有设置）
         if (playback.videoFillScreen !== null) {
           FqAppSettingsStore.setVideoFillScreen(playback.videoFillScreen);
+        }
+        // 跨季续播（旧备份无此字段为 null，跳过不重置本机已有设置）
+        if (playback.videoCrossSeasonNext !== null) {
+          FqAppSettingsStore.setVideoCrossSeasonNext(playback.videoCrossSeasonNext);
         }
         playbackApplied = true;
       }

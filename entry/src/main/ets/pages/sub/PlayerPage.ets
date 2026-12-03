@@ -241,6 +241,16 @@ function fqFormatClock(seconds: number): string {
   return `${minutes}:${rest < 10 ? '0' : ''}${rest}`;
 }
 
+/** 标题季数解析（跨季续播定位用）：「第X季/X季/第X部/X部」→ X；无季数返回 -1。 */
+function fqParseSeasonNumber(title: string): number {
+  const match: RegExpMatchArray | null = title.match(/[第\s]?(\d{1,2})\s*[季部]/);
+  if (match === null || match.length < 2) {
+    return -1;
+  }
+  const season: number = Number(match[1]);
+  return Number.isFinite(season) && season > 0 ? season : -1;
+}
+
 /** 选集半模态高度（官方竖屏面板 55% 屏高，PlayerVideoLayout.panelFractionFor）。 */
 function fqPlayerSheetHeightVp(): number {
   const displayData: display.Display = display.getDefaultDisplaySync();
@@ -378,7 +388,8 @@ export struct PlayerPage {
   /** 侧边栏缓存面板打开后定位当前集的定时器（0 无任务）。 */
   private cacheLocateTimer: number = 0;
 
-  private title: string = '';
+  /** 当前剧标题（@Local：跨季续播换季后标题栏实时刷新）。 */
+  @Local title: string = '';
   private tab: string = '短剧';
   /** 书架状态刷新令牌（toggle 后 +1 驱动 inShelf 重算）。 */
   @Local shelfRefresh: number = 0;
@@ -425,6 +436,8 @@ export struct PlayerPage {
   private hongguoRawChapters: Map<number, string> = new Map();
   /** 红果取流连续降级集数（本集降级番茄 +1、红果成功清零；达上限本场不再尝试红果）。 */
   private hongguoStreamFailCount: number = 0;
+  /** 跨季续播进行中（防连点/连播重复换季）。 */
+  private crossSeasonBusy: boolean = false;
   /** 当前集已实际播放（position > 0；切集重置，已看标记 guard）。 */
   private hasDisplayed: boolean = false;
   /** 当前集流的 CENC key（空 = 明文/本地缓存/代理回退；流式未起播 eof 的代理回退判定用）。 */
@@ -3934,6 +3947,89 @@ export struct PlayerPage {
     NavPathUtils.push(ROUTE_DETAIL);
   }
 
+  /**
+   * 跨季续播（fqapp 无此能力，本项目新增；设置「跨季续播」开关，默认关）：
+   * 本季最后一集播完（或播控下一首到末集）自动接播同系列下一季——标题解析
+   * 「第X季/X季/第X部/X部」定位当前季 +1，当前剧名无季数视为第一季取列表
+   * 首条可播项；拉新季目录后原位换季（进度/已看按新季 id 分库互不迁移，
+   * 对齐 fqapp 手动切季语义，新季走番茄链路从第 1 集播起并 toast 提示）；
+   * 无下一季/目录为空/请求失败静默停在末帧（与关开关时行为一致）。
+   */
+  private async crossSeasonContinue(): Promise<void> {
+    if (!FqAppSettingsStore.isVideoCrossSeasonNext() || this.crossSeasonBusy) {
+      return;
+    }
+    const seriesId: string = PlayerNavParams.contentId;
+    if (seriesId.length === 0) {
+      return;
+    }
+    this.crossSeasonBusy = true;
+    try {
+      await FqBackend.get().start(getContext(this));
+      const list: FqRelatedSeries[] = await FqBackend.get().relatedSeries(seriesId);
+      const next: FqRelatedSeries | null = this.pickNextSeason(list);
+      if (next === null) {
+        return;
+      }
+      const chapters: FqChapter[] =
+        await FqBackend.get().directoryChapters(next.id, fqKindToTab(next.kind));
+      if (chapters.length === 0) {
+        return;
+      }
+      // 旧季进度随播放持续落盘；此处再兜一次存，然后原位换季
+      this.saveCurrentProgress();
+      PlayerNavParams.contentId = next.id;
+      PlayerNavParams.kind = next.kind;
+      PlayerNavParams.title = next.title;
+      PlayerNavParams.cover = next.cover;
+      this.title = next.title;
+      this.tab = fqKindToTab(next.kind);
+      this.creationStatus = -1;
+      this.hongguoSession = false;
+      this.hongguoRawChapters = new Map();
+      this.hongguoStreamFailCount = 0;
+      this.explicitStartIndex = -1;
+      this.episodes = chapters;
+      this.episodeSource.reload(chapters);
+      this.progress = FqWatchedStore.progress(next.id);
+      this.watchedIds = this.copyWatchedIds();
+      this.relatedList = [];
+      this.relatedErrorMsg = '';
+      // 换季封面/标题实时刷新：coverUrl 清空重解析新季封面
+      this.coverUrl = '';
+      this.resolveCover();
+      this.tryLoadHongguoMap();
+      promptAction.showToast({ message: `已连播《${next.title}》`, duration: 1500 });
+      this.loadEpisode(0);
+    } catch (error) {
+      // 下一季定位/目录拉取失败：静默停在末帧
+    } finally {
+      this.crossSeasonBusy = false;
+    }
+  }
+
+  /** 定位下一季：可播条目里按标题季数取当前季 +1；当前剧名无季数（视为第一季）取首条可播项。 */
+  private pickNextSeason(list: FqRelatedSeries[]): FqRelatedSeries | null {
+    const currentSeason: number = fqParseSeasonNumber(this.title);
+    let fallback: FqRelatedSeries | null = null;
+    for (const entry of list) {
+      if (entry.unavailable || entry.id.length === 0) {
+        continue;
+      }
+      const season: number = fqParseSeasonNumber(entry.title);
+      if (currentSeason < 0) {
+        return entry;
+      }
+      if (season === currentSeason + 1) {
+        return entry;
+      }
+      if (fallback === null && season > currentSeason) {
+        fallback = entry;
+      }
+    }
+    return currentSeason < 0 ? null : fallback;
+  }
+
   /** 关闭同系列半模态（延迟一拍置 isShow，同 closeSheet 语义）。 */
   private closeRelatedSheet(): void {
     const token: number = ++this.relatedCloseToken;
@@ -5776,11 +5872,13 @@ export struct PlayerPage {
     return this.danmakuLineCount;
   }
 
-  /** 下一集（横屏控制条/自动连播共用）。 */
+  /** 下一集（横屏控制条/自动连播共用）；末集且开跨季续播时自动接播同系列下一季。 */
   private nextEpisode(): void {
     if (this.index + 1 < this.episodes.length) {
       this.loadEpisode(this.index + 1);
+      return;
     }
+    this.crossSeasonContinue();
   }
 
   /**

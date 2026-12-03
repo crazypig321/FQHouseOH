@@ -17,6 +17,7 @@ import {
   FqChapter,
   FqCommentReplyPage,
   FqEpisodeCommentPage,
+  FqRelatedSeries,
   FqSeriesRelateBook,
   fqEmptyBookDetail,
   fqFormatCountInt,
@@ -79,6 +80,8 @@ export struct DetailPage {
   @Local catalogOpenToken: number = 0;
   /** 关联原著（/api/v1/series/{id} 的 video_relate_book；仅剧 kind 拉取，无关联为 null）。 */
   @Local originalBook: FqSeriesRelateBook | null = null;
+  /** 同系列其他季（/api/v1/series/{id}/related；仅剧 kind 拉取，失败静默隐藏版块）。 */
+  @Local relatedSeries: FqRelatedSeries[] = [];
   private itemId: string = '';
   private itemKind: string = 'book';
   private itemCover: string = '';
@@ -202,6 +205,11 @@ export struct DetailPage {
             }
             ListItem(){
               this.ChapterPreview()
+            }
+            if (this.relatedSeries.length > 0) {
+              ListItem(){
+                this.RelatedSeriesBlock()
+              }
             }
             if (this.previewComments.length > 0 || this.commentTotal > 0) {
               ListItem(){
@@ -748,6 +756,98 @@ export struct DetailPage {
       return;
     }
     fqPushBookOrDetail(book.id, 'book', book.title, book.cover);
+  }
+
+  /** 同系列其他季版块（横滑卡片；点击进该季详情页，不可播置灰不响应）。 */
+  @Builder
+  private RelatedSeriesBlock() {
+    Column({ space: 12 }) {
+      Row({ space: 8 }) {
+        Column()
+          .width(3.5)
+          .height(14)
+          .borderRadius(2)
+          .backgroundColor(appState.accentColor)
+        Text('同系列')
+          .fontSize(16.5)
+          .fontWeight(FontWeight.Bold)
+          .fontColor($r('sys.color.font_primary'))
+      }
+      .alignItems(VerticalAlign.Center)
+
+      List({ space: 12 }) {
+        ForEach(this.relatedSeries, (entry: FqRelatedSeries) => {
+          ListItem() {
+            this.RelatedSeriesCard(entry)
+          }
+        }, (entry: FqRelatedSeries): string => entry.id)
+      }
+      .listDirection(Axis.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .width('100%')
+    }
+    .width('100%')
+    .alignItems(HorizontalAlign.Start)
+  }
+
+  /** 同系列卡片：封面 3:4 + 标题（最多 2 行）+ 集数/状态。 */
+  @Builder
+  private RelatedSeriesCard(entry: FqRelatedSeries) {
+    Column({ space: 6 }) {
+      if (this.relatedCover(entry).length > 0) {
+        Image(this.relatedCover(entry))
+          .width(102)
+          .aspectRatio(3 / 4)
+          .borderRadius(8)
+          .objectFit(ImageFit.Cover)
+          .autoResize(true)
+          .draggable(false)
+      } else {
+        Column() {
+          SymbolGlyph($r('sys.symbol.film'))
+            .fontSize(22)
+            .fontColor(['#FF9499A0'])
+        }
+        .width(102)
+        .aspectRatio(3 / 4)
+        .borderRadius(8)
+        .backgroundColor('#FFEDEDF0')
+        .justifyContent(FlexAlign.Center)
+      }
+      Text(entry.title)
+        .fontSize(12.5)
+        .fontColor($r('sys.color.font_primary'))
+        .maxLines(2)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .width(102)
+      Text(this.relatedCountLabel(entry))
+        .fontSize(11)
+        .fontColor($r('sys.color.font_secondary'))
+        .maxLines(1)
+        .width(102)
+    }
+    .width(102)
+    .alignItems(HorizontalAlign.Start)
+    .opacity(entry.unavailable ? 0.55 : 1)
+    .onClick((): void => {
+      if (!entry.unavailable && entry.id.length > 0) {
+        fqPushBookOrDetail(entry.id, entry.kind, entry.title, entry.cover);
+      }
+    })
+  }
+
+  /** 封面绝对地址（后端资源锚定；无封面走占位块）。 */
+  private relatedCover(entry: FqRelatedSeries): string {
+    return entry.cover.length > 0 ? FqBackend.get().resourceUrl(entry.cover) : '';
+  }
+
+  /** 集数/状态文案（官方：共 N 集 / 查看剧集 / 暂不可播放）。 */
+  private relatedCountLabel(entry: FqRelatedSeries): string {
+    if (entry.unavailable) {
+      return '暂不可播放';
+    }
+    return entry.episodeCount > 0 ? `共 ${entry.episodeCount} 集` : '查看剧集';
   }
 
   /** 剧评加载器工厂：剧 kind 返回 cursor 分页加载器（cursor 本页自理），
@@ -1375,6 +1475,18 @@ export struct DetailPage {
           this.originalBook = await FqBackend.get().seriesRelateBook(contentId);
         } catch (error) {
           this.originalBook = null;
+        }
+        if (token !== this.loadToken) {
+          return;
+        }
+      }
+      // 同系列其他季（仅剧 kind；失败静默隐藏版块）
+      this.relatedSeries = [];
+      if (this.isDramaKind()) {
+        try {
+          this.relatedSeries = await FqBackend.get().relatedSeries(contentId);
+        } catch (error) {
+          this.relatedSeries = [];
         }
         if (token !== this.loadToken) {
           return;
