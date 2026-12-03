@@ -31,7 +31,8 @@ import { DialogManager } from '../utils/DialogUtils';
 import { fqPushBookOrDetail, ROUTE_SEARCH, FqTitleBarOptions } from '../model/FqNavModels';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { CommonNav } from '../view/CommonNav';
-import { appState } from '../entryability/AppState';
+import { appState, AppState } from '../entryability/AppState';
+import { fqPersonalRecommendMode } from '../core/FqPersonalRecommend';
 import { FqLog } from '../core/FqLogStore';
 import { rowImmersiveModifier } from '../utils/ModifierUtils';
 import { feedColumns } from '../utils/BreakpointUtils';
@@ -48,6 +49,12 @@ class FqChannelDef {
   }
 }
 
+/** 短剧/漫剧频道是否改用红果目录源（红果账号个性化推荐生效时）。 */
+function fqHomeUsesHongguoAccount(): boolean {
+  const context = appState.abilityContext;
+  return context !== null && fqPersonalRecommendMode(context) === 'hongguo';
+}
+
 const FQ_CHANNELS: FqChannelDef[] = [
   new FqChannelDef('推荐', (): FqHomeSource[] => [
     FqHomeSource.homepageFallback(2, 'book', FQ_SOURCE_SEARCH_PAGED, '小说', 0),
@@ -59,12 +66,12 @@ const FQ_CHANNELS: FqChannelDef[] = [
   new FqChannelDef('小说', (): FqHomeSource[] => [
     FqHomeSource.homepageFallback(2, 'book', FQ_SOURCE_SEARCH_PAGED, '小说', 0),
   ]),
-  new FqChannelDef('短剧', (): FqHomeSource[] => [
-    FqHomeSource.homepageFallback(8, 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0),
-  ]),
-  new FqChannelDef('漫剧', (): FqHomeSource[] => [
-    FqHomeSource.homepageFallback(24, 'manju', FQ_SOURCE_SEARCH, '漫剧', 11),
-  ]),
+  new FqChannelDef('短剧', (): FqHomeSource[] => fqHomeUsesHongguoAccount()
+    ? [FqHomeSource.hongguoCatalog('short_play', 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)]
+    : [FqHomeSource.homepageFallback(8, 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)]),
+  new FqChannelDef('漫剧', (): FqHomeSource[] => fqHomeUsesHongguoAccount()
+    ? [FqHomeSource.hongguoCatalog('comic_series', 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)]
+    : [FqHomeSource.homepageFallback(24, 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)]),
   new FqChannelDef('漫画', (): FqHomeSource[] => [FqHomeSource.search('漫画', 8, 'manga')]),
   new FqChannelDef('听书', (): FqHomeSource[] => [
     FqHomeSource.homepageFallback(5, 'audio', FQ_SOURCE_SEARCH_PAGED, '听书', 0),
@@ -117,8 +124,14 @@ export struct HomePage {
   private channelFeeds: (FqHomeFeed | null)[] = [null, null, null, null, null, null];
   /** 已尝试过高清封面升级的焦点条目（kind:id），会话内不重复请求。 */
   private spotlightCoverTried: Set<string> = new Set<string>();
+  /** 全局状态引用（@Monitor 监听推荐账号设置变化路径用）。 */
+  @Local appStateUse: AppState = appState;
+  /** 当前推荐账号生效模式（'off'/'none'/'fanqie'/'hongguo'；
+   *  变化时丢弃短剧/漫剧频道缓存并按需重载）。 */
+  private accountMode: string = 'off';
 
   aboutToAppear(): void {
+    this.refreshAccountMode();
     FqHomeCache.init(getContext(this));
     fqDetailCacheInit(getContext(this));
     // 男频分类词表：磁盘缓存秒应用 + 后台活取官方最新（成功原位更新树，
@@ -647,14 +660,41 @@ export struct HomePage {
     this.enterCategory(word);
   }
 
+  /** 推荐账号生效模式变化检测（@Monitor 与 activateDefaultFeed 兜底共用）：
+   *  变化时丢弃短剧/漫剧频道缓存（源随账号切换）；返回是否发生变化。 */
+  private refreshAccountMode(): boolean {
+    const context = appState.abilityContext;
+    const mode: string = context !== null ? fqPersonalRecommendMode(context) : 'off';
+    if (mode === this.accountMode) {
+      return false;
+    }
+    this.accountMode = mode;
+    this.channelFeeds[2] = null;
+    this.channelFeeds[3] = null;
+    return true;
+  }
+
+  /** 「账号个性化推荐」开关/推荐账号变化：默认流短剧/漫剧频道源随账号切换，直接重载。 */
+  @Monitor('appStateUse.personalRecommend', 'appStateUse.personalRecommendAccount')
+  onPersonalRecommendChange(): void {
+    if (!this.refreshAccountMode()) {
+      return;
+    }
+    if (this.categoryIndex === 0 && !this.isHgDiscovery()
+      && (this.channelIndex === 2 || this.channelIndex === 3)) {
+      this.loadFirst();
+    }
+  }
+
   /** 激活当前频道默认推荐流：内存缓存 → 磁盘持久化 → 网络重载。 */
   private activateDefaultFeed(): void {
+    const accountChanged: boolean = this.refreshAccountMode();
     const index: number = this.channelIndex;
     this.loading = false;
     this.loadingMore = false;
     this.refreshing = false;
     const cached: FqHomeFeed | null = this.channelFeeds[index];
-    if (cached !== null && cached.totalCount() > 0) {
+    if (!accountChanged && cached !== null && cached.totalCount() > 0) {
       this.feed = cached;
       this.errorMsg = '';
       this.applyFeed();
@@ -664,8 +704,9 @@ export struct HomePage {
       return;
     }
     // 本次会话未访问过：回退磁盘持久化列表（触底续拉/手动刷新拉新）。
+    // 账号模式刚变化时跳过缓存（旧源内容），直接按新源网络重载。
     const diskItems: FqMediaItem[] = FqHomeCache.loadFeedItems(index);
-    if (diskItems.length > 0) {
+    if (!accountChanged && diskItems.length > 0) {
       const diskFeed: FqHomeFeed = new FqHomeFeed(FQ_CHANNELS[index].buildSources());
       diskFeed.continueFrom(diskItems);
       this.channelFeeds[index] = diskFeed;

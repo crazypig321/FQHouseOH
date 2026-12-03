@@ -15,6 +15,12 @@ export struct CommonSearch {
   @Param isDefaultFocus: boolean = true;
   @Param bgColor: ResourceColor = Color.Transparent
   @Param isShowModifier: boolean = true
+  /** 搜索图标颜色覆写（undefined 跟随系统字色；深底宿主传浅色）。 */
+  @Param searchIconColor: ResourceColor | undefined = undefined
+  /** 清空按钮颜色覆写（undefined 跟随系统三级字色）。 */
+  @Param cancelIconColor: ResourceColor | undefined = undefined
+  /** 占位文本颜色覆写（undefined 跟随系统三级字色）。 */
+  @Param placeholderColor: ResourceColor | undefined = undefined
   /**
    * 焦点定位 id：必须由使用方传入且保持稳定。
    * 标题栏等 titleBar 内容变化会使 HdsTitleBar 重新执行底部插槽 builder，
@@ -43,14 +49,14 @@ export struct CommonSearch {
   build() {
     Search({ value: this.searchValue, placeholder: this.placeholderValue, controller: this.controller })
       .id(this.myFocusId)
-      .searchIcon(new SymbolGlyphModifier($r('sys.symbol.magnifyingglass')).fontColor([$r('sys.color.font')]))
+      .searchIcon(new SymbolGlyphModifier($r('sys.symbol.magnifyingglass')).fontColor([this.searchIconColor ?? $r('sys.color.font')]))
       .cancelButton({
         style: CancelButtonStyle.INPUT,
-        icon: new SymbolGlyphModifier($r('sys.symbol.xmark')).fontColor([$r('sys.color.font_tertiary')])
+        icon: new SymbolGlyphModifier($r('sys.symbol.xmark')).fontColor([this.cancelIconColor ?? $r('sys.color.font_tertiary')])
       })
       .searchButton('搜索', { fontColor: appState.accentColor })
       .attributeModifier(this.isShowModifier ? searchImmersiveModifier : undefined)
-      .placeholderColor($r('sys.color.font_tertiary'))
+      .placeholderColor(this.placeholderColor ?? $r('sys.color.font_tertiary'))
       .placeholderFont({ size: 14, weight: 400 })
       .backgroundColor(this.bgColor)
       .textFont({ size: 14, weight: 400 })

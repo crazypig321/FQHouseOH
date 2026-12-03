@@ -1,10 +1,14 @@
 /**
  * 账号个性化推荐服务（纯 ArkTS 直连上游，零 Rust 修改）：
- * - 登录态仅在端侧内存读取：优先红果（FqHongguoSessionStore），其次番茄网页（WebCookieManager），
+ * - 登录态仅在端侧内存读取：红果（FqHongguoSessionStore）与番茄网页（WebCookieManager），
  *   绝不写入日志、绝不回传、绝不进备份；
+ * - 账号选择：默认番茄优先（'auto'）；双账号可经 FqAppSettingsStore.personalRecommendAccount
+ *   显式指定 'fanqie' / 'hongguo'，显式选择登出时自动回落另一已登录账号；
  * - 账号安全策略（对齐 novel-sound account_library.rs）：同一本机固定持久化单个
  *   (device_id, install_id)，不轮换设备池，避免账号触发风控；
- * - 直接复用 FqParser.ets 的 fqParseHomepage / fqParseSeriesFeed，异常时调用方回退默认匿名链路。
+ * - 直接复用 FqParser.ets 的 fqParseHomepage / fqParseSeriesFeed，异常时调用方回退默认匿名链路；
+ * - 红果账号下短剧页推荐（t16）走「随心看」推荐流（aid=8662 novelread bookmall，
+ *   tab/v1 + cell/change/v1，无签名 + Cookie 直连，对齐 hongguoTV RecommendationFeed）。
  */
 
 import { common } from '@kit.AbilityKit';
@@ -14,9 +18,10 @@ import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { FqHongguoSavedSession, FqHongguoSessionStore } from './FqHongguoImport';
 import { fqParseHomepage, fqParseSeriesFeed } from './FqParser';
-import { fqParseObject, fqStr } from './FqJson';
+import { fqAsArray, fqAsInt, fqAsRecord, fqBool, fqParseObject, fqStr } from './FqJson';
 import { FqHomePage } from '../model/FqModels';
 import { FqLog } from './FqLogStore';
+import { appState } from '../entryability/AppState';
 import {
   FQ_FANQIE_AID,
   FQ_FANQIE_UA,
@@ -110,32 +115,53 @@ function readHongguoCookie(context: common.Context): string {
   }
 }
 
-/** 解析当前可用账号（默认优先红果，其次番茄；可指定 'hongguo' / 'fanqie'）。 */
-function resolveAccount(context: common.Context, prefSource: string = 'auto'): FqResolvedAccount {
+/** 读取持久化的推荐账号选择（白名单外值按 'auto' 番茄优先处理）。 */
+function storedPrefSource(): string {
+  const pref: string = appState.personalRecommendAccount;
+  return pref === 'fanqie' || pref === 'hongguo' ? pref : 'auto';
+}
+
+/**
+ * 解析当前可用账号：
+ * - prefSource 为空（默认）：使用持久化推荐账号选择（storedPrefSource）；
+ * - 'auto'：番茄优先；
+ * - 显式 'hongguo' / 'fanqie'：优先该账号，登出时回落另一已登录账号。
+ */
+function resolveAccount(context: common.Context, prefSource: string = ''): FqResolvedAccount {
+  const source: string = prefSource.length > 0 ? prefSource : storedPrefSource();
   const hg: string = readHongguoCookie(context);
   const fq: string = readFanqieWebCookie();
-  if (prefSource === 'hongguo') {
-    return hg.length > 0
-      ? new FqResolvedAccount('hongguo', '红果账号', hg)
-      : new FqResolvedAccount('none', '未登录', '');
+  if (source === 'hongguo') {
+    if (hg.length > 0) {
+      return new FqResolvedAccount('hongguo', '红果账号', hg);
+    }
+    if (fq.length > 0) {
+      return new FqResolvedAccount('fanqie', '番茄账号', fq);
+    }
+    return new FqResolvedAccount('none', '未登录', '');
   }
-  if (prefSource === 'fanqie') {
-    return fq.length > 0
-      ? new FqResolvedAccount('fanqie', '番茄账号', fq)
-      : new FqResolvedAccount('none', '未登录', '');
+  if (source === 'fanqie') {
+    if (fq.length > 0) {
+      return new FqResolvedAccount('fanqie', '番茄账号', fq);
+    }
+    if (hg.length > 0) {
+      return new FqResolvedAccount('hongguo', '红果账号', hg);
+    }
+    return new FqResolvedAccount('none', '未登录', '');
+  }
+  // 'auto'：番茄优先。
+  if (fq.length > 0) {
+    return new FqResolvedAccount('fanqie', '番茄账号', fq);
   }
   if (hg.length > 0) {
     return new FqResolvedAccount('hongguo', '红果账号', hg);
-  }
-  if (fq.length > 0) {
-    return new FqResolvedAccount('fanqie', '番茄账号', fq);
   }
   return new FqResolvedAccount('none', '未登录', '');
 }
 
 /** 查询当前本机账号登录状态（供 UI 展示，不含任何 Cookie）。 */
 export function fqGetAccountRecommendStatus(context: common.Context,
-  prefSource: string = 'auto'): FqAccountRecommendStatus {
+  prefSource: string = ''): FqAccountRecommendStatus {
   const hg: boolean = readHongguoCookie(context).length > 0;
   const fq: boolean = readFanqieWebCookie().length > 0;
   const active: FqResolvedAccount = resolveAccount(context, prefSource);
@@ -144,8 +170,22 @@ export function fqGetAccountRecommendStatus(context: common.Context,
 
 /** 当前是否存在可用账号登录态。 */
 export function fqHasAccountRecommendCookie(context: common.Context,
-  prefSource: string = 'auto'): boolean {
+  prefSource: string = ''): boolean {
   return resolveAccount(context, prefSource).cookie.length > 0;
+}
+
+/**
+ * 当前账号个性化推荐生效模式：
+ * - 'off'：个性化开关关闭；
+ * - 'none'：开关开但无任何账号登录态；
+ * - 'fanqie' / 'hongguo'：当前生效账号源（含显式选择登出后的回落结果）。
+ */
+export function fqPersonalRecommendMode(context: common.Context): string {
+  if (!appState.personalRecommend) {
+    return 'off';
+  }
+  const account: FqResolvedAccount = resolveAccount(context, '');
+  return account.cookie.length > 0 ? account.source : 'none';
 }
 
 /** 获取本机固定绑定的 (device_id, install_id)，优先使用一次官方 device_register 下发的真实标识。 */
@@ -427,9 +467,9 @@ async function fetchCellRaw(dev: FqPinnedDevice, tabType: number, cellId: string
   return fqParseSeriesFeed(payload);
 }
 
-/** 带账号 Cookie 直连上游拉取首页推荐（第一段）。 */
+/** 带账号 Cookie 直连上游拉取首页推荐（第一段；prefSource 默认用持久化推荐账号选择）。 */
 export async function fqFetchPersonalHomepage(context: common.Context, tabType: number,
-  offset: number, sessionId: string, prefSource: string = 'auto'): Promise<FqHomePage | null> {
+  offset: number, sessionId: string, prefSource: string = ''): Promise<FqHomePage | null> {
   const account: FqResolvedAccount = resolveAccount(context, prefSource);
   if (account.cookie.length === 0) {
     return null;
@@ -441,11 +481,226 @@ export async function fqFetchPersonalHomepage(context: common.Context, tabType: 
 /** 带账号 Cookie 直连上游拉取系列推荐流分页（第二段 cell/change）。 */
 export async function fqFetchPersonalSeriesFeed(context: common.Context, tabType: number,
   cellId: string, offset: number, sessionId: string,
-  prefSource: string = 'auto'): Promise<FqHomePage | null> {
+  prefSource: string = ''): Promise<FqHomePage | null> {
   const account: FqResolvedAccount = resolveAccount(context, prefSource);
   if (account.cookie.length === 0) {
     return null;
   }
   const dev: FqPinnedDevice = await getOrCreatePinnedDevice(context);
   return await fetchCellRaw(dev, tabType, cellId, offset, sessionId, account.cookie);
+}
+
+// ---------------------------------------------------------------------------
+// 红果「随心看」推荐流（短剧页推荐 t16 红果账号下启用；对齐 hongguoTV
+// RecommendationFeed：aid=8662 novelread bookmall tab16，无签名 + Cookie 直连，
+// 首段 tab/v1 开 cell，续刷 cell/change/v1；登录后不带 device_id/iid）。
+// ---------------------------------------------------------------------------
+
+/** 随心看单列续刷上下文（首段发现，第二段携带）。 */
+class FqHongguoFeedFlow {
+  readonly cellId: string;
+  readonly planId: string;
+  readonly versionTag: string;
+
+  constructor(cellId: string, planId: string, versionTag: string) {
+    this.cellId = cellId;
+    this.planId = planId;
+    this.versionTag = versionTag;
+  }
+}
+
+/** 随心看可用同族域名（110 一类校验/限流错误换路重试）。 */
+const FQ_HG_FEED_HOSTS: string[] = [
+  'https://api5-normal-sinfonlinea.fqnovel.com',
+  'https://api5-normal-hl.fqnovel.com',
+  'https://api5-normal-lf.fqnovel.com',
+];
+const FQ_HG_FEED_UA: string = 'com.dragon.read/73532 (Linux; U; Android 16; zh_CN; 25053RT47C)';
+/** 首段发现的单列续刷上下文（模块级；第二段按 cellId 匹配取用，不匹配返回 null 防误用）。 */
+let hongguoFeedFlow: FqHongguoFeedFlow | null = null;
+
+/** 纯数字 ID 校验（[1-9][0-9]{0,29}，对齐 hongguoTV cellFlow 校验）。 */
+function fqIsFeedNumericId(id: string): boolean {
+  if (id.length === 0 || id.length > 30 || id.charAt(0) === '0') {
+    return false;
+  }
+  for (let i: number = 0; i < id.length; i++) {
+    const ch: string = id.charAt(i);
+    if (ch < '0' || ch > '9') {
+      return false;
+    }
+  }
+  return true;
+}
+
+function fqIsFeedSafeText(text: string): boolean {
+  if (text.length > 4096) {
+    return false;
+  }
+  return text.indexOf('\r') < 0 && text.indexOf('\n') < 0 && text.indexOf('\0') < 0;
+}
+
+/** 从 tab/v1 首段响应提取单列续刷上下文（bottom_unlimited && client_template==7）。 */
+function extractHongguoFeedFlow(payload: Record<string, Object>): FqHongguoFeedFlow | null {
+  const data: Record<string, Object> | null = fqAsRecord(payload['data']);
+  if (data === null) {
+    return null;
+  }
+  const tabItems: Object[] | null = fqAsArray(data['tab_item']);
+  if (tabItems === null) {
+    return null;
+  }
+  for (const rawTab of tabItems) {
+    const tab: Record<string, Object> | null = fqAsRecord(rawTab);
+    if (tab === null || fqStr(tab, 'tab_type') !== '16') {
+      continue;
+    }
+    if (!fqBool(tab, 'bottom_unlimited') || fqAsInt(tab['client_template'], -1) !== 7) {
+      continue;
+    }
+    const cells: Object[] | null = fqAsArray(tab['cell_data']);
+    const cell: Record<string, Object> | null =
+      cells !== null && cells.length > 0 ? fqAsRecord(cells[0]) : null;
+    if (cell === null) {
+      continue;
+    }
+    let cellId: string = fqStr(cell, 'cell_id_str');
+    if (cellId.length === 0) {
+      cellId = fqStr(cell, 'cell_id');
+    }
+    const planId: string = fqStr(tab, 'bookstore_id');
+    const versionTag: string = fqStr(tab, 'version_tag');
+    if (fqIsFeedNumericId(cellId) && fqIsFeedNumericId(planId) && fqIsFeedSafeText(versionTag)) {
+      return new FqHongguoFeedFlow(cellId, planId, versionTag);
+    }
+  }
+  return null;
+}
+
+/** 随心看基础参数（不带 device_id/iid：登录 Cookie + 固定设备号会被上游拒 110）。 */
+function hongguoFeedPairs(offset: number, sessionId: string, clientReqType: string): FqQueryPair[] {
+  const pairs: FqQueryPair[] = [
+    new FqQueryPair('aid', '8662'),
+    new FqQueryPair('app_name', 'novelread'),
+    new FqQueryPair('channel', 'update_64'),
+    new FqQueryPair('device_platform', 'android'),
+    new FqQueryPair('os', 'android'),
+    new FqQueryPair('ssmix', 'a'),
+    new FqQueryPair('device_type', '25053RT47C'),
+    new FqQueryPair('device_brand', 'Redmi'),
+    new FqQueryPair('language', 'zh'),
+    new FqQueryPair('os_api', '36'),
+    new FqQueryPair('os_version', '16'),
+    new FqQueryPair('resolution', '1280*2772'),
+    new FqQueryPair('dpi', '520'),
+    new FqQueryPair('ac', 'wifi'),
+    new FqQueryPair('version_code', '73532'),
+    new FqQueryPair('version_name', '7.3.5.32'),
+    new FqQueryPair('manifest_version_code', '73532'),
+    new FqQueryPair('update_version_code', '73532'),
+    new FqQueryPair('tab_type', '16'),
+    new FqQueryPair('bottom_tab_type', '7'),
+    new FqQueryPair('landing_bottom_tab_type', '7'),
+    new FqQueryPair('offset', `${offset}`),
+    new FqQueryPair('client_req_type', clientReqType),
+    new FqQueryPair('_rticket', `${Date.now()}`),
+  ];
+  if (sessionId.length > 0) {
+    pairs.push(new FqQueryPair('session_id', sessionId));
+  }
+  return pairs;
+}
+
+/** 随心看请求（三域名轮换重试；无签名，Cookie + 固定头直连）。 */
+async function requestHongguoFeedJson(path: string, query: string,
+  cookie: string): Promise<Record<string, Object>> {
+  let lastMessage: string = '';
+  for (let attempt: number = 0; attempt < FQ_HG_FEED_HOSTS.length; attempt++) {
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const res: http.HttpResponse = await client.request(
+        `${FQ_HG_FEED_HOSTS[attempt]}${path}?${query}`,
+        {
+          method: http.RequestMethod.GET,
+          header: {
+            'User-Agent': FQ_HG_FEED_UA,
+            'Accept': 'application/json',
+            'X-XS-From-Web': '0',
+            'Sdk-Version': '2',
+            'Cookie': cookie,
+          },
+          expectDataType: http.HttpDataType.STRING,
+          connectTimeout: 8000,
+          readTimeout: 12000,
+        },
+      );
+      if (res.responseCode !== 200 || typeof res.result !== 'string' || res.result.length === 0) {
+        lastMessage = `HTTP ${res.responseCode}`;
+        continue;
+      }
+      const parsed: Record<string, Object> | null = fqParseObject(res.result);
+      if (parsed !== null) {
+        return parsed;
+      }
+      lastMessage = '响应非 JSON 对象';
+    } catch (error) {
+      lastMessage = `${error}`;
+    } finally {
+      client.destroy();
+    }
+  }
+  throw new Error(lastMessage.length > 0 ? `随心看请求失败（${lastMessage}）` : '随心看请求失败');
+}
+
+/** 红果账号「随心看」首段（tab/v1）：开 cell + 首批卡片；无红果登录态返回 null。 */
+export async function fqFetchHongguoFeedHomepage(context: common.Context,
+  offset: number, sessionId: string): Promise<FqHomePage | null> {
+  const cookie: string = readHongguoCookie(context);
+  if (cookie.length === 0) {
+    return null;
+  }
+  const pairs: FqQueryPair[] =
+    hongguoFeedPairs(offset, sessionId, offset === 0 ? '1' : '2');
+  const payload: Record<string, Object> = await requestHongguoFeedJson(
+    '/reading/bookapi/bookmall/tab/v1/', fqSortedQuery(pairs), cookie);
+  const code: number = fqAsInt(payload['code'], -1);
+  if (code !== 0) {
+    throw new Error(`随心看错误码 ${code}`);
+  }
+  const flow: FqHongguoFeedFlow | null = extractHongguoFeedFlow(payload);
+  const page: FqHomePage = fqParseHomepage(payload, 16);
+  // cellId 对齐 flow：发现单列续刷上下文时缓存并回传其 cellId 引导第二段；
+  // 未发现时回空串防止调用方误入第二段。
+  const cellId: string = flow !== null ? flow.cellId : '';
+  if (flow !== null) {
+    hongguoFeedFlow = flow;
+  }
+  return new FqHomePage(page.items, page.nextOffset, page.sessionId, cellId);
+}
+
+/** 红果账号「随心看」续刷（cell/change/v1）：按首段缓存的 flow 续页；
+ *  flow 缺失或 cellId 不匹配返回 null（调用方回退匿名流）。 */
+export async function fqFetchHongguoFeedSeriesFeed(context: common.Context, cellId: string,
+  offset: number, sessionId: string): Promise<FqHomePage | null> {
+  const cookie: string = readHongguoCookie(context);
+  if (cookie.length === 0) {
+    return null;
+  }
+  const flow: FqHongguoFeedFlow | null = hongguoFeedFlow;
+  if (flow === null || flow.cellId !== cellId) {
+    return null;
+  }
+  const pairs: FqQueryPair[] = hongguoFeedPairs(offset, sessionId, '2');
+  pairs.push(new FqQueryPair('cell_id', flow.cellId));
+  pairs.push(new FqQueryPair('plan_id', flow.planId));
+  pairs.push(new FqQueryPair('version_tag', flow.versionTag));
+  pairs.push(new FqQueryPair('client_template', '7'));
+  pairs.push(new FqQueryPair('change_type', '0'));
+  const payload: Record<string, Object> = await requestHongguoFeedJson(
+    '/reading/bookapi/bookmall/cell/change/v1/', fqSortedQuery(pairs), cookie);
+  const code: number = fqAsInt(payload['code'], -1);
+  if (code !== 0) {
+    throw new Error(`随心看续刷错误码 ${code}`);
+  }
+  return fqParseSeriesFeed(payload);
 }

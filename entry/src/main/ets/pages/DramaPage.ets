@@ -38,6 +38,7 @@ import { FqBackend, fqErrorMessage } from '../core/FqBackend';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../core/FqWatchedStore';
 import { FqShelfStore } from '../core/FqShelfStore';
 import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
+import { fqPersonalRecommendMode } from '../core/FqPersonalRecommend';
 import { FqDramaCacheStore } from '../core/FqDramaCacheStore';
 import { fqAudioSession } from '../core/FqAudioSession';
 import { NavPathUtils } from '../utils/NavPathUtils';
@@ -518,6 +519,8 @@ export struct DramaPage {
   @Local feedItems: FqMediaItem[] = [];
   /** feed 首屏加载中。 */
   @Local feedLoading: boolean = true;
+  /** feed 首屏已发起加载（未进入推荐频道时不发起，进入时 maybeActivatePending 补拉）。 */
+  private feedLoadStarted: boolean = false;
   /** feed 首屏错误文案（空 = 无错）。 */
   @Local feedErrorMsg: string = '';
   /** feed 控制器（推荐频道单源：homepage t16 官方视频流 + 搜索兜底；
@@ -525,8 +528,9 @@ export struct DramaPage {
   private feed: FqHomeFeed = new FqHomeFeed([
     FqHomeSource.homepageFallback(16, 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0),
   ]);
-  /** 建流时的「按账号个性化推荐」档位（切换开关回页后自动重拉推荐流）。 */
-  private feedPersonalFlag: boolean = appState.personalRecommend;
+  /** 建流时的「账号个性化推荐」生效模式（开关/推荐账号/登录态任一变化
+   *  回页后自动重拉推荐流；红果账号下推荐 t16 走「随心看」流）。 */
+  private feedPersonalFlag: string = '';
   /** feed 首屏加载令牌（销毁后旧请求作废）。 */
   private feedToken: number = 0;
   /** 翻页进行中（触底预取防重入）。 */
@@ -589,7 +593,7 @@ export struct DramaPage {
 
   aboutToAppear(): void {
     appState.dramaChannelIndex = this.channelIndex;
-    this.feedPersonalFlag = appState.personalRecommend;
+    this.feedPersonalFlag = this.currentPersonalRecommendMode();
     FqHomeCache.init(getContext(this));
     FqWatchedStore.init(getContext(this));
     FqShelfStore.init(getContext(this));
@@ -616,18 +620,22 @@ export struct DramaPage {
       FqWindowManager.setKeepScreenOn('drama_feed', false);
     };
     appState.backgroundPauseHandlers.push(this.backgroundPause);
-    // 冷启动优先读本地首屏缓存：秒出上次海报与信息层并立即起播，不再空等纯黑加载页
+    // 冷启动优先读本地首屏缓存：秒出上次海报与信息层并立即起播，不再空等纯黑加载页。
+    // 未进入推荐频道（非短剧主 Tab / 页面不可见）只铺缓存卡不取流——
+    // 目录/集流/翻页预取全部延迟到真正进入推荐频道（maybeActivatePending 补激活）。
     const cachedItems: FqMediaItem[] = FqHomeCache.loadDramaFeedItems();
     if (cachedItems.length > 0) {
       this.feed.continueFrom(cachedItems);
       this.feedItems = cachedItems;
       this.feedLoading = false;
       this.feedErrorMsg = '';
-      this.activate(0);
-      if (cachedItems.length <= 2) {
-        void this.loadMoreFeed();
+      if (this.shouldAutoPlay()) {
+        this.activate(0);
+        if (cachedItems.length <= 2) {
+          void this.loadMoreFeed();
+        }
       }
-    } else {
+    } else if (this.shouldAutoPlay()) {
       this.loadFeed();
     }
   }
@@ -652,9 +660,10 @@ export struct DramaPage {
     this.player.destroy();
   }
 
-  /** feed 首屏：加载第一页并激活首卡。 */
+  /** feed 首屏：加载第一页并激活首卡（未进入推荐频道只存条目不激活，进入时补激活）。 */
   private async loadFeed(): Promise<void> {
     const token: number = ++this.feedToken;
+    this.feedLoadStarted = true;
     this.feedLoading = true;
     this.feedErrorMsg = '';
     try {
@@ -667,7 +676,9 @@ export struct DramaPage {
       this.feedLoading = false;
       if (this.feedItems.length > 0) {
         FqHomeCache.saveDramaFeedItems(this.feedItems);
-        this.activate(0);
+        if (this.shouldAutoPlay()) {
+          this.activate(0);
+        }
       }
     } catch (error) {
       if (token !== this.feedToken) {
@@ -675,6 +686,27 @@ export struct DramaPage {
       }
       this.feedLoading = false;
       this.feedErrorMsg = fqErrorMessage(error);
+    }
+  }
+
+  /** 推荐频道可见补激活：未进入前只铺缓存卡，真正进入推荐频道
+   *  （短剧主 Tab + 页面可见 + 推荐频道）才拉目录与取流，杜绝未进入就主动获取播放数据。 */
+  private maybeActivatePending(): void {
+    if (this.channelIndex !== 0 || this.activeIndex >= 0 || this.feedErrorMsg.length > 0) {
+      return;
+    }
+    if (!fqIsDramaTabActive() || !this.pageVisible || appState.appInBackground) {
+      return;
+    }
+    if (this.feedItems.length === 0) {
+      if (!this.feedLoadStarted) {
+        this.loadFeed();
+      }
+      return;
+    }
+    this.activate(0);
+    if (this.feedItems.length <= 2 && this.feed.hasMore) {
+      void this.loadMoreFeed();
     }
   }
 
@@ -875,12 +907,20 @@ export struct DramaPage {
       : FqHomeSource.hongguoCatalog('comic_series', 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)];
   }
 
-  /** 检查「账号个性化推荐」开关变化：仅在短剧页重新可见时刷新推荐流与网格，避免后台偷播。 */
+  /** 当前「账号个性化推荐」生效模式（'off'/'none'/'fanqie'/'hongguo'）。 */
+  private currentPersonalRecommendMode(): string {
+    const context = appState.abilityContext;
+    return context !== null ? fqPersonalRecommendMode(context) : 'off';
+  }
+
+  /** 检查「账号个性化推荐」生效模式变化（开关/推荐账号/登录态）：
+   *  仅在短剧页重新可见时刷新推荐流与网格，避免后台偷播。 */
   private syncPersonalRecommendChange(): void {
-    if (this.feedPersonalFlag === appState.personalRecommend) {
+    const mode: string = this.currentPersonalRecommendMode();
+    if (this.feedPersonalFlag === mode) {
       return;
     }
-    this.feedPersonalFlag = appState.personalRecommend;
+    this.feedPersonalFlag = mode;
     this.watchGrid.loaded = false;
     this.manjuGrid.loaded = false;
     this.loadToken += 1;
@@ -899,6 +939,7 @@ export struct DramaPage {
   onMainTabChange(): void {
     if (fqIsDramaTabActive()) {
       this.syncPersonalRecommendChange();
+      this.maybeActivatePending();
       // 切回短剧 Tab：设置里「视频播放源」档位变化时重建当前网格频道数据
       if (this.channelIndex === 1) {
         this.ensureGrid(this.watchGrid, this.watchGridSources());
@@ -943,11 +984,17 @@ export struct DramaPage {
       } else {
         this.channelPaused = false;
       }
-    } else if (index === 0 && (this.channelPaused || this.visibilityPaused)) {
-      this.channelPaused = false;
-      this.visibilityPaused = false;
-      this.player.play();
-      FqWindowManager.setKeepScreenOn('drama_feed', this.shouldAutoPlay(), true);
+    } else if (index === 0) {
+      if (this.channelPaused || this.visibilityPaused) {
+        this.channelPaused = false;
+        this.visibilityPaused = false;
+        this.player.play();
+        FqWindowManager.setKeepScreenOn('drama_feed', this.shouldAutoPlay(), true);
+      } else {
+        this.syncKeepScreenOn(true);
+      }
+      // 未进入时铺的缓存卡：切回推荐频道此刻才拉目录与取流
+      this.maybeActivatePending();
     } else {
       this.syncKeepScreenOn(index === 0);
     }
@@ -1544,6 +1591,7 @@ export struct DramaPage {
   private onVisibleAreaChanged(currentRatio: number): void {
     this.pageVisible = currentRatio > 0;
     if (this.pageVisible) {
+      this.maybeActivatePending();
       if (this.visibilityPaused && this.channelIndex === 0 && fqIsDramaTabActive()) {
         this.visibilityPaused = false;
         this.player.play();
@@ -1780,7 +1828,8 @@ export struct DramaPage {
     })
   }
 
-  /** 标题栏 stackBuilder：标题行整行搜索框（点击进搜索页，漫剧频道提示语不同）。 */
+  /** 标题栏 stackBuilder：标题行整行搜索框（点击进搜索页，漫剧频道提示语不同）。
+   *  推荐频道黑底视频流恒深色样式（浅色字 + 半透明深底搜索框），其余频道跟随系统深浅。 */
   @Builder
   private TitleRowSearch(index: number) {
     Row() {
@@ -1789,7 +1838,10 @@ export struct DramaPage {
         placeholderValue: this.channelIndex === 2 ? '搜索漫剧' : '搜索短剧',
         isFocusable: false,
         isShowModifier: index != 0,
-        bgColor: index === 0 ? $r('sys.color.comp_background_secondary') : Color.Transparent,
+        bgColor: index === 0 ? '#1FFFFFFF' : Color.Transparent,
+        searchIconColor: index === 0 ? '#E6FFFFFF' : undefined,
+        cancelIconColor: index === 0 ? '#8AFFFFFF' : undefined,
+        placeholderColor: index === 0 ? '#8AFFFFFF' : undefined,
         isDefaultFocus: false,
         click: (): void => {
           this.openSearch();
@@ -1874,7 +1926,8 @@ export struct DramaPage {
     }
   }
 
-  /** 频道条单 tab（字号 16→24sp 动画 180ms；选中主题色 + 指示条；双击已选回顶）。 */
+  /** 频道条单 tab（字号 16→24sp 动画 180ms；选中主题色 + 指示条；双击已选回顶）。
+   *  推荐频道黑底恒深色：未选中 tab 固定浅色字；其余频道未选中跟随系统次级字色。 */
   @Builder
   private ChannelTab(label: string, index: number) {
     Column() {
@@ -1882,7 +1935,8 @@ export struct DramaPage {
         .fontSize(this.channelIndex === index ? 24 : 16)
         .fontWeight(this.channelIndex === index ? FontWeight.Bold : FontWeight.Normal)
         .fontColor(this.channelIndex === index
-          ? appState.accentColor : $r('sys.color.font_secondary'))
+          ? appState.accentColor
+          : (this.channelIndex === 0 ? '#B3FFFFFF' : $r('sys.color.font_secondary')))
         .maxLines(1)
         .animation({ duration: 180, curve: Curve.EaseOut })
         .height(32)

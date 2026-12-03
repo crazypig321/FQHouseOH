@@ -19,7 +19,13 @@ import { FqLog } from './FqLogStore';
 import { fqUpdateHgPanel } from './FqCategoryStore';
 import { FqHomePage, FqHongguoDiscoveryPage, FqHongguoGridPage, FqMediaItem, FqSearchTab } from '../model/FqModels';
 import { appState } from '../entryability/AppState';
-import { fqFetchPersonalHomepage, fqFetchPersonalSeriesFeed } from './FqPersonalRecommend';
+import {
+  fqFetchHongguoFeedHomepage,
+  fqFetchHongguoFeedSeriesFeed,
+  fqFetchPersonalHomepage,
+  fqFetchPersonalSeriesFeed,
+  fqPersonalRecommendMode,
+} from './FqPersonalRecommend';
 
 export const FQ_SOURCE_HOMEPAGE: number = 0;
 export const FQ_SOURCE_SEARCH: number = 1;
@@ -367,10 +373,24 @@ export class FqHomeFeed {
   }
 
   private async fetchHomepage(tabType: number, offset: number, sessionId: string): Promise<FqHomePage> {
-    if (appState.personalRecommend && appState.abilityContext !== null) {
+    const context = appState.abilityContext;
+    // 短剧页推荐（t16）红果账号下改走红果「随心看」推荐流；失败回退匿名流。
+    if (context !== null && tabType === 16 && fqPersonalRecommendMode(context) === 'hongguo') {
+      try {
+        const hgFeed: FqHomePage | null =
+          await fqFetchHongguoFeedHomepage(context, offset, sessionId);
+        if (hgFeed !== null && (hgFeed.items.length > 0 || hgFeed.cellId.length > 0)) {
+          return hgFeed;
+        }
+      } catch (error) {
+        FqLog.w('home', `随心看首段失败，回退匿名流(t16): ${fqErrorMessage(error)}`);
+      }
+      return await FqBackend.get().homepagePage(tabType, offset, sessionId);
+    }
+    if (appState.personalRecommend && context !== null) {
       try {
         const personal: FqHomePage | null =
-          await fqFetchPersonalHomepage(appState.abilityContext, tabType, offset, sessionId);
+          await fqFetchPersonalHomepage(context, tabType, offset, sessionId);
         if (personal !== null && (personal.items.length > 0 || personal.cellId.length > 0)) {
           return personal;
         }
@@ -383,10 +403,24 @@ export class FqHomeFeed {
 
   private async fetchSeriesFeed(tabType: number, cellId: string, offset: number,
     sessionId: string): Promise<FqHomePage> {
-    if (appState.personalRecommend && appState.abilityContext !== null) {
+    const context = appState.abilityContext;
+    // 短剧页推荐（t16）红果账号下：随心看 cell/change 续刷；失败回退匿名流。
+    if (context !== null && tabType === 16 && fqPersonalRecommendMode(context) === 'hongguo') {
+      try {
+        const hgFeed: FqHomePage | null =
+          await fqFetchHongguoFeedSeriesFeed(context, cellId, offset, sessionId);
+        if (hgFeed !== null && hgFeed.items.length > 0) {
+          return hgFeed;
+        }
+      } catch (error) {
+        FqLog.w('home', `随心看分页失败，回退匿名流(t16): ${fqErrorMessage(error)}`);
+      }
+      return await FqBackend.get().seriesFeedPage(tabType, cellId, offset, sessionId);
+    }
+    if (appState.personalRecommend && context !== null) {
       try {
         const personal: FqHomePage | null =
-          await fqFetchPersonalSeriesFeed(appState.abilityContext, tabType, cellId, offset, sessionId);
+          await fqFetchPersonalSeriesFeed(context, tabType, cellId, offset, sessionId);
         if (personal !== null && personal.items.length > 0) {
           return personal;
         }

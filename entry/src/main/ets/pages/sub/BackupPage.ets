@@ -9,10 +9,13 @@
 
 import { CommonNav } from '../../view/CommonNav';
 import { FqTitleBarOptions, ROUTE_WEBDAV, ROUTE_FANQIE_IMPORT, ROUTE_HONGGUO_IMPORT } from '../../model/FqNavModels';
+import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { DialogManager } from '../../utils/DialogUtils';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { appState } from '../../entryability/AppState';
+import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
+import { FqAccountRecommendStatus, fqGetAccountRecommendStatus } from '../../core/FqPersonalRecommend';
 import { fqExportTextFile } from '../../core/FqCacheExport';
 import {
   FQ_BACKUP_MAX_BYTES,
@@ -32,6 +35,8 @@ const FQ_BACKUP_BOTTOM_INSET: number = 40;
 const FQ_BACKUP_ROW_DIVIDER_INSET: number = 60;
 /** 备份保存目录（展示文案）。 */
 const FQ_BACKUP_DIR_TEXT: string = 'Download/FQHouseOH';
+/** 推荐账号选择行锚点（FqMenu 弹出锚点）。 */
+const FQ_REC_ACCOUNT_ANCHOR_ID: string = 'backup_rec_account_anchor';
 
 /** 两位补零。 */
 function fqBackupPad(value: number): string {
@@ -81,11 +86,31 @@ export struct BackupPage {
   @Local messageIsError: boolean = false;
   /** 选中并解析通过的备份（待确认恢复）。 */
   @Local preview: FqLibraryBackupData | null = null;
+  /** 红果/番茄账号是否同时登录（「推荐账号」子行显隐）。 */
+  @Local recBothLoggedIn: boolean = false;
+
+  aboutToAppear(): void {
+    this.refreshRecommendStatus();
+  }
+
+  /** 刷新账号登录状态（进入页面/从登录页返回/开关与选择变化时）。 */
+  private refreshRecommendStatus(): void {
+    const context = appState.abilityContext;
+    if (context === null) {
+      this.recBothLoggedIn = false;
+      return;
+    }
+    const status: FqAccountRecommendStatus = fqGetAccountRecommendStatus(context);
+    this.recBothLoggedIn = status.hongguoLoggedIn && status.fanqieLoggedIn;
+  }
 
   build() {
     CommonNav({
       titleBarOp: FqTitleBarOptions('备份与恢复', false),
       scroller: this.scroller,
+      onShown: (): void => {
+        this.refreshRecommendStatus();
+      },
     }) {
       List({ space: 12, scroller: this.scroller }) {
         ListItem() {
@@ -124,6 +149,12 @@ export struct BackupPage {
               '扫码或验证码登录红果账号，把云端收藏的短剧/漫剧合并到本机书架', (): void => {
                 NavPathUtils.push(ROUTE_HONGGUO_IMPORT);
               })
+            this.RowDivider()
+            this.PersonalRecommendRow()
+            if (this.recBothLoggedIn && appState.personalRecommend) {
+              this.RowDivider()
+              this.RecAccountRow()
+            }
           }
         }
 
@@ -180,7 +211,7 @@ export struct BackupPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_primary'))
                 .width('100%')
-              Text(`包含书架收藏（含自定义分组）、浏览记录、收听进度、阅读进度、阅读书签、已看剧集（含续播进度）、短剧观看历史与外观、阅读设置（含账号个性化推荐开关），` +
+              Text(`包含书架收藏（含自定义分组）、浏览记录、收听进度、阅读进度、阅读书签、已看剧集（含续播进度）、短剧观看历史与外观、阅读设置（含账号个性化推荐开关与推荐账号），` +
                 '以及播放设置（弹幕样式、清晰度偏好、解码方式、取密方式、边看边缓存、画中画、朗读音色语速）。\n\n' +
                 '不含本地 TXT 书籍、下载缓存、阅读时长统计与搜索历史，这些需要另行保留。\n\n' +
                 `导出的备份保存在 ${FQ_BACKUP_DIR_TEXT} 目录，可跨设备传输；` +
@@ -405,6 +436,99 @@ export struct BackupPage {
     .width('100%')
     .enabled(this.busy.length === 0)
     .onClick(onTap)
+  }
+
+  /** 账号个性化推荐行（Toggle 开关 + 点整行进红果账号登录页管理登录）。 */
+  @Builder
+  private PersonalRecommendRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.person_crop_circle_fill'))
+          .fontSize(17)
+          .fontColor(['#FFFF7A3D'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FFFF7A3D', 0.12))
+
+      Column({ space: 3 }) {
+        Text('账号个性化推荐')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('打开后推荐按已登录红果/番茄账号个性化（点此管理登录）')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: appState.personalRecommend })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          FqAppSettingsStore.setPersonalRecommend(isOn);
+          this.refreshRecommendStatus();
+        })
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+    .enabled(this.busy.length === 0)
+    .onClick((): void => {
+      NavPathUtils.push(ROUTE_HONGGUO_IMPORT);
+    })
+  }
+
+  /** 推荐账号选择行（双账号登录且开关开时显示；FqMenu 选番茄/红果，当前项尾勾）。 */
+  @Builder
+  private RecAccountRow() {
+    Row({ space: 12 }) {
+      Column({ space: 3 }) {
+        Text('推荐账号')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('双账号登录时用哪个账号推荐；选红果时短剧/漫剧改走红果内容')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text(appState.personalRecommendAccount === 'hongguo' ? '红果' : '番茄')
+        .fontSize(12.5)
+        .fontColor($r('sys.color.font_secondary'))
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.font_tertiary')])
+    }
+    .id(FQ_REC_ACCOUNT_ANCHOR_ID)
+    .padding({ left: 60, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+    .enabled(this.busy.length === 0)
+    .onClick((): void => {
+      this.openRecAccountMenu();
+    })
+  }
+
+  /** 推荐账号菜单：番茄/红果 两选项（当前生效项尾勾，点击即时生效）。 */
+  private openRecAccountMenu(): void {
+    const items: FqMenuItem[] = [];
+    const options: string[] = ['fanqie', 'hongguo'];
+    const labels: string[] = ['番茄', '红果'];
+    for (let i: number = 0; i < options.length; i++) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = labels[i];
+      if (appState.personalRecommendAccount === options[i]) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: string = options[i];
+      item.onAction = (): void => {
+        FqAppSettingsStore.setPersonalRecommendAccount(picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_REC_ACCOUNT_ANCHOR_ID, items);
   }
 
   /** 恢复预览卡内容：备份时间 + 统计 + 说明 + 确认按钮。 */

@@ -118,6 +118,10 @@ export class AppState {
    *  关或未登录时回退匿名流；持久化于 FqAppSettingsStore）。 */
   @Trace personalRecommend: boolean = false;
 
+  /** 账号个性化推荐账号选择（'auto' 番茄优先 / 'fanqie' 番茄 / 'hongguo' 红果；
+   *  双账号登录时据此决定推荐用哪个账号；持久化于 FqAppSettingsStore）。 */
+  @Trace personalRecommendAccount: string = 'auto';
+
   /** 短剧页当前频道下标（0 推荐 / 1 看剧 / 2 漫剧 / 3 最近 / 4 收藏）：
    *  仅 0（推荐全屏视频流）为深底沉浸面，1-4 跟随应用深浅色与主题色渐变；
    *  底栏渐变遮罩/图标配色与状态栏前景色据此联动。 */

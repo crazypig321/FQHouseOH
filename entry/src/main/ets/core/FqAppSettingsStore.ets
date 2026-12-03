@@ -96,6 +96,7 @@ const FQ_SETTINGS_KEY_VIDEO_DANMAKU_ON: string = 'videoDanmakuOn';
 const FQ_SETTINGS_KEY_VIDEO_PLAYBACK_RATE: string = 'videoPlaybackRate';
 const FQ_SETTINGS_KEY_VIDEO_FILL_SCREEN: string = 'videoFillScreen';
 const FQ_SETTINGS_KEY_PERSONAL_RECOMMEND: string = 'personalRecommend';
+const FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT: string = 'personalRecommendAccount';
 
 /** 章节自动缓存大小上限默认值（MB）。 */
 export const FQ_CHAPTER_CACHE_LIMIT_DEFAULT_MB: number = 80;
@@ -135,6 +136,11 @@ export const FQ_VIDEO_PLAYBACK_RATE_MAX: number = 2.0;
  */
 export const FQ_VIDEO_QUALITY_PREF_WHITELIST: string[] =
   ['', '360P', '480P', '540P', '720P', '1080P', '2K', '4K'];
+/**
+ * 账号个性化推荐账号选择白名单（'auto' = 番茄优先 / 'fanqie' 番茄 / 'hongguo' 红果）。
+ * decode 校验与 store 钳制共用；白名单外值按 'auto' 处理。
+ */
+export const FQ_PERSONAL_REC_ACCOUNT_WHITELIST: string[] = ['auto', 'fanqie', 'hongguo'];
 
 /** 深色模式档位：跟随系统。 */
 export const FQ_THEME_FOLLOW: number = 0;
@@ -226,6 +232,8 @@ export class FqAppSettingsStore {
   private static videoFillScreen: boolean = false;
   /** 按账号个性化推荐开关（开 = 使用本机已登录红果/番茄 Cookie 请求推荐流）。 */
   private static personalRecommend: boolean = false;
+  /** 账号个性化推荐账号选择（'auto' 番茄优先 / 'fanqie' / 'hongguo'；白名单外回退 'auto'）。 */
+  private static personalRecommendAccount: string = 'auto';
 
   public static init(context: common.Context): void {
     if (FqAppSettingsStore.pref !== null) {
@@ -410,6 +418,12 @@ export class FqAppSettingsStore {
       if (typeof rawPersonalRec === 'boolean') {
         FqAppSettingsStore.personalRecommend = rawPersonalRec;
       }
+      const rawPersonalRecAccount: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT, 'auto');
+      if (typeof rawPersonalRecAccount === 'string'
+        && FQ_PERSONAL_REC_ACCOUNT_WHITELIST.indexOf(rawPersonalRecAccount) >= 0) {
+        FqAppSettingsStore.personalRecommendAccount = rawPersonalRecAccount;
+      }
     } catch (error) {
       // 损坏数据按默认值处理
     }
@@ -421,6 +435,7 @@ export class FqAppSettingsStore {
     appState.mineSettingsStyle = FqAppSettingsStore.mineSettingsStyle;
     appState.dramaPageEnabled = FqAppSettingsStore.dramaPageEnabled;
     appState.personalRecommend = FqAppSettingsStore.personalRecommend;
+    appState.personalRecommendAccount = FqAppSettingsStore.personalRecommendAccount;
   }
 
   /** 当前深色模式档位（0 跟随系统 / 1 浅色 / 2 深色）。 */
@@ -1145,6 +1160,30 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_PERSONAL_RECOMMEND, enabled);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  public static getPersonalRecommendAccount(): string {
+    return FqAppSettingsStore.personalRecommendAccount;
+  }
+
+  public static setPersonalRecommendAccount(account: string): void {
+    if (FQ_PERSONAL_REC_ACCOUNT_WHITELIST.indexOf(account) < 0) {
+      return;
+    }
+    FqAppSettingsStore.personalRecommendAccount = account;
+    appState.personalRecommendAccount = account;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT, account);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

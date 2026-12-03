@@ -18,7 +18,7 @@ import { FqReaderProgress, FqReaderSettings, FqReaderStore,
 fqDecodeReadRanges, fqEncodeReadRanges, fqNormalizeThemeFontColor, fqNormalizeDialogueColor } from './FqReaderStore';
 import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_DANMAKU_ALPHA_MIN_PERCENT, FQ_DANMAKU_ALPHA_MAX_PERCENT,
-  FQ_VIDEO_QUALITY_PREF_WHITELIST,
+  FQ_VIDEO_QUALITY_PREF_WHITELIST, FQ_PERSONAL_REC_ACCOUNT_WHITELIST,
   FQ_VIDEO_PLAYBACK_RATE_MIN, FQ_VIDEO_PLAYBACK_RATE_MAX } from './FqAppSettingsStore';
 import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
@@ -368,6 +368,8 @@ export class FqBackupAppSettings {
   readonly dramaPageEnabled: boolean | null;
   /** 账号个性化推荐开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly personalRecommend: boolean | null;
+  /** 推荐账号（auto/fanqie/hongguo；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly personalRecommendAccount: string | null;
   /** 双页栏布局（0 自动 / 1 单栏 / 2 双栏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerColumnMode: number;
   /** 系统字体族名（fontIndex=4 生效；旧备份无此字段为 null，恢复时跳过不重置本机）。 */
@@ -390,7 +392,8 @@ export class FqBackupAppSettings {
     dramaPageEnabled: boolean | null = null,
     readerColumnMode: number = -1,
     readerSystemFontFamily: string | null = null,
-    personalRecommend: boolean | null = null) {
+    personalRecommend: boolean | null = null,
+    personalRecommendAccount: string | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -414,6 +417,7 @@ export class FqBackupAppSettings {
     this.readerColumnMode = readerColumnMode;
     this.readerSystemFontFamily = readerSystemFontFamily;
     this.personalRecommend = personalRecommend;
+    this.personalRecommendAccount = personalRecommendAccount;
     this.playback = playback;
   }
 }
@@ -670,7 +674,8 @@ export class FqLibraryBackup {
       // 系统字体族仅在字体档 4 生效时采集（否则 null，恢复时跳过不重置本机选择）
       readerSettings.fontIndex === 4 && readerSettings.systemFontFamily.length > 0
         ? readerSettings.systemFontFamily : null,
-      FqAppSettingsStore.getPersonalRecommend());
+      FqAppSettingsStore.getPersonalRecommend(),
+      FqAppSettingsStore.getPersonalRecommendAccount());
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -914,6 +919,10 @@ export class FqLibraryBackup {
       // 账号个性化推荐开关（旧备份无此字段跳过）
       if (data.settings.personalRecommend !== null) {
         settings['personalRecommend'] = data.settings.personalRecommend;
+      }
+      // 推荐账号（旧备份无此字段跳过）
+      if (data.settings.personalRecommendAccount !== null) {
+        settings['personalRecommendAccount'] = data.settings.personalRecommendAccount;
       }
       if (data.settings.playback !== null) {
         const playback: Record<string, Object> = {};
@@ -1416,6 +1425,15 @@ export class FqLibraryBackup {
       // 账号个性化推荐开关（旧备份无此字段：null，恢复时跳过不重置本机）
       const personalRecommend: boolean | null = settingsRec['personalRecommend'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'personalRecommend');
+      // 推荐账号（旧备份无此字段：null，恢复时跳过不重置本机）
+      let personalRecommendAccount: string | null = null;
+      if (settingsRec['personalRecommendAccount'] !== undefined) {
+        const recAccountRaw: string = fqBackupCheckText(settingsRec, 'personalRecommendAccount');
+        if (FQ_PERSONAL_REC_ACCOUNT_WHITELIST.indexOf(recAccountRaw) < 0) {
+          throw new Error('备份字段 personalRecommendAccount 无效');
+        }
+        personalRecommendAccount = recAccountRaw;
+      }
       // 双页栏布局（旧备份无此字段：-1，恢复时跳过不重置本机）
       const readerColumnMode: number = settingsRec['readerColumnMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerColumnMode', 0, 2);
@@ -1519,7 +1537,8 @@ export class FqLibraryBackup {
         dramaPageEnabled,
         readerColumnMode,
         readerSystemFontFamily,
-        personalRecommend);
+        personalRecommend,
+        personalRecommendAccount);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1700,6 +1719,10 @@ export class FqLibraryBackup {
       // 账号个性化推荐开关（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.personalRecommend !== null) {
         FqAppSettingsStore.setPersonalRecommend(settings.personalRecommend);
+      }
+      // 推荐账号（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.personalRecommendAccount !== null) {
+        FqAppSettingsStore.setPersonalRecommendAccount(settings.personalRecommendAccount);
       }
       // 自定义阅读主题：先写回内嵌背景图文件（本机已有同名文件保留现状），
       // 再按模式校验重建条目（无内嵌数据的旧备份仍走沙箱文件存在性校验）
