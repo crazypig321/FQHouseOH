@@ -71,6 +71,9 @@ export class FqHomeSource {
   cellId: string;
   /** hg源源：landpage genre（'short_play'/'comic_series'），其余源为空串。 */
   hgChannel: string = '';
+  /** 兜底已用过（enterFallback 只转一次；红果内容池翻完接番茄流后番茄流
+   *  游标停走/失败直接收尾，防止 readonly 兜底配置被循环重置）。 */
+  fallbackUsed: boolean = false;
   hasMore: boolean;
   loaded: boolean;
 
@@ -138,6 +141,17 @@ export class FqHomeSource {
     return source;
   }
 
+  /** hg源 landpage 维度分类源 + 番茄兜底续刷（首页账号个性化频道）：红果
+   *  内容池翻完（漫剧池有限）自动接 fallbackMode 番茄流继续翻页，失败亦同，
+   *  对齐番茄源「一直刷新更多」；分类果子源（无兜底）仍用 hongguoDiscovery。 */
+  public static hongguoDiscoveryFallback(genre: string, query: string, forcedKind: string,
+    fallbackMode: number, fallbackQuery: string, fallbackTabType: number): FqHomeSource {
+    const source: FqHomeSource = new FqHomeSource(FQ_SOURCE_HONGGUO_DISCOVERY, 0, query,
+      forcedKind, fallbackMode, fallbackQuery, fallbackTabType);
+    source.hgChannel = genre;
+    return source;
+  }
+
   /** 回到初始阶段（loadFirst/restore 前调用）。 */
   public reset(): void {
     this.mode = this.primaryMode;
@@ -148,6 +162,7 @@ export class FqHomeSource {
     this.sessionId = '';
     this.hasMore = true;
     this.loaded = false;
+    this.fallbackUsed = false;
   }
 }
 
@@ -333,13 +348,22 @@ export class FqHomeFeed {
 
   private async loadSource(source: FqHomeSource): Promise<FqMediaItem[]> {
     if (source.mode === FQ_SOURCE_HONGGUO_DISCOVERY) {
-      return await this.loadHongguoDiscoveryStage(source);
+      try {
+        return await this.loadHongguoDiscoveryStage(source);
+      } catch (error) {
+        if (source.fallbackMode < 0 || source.fallbackUsed) {
+          throw new FqRequestError(fqErrorMessage(error), 0);
+        }
+        // 红果子源失败：转入番茄兜底续刷（首页个性化频道）。
+        FqLog.w('home', `红果子源请求失败，转入番茄兜底(t${source.fallbackTabType}): ${fqErrorMessage(error)}`);
+        this.enterFallback(source);
+      }
     }
     if (source.mode === FQ_SOURCE_HONGGUO_CATALOG) {
       try {
         return await this.loadHongguoCatalogStage(source);
       } catch (error) {
-        if (source.fallbackMode < 0) {
+        if (source.fallbackMode < 0 || source.fallbackUsed) {
           throw new FqRequestError(fqErrorMessage(error), 0);
         }
         // 红果失败/熔断：同一次调用内转入番茄兜底（fqapp 推荐故障 fall through 语义）。
@@ -353,7 +377,7 @@ export class FqHomeFeed {
       try {
         items = await this.loadHomepageStage(source);
       } catch (error) {
-        if (source.fallbackMode < 0) {
+        if (source.fallbackMode < 0 || source.fallbackUsed) {
           throw new FqRequestError(fqErrorMessage(error), 0);
         }
         // 推荐接口故障不应让整个频道停摆（fqapp：fall through to search）。
@@ -512,7 +536,9 @@ export class FqHomeFeed {
   }
 
   /** hg源 landpage 维度分类阶段：page 递增 + hasMore 翻页（服务端按维度
-   *  精确过滤，无客户端二次过滤）；首页顺带回写筛选面板（果子源分类树活取）。 */
+   *  精确过滤，无客户端二次过滤）；首页顺带回写筛选面板（果子源分类树活取）。
+   *  红果内容池翻完（漫剧池有限）：有番茄兜底时接续兜底流继续翻页，
+   *  对齐番茄源「一直刷新更多」（分类果子源无兜底，翻完正常收尾）。 */
   private async loadHongguoDiscoveryStage(source: FqHomeSource): Promise<FqMediaItem[]> {
     const backend: FqBackend = FqBackend.get();
     const page: FqHongguoDiscoveryPage =
@@ -521,6 +547,10 @@ export class FqHomeFeed {
     source.page += 1;
     if (page.rows.length > 0) {
       fqUpdateHgPanel(source.hgChannel, page.rows);
+    }
+    if (!page.hasMore && source.fallbackMode >= 0 && !source.fallbackUsed) {
+      this.enterFallback(source);
+      source.hasMore = true;
     }
     return page.items;
   }
@@ -565,12 +595,15 @@ export class FqHomeFeed {
     return items;
   }
 
-  /** 转入 search 兜底阶段；无兜底则收尾。 */
+  /** 转入 search 兜底阶段；无兜底或兜底已用过则收尾（兜底只转一次：
+   *  discovery→homepage 接力后 readonly 兜底配置不能清空，靠 fallbackUsed
+   *  防止游标停走时被循环重置回第一页）。 */
   private enterFallback(source: FqHomeSource): void {
-    if (source.fallbackMode < 0) {
+    if (source.fallbackMode < 0 || source.fallbackUsed) {
       source.hasMore = false;
       return;
     }
+    source.fallbackUsed = true;
     source.mode = source.fallbackMode;
     source.query = source.fallbackQuery;
     source.tabType = source.fallbackTabType;

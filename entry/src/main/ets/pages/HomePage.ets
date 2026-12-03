@@ -14,7 +14,9 @@
  */
 
 import { FqBackend, fqErrorMessage } from '../core/FqBackend';
-import { FqHomeFeed, FqHomeRowDataSource, FqHomeSource, FQ_SOURCE_SEARCH, FQ_SOURCE_SEARCH_PAGED } from '../core/FqHomeFeed';
+import { FqHomeFeed, FqHomeRowDataSource, FqHomeSource,
+  FQ_SOURCE_HOMEPAGE,
+  FQ_SOURCE_SEARCH, FQ_SOURCE_SEARCH_PAGED } from '../core/FqHomeFeed';
 import { FqHomeCache } from '../core/FqHomeCache';
 import { fqDetailCacheGet, fqDetailCacheInit } from '../core/FqDetailCache';
 import { FqCategoryGroup, FqCategoryLevel1, FQ_CHANNEL_TREES,
@@ -67,10 +69,13 @@ const FQ_CHANNELS: FqChannelDef[] = [
     FqHomeSource.homepageFallback(2, 'book', FQ_SOURCE_SEARCH_PAGED, '小说', 0),
   ]),
   new FqChannelDef('短剧', (): FqHomeSource[] => fqHomeUsesHongguoAccount()
-    ? [FqHomeSource.hongguoDiscovery('short_play', '', 'video')]
+    ? [FqHomeSource.hongguoDiscoveryFallback('short_play', '', 'video', FQ_SOURCE_HOMEPAGE, '', 8)]
     : [FqHomeSource.homepageFallback(8, 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)]),
+  // 漫剧默认「推荐」池上游仅 ~96 条；sort=online_time（最新上架）为深池
+  //（40 页 900+ 仍 hasMore），翻完再接番茄 t24 兜底续刷。
   new FqChannelDef('漫剧', (): FqHomeSource[] => fqHomeUsesHongguoAccount()
-    ? [FqHomeSource.hongguoDiscovery('comic_series', '', 'manju')]
+    ? [FqHomeSource.hongguoDiscoveryFallback('comic_series', 'sort=online_time', 'manju',
+      FQ_SOURCE_HOMEPAGE, '', 24)]
     : [FqHomeSource.homepageFallback(24, 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)]),
   new FqChannelDef('漫画', (): FqHomeSource[] => [FqHomeSource.search('漫画', 8, 'manga')]),
   new FqChannelDef('听书', (): FqHomeSource[] => [
