@@ -241,14 +241,64 @@ function fqFormatClock(seconds: number): string {
   return `${minutes}:${rest < 10 ? '0' : ''}${rest}`;
 }
 
-/** 标题季数解析（跨季续播定位用）：「第X季/X季/第X部/X部」→ X；无季数返回 -1。 */
+/** 标题季数解析（跨季续播定位用）：「第X季/X季/第X部/X部」→ X，
+ *  阿拉伯数字（第2季）与中文数字一~九十九（第二季/第十一部）均支持；无季数返回 -1。 */
 function fqParseSeasonNumber(title: string): number {
-  const match: RegExpMatchArray | null = title.match(/[第\s]?(\d{1,2})\s*[季部]/);
-  if (match === null || match.length < 2) {
-    return -1;
+  const arabic: RegExpMatchArray | null = title.match(/[第\s]?(\d{1,2})\s*[季部]/);
+  if (arabic !== null && arabic.length >= 2) {
+    const season: number = Number(arabic[1]);
+    if (Number.isFinite(season) && season > 0) {
+      return season;
+    }
   }
-  const season: number = Number(match[1]);
-  return Number.isFinite(season) && season > 0 ? season : -1;
+  const chinese: RegExpMatchArray | null =
+    title.match(/[第\s]*([一二三四五六七八九十]{1,3})\s*[季部]/);
+  if (chinese !== null && chinese.length >= 2) {
+    const season: number = fqChineseNumeralValue(chinese[1]);
+    if (season > 0) {
+      return season;
+    }
+  }
+  return -1;
+}
+
+/** 中文数字（一~九十九）转数值：十=10、十一=11、二十=20、二十一=21；无法解析返回 -1。 */
+function fqChineseNumeralValue(text: string): number {
+  let total: number = 0;
+  let current: number = 0;
+  for (let i: number = 0; i < text.length; i++) {
+    const ch: string = text.charAt(i);
+    if (ch === '十') {
+      total += (current === 0 ? 1 : current) * 10;
+      current = 0;
+      continue;
+    }
+    let digit: number = -1;
+    if (ch === '一') {
+      digit = 1;
+    } else if (ch === '二') {
+      digit = 2;
+    } else if (ch === '三') {
+      digit = 3;
+    } else if (ch === '四') {
+      digit = 4;
+    } else if (ch === '五') {
+      digit = 5;
+    } else if (ch === '六') {
+      digit = 6;
+    } else if (ch === '七') {
+      digit = 7;
+    } else if (ch === '八') {
+      digit = 8;
+    } else if (ch === '九') {
+      digit = 9;
+    }
+    if (digit < 0) {
+      return -1;
+    }
+    current = digit;
+  }
+  return total + current;
 }
 
 /** 选集半模态高度（官方竖屏面板 55% 屏高，PlayerVideoLayout.panelFractionFor）。 */
@@ -3950,10 +4000,11 @@ export struct PlayerPage {
   /**
    * 跨季续播（fqapp 无此能力，本项目新增；设置「跨季续播」开关，默认关）：
    * 本季最后一集播完（或播控下一首到末集）自动接播同系列下一季——标题解析
-   * 「第X季/X季/第X部/X部」定位当前季 +1，当前剧名无季数视为第一季取列表
-   * 首条可播项；拉新季目录后原位换季（进度/已看按新季 id 分库互不迁移，
-   * 对齐 fqapp 手动切季语义，新季走番茄链路从第 1 集播起并 toast 提示）；
-   * 无下一季/目录为空/请求失败静默停在末帧（与关开关时行为一致）。
+   * 「第X季/X季/第X部/X部」（阿拉伯/中文数字）定位当前季 +1，当前剧名解析
+   * 不出季数（多为第一季）时跳过第一季条目防倒退；没有更高季停在末帧，
+   * 拉新季目录后原位换季（进度/已看按新季 id 分库互不迁移，对齐 fqapp
+   * 手动切季语义，新季走番茄链路从第 1 集播起并 toast 提示）；
+   * 请求失败同样静默停在末帧（与关开关时行为一致）。
    */
   private async crossSeasonContinue(): Promise<void> {
     if (!FqAppSettingsStore.isVideoCrossSeasonNext() || this.crossSeasonBusy) {
@@ -4008,7 +4059,9 @@ export struct PlayerPage {
     }
   }
 
-  /** 定位下一季：可播条目里按标题季数取当前季 +1；当前剧名无季数（视为第一季）取首条可播项。 */
+  /** 定位下一季：可播条目里按标题季数精确取当前季 +1，没有精确档再取首个
+   *  更高季兜底；当前剧名解析不出季数（多为第一季）时跳过第一季条目防倒退，
+   *  取首个可播项。没有更高季返回 null：末季播完即停，绝不往回播。 */
   private pickNextSeason(list: FqRelatedSeries[]): FqRelatedSeries | null {
     const currentSeason: number = fqParseSeasonNumber(this.title);
     let fallback: FqRelatedSeries | null = null;
@@ -4018,7 +4071,11 @@ export struct PlayerPage {
       }
       const season: number = fqParseSeasonNumber(entry.title);
       if (currentSeason < 0) {
-        return entry;
+        // 当前剧名无季数（多为第一季）：跳过第一季，防止续播倒退回第一季
+        if (fallback === null && season !== 1) {
+          fallback = entry;
+        }
+        continue;
       }
       if (season === currentSeason + 1) {
         return entry;
@@ -4027,7 +4084,7 @@ export struct PlayerPage {
         fallback = entry;
       }
     }
-    return currentSeason < 0 ? null : fallback;
+    return fallback;
   }
 
   /** 关闭同系列半模态（延迟一拍置 isShow，同 closeSheet 语义）。 */
