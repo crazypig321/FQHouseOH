@@ -25,6 +25,8 @@ export class FqChangelogEntry {
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
   new FqChangelogEntry('1.3.2', '2026-12-04', [
     '修复进入播放页起播瞬间画面尺寸被拉扯闪变一下的问题',
+    '修复短剧页非推荐频道双击标签回顶时首行被标题栏遮住的问题：回顶改为停在标题栏下方避让位',
+    '使用技巧新增说明：短剧页看剧、漫剧、最近、收藏频道双击当前标签可快速回到列表顶部',
   ]),
   new FqChangelogEntry('1.3.1', '2026-12-04', [
     '短剧/漫剧详情页新增「同系列」版块：展示同系列其他季，点击直达该季详情',

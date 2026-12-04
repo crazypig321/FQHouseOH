@@ -958,7 +958,7 @@ export struct SettingsPage {
   private CrossSeasonRow() {
     Row({ space: 12 }) {
       Stack() {
-        SymbolGlyph($r('sys.symbol.rectangle_stack'))
+        SymbolGlyph($r('sys.symbol.media_sound'))
           .fontSize(17)
           .fontColor(['#FF8B5A2B'])
       }

@@ -884,8 +884,11 @@ export struct DramaPage {
     }
   }
 
-  /** 双击已选标签回顶：近距离平滑回滚，远距离直接跳顶
-   *  （对齐目录 sheet 双击标题栏：远距离平滑滚动逐行扫过中间条目，LazyForEach 反复建/销毁掉帧）。 */
+  /** 双击已选标签回顶：回到列表避让位（首行完整露在标题栏/频道条之下），
+   *  对齐 CommonNav 双击标题栏回顶的负偏移写法——scrollTo(0) 会把
+   *  contentStartOffset 避让吞掉、首行顶到 List 顶边被标题栏遮住；
+   *  近距离平滑回滚，远距离直接跳（远距离平滑滚动逐行扫过中间条目，
+   *  LazyForEach 反复建/销毁掉帧）。 */
   private scrollChannelToTop(): void {
     const scroller: Scroller | null = this.channelScroller();
     if (scroller === null) {
@@ -894,10 +897,17 @@ export struct DramaPage {
     const offset: OffsetResult = scroller.currentOffset();
     scroller.scrollTo({
       xOffset: 0,
-      yOffset: 0,
+      yOffset: -this.channelTopAvoid(),
       animation: offset.yOffset <= FQ_DRAMA_TOP_SMOOTH_MAX
         ? { duration: 300, curve: Curve.EaseOut } : undefined,
     });
+  }
+
+  /** 当前频道列表顶部避让（与该频道网格 topInset 同源：看剧/漫剧走标题行
+    *  + 频道条，最近/收藏多一行筛选 chips）。 */
+  private channelTopAvoid(): number {
+    return this.channelIndex === 3 || this.channelIndex === 4
+      ? this.filterTopAvoid() : this.gridTopAvoid();
   }
 
   /** 看剧/漫剧频道列表顶部避让：状态栏 + 标题行 + bottomBuilder 频道条 + 间隙。 */

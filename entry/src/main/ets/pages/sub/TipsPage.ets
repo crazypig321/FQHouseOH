@@ -42,6 +42,8 @@ const FQ_TIP_SECTIONS: FqTipSection[] = [
   new FqTipSection('双击标题栏回到顶部', [
     new FqTipBlock('在书架、浏览历史、设置等长列表页面，双击顶部标题栏即可快速回到列表顶部，无需反复上滑。',
       [$r('app.media.tips_double_tap_top')]),
+    new FqTipBlock('短剧页的看剧、漫剧、最近、收藏频道里，双击当前已选中的标签（300ms 内连点两次）同样快速回到列表顶部。',
+      [$r('app.media.tips_drama_tab_top')]),
   ]),
   new FqTipSection('书架筛选、排序与分组加密', [
     new FqTipBlock('筛选：书架顶部「筛选」支持按类目（小说、短剧、漫剧、漫画、听书）、状态（未看完、已看完）、来源（本地、在线）组合筛选；点击分组标签只看该分组，长按分组标签可重命名或删除。',
