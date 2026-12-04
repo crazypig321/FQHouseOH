@@ -8,6 +8,7 @@ import { SymbolGlyphModifier } from '@kit.ArkUI';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { FqChapter } from './FqModels';
 import { appState } from '../entryability/AppState';
+import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
 
 export const ROUTE_SEARCH: string = 'search';
 export const ROUTE_DETAIL: string = 'detail';
@@ -184,12 +185,15 @@ export class ComicNavParams {
 }
 
 /**
- * 书籍详情跳转分流：「点击书籍直接进入阅读」开启时，小说（book）/漫画（manga）
- * 跳过详情页直接进对应阅读页（chapterIndex=-1 跟随上次进度续读），
+ * 书籍详情跳转分流：「点击书籍直接进入阅读」生效时（全局档，或仅书架档且来源为书架），
+ * 小说（book）/漫画（manga）跳过详情页直接进对应阅读页（chapterIndex=-1 跟随上次进度续读），
  * 其余类型（听书/短剧/漫剧等）照旧进详情页。
  */
-export function fqPushBookOrDetail(id: string, kind: string, title: string, cover: string): void {
-  if (appState.directReadEnabled && kind === 'book') {
+export function fqPushBookOrDetail(id: string, kind: string, title: string, cover: string,
+  fromShelf: boolean = false): void {
+  const directRead: boolean = appState.directReadMode === FQ_DIRECT_READ_GLOBAL
+    || (appState.directReadMode === FQ_DIRECT_READ_SHELF && fromShelf);
+  if (directRead && kind === 'book') {
     ReaderNavParams.id = id;
     ReaderNavParams.kind = 'book';
     ReaderNavParams.title = title;
@@ -199,7 +203,7 @@ export function fqPushBookOrDetail(id: string, kind: string, title: string, cove
     NavPathUtils.push(ROUTE_READER2);
     return;
   }
-  if (appState.directReadEnabled && kind === 'manga') {
+  if (directRead && kind === 'manga') {
     ComicNavParams.id = id;
     ComicNavParams.title = title;
     ComicNavParams.chapterIndex = -1;

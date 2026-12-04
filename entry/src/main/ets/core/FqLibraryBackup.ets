@@ -458,6 +458,8 @@ export class FqBackupAppSettings {
   readonly readerColumnMode: number;
   /** 系统字体族名（fontIndex=4 生效；旧备份无此字段为 null，恢复时跳过不重置本机）。 */
   readonly readerSystemFontFamily: string | null;
+  /** 点击书籍直接进入阅读档位（0 关闭 / 1 仅书架 / 2 全局；旧备份缺省 -1，恢复时跳过不重置本机）。 */
+  readonly directReadMode: number;
   /** 播放设置段（旧备份无此段时为 null，恢复时跳过播放设置）。 */
   readonly playback: FqBackupPlaybackSettings | null;
 
@@ -481,7 +483,8 @@ export class FqBackupAppSettings {
     readerDialogueBgOn: boolean | null = null,
     readerDialogueUnderlineOn: boolean | null = null,
     readerDialogueFontColorOn: boolean | null = null,
-    readerDialogueUnderlineStyle: number = -1) {
+    readerDialogueUnderlineStyle: number = -1,
+    directReadMode: number = -1) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -510,6 +513,7 @@ export class FqBackupAppSettings {
     this.readerDialogueUnderlineOn = readerDialogueUnderlineOn;
     this.readerDialogueFontColorOn = readerDialogueFontColorOn;
     this.readerDialogueUnderlineStyle = readerDialogueUnderlineStyle;
+    this.directReadMode = directReadMode;
     this.playback = playback;
   }
 }
@@ -775,7 +779,8 @@ export class FqLibraryBackup {
       readerSettings.dialogueBgOn,
       readerSettings.dialogueUnderlineOn,
       readerSettings.dialogueFontColorOn,
-      readerSettings.dialogueUnderlineStyle);
+      readerSettings.dialogueUnderlineStyle,
+      FqAppSettingsStore.getDirectReadMode());
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1060,6 +1065,10 @@ export class FqLibraryBackup {
       // 推荐账号（旧备份无此字段跳过）
       if (data.settings.personalRecommendAccount !== null) {
         settings['personalRecommendAccount'] = data.settings.personalRecommendAccount;
+      }
+      // 点击书籍直接进入阅读档位（旧备份无此字段跳过）
+      if (data.settings.directReadMode >= 0) {
+        settings['directReadMode'] = data.settings.directReadMode;
       }
       if (data.settings.playback !== null) {
         const playback: Record<string, Object> = {};
@@ -1614,6 +1623,9 @@ export class FqLibraryBackup {
         }
         personalRecommendAccount = recAccountRaw;
       }
+      // 点击书籍直接进入阅读档位（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-2）
+      const directReadMode: number = settingsRec['directReadMode'] === undefined ? -1
+        : fqBackupCheckRange(settingsRec, 'directReadMode', 0, 2);
       // 双页栏布局（旧备份无此字段：-1，恢复时跳过不重置本机）
       const readerColumnMode: number = settingsRec['readerColumnMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerColumnMode', 0, 2);
@@ -1726,7 +1738,8 @@ export class FqLibraryBackup {
         readerDialogueBgOn,
         readerDialogueUnderlineOn,
         readerDialogueFontColorOn,
-        readerDialogueUnderlineStyle);
+        readerDialogueUnderlineStyle,
+        directReadMode);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1928,6 +1941,10 @@ export class FqLibraryBackup {
       // 推荐账号（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.personalRecommendAccount !== null) {
         FqAppSettingsStore.setPersonalRecommendAccount(settings.personalRecommendAccount);
+      }
+      // 点击书籍直接进入阅读档位（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.directReadMode >= 0) {
+        FqAppSettingsStore.setDirectReadMode(settings.directReadMode);
       }
       // 自定义阅读主题：先写回内嵌背景图文件（本机已有同名文件保留现状），
       // 再按模式校验重建条目（无内嵌数据的旧备份仍走沙箱文件存在性校验）

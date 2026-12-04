@@ -26,6 +26,8 @@ import {
   FQ_MINE_STYLE_SETTINGS_WITH_MINE,
   FQ_MINE_STYLE_SEPARATE,
   FQ_MINE_STYLE_MAX,
+  FQ_DIRECT_READ_OFF,
+  FQ_DIRECT_READ_GLOBAL,
   FqAppSettingsStore,
 } from '../core/FqAppSettingsStore';
 import { FqReaderStore } from '../core/FqReaderStore';
@@ -48,6 +50,7 @@ const FQ_HOME_STYLE_ANCHOR_ID: string = 'settings_home_style_anchor';
 const FQ_MINE_STYLE_ANCHOR_ID: string = 'settings_mine_style_anchor';
 const FQ_VIDEO_SOURCE_ANCHOR_ID: string = 'settings_video_source_anchor';
 const FQ_HG_SIGN_ANCHOR_ID: string = 'settings_hg_sign_anchor';
+const FQ_DIRECT_READ_ANCHOR_ID: string = 'settings_direct_read_anchor';
 /** 行内分割线左右避让：左侧行 padding 14 + 图标块 34 + 间距 12，右侧对称一致。 */
 const FQ_ROW_DIVIDER_INSET: number = 60;
 /** 深色模式档位文案（下标即档位值）。 */
@@ -61,6 +64,8 @@ const FQ_VIDEO_SOURCE_LABELS: string[] = ['自动切换', '默认源'];
 /** 取密方式档位文案（false 默认签名速度快 = 常规线路失败后 SDK 实时签名兜底；
  * true 特殊签名 = 模拟官方 SDK 实时签名优先，风控收紧时更稳）。 */
 const FQ_HG_SIGN_LABELS: string[] = ['默认', '特殊'];
+/** 点击书籍直接进入阅读档位文案（下标即档位值：0 关闭 / 1 仅书架 / 2 全局）。 */
+const FQ_DIRECT_READ_LABELS: string[] = ['关闭', '仅作用于书架', '全局生效'];
 
 @Builder
 function fqSettingsEmptyContent() {
@@ -98,6 +103,8 @@ export struct SettingsPage {
   @Local startupTab: number = 0;
   @Local homeStyle: number = FQ_HOME_STYLE_SPOTLIGHT;
   @Local mineSettingsStyle: number = FQ_MINE_STYLE_SEPARATE;
+  /** 点击书籍直接进入阅读档位（0 关闭 / 1 仅书架 / 2 全局生效）。 */
+  @Local directReadMode: number = FQ_DIRECT_READ_OFF;
 
   aboutToAppear(): void {
     this.themeMode = FqAppSettingsStore.getThemeMode();
@@ -109,6 +116,7 @@ export struct SettingsPage {
     this.startupTab = FqAppSettingsStore.getStartupTabIndex();
     this.homeStyle = FqAppSettingsStore.getHomeStyle();
     this.mineSettingsStyle = FqAppSettingsStore.getMineSettingsStyle();
+    this.directReadMode = FqAppSettingsStore.getDirectReadMode();
     // 进入设置页静默检查更新（会话内节流，与关于页共用）：
     // 发现新版本时「关于」条目显示红点，无新版本时清空红点
     FqUpdateChecker.checkLatestSilently();
@@ -284,6 +292,32 @@ export struct SettingsPage {
     }
     this.homeStyle = style;
     FqAppSettingsStore.setHomeStyle(style);
+  }
+
+  /** 点击书籍直接进入阅读菜单：关闭/仅作用于书架/全局生效 三档（当前档尾勾，点击即时生效）。 */
+  private openDirectReadMenu(): void {
+    const items: FqMenuItem[] = [];
+    for (let mode: number = FQ_DIRECT_READ_OFF; mode <= FQ_DIRECT_READ_GLOBAL; mode++) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = FQ_DIRECT_READ_LABELS[mode];
+      if (mode === this.directReadMode) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: number = mode;
+      item.onAction = (): void => {
+        this.applyDirectReadMode(picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_DIRECT_READ_ANCHOR_ID, items);
+  }
+
+  private applyDirectReadMode(mode: number): void {
+    if (mode < FQ_DIRECT_READ_OFF || mode > FQ_DIRECT_READ_GLOBAL) {
+      return;
+    }
+    this.directReadMode = mode;
+    FqAppSettingsStore.setDirectReadMode(mode);
   }
 
   /** 我的、设置页面显示样式菜单：三选项（当前档尾勾，点击即时生效）。 */
@@ -807,7 +841,8 @@ export struct SettingsPage {
     .width('100%')
   }
 
-  /** 点击书籍直接进入阅读行（Toggle：开=点小说/漫画跳过详情页从进度直接开读）。 */
+  /** 点击书籍直接进入阅读行（锚点 FqMenu 三档：关闭/仅作用于书架/全局生效；
+   *  点小说/漫画跳过详情页从进度直接开读，即时生效）。 */
   @Builder
   private DirectReadRow() {
     Row({ space: 12 }) {
@@ -833,14 +868,20 @@ export struct SettingsPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Toggle({ type: ToggleType.Switch, isOn: appState.directReadEnabled })
-        .selectedColor(appState.accentColor)
-        .onChange((isOn: boolean): void => {
-          FqAppSettingsStore.setDirectRead(isOn);
-        })
+      Text(this.directReadMode >= 0 && this.directReadMode < FQ_DIRECT_READ_LABELS.length
+        ? FQ_DIRECT_READ_LABELS[this.directReadMode] : '')
+        .fontSize(12.5)
+        .fontColor($r('sys.color.font_secondary'))
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.font_tertiary')])
     }
+    .id(FQ_DIRECT_READ_ANCHOR_ID)
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })
     .width('100%')
+    .onClick((): void => {
+      this.openDirectReadMenu();
+    })
   }
 
   /** 音量键翻页行（Toggle：与小说/漫画阅读设置弹窗内开关同源同步，全局共用）。 */

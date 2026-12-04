@@ -1733,7 +1733,7 @@ export struct ShelfPage {
       NavPathUtils.push(ROUTE_DETAIL);
       return;
     }
-    fqPushBookOrDetail(row.id, row.kind, row.title, row.cover);
+    fqPushBookOrDetail(row.id, row.kind, row.title, row.cover, true);
   }
 
   /** 标题栏下方扩展区：「书架/浏览历史」胶囊滑块 + 筛选 pill + 可展开搜索框。 */

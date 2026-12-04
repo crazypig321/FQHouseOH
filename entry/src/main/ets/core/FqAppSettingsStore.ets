@@ -15,6 +15,8 @@
  *   通知）+ 不申请/停掉长时任务，后台播放被系统停止）；
  * - pipVideo：画中画开关（开=视频播放页前台创建画中画控制器并开退后台自动小窗拉起；
  *   FqVideoMedia 后台门控按 后台播放或画中画任一开启 放行 AVSession/长时任务）；
+ * - directRead：点击书籍直接进入阅读档位（0 关闭 / 1 仅书架生效 / 2 全局生效，默认 0；
+ *   1=仅书架点书直达阅读，2=全部入口点书直达阅读；旧布尔值在 init 时迁移 开=2/关=0）；
  * - updateProxyDownload：更新包代理下载开关（关于页，仅用于下载更新软件包：
  *   开=经代理下载更新包，关=直连）；
  * - changelogShownVersion：更新日志已展示到的版本号（空 = 尚未记录，首次安装）；
@@ -167,6 +169,12 @@ export const FQ_MINE_STYLE_SETTINGS_WITH_MINE: number = 1;
 export const FQ_MINE_STYLE_SEPARATE: number = 2;
 /** 我的、设置页面显示样式档位上限。 */
 export const FQ_MINE_STYLE_MAX: number = 2;
+/** 点击书籍直接进入阅读：关闭（点书先进详情页）。 */
+export const FQ_DIRECT_READ_OFF: number = 0;
+/** 点击书籍直接进入阅读：仅作用于书架（书架点书直达阅读，其余入口进详情页）。 */
+export const FQ_DIRECT_READ_SHELF: number = 1;
+/** 点击书籍直接进入阅读：全局生效（所有入口点书直达阅读）。 */
+export const FQ_DIRECT_READ_GLOBAL: number = 2;
 
 export class FqAppSettingsStore {
   private static pref: preferences.Preferences | null = null;
@@ -178,7 +186,8 @@ export class FqAppSettingsStore {
   private static backgroundAudio: boolean = true;
   /** 画中画开关（视频退后台自动小窗续播）。 */
   private static pipVideo: boolean = false;
-  private static directRead: boolean = false;
+  /** 点击书籍直接进入阅读档位（0 关闭 / 1 仅书架 / 2 全局；appState.directReadMode 响应式联动）。 */
+  private static directReadMode: number = FQ_DIRECT_READ_OFF;
   private static updateProxyDownload: boolean = false;
   private static changelogShownVersion: string = '';
   /** 免责声明已同意（首启簿记，不进备份链路；false = 首次安装未同意）。 */
@@ -273,9 +282,16 @@ export class FqAppSettingsStore {
       if (typeof rawPip === 'boolean') {
         FqAppSettingsStore.pipVideo = rawPip;
       }
-      const rawDirectRead: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_DIRECT_READ, false);
-      if (typeof rawDirectRead === 'boolean') {
-        FqAppSettingsStore.directRead = rawDirectRead;
+      const rawDirectRead: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_DIRECT_READ,
+        FQ_DIRECT_READ_OFF);
+      if (typeof rawDirectRead === 'number') {
+        // 新档位键值（0 关闭 / 1 仅书架 / 2 全局）；范围外回关闭档
+        FqAppSettingsStore.directReadMode = Math.round(rawDirectRead) === FQ_DIRECT_READ_SHELF
+          || Math.round(rawDirectRead) === FQ_DIRECT_READ_GLOBAL
+          ? Math.round(rawDirectRead) : FQ_DIRECT_READ_OFF;
+      } else if (typeof rawDirectRead === 'boolean') {
+        // 旧布尔开关迁移：开 = 全局生效，关 = 关闭
+        FqAppSettingsStore.directReadMode = rawDirectRead ? FQ_DIRECT_READ_GLOBAL : FQ_DIRECT_READ_OFF;
       }
       const rawProxy: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_UPDATE_PROXY, false);
       if (typeof rawProxy === 'boolean') {
@@ -436,7 +452,7 @@ export class FqAppSettingsStore {
     }
     FqAppSettingsStore.applyTheme();
     FqAppSettingsStore.applyThemeColor();
-    appState.directReadEnabled = FqAppSettingsStore.directRead;
+    appState.directReadMode = FqAppSettingsStore.directReadMode;
     appState.smartReachEnabled = FqAppSettingsStore.smartReach;
     appState.homeStyle = FqAppSettingsStore.homeStyle;
     appState.mineSettingsStyle = FqAppSettingsStore.mineSettingsStyle;
@@ -568,20 +584,25 @@ export class FqAppSettingsStore {
     }
   }
 
-  /** 点击书籍直接进入阅读开关（开=点小说/漫画跳过详情页直接开读，关=先进详情页）。 */
-  public static isDirectRead(): boolean {
-    return FqAppSettingsStore.directRead;
+  /** 点击书籍直接进入阅读档位（0 关闭 / 1 仅书架 / 2 全局生效）。 */
+  public static getDirectReadMode(): number {
+    return FqAppSettingsStore.directReadMode;
   }
 
-  public static setDirectRead(enabled: boolean): void {
-    FqAppSettingsStore.directRead = enabled;
-    appState.directReadEnabled = enabled;
+  /** 设置点击书籍直接进入阅读档位（范围外静默忽略；appState.directReadMode 即时联动跳转分流）。 */
+  public static setDirectReadMode(mode: number): void {
+    if (!Number.isFinite(mode) || Math.round(mode) < FQ_DIRECT_READ_OFF
+      || Math.round(mode) > FQ_DIRECT_READ_GLOBAL) {
+      return;
+    }
+    FqAppSettingsStore.directReadMode = Math.round(mode);
+    appState.directReadMode = FqAppSettingsStore.directReadMode;
     const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
     if (pref === null) {
       return;
     }
     try {
-      pref.putSync(FQ_SETTINGS_KEY_DIRECT_READ, enabled);
+      pref.putSync(FQ_SETTINGS_KEY_DIRECT_READ, FqAppSettingsStore.directReadMode);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });
