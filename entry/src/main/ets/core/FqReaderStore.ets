@@ -170,10 +170,17 @@ export function fqNormalizeDialogueColor(value: string): string {
   return '';
 }
 
-/** 对话高亮底色半透明化：底色形式渲染用（#RRGGBB 补 4D ≈ 30% alpha；#AARRGGBB 尊重自带 alpha 原样返回）。 */
+/** 对话高亮底色半透明化：底色形式渲染用（#RRGGBB 补 4D ≈ 30% alpha；#AARRGGBB alpha > 50% 底色过浓
+ *  会盖住文字，钳到预设 4D；alpha ≤ 50% 再乘 0.75 降一档，底色比自选色更淡）。 */
 export function fqSemiDialogueColor(color: string): string {
   if (color.length === 9) {
-    return color;
+    const alpha: number = parseInt(color.substring(1, 3), 16);
+    if (alpha > 0x80) {
+      return `#4D${color.substring(3)}`;
+    }
+    const scaled: number = Math.round(alpha * 0.75);
+    const hex: string = scaled <= 0 ? '00' : scaled.toString(16).toUpperCase().padStart(2, '0');
+    return `#${hex}${color.substring(3)}`;
   }
   if (color.length === 7) {
     return `#4D${color.substring(1)}`;
@@ -530,23 +537,24 @@ export class FqReaderStore {
     FqReaderStore.persistSettings();
   }
 
-  /** 取自定义对话高亮色板（新色在前）。 */
+  /** 取自定义对话高亮色板。 */
   public static getCustomDialogueColors(): string[] {
     return FqReaderStore.settings.customDialogueColors;
   }
 
-  /** 新增自定义对话高亮色：规范化去重后插到最前（已存在则提前），落盘。 */
+  /** 新增自定义对话高亮色：规范化去重后追加到末尾（已存在则移到末尾），落盘。 */
   public static addCustomDialogueColor(color: string): void {
     const normalized: string = fqNormalizeDialogueColor(color);
     if (normalized.length === 0) {
       return;
     }
-    const next: string[] = [normalized];
+    const next: string[] = [];
     for (const item of FqReaderStore.settings.customDialogueColors) {
       if (item !== normalized) {
         next.push(item);
       }
     }
+    next.push(normalized);
     FqReaderStore.settings.customDialogueColors = next;
     FqReaderStore.persistSettings();
   }
