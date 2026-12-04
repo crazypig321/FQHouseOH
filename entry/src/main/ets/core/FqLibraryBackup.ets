@@ -373,6 +373,8 @@ export class FqBackupAppSettings {
   readonly personalRecommend: boolean | null;
   /** 推荐账号（auto/fanqie/hongguo；旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly personalRecommendAccount: string | null;
+  /** 对话高亮形式（background 底色 / underline 下划线 / color 字色；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerDialogueStyle: string | null;
   /** 双页栏布局（0 自动 / 1 单栏 / 2 双栏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerColumnMode: number;
   /** 系统字体族名（fontIndex=4 生效；旧备份无此字段为 null，恢复时跳过不重置本机）。 */
@@ -396,7 +398,8 @@ export class FqBackupAppSettings {
     readerColumnMode: number = -1,
     readerSystemFontFamily: string | null = null,
     personalRecommend: boolean | null = null,
-    personalRecommendAccount: string | null = null) {
+    personalRecommendAccount: string | null = null,
+    readerDialogueStyle: string | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -421,6 +424,7 @@ export class FqBackupAppSettings {
     this.readerSystemFontFamily = readerSystemFontFamily;
     this.personalRecommend = personalRecommend;
     this.personalRecommendAccount = personalRecommendAccount;
+    this.readerDialogueStyle = readerDialogueStyle;
     this.playback = playback;
   }
 }
@@ -679,7 +683,8 @@ export class FqLibraryBackup {
       readerSettings.fontIndex === 4 && readerSettings.systemFontFamily.length > 0
         ? readerSettings.systemFontFamily : null,
       FqAppSettingsStore.getPersonalRecommend(),
-      FqAppSettingsStore.getPersonalRecommendAccount());
+      FqAppSettingsStore.getPersonalRecommendAccount(),
+      readerSettings.dialogueStyle);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -914,6 +919,10 @@ export class FqLibraryBackup {
       // 自定义对话高亮色板（旧备份无此字段跳过）
       if (data.settings.readerCustomDialogueColors !== null) {
         settings['readerCustomDialogueColors'] = data.settings.readerCustomDialogueColors;
+      }
+      // 对话高亮形式（旧备份无此字段跳过）
+      if (data.settings.readerDialogueStyle !== null) {
+        settings['readerDialogueStyle'] = data.settings.readerDialogueStyle;
       }
       settings['mineSettingsStyle'] = data.settings.mineSettingsStyle;
       // 启用短剧页开关（旧备份无此字段跳过）
@@ -1424,6 +1433,15 @@ export class FqLibraryBackup {
       // 我的、设置页面显示样式（旧备份无此字段：-1，恢复时跳过不重置本机）
       const mineSettingsStyle: number = settingsRec['mineSettingsStyle'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'mineSettingsStyle', 0, 2);
+      // 对话高亮形式（旧备份无此字段：null，恢复时跳过不重置本机）
+      let readerDialogueStyle: string | null = null;
+      if (settingsRec['readerDialogueStyle'] !== undefined) {
+        const styleRaw: string = fqStr(settingsRec, 'readerDialogueStyle');
+        if (styleRaw !== 'background' && styleRaw !== 'underline' && styleRaw !== 'color') {
+          throw new Error('备份字段 readerDialogueStyle 无效');
+        }
+        readerDialogueStyle = styleRaw;
+      }
       // 启用短剧页开关（旧备份无此字段：null，恢复时跳过不重置本机）
       const dramaPageEnabled: boolean | null = settingsRec['dramaPageEnabled'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'dramaPageEnabled');
@@ -1547,7 +1565,8 @@ export class FqLibraryBackup {
         readerColumnMode,
         readerSystemFontFamily,
         personalRecommend,
-        personalRecommendAccount);
+        personalRecommendAccount,
+        readerDialogueStyle);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1720,6 +1739,10 @@ export class FqLibraryBackup {
       // 自定义对话高亮色板（旧备份无此字段跳过，不重置本机已有色板）
       if (settings.readerCustomDialogueColors !== null) {
         FqReaderStore.restoreCustomDialogueColors(settings.readerCustomDialogueColors);
+      }
+      // 对话高亮形式（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerDialogueStyle !== null) {
+        FqReaderStore.saveDialogueStyle(settings.readerDialogueStyle);
       }
       // 我的、设置页面显示样式（旧备份无此字段跳过，不重置本机已有样式）
       if (settings.mineSettingsStyle >= 0) {

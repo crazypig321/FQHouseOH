@@ -42,6 +42,10 @@ export const FQ_READER_COLUMN_LABELS: string[] = ['自动', '单栏', '双栏'];
 /** 对话高亮预设底色（半透明标记色，跨深浅主题可读；标签与色值一一对应）。 */
 const FQ_DIALOGUE_COLORS: string[] = ['#4DFFD54F', '#4D81C784', '#4D64B5F6', '#4D4DD0E1', '#4DF06292', '#4DBA68C8'];
 const FQ_DIALOGUE_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
+/** 下划线/字色高亮预设色（同色相实色，下标与底色预设一一对应：切形式自动映射）。 */
+const FQ_DIALOGUE_SOLID_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
+/** 对话高亮形式标签（下标：0 底色 / 1 下划线 / 2 字色）。 */
+const FQ_DIALOGUE_STYLE_LABELS: string[] = ['底色', '下划线', '字色'];
 
 /** 生效阅读主题（-1 跟随系统：深色→夜间，浅色→纸白；4 自定义主题：字色随系统；供弹窗宿主计算跟随色卡预览）。 */
 export function fqEffectiveReaderTheme(themeIndex: number, systemDark: boolean): FqReaderTheme {
@@ -72,6 +76,8 @@ export struct ReaderSettingsDialogContent {
   @Param showParagraphComment: boolean = true;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
   @Param dialogueHighlightColor: string = '';
+  /** 对话高亮形式（background 底色 / underline 下划线 / color 字色）。 */
+  @Param dialogueStyle: string = 'background';
   /** 音量键翻页开关（分页模式音量上/下 = 上/下一页，优先于调节音量）。 */
   @Param volumeKeyPaging: boolean = false;
   /** 自定义阅读主题列表（数组整体替换，经 @Monitor 同步数据源）。 */
@@ -97,6 +103,8 @@ export struct ReaderSettingsDialogContent {
   @Event showParagraphCommentChange: (on: boolean) => void = (_on: boolean): void => {};
   /** 对话高亮选色（空串 = 关闭高亮）。 */
   @Event dialogueHighlightColorChange: (color: string) => void = (_color: string): void => {};
+  /** 切换对话高亮形式（background 底色 / underline 下划线 / color 字色）。 */
+  @Event dialogueStyleChange: (style: string) => void = (_style: string): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
   /** 图库选图新增自定义主题。 */
   @Event addCustomThemeChange: () => void = (): void => {};
@@ -394,6 +402,31 @@ export struct ReaderSettingsDialogContent {
       .alignItems(VerticalAlign.Center)
 
       Row({ space: 12 }) {
+        Text('高亮形式')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+        ForEach(FQ_DIALOGUE_STYLE_LABELS, (label: string, index: number) => {
+          Text(label)
+            .fontSize(12)
+            .fontColor(this.dialogueStyleIndex() === index ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(this.dialogueStyleIndex() === index ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+            .onClick((): void => {
+              this.changeDialogueStyle(index);
+            })
+        }, (label: string): string => label)
+        Text('对话引号内文本的标记方式')
+          .fontSize(11)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textAlign(TextAlign.End)
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 12 }) {
         Text('高亮对话')
           .fontSize(14)
           .fontColor(themeUtils.textColor)
@@ -442,7 +475,7 @@ export struct ReaderSettingsDialogContent {
           this.dialogueHighlightColorChange('');
         })
         List({ space: 8 }) {
-          ForEach(FQ_DIALOGUE_COLORS, (color: string, index: number) => {
+          ForEach(this.dialoguePresetColors(), (color: string, index: number) => {
             ListItem() {
               Column({ space: 3 }) {
                 Column()
@@ -515,18 +548,59 @@ export struct ReaderSettingsDialogContent {
     return `p_${option.presetIndex}`;
   }
 
-  /** 对话高亮自定义选色：取色器初始值为当前色（无当前色给预设黄），确认入板并选中。 */
+  /** 当前高亮形式下标（0 底色 / 1 下划线 / 2 字色）。 */
+  private dialogueStyleIndex(): number {
+    if (this.dialogueStyle === 'underline') {
+      return 1;
+    }
+    if (this.dialogueStyle === 'color') {
+      return 2;
+    }
+    return 0;
+  }
+
+  /** 当前形式生效的预设色板（底色半透明 / 下划线与字色实色，同色相同下标）。 */
+  private dialoguePresetColors(): string[] {
+    return this.dialogueStyle === 'underline' || this.dialogueStyle === 'color'
+      ? FQ_DIALOGUE_SOLID_COLORS : FQ_DIALOGUE_COLORS;
+  }
+
+  /** 当前色在新形式下的映射色：预设色按同色相下标互换（半透明底色 ↔ 实色线/字），
+   *  自定义色与关闭态返回空串（保持不变）。 */
+  private mappedPresetColor(style: string): string {
+    const fromSolid: boolean = this.dialogueStyle === 'underline' || this.dialogueStyle === 'color';
+    const toSolid: boolean = style === 'underline' || style === 'color';
+    if (fromSolid === toSolid) {
+      return '';
+    }
+    const from: string[] = fromSolid ? FQ_DIALOGUE_SOLID_COLORS : FQ_DIALOGUE_COLORS;
+    const to: string[] = fromSolid ? FQ_DIALOGUE_COLORS : FQ_DIALOGUE_SOLID_COLORS;
+    const index: number = from.indexOf(this.dialogueHighlightColor);
+    return index >= 0 ? to[index] : '';
+  }
+
+  /** 切换高亮形式：预设色随形式同色相映射（底色半透明 ↔ 线/字实色），自定义色保持不变。 */
+  private changeDialogueStyle(index: number): void {
+    const style: string = index === 1 ? 'underline' : (index === 2 ? 'color' : 'background');
+    const mapped: string = this.mappedPresetColor(style);
+    this.dialogueStyleChange(style);
+    if (mapped.length > 0 && mapped !== this.dialogueHighlightColor) {
+      this.dialogueHighlightColorChange(mapped);
+    }
+  }
+
+  /** 对话高亮自定义选色：取色器初始值为当前色（无当前色给当前形式预设首色），确认入板并选中。 */
   private openDialogueColorPicker(): void {
     DialogManager.ShowCustomColorPicker(
-      this.dialogueHighlightColor.length > 0 ? this.dialogueHighlightColor : FQ_DIALOGUE_COLORS[0],
+      this.dialogueHighlightColor.length > 0 ? this.dialogueHighlightColor : this.dialoguePresetColors()[0],
       (hex: string): void => {
         this.addPickedDialogueColor(hex);
       });
   }
 
-  /** 取色确认：与预设同色不进色板；新色入板置顶（持久保留）并选中。 */
+  /** 取色确认：与预设同色（双板均查）不进色板；新色入板置顶（持久保留）并选中。 */
   private addPickedDialogueColor(hex: string): void {
-    if (FQ_DIALOGUE_COLORS.indexOf(hex) < 0) {
+    if (FQ_DIALOGUE_COLORS.indexOf(hex) < 0 && FQ_DIALOGUE_SOLID_COLORS.indexOf(hex) < 0) {
       FqReaderStore.addCustomDialogueColor(hex);
       this.customColors = FqReaderStore.getCustomDialogueColors();
     }

@@ -526,6 +526,7 @@ struct Index {
         fontIndex: fqReaderSettingsBus.fontIndex,
         showParagraphComment: fqReaderSettingsBus.showParagraphComment,
         dialogueHighlightColor: fqReaderSettingsBus.dialogueHighlightColor,
+        dialogueStyle: fqReaderSettingsBus.dialogueStyle,
         volumeKeyPaging: appState.volumeKeyPaging,
         customThemes: fqReaderSettingsBus.customThemes,
         customThemeId: fqReaderSettingsBus.customThemeId,
@@ -580,6 +581,12 @@ struct Index {
           const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
           if (handler !== null) {
             handler.changeDialogueHighlightColor(color);
+          }
+        },
+        dialogueStyleChange: (style: string): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeDialogueStyle(style);
           }
         },
         volumeKeyPagingChange: (on: boolean): void => {

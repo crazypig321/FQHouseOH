@@ -293,6 +293,8 @@ export struct ReaderPage {
   @Local showParagraphComment: boolean = true;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB，引号内文本底色）。 */
   @Local dialogueHighlightColor: string = '';
+  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色。 */
+  @Local dialogueStyle: string = 'background';
   /** 音量键翻页开关（AppState 全局共享：设置页/小说阅读/漫画阅读三处开关实时同步）。 */
   @Computed
   get volumeKeyPaging(): boolean {
@@ -423,6 +425,7 @@ export struct ReaderPage {
     this.fontIndex = settings.fontIndex;
     this.showParagraphComment = settings.showParagraphComment;
     this.dialogueHighlightColor = settings.dialogueHighlightColor;
+    this.dialogueStyle = settings.dialogueStyle;
     this.customThemes = settings.customThemes;
     this.customThemeId = settings.customThemeId;
     this.customFonts = settings.customFonts;
@@ -925,6 +928,7 @@ export struct ReaderPage {
       commentCounts: this.layoutForSlot(slot)?.commentCounts ?? [],
       paragraphs: this.layoutForSlot(slot)?.paragraphs ?? [],
       dialogueHighlightColor: this.dialogueHighlightColor,
+      dialogueStyle: this.dialogueStyle,
       fontFamily: this.readerFontFamily,
       highlightParaIndex: this.slotHighlightPara(slot),
       highlightColor: this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1),
@@ -1134,8 +1138,16 @@ export struct ReaderPage {
                 if (this.dialogueHighlightColor.length > 0 && item.paraIndex > 0) {
                   ForEach(this.verticalSegments(item), (seg: FqDialogueSegment) => {
                     if (seg.dialogue) {
-                      Span(seg.text)
-                        .textBackgroundStyle({ color: this.dialogueHighlightColor, radius: 4 })
+                      if (this.dialogueStyle === 'underline') {
+                        Span(seg.text)
+                          .decoration({ type: TextDecorationType.Underline, color: this.dialogueHighlightColor })
+                      } else if (this.dialogueStyle === 'color') {
+                        Span(seg.text)
+                          .fontColor(this.dialogueHighlightColor)
+                      } else {
+                        Span(seg.text)
+                          .textBackgroundStyle({ color: this.dialogueHighlightColor, radius: 4 })
+                      }
                     } else {
                       Span(seg.text)
                     }
@@ -1185,7 +1197,7 @@ export struct ReaderPage {
             .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
           }
         }, (item: FqVerticalTextItem): string =>
-          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.dialogueHighlightColor}`)
+          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.dialogueHighlightColor}_${this.dialogueStyle}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -3251,6 +3263,7 @@ export struct ReaderPage {
     fqReaderSettingsBus.fontIndex = this.fontIndex;
     fqReaderSettingsBus.showParagraphComment = this.showParagraphComment;
     fqReaderSettingsBus.dialogueHighlightColor = this.dialogueHighlightColor;
+    fqReaderSettingsBus.dialogueStyle = this.dialogueStyle;
     fqReaderSettingsBus.customThemes = this.customThemes;
     fqReaderSettingsBus.customThemeId = this.customThemeId;
     fqReaderSettingsBus.customFonts = this.customFonts;
@@ -3287,6 +3300,10 @@ export struct ReaderPage {
       changeDialogueHighlightColor: (color: string): void => {
         this.changeDialogueHighlightColor(color);
         fqReaderSettingsBus.dialogueHighlightColor = this.dialogueHighlightColor;
+      },
+      changeDialogueStyle: (style: string): void => {
+        this.changeDialogueStyle(style);
+        fqReaderSettingsBus.dialogueStyle = this.dialogueStyle;
       },
       pickCustomTheme: (): void => {
         this.addCustomTheme();
@@ -3583,6 +3600,12 @@ export struct ReaderPage {
   private changeDialogueHighlightColor(color: string): void {
     FqReaderStore.saveDialogueHighlightColor(color);
     this.dialogueHighlightColor = FqReaderStore.getSettings().dialogueHighlightColor;
+  }
+
+  /** 对话高亮形式切换（底色/下划线/字色）：纯视觉不重排，非法值由 store 白名单回退底色。 */
+  private changeDialogueStyle(style: string): void {
+    FqReaderStore.saveDialogueStyle(style);
+    this.dialogueStyle = FqReaderStore.getSettings().dialogueStyle;
   }
 
   private applySettingChange(needRelayout: boolean): void {

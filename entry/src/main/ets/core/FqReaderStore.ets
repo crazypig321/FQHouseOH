@@ -65,6 +65,8 @@ export class FqReaderSettings {
   customThemeId: string = '';
   /** 对话高亮色（空 = 关闭高亮；#RRGGBB / #AARRGGBB）。 */
   dialogueHighlightColor: string = '';
+  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色（默认底色）。 */
+  dialogueStyle: string = 'background';
   /** 自定义对话高亮色板（取色器新增色，新色在前；阅读设置「高亮对话」行共用）。 */
   customDialogueColors: string[] = [];
   /** 自定义字色板（取色器新增字色，新色在前；阅读主题编辑弹窗字色列表共用）。 */
@@ -160,6 +162,12 @@ export function fqNormalizeDialogueColor(value: string): string {
     return text;
   }
   return '';
+}
+
+/** 对话高亮形式规范化：background 底色 / underline 下划线 / color 字色，非法回退底色。 */
+export function fqNormalizeDialogueStyle(value: string): string {
+  const text: string = value.trim();
+  return text === 'underline' || text === 'color' ? text : 'background';
 }
 
 function fqClampThemeName(value: string): string {
@@ -376,6 +384,11 @@ export class FqReaderStore {
       if (typeof dialogueHighlightColor === 'string') {
         FqReaderStore.settings.dialogueHighlightColor = fqNormalizeDialogueColor(dialogueHighlightColor);
       }
+      // 对话高亮形式（旧配置无此字段保持默认底色；白名单校验非法回退底色）
+      const dialogueStyle: Object | undefined = rec['dialogueStyle'];
+      if (typeof dialogueStyle === 'string') {
+        FqReaderStore.settings.dialogueStyle = fqNormalizeDialogueStyle(dialogueStyle);
+      }
       // 自定义对话高亮色板（JSON 数组，逐条规范化，坏值/重复跳过）
       const customDialogueColorsRaw: Object | undefined = rec['customDialogueColors'];
       if (typeof customDialogueColorsRaw === 'string' && customDialogueColorsRaw.length > 0) {
@@ -450,6 +463,16 @@ export class FqReaderStore {
       return;
     }
     FqReaderStore.settings.dialogueHighlightColor = normalized;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 对话高亮形式单独保存（底色/下划线/字色；纯视觉不触发重排，非法回退底色）。 */
+  public static saveDialogueStyle(style: string): void {
+    const normalized: string = fqNormalizeDialogueStyle(style);
+    if (normalized === FqReaderStore.settings.dialogueStyle) {
+      return;
+    }
+    FqReaderStore.settings.dialogueStyle = normalized;
     FqReaderStore.persistSettings();
   }
 
@@ -1189,6 +1212,7 @@ export class FqReaderStore {
     rec['showParagraphComment'] = FqReaderStore.settings.showParagraphComment;
     rec['volumeKeyPaging'] = FqReaderStore.settings.volumeKeyPaging;
     rec['dialogueHighlightColor'] = FqReaderStore.settings.dialogueHighlightColor;
+    rec['dialogueStyle'] = FqReaderStore.settings.dialogueStyle;
     rec['customDialogueColors'] = JSON.stringify(FqReaderStore.settings.customDialogueColors);
     const themes: Record<string, Object>[] = [];
     for (const item of FqReaderStore.settings.customThemes) {

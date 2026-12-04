@@ -17,6 +17,8 @@ export class FqReaderSettingsBus {
   @Trace showParagraphComment: boolean = true;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
   @Trace dialogueHighlightColor: string = '';
+  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色。 */
+  @Trace dialogueStyle: string = 'background';
   /** 自定义阅读主题列表（镜像阅读页，数组整体替换驱动刷新）。 */
   @Trace customThemes: FqCustomReaderTheme[] = [];
   /** 当前选中的自定义主题 id（themeIndex=3 时生效）。 */
@@ -44,6 +46,8 @@ export interface FqReaderSettingsHandler {
   changeShowParagraphComment: (on: boolean) => void;
   /** 对话高亮选色（空串 = 关闭高亮）。 */
   changeDialogueHighlightColor: (color: string) => void;
+  /** 切换对话高亮形式（background 底色 / underline 下划线 / color 字色）。 */
+  changeDialogueStyle: (style: string) => void;
   /** 图库选图新增自定义主题并选中。 */
   pickCustomTheme: () => void;
   /** 选中指定自定义主题（themeIndex 切到 3）。 */

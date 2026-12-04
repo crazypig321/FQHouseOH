@@ -28,6 +28,8 @@ export struct FqPageCanvas {
   @Param paragraphs: string[] = [];
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB，应用于引号内文本底色）。 */
   @Param dialogueHighlightColor: string = '';
+  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色。 */
+  @Param dialogueStyle: string = 'background';
 
   /** 双页模式取指定栏的片段（单栏路径不经此，渲染与引擎装页同序）。 */
   private fragsOfColumn(column: number): FqPageFragment[] {
@@ -58,6 +60,7 @@ export struct FqPageCanvas {
           highlightColor: this.highlightColor,
           paragraphs: this.paragraphs,
           dialogueHighlightColor: this.dialogueHighlightColor,
+          dialogueStyle: this.dialogueStyle,
           onBubbleTap: (paraIndex: number): void => {
             this.onBubbleTap(paraIndex);
           },
@@ -78,6 +81,7 @@ export struct FqPageCanvas {
           highlightColor: this.highlightColor,
           paragraphs: this.paragraphs,
           dialogueHighlightColor: this.dialogueHighlightColor,
+          dialogueStyle: this.dialogueStyle,
           onBubbleTap: (paraIndex: number): void => {
             this.onBubbleTap(paraIndex);
           },
@@ -143,7 +147,7 @@ export struct FqPageCanvas {
                 .textAlign(TextAlign.Start)
                 .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
                 .width('100%')
-              }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}`)
+              }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueStyle}`)
               // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
               if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
                 Text() {
@@ -251,6 +255,8 @@ struct FqPageColumnCanvas {
   @Param highlightColor: ResourceColor = Color.Transparent;
   @Param paragraphs: string[] = [];
   @Param dialogueHighlightColor: string = '';
+  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色。 */
+  @Param dialogueStyle: string = 'background';
   @Event onBubbleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
 
   build() {
@@ -262,8 +268,16 @@ struct FqPageColumnCanvas {
               if (this.dialogueHighlightColor.length > 0 && !frag.isTitle) {
                 ForEach(this.lineSegments(frag, line, lineIdx), (seg: FqDialogueSegment) => {
                   if (seg.dialogue) {
-                    Span(seg.text)
-                      .textBackgroundStyle({ color: this.dialogueHighlightColor, radius: 4 })
+                    if (this.dialogueStyle === 'underline') {
+                      Span(seg.text)
+                        .decoration({ type: TextDecorationType.Underline, color: this.dialogueHighlightColor })
+                    } else if (this.dialogueStyle === 'color') {
+                      Span(seg.text)
+                        .fontColor(this.dialogueHighlightColor)
+                    } else {
+                      Span(seg.text)
+                        .textBackgroundStyle({ color: this.dialogueHighlightColor, radius: 4 })
+                    }
                   } else {
                     Span(seg.text)
                   }
@@ -293,7 +307,7 @@ struct FqPageColumnCanvas {
             .textAlign(TextAlign.Start)
             .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
             .width('100%')
-          }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}`)
+          }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueStyle}`)
           // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
           if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
             Text() {
