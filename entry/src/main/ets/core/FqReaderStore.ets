@@ -65,8 +65,14 @@ export class FqReaderSettings {
   customThemeId: string = '';
   /** 对话高亮色（空 = 关闭高亮；#RRGGBB / #AARRGGBB）。 */
   dialogueHighlightColor: string = '';
-  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色（默认底色）。 */
-  dialogueStyle: string = 'background';
+  /** 对话高亮底色开关（引号内文本涂底色；三开关可组合，全关 = 关闭高亮）。 */
+  dialogueBgOn: boolean = true;
+  /** 对话高亮下划线开关（引号内文本画下划线，线型见 dialogueUnderlineStyle）。 */
+  dialogueUnderlineOn: boolean = false;
+  /** 对话高亮字色开关（引号内文本染高亮色）。 */
+  dialogueFontColorOn: boolean = false;
+  /** 下划线线型（0 实线 / 1 双线 / 2 点线 / 3 虚线 / 4 波浪线，对应 TextDecorationStyle）。 */
+  dialogueUnderlineStyle: number = 0;
   /** 自定义对话高亮色板（取色器新增色，新色在前；阅读设置「高亮对话」行共用）。 */
   customDialogueColors: string[] = [];
   /** 自定义字色板（取色器新增字色，新色在前；阅读主题编辑弹窗字色列表共用）。 */
@@ -164,11 +170,25 @@ export function fqNormalizeDialogueColor(value: string): string {
   return '';
 }
 
-/** 对话高亮形式规范化：background 底色 / underline 下划线 / color 字色，非法回退底色。 */
-export function fqNormalizeDialogueStyle(value: string): string {
-  const text: string = value.trim();
-  return text === 'underline' || text === 'color' ? text : 'background';
+/** 对话高亮底色半透明化：底色形式渲染用（#RRGGBB 补 4D ≈ 30% alpha；#AARRGGBB 尊重自带 alpha 原样返回）。 */
+export function fqSemiDialogueColor(color: string): string {
+  if (color.length === 9) {
+    return color;
+  }
+  if (color.length === 7) {
+    return `#4D${color.substring(1)}`;
+  }
+  return color;
 }
+
+/** 对话高亮下划线线型（下标与 settings.dialogueUnderlineStyle 对应）。 */
+export const FQ_DIALOGUE_DECORATION_STYLES: TextDecorationStyle[] = [
+  TextDecorationStyle.SOLID, TextDecorationStyle.DOUBLE, TextDecorationStyle.DOTTED,
+  TextDecorationStyle.DASHED, TextDecorationStyle.WAVY,
+];
+
+/** 对话高亮下划线线型标签（与 FQ_DIALOGUE_DECORATION_STYLES 下标对应）。 */
+export const FQ_DIALOGUE_DECORATION_STYLE_LABELS: string[] = ['实线', '双线', '点线', '虚线', '波浪线'];
 
 function fqClampThemeName(value: string): string {
   const text: string = value.trim().substring(0, 12);
@@ -384,10 +404,36 @@ export class FqReaderStore {
       if (typeof dialogueHighlightColor === 'string') {
         FqReaderStore.settings.dialogueHighlightColor = fqNormalizeDialogueColor(dialogueHighlightColor);
       }
-      // 对话高亮形式（旧配置无此字段保持默认底色；白名单校验非法回退底色）
-      const dialogueStyle: Object | undefined = rec['dialogueStyle'];
-      if (typeof dialogueStyle === 'string') {
-        FqReaderStore.settings.dialogueStyle = fqNormalizeDialogueStyle(dialogueStyle);
+      // 对话高亮形式（旧配置无此字段保持默认；三开关可组合，全关 = 关闭）
+      const dialogueBgOn: Object | undefined = rec['dialogueBgOn'];
+      if (typeof dialogueBgOn === 'boolean') {
+        FqReaderStore.settings.dialogueBgOn = dialogueBgOn;
+      }
+      const dialogueUnderlineOn: Object | undefined = rec['dialogueUnderlineOn'];
+      if (typeof dialogueUnderlineOn === 'boolean') {
+        FqReaderStore.settings.dialogueUnderlineOn = dialogueUnderlineOn;
+      }
+      const dialogueFontColorOn: Object | undefined = rec['dialogueFontColorOn'];
+      if (typeof dialogueFontColorOn === 'boolean') {
+        FqReaderStore.settings.dialogueFontColorOn = dialogueFontColorOn;
+      }
+      // 下划线线型（旧配置无此字段保持默认实线；钳到 0-4）
+      const dialogueUnderlineStyle: Object | undefined = rec['dialogueUnderlineStyle'];
+      if (typeof dialogueUnderlineStyle === 'number') {
+        FqReaderStore.settings.dialogueUnderlineStyle =
+          Math.min(4, Math.max(0, Math.trunc(dialogueUnderlineStyle)));
+      }
+      // 过渡版单形式字段迁移（dialogueStyle 仅存在于未发布的测试数据）
+      const legacyStyle: Object | undefined = rec['dialogueStyle'];
+      if (typeof legacyStyle === 'string' && typeof dialogueBgOn !== 'boolean'
+        && typeof dialogueUnderlineOn !== 'boolean' && typeof dialogueFontColorOn !== 'boolean') {
+        if (legacyStyle === 'underline') {
+          FqReaderStore.settings.dialogueBgOn = false;
+          FqReaderStore.settings.dialogueUnderlineOn = true;
+        } else if (legacyStyle === 'color') {
+          FqReaderStore.settings.dialogueBgOn = false;
+          FqReaderStore.settings.dialogueFontColorOn = true;
+        }
       }
       // 自定义对话高亮色板（JSON 数组，逐条规范化，坏值/重复跳过）
       const customDialogueColorsRaw: Object | undefined = rec['customDialogueColors'];
@@ -466,13 +512,21 @@ export class FqReaderStore {
     FqReaderStore.persistSettings();
   }
 
-  /** 对话高亮形式单独保存（底色/下划线/字色；纯视觉不触发重排，非法回退底色）。 */
-  public static saveDialogueStyle(style: string): void {
-    const normalized: string = fqNormalizeDialogueStyle(style);
-    if (normalized === FqReaderStore.settings.dialogueStyle) {
+  /** 对话高亮形式组合保存（底色/下划线/字色开关，全关 = 关闭；纯视觉不触发重排）。 */
+  public static saveDialogueForms(bgOn: boolean, underlineOn: boolean, fontColorOn: boolean): void {
+    FqReaderStore.settings.dialogueBgOn = bgOn;
+    FqReaderStore.settings.dialogueUnderlineOn = underlineOn;
+    FqReaderStore.settings.dialogueFontColorOn = fontColorOn;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 对话高亮下划线线型单独保存（0-4 对应 TextDecorationStyle 五种线型）。 */
+  public static saveDialogueUnderlineStyle(style: number): void {
+    const clamped: number = Math.min(4, Math.max(0, Math.trunc(style)));
+    if (clamped === FqReaderStore.settings.dialogueUnderlineStyle) {
       return;
     }
-    FqReaderStore.settings.dialogueStyle = normalized;
+    FqReaderStore.settings.dialogueUnderlineStyle = clamped;
     FqReaderStore.persistSettings();
   }
 
@@ -1212,7 +1266,10 @@ export class FqReaderStore {
     rec['showParagraphComment'] = FqReaderStore.settings.showParagraphComment;
     rec['volumeKeyPaging'] = FqReaderStore.settings.volumeKeyPaging;
     rec['dialogueHighlightColor'] = FqReaderStore.settings.dialogueHighlightColor;
-    rec['dialogueStyle'] = FqReaderStore.settings.dialogueStyle;
+    rec['dialogueBgOn'] = FqReaderStore.settings.dialogueBgOn;
+    rec['dialogueUnderlineOn'] = FqReaderStore.settings.dialogueUnderlineOn;
+    rec['dialogueFontColorOn'] = FqReaderStore.settings.dialogueFontColorOn;
+    rec['dialogueUnderlineStyle'] = FqReaderStore.settings.dialogueUnderlineStyle;
     rec['customDialogueColors'] = JSON.stringify(FqReaderStore.settings.customDialogueColors);
     const themes: Record<string, Object>[] = [];
     for (const item of FqReaderStore.settings.customThemes) {

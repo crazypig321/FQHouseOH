@@ -28,7 +28,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
-import { FqReaderProgress, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, fqCustomThemeUseDark, fqCustomThemeBothModesSet } from '../../core/FqReaderStore';
+import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
@@ -293,8 +293,14 @@ export struct ReaderPage {
   @Local showParagraphComment: boolean = true;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB，引号内文本底色）。 */
   @Local dialogueHighlightColor: string = '';
-  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色。 */
-  @Local dialogueStyle: string = 'background';
+  /** 对话高亮底色开关（三开关可组合，全关 = 关闭高亮）。 */
+  @Local dialogueBgOn: boolean = true;
+  /** 对话高亮下划线开关（线型见 dialogueUnderlineStyle）。 */
+  @Local dialogueUnderlineOn: boolean = false;
+  /** 对话高亮字色开关。 */
+  @Local dialogueFontColorOn: boolean = false;
+  /** 下划线线型（0-4 对应 TextDecorationStyle 五种线型）。 */
+  @Local dialogueUnderlineStyle: number = 0;
   /** 音量键翻页开关（AppState 全局共享：设置页/小说阅读/漫画阅读三处开关实时同步）。 */
   @Computed
   get volumeKeyPaging(): boolean {
@@ -425,7 +431,10 @@ export struct ReaderPage {
     this.fontIndex = settings.fontIndex;
     this.showParagraphComment = settings.showParagraphComment;
     this.dialogueHighlightColor = settings.dialogueHighlightColor;
-    this.dialogueStyle = settings.dialogueStyle;
+    this.dialogueBgOn = settings.dialogueBgOn;
+    this.dialogueUnderlineOn = settings.dialogueUnderlineOn;
+    this.dialogueFontColorOn = settings.dialogueFontColorOn;
+    this.dialogueUnderlineStyle = settings.dialogueUnderlineStyle;
     this.customThemes = settings.customThemes;
     this.customThemeId = settings.customThemeId;
     this.customFonts = settings.customFonts;
@@ -928,7 +937,10 @@ export struct ReaderPage {
       commentCounts: this.layoutForSlot(slot)?.commentCounts ?? [],
       paragraphs: this.layoutForSlot(slot)?.paragraphs ?? [],
       dialogueHighlightColor: this.dialogueHighlightColor,
-      dialogueStyle: this.dialogueStyle,
+      dialogueBgOn: this.dialogueBgOn,
+      dialogueUnderlineOn: this.dialogueUnderlineOn,
+      dialogueFontColorOn: this.dialogueFontColorOn,
+      dialogueUnderlineStyle: this.dialogueUnderlineStyle,
       fontFamily: this.readerFontFamily,
       highlightParaIndex: this.slotHighlightPara(slot),
       highlightColor: this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1),
@@ -1135,19 +1147,20 @@ export struct ReaderPage {
           ListItem() {
             Column() {
               Text() {
-                if (this.dialogueHighlightColor.length > 0 && item.paraIndex > 0) {
+                if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && item.paraIndex > 0) {
                   ForEach(this.verticalSegments(item), (seg: FqDialogueSegment) => {
                     if (seg.dialogue) {
-                      if (this.dialogueStyle === 'underline') {
-                        Span(seg.text)
-                          .decoration({ type: TextDecorationType.Underline, color: this.dialogueHighlightColor })
-                      } else if (this.dialogueStyle === 'color') {
-                        Span(seg.text)
-                          .fontColor(this.dialogueHighlightColor)
-                      } else {
-                        Span(seg.text)
-                          .textBackgroundStyle({ color: this.dialogueHighlightColor, radius: 4 })
-                      }
+                      Span(seg.text)
+                        .textBackgroundStyle({
+                          color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
+                          radius: 4,
+                        })
+                        .decoration({
+                          type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
+                          color: this.dialogueHighlightColor,
+                          style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
+                        })
+                        .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.effFontColor())
                     } else {
                       Span(seg.text)
                     }
@@ -1197,7 +1210,7 @@ export struct ReaderPage {
             .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
           }
         }, (item: FqVerticalTextItem): string =>
-          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.dialogueHighlightColor}_${this.dialogueStyle}`)
+          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -3263,7 +3276,10 @@ export struct ReaderPage {
     fqReaderSettingsBus.fontIndex = this.fontIndex;
     fqReaderSettingsBus.showParagraphComment = this.showParagraphComment;
     fqReaderSettingsBus.dialogueHighlightColor = this.dialogueHighlightColor;
-    fqReaderSettingsBus.dialogueStyle = this.dialogueStyle;
+    fqReaderSettingsBus.dialogueBgOn = this.dialogueBgOn;
+    fqReaderSettingsBus.dialogueUnderlineOn = this.dialogueUnderlineOn;
+    fqReaderSettingsBus.dialogueFontColorOn = this.dialogueFontColorOn;
+    fqReaderSettingsBus.dialogueUnderlineStyle = this.dialogueUnderlineStyle;
     fqReaderSettingsBus.customThemes = this.customThemes;
     fqReaderSettingsBus.customThemeId = this.customThemeId;
     fqReaderSettingsBus.customFonts = this.customFonts;
@@ -3301,9 +3317,15 @@ export struct ReaderPage {
         this.changeDialogueHighlightColor(color);
         fqReaderSettingsBus.dialogueHighlightColor = this.dialogueHighlightColor;
       },
-      changeDialogueStyle: (style: string): void => {
-        this.changeDialogueStyle(style);
-        fqReaderSettingsBus.dialogueStyle = this.dialogueStyle;
+      changeDialogueForms: (bgOn: boolean, underlineOn: boolean, fontColorOn: boolean): void => {
+        this.changeDialogueForms(bgOn, underlineOn, fontColorOn);
+        fqReaderSettingsBus.dialogueBgOn = this.dialogueBgOn;
+        fqReaderSettingsBus.dialogueUnderlineOn = this.dialogueUnderlineOn;
+        fqReaderSettingsBus.dialogueFontColorOn = this.dialogueFontColorOn;
+      },
+      changeDialogueUnderlineStyle: (style: number): void => {
+        this.changeDialogueUnderlineStyle(style);
+        fqReaderSettingsBus.dialogueUnderlineStyle = this.dialogueUnderlineStyle;
       },
       pickCustomTheme: (): void => {
         this.addCustomTheme();
@@ -3602,10 +3624,24 @@ export struct ReaderPage {
     this.dialogueHighlightColor = FqReaderStore.getSettings().dialogueHighlightColor;
   }
 
-  /** 对话高亮形式切换（底色/下划线/字色）：纯视觉不重排，非法值由 store 白名单回退底色。 */
-  private changeDialogueStyle(style: string): void {
-    FqReaderStore.saveDialogueStyle(style);
-    this.dialogueStyle = FqReaderStore.getSettings().dialogueStyle;
+  /** 对话高亮形式切换（底色/下划线/字色三开关组合，全关 = 关闭）：纯视觉不重排。 */
+  private changeDialogueForms(bgOn: boolean, underlineOn: boolean, fontColorOn: boolean): void {
+    FqReaderStore.saveDialogueForms(bgOn, underlineOn, fontColorOn);
+    const settings: FqReaderSettings = FqReaderStore.getSettings();
+    this.dialogueBgOn = settings.dialogueBgOn;
+    this.dialogueUnderlineOn = settings.dialogueUnderlineOn;
+    this.dialogueFontColorOn = settings.dialogueFontColorOn;
+  }
+
+  /** 对话高亮下划线线型切换（0-4）：纯视觉不重排，非法值由 store 钳制。 */
+  private changeDialogueUnderlineStyle(style: number): void {
+    FqReaderStore.saveDialogueUnderlineStyle(style);
+    this.dialogueUnderlineStyle = FqReaderStore.getSettings().dialogueUnderlineStyle;
+  }
+
+  /** 高亮形式是否有任一开启（全关 = 关闭高亮）。 */
+  private dialogueFormsOn(): boolean {
+    return this.dialogueBgOn || this.dialogueUnderlineOn || this.dialogueFontColorOn;
   }
 
   private applySettingChange(needRelayout: boolean): void {

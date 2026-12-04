@@ -8,13 +8,14 @@
  * 配色跟随系统深浅色（弹窗卡片为系统色），阅读主题常量集中于此导出供宿主页共用。
  */
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
-import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark } from '../../core/FqReaderStore';
+import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark, FQ_DIALOGUE_DECORATION_STYLE_LABELS } from '../../core/FqReaderStore';
 import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
 import { themeUtils } from '../../utils/ThemeUtils';
 import { selectImmersiveModifier } from '../../utils/ModifierUtils';
 import { DialogManager } from '../../utils/DialogUtils';
+import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { SettingChip } from '../CommonCom';
 
 /** 阅读主题：themeColor 仅支持 6 位色值（无透明度）。 */
@@ -39,13 +40,11 @@ export const FQ_READER_FLIP_LABELS: string[] = ['仿真', '横滑', '上下'];
 /** 双页栏布局标签（下标与 columnMode 对应；仅分页阅读生效，上下滚动恒单栏）。 */
 export const FQ_READER_COLUMN_LABELS: string[] = ['自动', '单栏', '双栏'];
 
-/** 对话高亮预设底色（半透明标记色，跨深浅主题可读；标签与色值一一对应）。 */
-const FQ_DIALOGUE_COLORS: string[] = ['#4DFFD54F', '#4D81C784', '#4D64B5F6', '#4D4DD0E1', '#4DF06292', '#4DBA68C8'];
+/** 对话高亮预设色（实色：下划线/字色直接使用，底色渲染时派生半透明；标签与色值一一对应）。 */
+const FQ_DIALOGUE_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
 const FQ_DIALOGUE_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
-/** 下划线/字色高亮预设色（同色相实色，下标与底色预设一一对应：切形式自动映射）。 */
-const FQ_DIALOGUE_SOLID_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
-/** 对话高亮形式标签（下标：0 底色 / 1 下划线 / 2 字色）。 */
-const FQ_DIALOGUE_STYLE_LABELS: string[] = ['底色', '下划线', '字色'];
+/** 「高亮对话形式」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
+const FQ_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_dialogue_forms_anchor';
 
 /** 生效阅读主题（-1 跟随系统：深色→夜间，浅色→纸白；4 自定义主题：字色随系统；供弹窗宿主计算跟随色卡预览）。 */
 export function fqEffectiveReaderTheme(themeIndex: number, systemDark: boolean): FqReaderTheme {
@@ -76,8 +75,14 @@ export struct ReaderSettingsDialogContent {
   @Param showParagraphComment: boolean = true;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
   @Param dialogueHighlightColor: string = '';
-  /** 对话高亮形式（background 底色 / underline 下划线 / color 字色）。 */
-  @Param dialogueStyle: string = 'background';
+  /** 对话高亮底色开关（三开关可组合，全关 = 关闭高亮）。 */
+  @Param dialogueBgOn: boolean = true;
+  /** 对话高亮下划线开关（线型见 dialogueUnderlineStyle）。 */
+  @Param dialogueUnderlineOn: boolean = false;
+  /** 对话高亮字色开关。 */
+  @Param dialogueFontColorOn: boolean = false;
+  /** 下划线线型（0-4 对应 TextDecorationStyle 五种线型）。 */
+  @Param dialogueUnderlineStyle: number = 0;
   /** 音量键翻页开关（分页模式音量上/下 = 上/下一页，优先于调节音量）。 */
   @Param volumeKeyPaging: boolean = false;
   /** 自定义阅读主题列表（数组整体替换，经 @Monitor 同步数据源）。 */
@@ -103,8 +108,11 @@ export struct ReaderSettingsDialogContent {
   @Event showParagraphCommentChange: (on: boolean) => void = (_on: boolean): void => {};
   /** 对话高亮选色（空串 = 关闭高亮）。 */
   @Event dialogueHighlightColorChange: (color: string) => void = (_color: string): void => {};
-  /** 切换对话高亮形式（background 底色 / underline 下划线 / color 字色）。 */
-  @Event dialogueStyleChange: (style: string) => void = (_style: string): void => {};
+  /** 切换对话高亮形式（底色/下划线/字色三开关组合，全关 = 关闭）。 */
+  @Event dialogueFormsChange: (bgOn: boolean, underlineOn: boolean, fontColorOn: boolean) => void =
+    (_bgOn: boolean, _underlineOn: boolean, _fontColorOn: boolean): void => {};
+  /** 切换下划线线型（0-4）。 */
+  @Event dialogueUnderlineStyleChange: (style: number) => void = (_style: number): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
   /** 图库选图新增自定义主题。 */
   @Event addCustomThemeChange: () => void = (): void => {};
@@ -129,9 +137,12 @@ export struct ReaderSettingsDialogContent {
   @Local customColors: string[] = [];
   /** 系统字体列表（字体服务 API 枚举，打开时异步拉取，进程内缓存）。 */
   @Local systemFontEntries: FqSystemFontEntry[] = [];
+  /** 高亮对话颜色行显隐（aboutToAppear 初始化 + @Monitor 同步，切换包 animateTo 让卡片高度与行转场同步过渡）。 */
+  @Local colorRowVisible: boolean = true;
 
   aboutToAppear(): void {
     this.customColors = FqReaderStore.getCustomDialogueColors();
+    this.colorRowVisible = this.dialogueFormsOn();
     void this.loadSystemFonts();
   }
 
@@ -165,6 +176,18 @@ export struct ReaderSettingsDialogContent {
   @Monitor('fontIndex', 'customFontId')
   onFontSelectionChanged(): void {
     this.scrollToFontSelection();
+  }
+
+  /** 高亮形式开关回流的颜色行显隐：包进 animateTo（不包动画时卡片高度瞬变会裁掉行退出转场，faqs-arkui-477）。 */
+  @Monitor('dialogueBgOn', 'dialogueUnderlineOn', 'dialogueFontColorOn')
+  onDialogueFormsParamChanged(): void {
+    const target: boolean = this.dialogueFormsOn();
+    if (target === this.colorRowVisible) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseInOut }, (): void => {
+      this.colorRowVisible = target;
+    });
   }
 
   /** 主题行滚动选项（预设 4 项 + 自定义主题列表；key 含名称/图路径，改名即重建项）。「添加」卡片固定在列表前端不随滚动。 */
@@ -402,34 +425,33 @@ export struct ReaderSettingsDialogContent {
       .alignItems(VerticalAlign.Center)
 
       Row({ space: 12 }) {
-        Text('高亮形式')
+        Text('高亮对话形式')
           .fontSize(14)
           .fontColor(themeUtils.textColor)
-        ForEach(FQ_DIALOGUE_STYLE_LABELS, (label: string, index: number) => {
-          Text(label)
-            .fontSize(12)
-            .fontColor(this.dialogueStyleIndex() === index ? '#FFFFFF' : themeUtils.textColor)
-            .backgroundColor(this.dialogueStyleIndex() === index ? appState.accentColor : 'transparent')
-            .borderRadius(13)
-            .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-            .onClick((): void => {
-              this.changeDialogueStyle(index);
-            })
-        }, (label: string): string => label)
         Text('对话引号内文本的标记方式')
-          .fontSize(11)
+          .fontSize(12)
           .fontColor(themeUtils.terTextColor)
           .layoutWeight(1)
+        Text(this.dialogueFormsLabel())
+          .fontSize(12)
+          .fontColor(this.dialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor)
+          .backgroundColor(this.dialogueFormsOn() ? appState.accentColor : $r('app.color.reader_chip_bg'))
+          .borderRadius(13)
+          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
           .maxLines(1)
-          .textAlign(TextAlign.End)
+          .id(FQ_DIALOGUE_FORMS_ANCHOR_ID)
+          .onClick((): void => {
+            this.openDialogueFormsMenu();
+          })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      Row({ space: 12 }) {
-        Text('高亮对话')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
+      if (this.colorRowVisible) {
+        Row({ space: 12 }) {
+          Text('高亮对话颜色')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
         Column({ space: 3 }) {
           Column() {
             SymbolGlyph($r('sys.symbol.plus'))
@@ -454,25 +476,6 @@ export struct ReaderSettingsDialogContent {
         .alignItems(HorizontalAlign.Center)
         .onClick((): void => {
           this.openDialogueColorPicker();
-        })
-        Column({ space: 3 }) {
-          Column()
-            .width(24)
-            .height(24)
-            .borderRadius(12)
-            .backgroundColor($r('app.color.reader_chip_bg'))
-            .border({
-              width: this.dialogueHighlightColor.length === 0 ? 2 : 1,
-              color: this.dialogueHighlightColor.length === 0 ? appState.accentColor : themeUtils.terTextColor,
-            })
-          Text('无')
-            .fontSize(9)
-            .fontColor(themeUtils.textColor)
-            .opacity(this.dialogueHighlightColor.length === 0 ? 1 : 0.6)
-        }
-        .alignItems(HorizontalAlign.Center)
-        .onClick((): void => {
-          this.dialogueHighlightColorChange('');
         })
         List({ space: 8 }) {
           ForEach(this.dialoguePresetColors(), (color: string, index: number) => {
@@ -532,9 +535,12 @@ export struct ReaderSettingsDialogContent {
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
         .alignListItem(ListItemAlign.Center)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut })
+          .combine(TransitionEffect.translate({ y: 10 })))
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
@@ -548,48 +554,97 @@ export struct ReaderSettingsDialogContent {
     return `p_${option.presetIndex}`;
   }
 
-  /** 当前高亮形式下标（0 底色 / 1 下划线 / 2 字色）。 */
-  private dialogueStyleIndex(): number {
-    if (this.dialogueStyle === 'underline') {
-      return 1;
-    }
-    if (this.dialogueStyle === 'color') {
-      return 2;
-    }
-    return 0;
+  /** 高亮形式是否有任一开启（全关 = 关闭高亮，颜色行随之隐藏）。 */
+  private dialogueFormsOn(): boolean {
+    return this.dialogueBgOn || this.dialogueUnderlineOn || this.dialogueFontColorOn;
   }
 
-  /** 当前形式生效的预设色板（底色半透明 / 下划线与字色实色，同色相同下标）。 */
+  /** 「高亮对话形式」行当前值文案：已开形式名以「 + 」拼接，全关显示「关闭」。 */
+  private dialogueFormsLabel(): string {
+    if (!this.dialogueFormsOn()) {
+      return '关闭';
+    }
+    const parts: string[] = [];
+    if (this.dialogueBgOn) {
+      parts.push('底色');
+    }
+    if (this.dialogueUnderlineOn) {
+      parts.push('下划线');
+    }
+    if (this.dialogueFontColorOn) {
+      parts.push('字色');
+    }
+    return parts.join(' + ');
+  }
+
+  /** 打开「高亮对话形式」多级菜单：关闭 / 底色 / 下划线（子菜单首项「关闭」+ 五种线型）/ 字色；
+   *  选中项带尾勾，选线型即开启或切换下划线，子菜单「关闭」项关闭下划线。 */
+  private openDialogueFormsMenu(): void {
+    const items: FqMenuItem[] = [];
+    const offItem: FqMenuItem = new FqMenuItem();
+    offItem.label = '关闭';
+    if (!this.dialogueFormsOn()) {
+      offItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    offItem.onAction = (): void => {
+      this.dialogueFormsChange(false, false, false);
+    };
+    items.push(offItem);
+    const bgItem: FqMenuItem = new FqMenuItem();
+    bgItem.label = '底色';
+    if (this.dialogueBgOn) {
+      bgItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    bgItem.onAction = (): void => {
+      this.dialogueFormsChange(!this.dialogueBgOn, this.dialogueUnderlineOn, this.dialogueFontColorOn);
+    };
+    items.push(bgItem);
+    const ulItem: FqMenuItem = new FqMenuItem();
+    ulItem.label = '下划线';
+    if (this.dialogueUnderlineOn) {
+      ulItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    const ulOffItem: FqMenuItem = new FqMenuItem();
+    ulOffItem.label = '关闭';
+    if (!this.dialogueUnderlineOn) {
+      ulOffItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    ulOffItem.onAction = (): void => {
+      this.dialogueFormsChange(this.dialogueBgOn, false, this.dialogueFontColorOn);
+    };
+    ulItem.subItems.push(ulOffItem);
+    for (let index: number = 0; index < FQ_DIALOGUE_DECORATION_STYLE_LABELS.length; index++) {
+      const styleItem: FqMenuItem = new FqMenuItem();
+      styleItem.label = FQ_DIALOGUE_DECORATION_STYLE_LABELS[index];
+      if (this.dialogueUnderlineOn && this.dialogueUnderlineStyle === index) {
+        styleItem.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: number = index;
+      styleItem.onAction = (): void => {
+        this.dialogueUnderlineStyleChange(picked);
+        this.dialogueFormsChange(this.dialogueBgOn, true, this.dialogueFontColorOn);
+      };
+      ulItem.subItems.push(styleItem);
+    }
+    items.push(ulItem);
+    const fcItem: FqMenuItem = new FqMenuItem();
+    fcItem.label = '字色';
+    if (this.dialogueFontColorOn) {
+      fcItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    fcItem.onAction = (): void => {
+      this.dialogueFormsChange(this.dialogueBgOn, this.dialogueUnderlineOn, !this.dialogueFontColorOn);
+    };
+    items.push(fcItem);
+    FqMenu.open(this.getUIContext(), FQ_DIALOGUE_FORMS_ANCHOR_ID, items);
+  }
+
+  /** 对话高亮预设色板（实色单板；底色形式渲染时派生半透明）。 */
   private dialoguePresetColors(): string[] {
-    return this.dialogueStyle === 'underline' || this.dialogueStyle === 'color'
-      ? FQ_DIALOGUE_SOLID_COLORS : FQ_DIALOGUE_COLORS;
+    return FQ_DIALOGUE_COLORS;
   }
 
-  /** 当前色在新形式下的映射色：预设色按同色相下标互换（半透明底色 ↔ 实色线/字），
-   *  自定义色与关闭态返回空串（保持不变）。 */
-  private mappedPresetColor(style: string): string {
-    const fromSolid: boolean = this.dialogueStyle === 'underline' || this.dialogueStyle === 'color';
-    const toSolid: boolean = style === 'underline' || style === 'color';
-    if (fromSolid === toSolid) {
-      return '';
-    }
-    const from: string[] = fromSolid ? FQ_DIALOGUE_SOLID_COLORS : FQ_DIALOGUE_COLORS;
-    const to: string[] = fromSolid ? FQ_DIALOGUE_COLORS : FQ_DIALOGUE_SOLID_COLORS;
-    const index: number = from.indexOf(this.dialogueHighlightColor);
-    return index >= 0 ? to[index] : '';
-  }
-
-  /** 切换高亮形式：预设色随形式同色相映射（底色半透明 ↔ 线/字实色），自定义色保持不变。 */
-  private changeDialogueStyle(index: number): void {
-    const style: string = index === 1 ? 'underline' : (index === 2 ? 'color' : 'background');
-    const mapped: string = this.mappedPresetColor(style);
-    this.dialogueStyleChange(style);
-    if (mapped.length > 0 && mapped !== this.dialogueHighlightColor) {
-      this.dialogueHighlightColorChange(mapped);
-    }
-  }
-
-  /** 对话高亮自定义选色：取色器初始值为当前色（无当前色给当前形式预设首色），确认入板并选中。 */
+  /** 对话高亮自定义选色：取色器初始值为当前色（无当前色给预设首色），确认入板并选中。 */
   private openDialogueColorPicker(): void {
     DialogManager.ShowCustomColorPicker(
       this.dialogueHighlightColor.length > 0 ? this.dialogueHighlightColor : this.dialoguePresetColors()[0],
@@ -598,16 +653,16 @@ export struct ReaderSettingsDialogContent {
       });
   }
 
-  /** 取色确认：与预设同色（双板均查）不进色板；新色入板置顶（持久保留）并选中。 */
+  /** 取色确认：与预设同色不进色板；新色入板置顶（持久保留）并选中。 */
   private addPickedDialogueColor(hex: string): void {
-    if (FQ_DIALOGUE_COLORS.indexOf(hex) < 0 && FQ_DIALOGUE_SOLID_COLORS.indexOf(hex) < 0) {
+    if (FQ_DIALOGUE_COLORS.indexOf(hex) < 0) {
       FqReaderStore.addCustomDialogueColor(hex);
       this.customColors = FqReaderStore.getCustomDialogueColors();
     }
     this.dialogueHighlightColorChange(hex);
   }
 
-  /** 长按自定义对话色卡：确认后从色板移除（不自动消失）；移除的是当前色则恢复为「无」。 */
+  /** 长按自定义对话色卡：确认后从色板移除（不自动消失）；移除的是当前色则清空高亮色。 */
   private confirmRemoveDialogueColor(color: string): void {
     DialogManager.ShowConfirm('移除自定义颜色', '从色卡中移除该颜色', '移除', (): void => {
       FqReaderStore.removeCustomDialogueColor(color);

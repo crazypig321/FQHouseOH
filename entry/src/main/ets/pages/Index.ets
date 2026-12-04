@@ -526,7 +526,10 @@ struct Index {
         fontIndex: fqReaderSettingsBus.fontIndex,
         showParagraphComment: fqReaderSettingsBus.showParagraphComment,
         dialogueHighlightColor: fqReaderSettingsBus.dialogueHighlightColor,
-        dialogueStyle: fqReaderSettingsBus.dialogueStyle,
+        dialogueBgOn: fqReaderSettingsBus.dialogueBgOn,
+        dialogueUnderlineOn: fqReaderSettingsBus.dialogueUnderlineOn,
+        dialogueFontColorOn: fqReaderSettingsBus.dialogueFontColorOn,
+        dialogueUnderlineStyle: fqReaderSettingsBus.dialogueUnderlineStyle,
         volumeKeyPaging: appState.volumeKeyPaging,
         customThemes: fqReaderSettingsBus.customThemes,
         customThemeId: fqReaderSettingsBus.customThemeId,
@@ -583,10 +586,16 @@ struct Index {
             handler.changeDialogueHighlightColor(color);
           }
         },
-        dialogueStyleChange: (style: string): void => {
+        dialogueFormsChange: (bgOn: boolean, underlineOn: boolean, fontColorOn: boolean): void => {
           const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
           if (handler !== null) {
-            handler.changeDialogueStyle(style);
+            handler.changeDialogueForms(bgOn, underlineOn, fontColorOn);
+          }
+        },
+        dialogueUnderlineStyleChange: (style: number): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeDialogueUnderlineStyle(style);
           }
         },
         volumeKeyPagingChange: (on: boolean): void => {

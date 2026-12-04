@@ -373,8 +373,14 @@ export class FqBackupAppSettings {
   readonly personalRecommend: boolean | null;
   /** 推荐账号（auto/fanqie/hongguo；旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly personalRecommendAccount: string | null;
-  /** 对话高亮形式（background 底色 / underline 下划线 / color 字色；旧备份缺省 null，恢复时跳过不重置本机）。 */
-  readonly readerDialogueStyle: string | null;
+  /** 对话高亮底色开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerDialogueBgOn: boolean | null;
+  /** 对话高亮下划线开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerDialogueUnderlineOn: boolean | null;
+  /** 对话高亮字色开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerDialogueFontColorOn: boolean | null;
+  /** 下划线线型（0-4；旧备份缺省 -1，恢复时跳过不重置本机）。 */
+  readonly readerDialogueUnderlineStyle: number;
   /** 双页栏布局（0 自动 / 1 单栏 / 2 双栏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerColumnMode: number;
   /** 系统字体族名（fontIndex=4 生效；旧备份无此字段为 null，恢复时跳过不重置本机）。 */
@@ -399,7 +405,10 @@ export class FqBackupAppSettings {
     readerSystemFontFamily: string | null = null,
     personalRecommend: boolean | null = null,
     personalRecommendAccount: string | null = null,
-    readerDialogueStyle: string | null = null) {
+    readerDialogueBgOn: boolean | null = null,
+    readerDialogueUnderlineOn: boolean | null = null,
+    readerDialogueFontColorOn: boolean | null = null,
+    readerDialogueUnderlineStyle: number = -1) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -424,7 +433,10 @@ export class FqBackupAppSettings {
     this.readerSystemFontFamily = readerSystemFontFamily;
     this.personalRecommend = personalRecommend;
     this.personalRecommendAccount = personalRecommendAccount;
-    this.readerDialogueStyle = readerDialogueStyle;
+    this.readerDialogueBgOn = readerDialogueBgOn;
+    this.readerDialogueUnderlineOn = readerDialogueUnderlineOn;
+    this.readerDialogueFontColorOn = readerDialogueFontColorOn;
+    this.readerDialogueUnderlineStyle = readerDialogueUnderlineStyle;
     this.playback = playback;
   }
 }
@@ -684,7 +696,10 @@ export class FqLibraryBackup {
         ? readerSettings.systemFontFamily : null,
       FqAppSettingsStore.getPersonalRecommend(),
       FqAppSettingsStore.getPersonalRecommendAccount(),
-      readerSettings.dialogueStyle);
+      readerSettings.dialogueBgOn,
+      readerSettings.dialogueUnderlineOn,
+      readerSettings.dialogueFontColorOn,
+      readerSettings.dialogueUnderlineStyle);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -920,9 +935,19 @@ export class FqLibraryBackup {
       if (data.settings.readerCustomDialogueColors !== null) {
         settings['readerCustomDialogueColors'] = data.settings.readerCustomDialogueColors;
       }
-      // 对话高亮形式（旧备份无此字段跳过）
-      if (data.settings.readerDialogueStyle !== null) {
-        settings['readerDialogueStyle'] = data.settings.readerDialogueStyle;
+      // 对话高亮形式三开关（旧备份无此字段跳过）
+      if (data.settings.readerDialogueBgOn !== null) {
+        settings['readerDialogueBgOn'] = data.settings.readerDialogueBgOn;
+      }
+      if (data.settings.readerDialogueUnderlineOn !== null) {
+        settings['readerDialogueUnderlineOn'] = data.settings.readerDialogueUnderlineOn;
+      }
+      if (data.settings.readerDialogueFontColorOn !== null) {
+        settings['readerDialogueFontColorOn'] = data.settings.readerDialogueFontColorOn;
+      }
+      // 下划线线型（旧备份无此字段跳过）
+      if (data.settings.readerDialogueUnderlineStyle >= 0) {
+        settings['readerDialogueUnderlineStyle'] = data.settings.readerDialogueUnderlineStyle;
       }
       settings['mineSettingsStyle'] = data.settings.mineSettingsStyle;
       // 启用短剧页开关（旧备份无此字段跳过）
@@ -1433,15 +1458,36 @@ export class FqLibraryBackup {
       // 我的、设置页面显示样式（旧备份无此字段：-1，恢复时跳过不重置本机）
       const mineSettingsStyle: number = settingsRec['mineSettingsStyle'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'mineSettingsStyle', 0, 2);
-      // 对话高亮形式（旧备份无此字段：null，恢复时跳过不重置本机）
-      let readerDialogueStyle: string | null = null;
-      if (settingsRec['readerDialogueStyle'] !== undefined) {
+      // 对话高亮形式三开关（旧备份无此字段：null，恢复时跳过不重置本机）
+      let readerDialogueBgOn: boolean | null = null;
+      if (settingsRec['readerDialogueBgOn'] !== undefined) {
+        readerDialogueBgOn = fqBackupCheckBool(settingsRec, 'readerDialogueBgOn');
+      }
+      let readerDialogueUnderlineOn: boolean | null = null;
+      if (settingsRec['readerDialogueUnderlineOn'] !== undefined) {
+        readerDialogueUnderlineOn = fqBackupCheckBool(settingsRec, 'readerDialogueUnderlineOn');
+      }
+      let readerDialogueFontColorOn: boolean | null = null;
+      if (settingsRec['readerDialogueFontColorOn'] !== undefined) {
+        readerDialogueFontColorOn = fqBackupCheckBool(settingsRec, 'readerDialogueFontColorOn');
+      }
+      // 旧过渡版单形式字段迁移（仅未发布测试数据会携带）
+      if (readerDialogueBgOn === null && readerDialogueUnderlineOn === null
+        && readerDialogueFontColorOn === null && settingsRec['readerDialogueStyle'] !== undefined) {
         const styleRaw: string = fqStr(settingsRec, 'readerDialogueStyle');
-        if (styleRaw !== 'background' && styleRaw !== 'underline' && styleRaw !== 'color') {
+        if (styleRaw === 'background') {
+          readerDialogueBgOn = true;
+        } else if (styleRaw === 'underline') {
+          readerDialogueUnderlineOn = true;
+        } else if (styleRaw === 'color') {
+          readerDialogueFontColorOn = true;
+        } else {
           throw new Error('备份字段 readerDialogueStyle 无效');
         }
-        readerDialogueStyle = styleRaw;
       }
+      // 下划线线型（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-4）
+      const readerDialogueUnderlineStyle: number = settingsRec['readerDialogueUnderlineStyle'] === undefined ? -1
+        : fqBackupCheckRange(settingsRec, 'readerDialogueUnderlineStyle', 0, 4);
       // 启用短剧页开关（旧备份无此字段：null，恢复时跳过不重置本机）
       const dramaPageEnabled: boolean | null = settingsRec['dramaPageEnabled'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'dramaPageEnabled');
@@ -1566,7 +1612,10 @@ export class FqLibraryBackup {
         readerSystemFontFamily,
         personalRecommend,
         personalRecommendAccount,
-        readerDialogueStyle);
+        readerDialogueBgOn,
+        readerDialogueUnderlineOn,
+        readerDialogueFontColorOn,
+        readerDialogueUnderlineStyle);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1740,9 +1789,18 @@ export class FqLibraryBackup {
       if (settings.readerCustomDialogueColors !== null) {
         FqReaderStore.restoreCustomDialogueColors(settings.readerCustomDialogueColors);
       }
-      // 对话高亮形式（旧备份无此字段跳过，不重置本机已有设置）
-      if (settings.readerDialogueStyle !== null) {
-        FqReaderStore.saveDialogueStyle(settings.readerDialogueStyle);
+      // 对话高亮形式三开关（旧备份无此字段跳过；任一开关存在即一组恢复，缺项用本机当前值兜底）
+      if (settings.readerDialogueBgOn !== null || settings.readerDialogueUnderlineOn !== null
+        || settings.readerDialogueFontColorOn !== null) {
+        const curForms: FqReaderSettings = FqReaderStore.getSettings();
+        FqReaderStore.saveDialogueForms(
+          settings.readerDialogueBgOn ?? curForms.dialogueBgOn,
+          settings.readerDialogueUnderlineOn ?? curForms.dialogueUnderlineOn,
+          settings.readerDialogueFontColorOn ?? curForms.dialogueFontColorOn);
+      }
+      // 下划线线型（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerDialogueUnderlineStyle >= 0) {
+        FqReaderStore.saveDialogueUnderlineStyle(settings.readerDialogueUnderlineStyle);
       }
       // 我的、设置页面显示样式（旧备份无此字段跳过，不重置本机已有样式）
       if (settings.mineSettingsStyle >= 0) {

@@ -13,7 +13,7 @@ import { appState } from '../entryability/AppState';
  *  swatch 非 null 时以自绘色板行渲染（主题色等颜色选择菜单）；
  *  selected 为 true 时高亮（MenuItem.selected，默认无对勾）；
  *  subItems 非空时为级联父项：点击侧滑展开子菜单（SIDE_EXPAND），此时
- *  onAction/icon/swatch/endIcon 不生效，仅 label 与 subItems 参与。 */
+ *  onAction/icon/swatch 不生效，仅 label、endIcon 与 subItems 参与（endIcon 以尾图标渲染）。 */
 export class FqMenuItem {
   icon: ResourceStr = '';
   label: string = '';
@@ -85,15 +85,18 @@ struct FqMenuContent {
     }
   }
 
-  /** 级联父菜单项：MenuItemOptions.builder 挂侧滑子菜单（SIDE_EXPAND，API 9+）。 */
+  /** 级联父菜单项：MenuItemOptions.builder 挂侧滑子菜单（SIDE_EXPAND，API 9+）；endIcon 以 Symbol 尾图标渲染。 */
   @Builder
   ParentItem(item: FqMenuItem) {
     MenuItem({
       content: item.label,
+      symbolEndIcon: typeof item.endIcon === 'string'
+        ? undefined : new SymbolGlyphModifier(item.endIcon).fontColor([$r('sys.color.icon_primary')]),
       builder: (): void => {
         this.SubMenu(item.subItems)
       }
     })
+      .selected(item.selected)
   }
 
   /** 级联子菜单（递归支持任意层级）。 */

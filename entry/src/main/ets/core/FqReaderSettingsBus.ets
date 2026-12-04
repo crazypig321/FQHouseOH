@@ -17,8 +17,14 @@ export class FqReaderSettingsBus {
   @Trace showParagraphComment: boolean = true;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
   @Trace dialogueHighlightColor: string = '';
-  /** 对话高亮形式：background 底色 / underline 下划线 / color 字色。 */
-  @Trace dialogueStyle: string = 'background';
+  /** 对话高亮底色开关（三开关可组合，全关 = 关闭高亮）。 */
+  @Trace dialogueBgOn: boolean = true;
+  /** 对话高亮下划线开关（线型见 dialogueUnderlineStyle）。 */
+  @Trace dialogueUnderlineOn: boolean = false;
+  /** 对话高亮字色开关。 */
+  @Trace dialogueFontColorOn: boolean = false;
+  /** 下划线线型（0 实线 / 1 双线 / 2 点线 / 3 虚线 / 4 波浪线）。 */
+  @Trace dialogueUnderlineStyle: number = 0;
   /** 自定义阅读主题列表（镜像阅读页，数组整体替换驱动刷新）。 */
   @Trace customThemes: FqCustomReaderTheme[] = [];
   /** 当前选中的自定义主题 id（themeIndex=3 时生效）。 */
@@ -46,8 +52,10 @@ export interface FqReaderSettingsHandler {
   changeShowParagraphComment: (on: boolean) => void;
   /** 对话高亮选色（空串 = 关闭高亮）。 */
   changeDialogueHighlightColor: (color: string) => void;
-  /** 切换对话高亮形式（background 底色 / underline 下划线 / color 字色）。 */
-  changeDialogueStyle: (style: string) => void;
+  /** 切换对话高亮形式组合（底色/下划线/字色开关，全关 = 关闭）。 */
+  changeDialogueForms: (bgOn: boolean, underlineOn: boolean, fontColorOn: boolean) => void;
+  /** 选择对话高亮下划线线型（0-4 对应 TextDecorationStyle 五种线型）。 */
+  changeDialogueUnderlineStyle: (style: number) => void;
   /** 图库选图新增自定义主题并选中。 */
   pickCustomTheme: () => void;
   /** 选中指定自定义主题（themeIndex 切到 3）。 */
