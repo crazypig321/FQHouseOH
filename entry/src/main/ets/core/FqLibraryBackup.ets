@@ -304,6 +304,10 @@ export class FqBackupCustomTheme {
   readonly lightDialogue: FqBackupThemeDialogue;
   /** 深色模式对话高亮配置（override=false 跟随全局）。 */
   readonly darkDialogue: FqBackupThemeDialogue;
+  /** 浅色模式系统字体族名（lightFontIndex=4 时生效，空 = 未设置）。 */
+  readonly lightSystemFontFamily: string;
+  /** 深色模式系统字体族名（darkFontIndex=4 时生效，空 = 未设置）。 */
+  readonly darkSystemFontFamily: string;
 
   constructor(id: string, name: string,
     lightBgFile: string, lightFontColor: string, lightFontSize: number,
@@ -314,7 +318,8 @@ export class FqBackupCustomTheme {
     lightBgColor: string = '', darkBgColor: string = '',
     lightCustomFontId: string = '', darkCustomFontId: string = '',
     lightDialogue: FqBackupThemeDialogue = new FqBackupThemeDialogue(),
-    darkDialogue: FqBackupThemeDialogue = new FqBackupThemeDialogue()) {
+    darkDialogue: FqBackupThemeDialogue = new FqBackupThemeDialogue(),
+    lightSystemFontFamily: string = '', darkSystemFontFamily: string = '') {
     this.id = id;
     this.name = name;
     this.lightBgFile = lightBgFile;
@@ -335,6 +340,8 @@ export class FqBackupCustomTheme {
     this.darkCustomFontId = darkCustomFontId;
     this.lightDialogue = lightDialogue;
     this.darkDialogue = darkDialogue;
+    this.lightSystemFontFamily = lightSystemFontFamily;
+    this.darkSystemFontFamily = darkSystemFontFamily;
   }
 }
 
@@ -714,7 +721,8 @@ export class FqLibraryBackup {
         lightBgData, darkBgData, theme.lightBgColor, theme.darkBgColor,
         theme.lightCustomFontId, theme.darkCustomFontId,
         fqBackupDialogueFromConfig(theme.lightDialogue),
-        fqBackupDialogueFromConfig(theme.darkDialogue)));
+        fqBackupDialogueFromConfig(theme.darkDialogue),
+        theme.lightSystemFontFamily, theme.darkSystemFontFamily));
     }
     const playback: FqBackupPlaybackSettings = new FqBackupPlaybackSettings(
       FqAppSettingsStore.getDanmakuAlphaPercent(),
@@ -1003,6 +1011,9 @@ export class FqLibraryBackup {
         }
         themeRec['lightDialogue'] = lightDialogueRec;
         themeRec['darkDialogue'] = darkDialogueRec;
+        // 主题级系统字体族（fontIndex=4 时生效；旧备份无此字段为空串）
+        themeRec['lightSystemFontFamily'] = theme.lightSystemFontFamily;
+        themeRec['darkSystemFontFamily'] = theme.darkSystemFontFamily;
         if (theme.lightBgData.length > 0) {
           themeRec['lightBgData'] = theme.lightBgData;
         }
@@ -1425,6 +1436,12 @@ export class FqLibraryBackup {
             fqBackupDecodeThemeDialogue(themeRec, 'lightDialogue', 'lightDialogue');
           const darkDialogue: FqBackupThemeDialogue =
             fqBackupDecodeThemeDialogue(themeRec, 'darkDialogue', 'darkDialogue');
+          // 主题级系统字体族（fontIndex=4 时生效；旧备份缺省空串，长度与内容校验同全局设置）
+          const lightSystemFontFamily: string = fqStr(themeRec, 'lightSystemFontFamily').trim();
+          const darkSystemFontFamily: string = fqStr(themeRec, 'darkSystemFontFamily').trim();
+          if (lightSystemFontFamily.length > 64 || darkSystemFontFamily.length > 64) {
+            throw new Error('备份字段 systemFontFamily 无效');
+          }
           if (lightBgFile.length === 0 && darkBgFile.length === 0
             && lightBgColor.length === 0 && darkBgColor.length === 0) {
             // 旧版单模式备份（bgFile + dark 标记）：按 dark 路由到对应模式
@@ -1514,7 +1531,8 @@ export class FqLibraryBackup {
             lightBgFile, lightFontColor, lightFontSize, lightFontIndex, lightLineHeight,
             darkBgFile, darkFontColor, darkFontSize, darkFontIndex, darkLineHeight,
             lightBgData, darkBgData, lightBgColor, darkBgColor,
-            lightCustomFontId, darkCustomFontId, lightDialogue, darkDialogue));
+            lightCustomFontId, darkCustomFontId, lightDialogue, darkDialogue,
+            lightSystemFontFamily, darkSystemFontFamily));
         }
       }
       const customThemeId: string = fqStr(settingsRec, 'readerCustomThemeId');
@@ -1936,7 +1954,8 @@ export class FqLibraryBackup {
           theme.lightBgColor, theme.darkBgColor,
           theme.lightCustomFontId, theme.darkCustomFontId,
           fqBackupDialogueToConfig(theme.lightDialogue),
-          fqBackupDialogueToConfig(theme.darkDialogue));
+          fqBackupDialogueToConfig(theme.darkDialogue),
+          theme.lightSystemFontFamily, theme.darkSystemFontFamily);
       }
       if (settings.readerCustomThemeId.length > 0
         && FqReaderStore.hasCustomTheme(settings.readerCustomThemeId)) {

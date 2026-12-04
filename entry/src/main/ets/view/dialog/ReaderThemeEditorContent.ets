@@ -5,23 +5,29 @@
  * 名称（实时写回主题行标签）/ 背景色（透明重置 + 取色器自定义，图片背景优先）/
  * 字色（「添加」固定卡片第一位不随滚动 +
  *  横向滚动色列表：默认 + 预设色 + 自定义字色板（取色器新增色入板持久化、新色在前））/
- * 字号 / 行距 / 字体（0/-1/空 = 跟随全局），均按当前模式独立；
+ * 字号 / 行距 均按当前模式独立；
+ * 字体行同步阅读设置字体组件并保留「跟随」（-1 = 跟随全局）：「添加」导入卡片 +
+ *  系统字体 Select（跟随系统 + 字体服务枚举列表）+ 导入字体横滚 List（长按删除）；
  * 高亮对话形式/颜色（默认跟随全局阅读设置，自定义后按模式独立：多级菜单选形式、
- * 色卡选色，自定义色板与阅读设置共用），颜色行显隐切换包动画；
+ *  色卡选色，自定义色板与阅读设置共用），颜色行显隐切换包动画；
  * 编辑值经 @Local 驱动刷新、onChange 同步回 DialogManager（保存按钮经其统一读取）；
  * 本页 UI 一律内联写法，禁用 @Builder 传参（按值传参不刷新，选中态会冻结在初始值）；
  * 「删除该主题」仅编辑模式显示，先关编辑弹窗再回调（回调内可再开通用确认弹窗）。
  */
 import { promptAction } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
+import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { DialogManager } from '../../utils/DialogUtils';
 import { fqNormalizeThemeFontColor, fqNormalizeDialogueColor, FqReaderStore, FqCustomReaderFont,
   FqThemeDialogueConfig, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS,
   FQ_DIALOGUE_COLOR_LABELS } from '../../core/FqReaderStore';
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
+import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFonts';
+import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { appState } from '../../entryability/AppState';
 import { themeUtils } from '../../utils/ThemeUtils';
-import { rowImmersiveModifier } from '../../utils/ModifierUtils';
+import { rowImmersiveModifier, selectImmersiveModifier } from '../../utils/ModifierUtils';
 import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { SettingChip } from '../CommonCom';
 
@@ -31,6 +37,34 @@ const FQ_EDITOR_FONT_COLOR_LABELS: string[] = ['墨黑', '深棕', '黛蓝', '�
 const FQ_EDITOR_TITLE_WIDTH: Length = 36
 /** 「高亮对话形式」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
 const FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_editor_dialogue_forms_anchor';
+
+/** 文档选择器 URI → 文件名（取最后一段并解码；异常回退原文）。 */
+function fqEditorFileNameFromUri(uri: string): string {
+  const raw: string = uri.substring(uri.lastIndexOf('/') + 1);
+  try {
+    return decodeURIComponent(raw);
+  } catch (error) {
+    return raw;
+  }
+}
+
+/** 文件是否存在（访问失败视为不存在）。 */
+function fqEditorFileExists(path: string): boolean {
+  try {
+    return fileIo.accessSync(path);
+  } catch (error) {
+    return false;
+  }
+}
+
+/** 静默删除文件（不存在/删除失败不抛错）。 */
+function fqEditorDeleteFileQuietly(path: string): void {
+  try {
+    fileIo.unlinkSync(path);
+  } catch (error) {
+    // 文件可能已被清理
+  }
+}
 
 @ComponentV2
 export struct ReaderThemeEditorContent {
@@ -43,6 +77,8 @@ export struct ReaderThemeEditorContent {
   @Local editorLightFontSize: number = 0;
   @Local editorLightFontIndex: number = -1;
   @Local editorLightCustomFontId: string = '';
+  /** 浅色模式系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
+  @Local editorLightSystemFontFamily: string = '';
   @Local editorLightLineHeight: number = 0;
   @Local editorDarkBg: string = '';
   @Local editorDarkBgColor: string = '';
@@ -50,6 +86,8 @@ export struct ReaderThemeEditorContent {
   @Local editorDarkFontSize: number = 0;
   @Local editorDarkFontIndex: number = -1;
   @Local editorDarkCustomFontId: string = '';
+  /** 深色模式系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
+  @Local editorDarkSystemFontFamily: string = '';
   @Local editorDarkLineHeight: number = 0;
   /** 编辑中浅色模式对话高亮配置（override=false 跟随全局）。 */
   @Local lightDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
@@ -63,6 +101,8 @@ export struct ReaderThemeEditorContent {
   @Local customColors: string[] = [];
   /** 自定义字体列表（与设置字体列表一致，新建字体即时可见）。 */
   @Local customFonts: FqCustomReaderFont[] = [];
+  /** 系统字体列表（字体服务 API 枚举，打开时异步拉取，进程内缓存）。 */
+  @Local systemFontEntries: FqSystemFontEntry[] = [];
   /** 字色列表滚动控制器（打开/切模式/选中变化时滚到选中项）。 */
   private colorScroller: Scroller = new Scroller();
   /** 字体列表滚动控制器（打开/切模式/选中变化时滚到选中项）。 */
@@ -100,6 +140,7 @@ export struct ReaderThemeEditorContent {
     this.editorLightFontSize = DialogManager.readerThemeLightFontSize;
     this.editorLightFontIndex = DialogManager.readerThemeLightFontIndex;
     this.editorLightCustomFontId = DialogManager.readerThemeLightCustomFontId;
+    this.editorLightSystemFontFamily = DialogManager.readerThemeLightSystemFontFamily;
     this.editorLightLineHeight = DialogManager.readerThemeLightLineHeight;
     this.editorDarkBg = DialogManager.readerThemeDarkBg;
     this.editorDarkBgColor = DialogManager.readerThemeDarkBgColor;
@@ -107,6 +148,7 @@ export struct ReaderThemeEditorContent {
     this.editorDarkFontSize = DialogManager.readerThemeDarkFontSize;
     this.editorDarkFontIndex = DialogManager.readerThemeDarkFontIndex;
     this.editorDarkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
+    this.editorDarkSystemFontFamily = DialogManager.readerThemeDarkSystemFontFamily;
     this.editorDarkLineHeight = DialogManager.readerThemeDarkLineHeight;
     this.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
     this.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
@@ -116,6 +158,16 @@ export struct ReaderThemeEditorContent {
     this.customColors = this.mergeLegacyColor(this.customColors, this.editorLightFontColor);
     this.customColors = this.mergeLegacyColor(this.customColors, this.editorDarkFontColor);
     this.customFonts = FqReaderStore.getSettings().customFonts;
+    void this.loadSystemFonts();
+  }
+
+  /** 拉取系统字体列表（字体服务 API 主链路，失败回退扫描，均无则空列表）。 */
+  private async loadSystemFonts(): Promise<void> {
+    try {
+      this.systemFontEntries = await fqSystemFontListAsync();
+    } catch (error) {
+      this.systemFontEntries = [];
+    }
   }
 
   build() {
@@ -492,20 +544,63 @@ export struct ReaderThemeEditorContent {
           .onClick((): void => {
             this.applyCurFontIndex(-1);
           })
-        List({ space: 8, scroller: this.fontScroller }) {
-          ForEach(FQ_FONT_OPTIONS, (option: FqFontOption, index: number) => {
-            ListItem() {
-              Text(option.label)
-                .fontSize(12)
-                .fontColor(this.curFontIndex() === index ? '#FFFFFF' : themeUtils.textColor)
-                .backgroundColor(this.curFontIndex() === index ? appState.accentColor : 'transparent')
-                .borderRadius(13)
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-                .onClick((): void => {
-                  this.applyCurFontIndex(index);
-                })
+        Column() {
+          SymbolGlyph($r('sys.symbol.plus'))
+            .fontSize(18)
+            .fontColor([themeUtils.terTextColor])
+        }
+        .width(34)
+        .height(34)
+        .borderRadius(100)
+        .backgroundColor($r('app.color.reader_chip_bg'))
+        .border({
+          width: 1,
+          color: themeUtils.terTextColor,
+          style: BorderStyle.Dashed,
+        })
+        .justifyContent(FlexAlign.Center)
+        .margin({ right: 4 })
+        .onClick((): void => {
+          void this.pickCustomFont();
+        })
+        Select(this.systemFontSelectOptions())
+          .selected(this.systemFontSelectIndex())
+          .value(this.systemFontSelectValue())
+          .font({ size: 12 })
+          .fontColor(themeUtils.textColor)
+          .optionFont({ size: 14 })
+          .optionFontColor(themeUtils.textColor)
+          .selectedOptionFont({ size: 14 })
+          .selectedOptionFontColor(appState.accentColor)
+          .height(28)
+          .constraintSize({ maxWidth: 150 })
+          .backgroundColor($r('app.color.reader_chip_bg'))
+          .borderRadius(14)
+          .onSelect((index: number, _value: string): void => {
+            if (index <= 0) {
+              this.applyCurFontIndex(0);
+              return;
             }
-          }, (option: FqFontOption): string => option.label)
+            const entry: FqSystemFontEntry | undefined = this.systemFontEntries[index - 1];
+            if (entry !== undefined) {
+              this.applyCurSystemFont(entry.family);
+            }
+          })
+          .attributeModifier(selectImmersiveModifier)
+        List({ space: 8, scroller: this.fontScroller }) {
+          if (this.curFontIndex() === 1 || this.curFontIndex() === 2) {
+            ListItem() {
+              Text(this.systemFontSelectValue())
+                .fontSize(12)
+                .fontColor('#FFFFFF')
+                .backgroundColor(appState.accentColor)
+                .borderRadius(13)
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .constraintSize({ maxWidth: 120 })
+            }
+          }
           ForEach(this.customFonts, (font: FqCustomReaderFont) => {
             ListItem() {
               Text(font.name)
@@ -515,13 +610,17 @@ export struct ReaderThemeEditorContent {
                 .backgroundColor(this.curFontIndex() === 3 && this.curCustomFontId() === font.id
                   ? appState.accentColor : 'transparent')
                 .borderRadius(13)
-                .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
                 .maxLines(1)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .constraintSize({ maxWidth: 120 })
                 .onClick((): void => {
                   this.applyCurCustomFont(font.id);
                 })
+                .gesture(LongPressGesture()
+                  .onAction((): void => {
+                    this.confirmRemoveCustomFont(font);
+                  }))
             }
           }, (font: FqCustomReaderFont): string => `cf_${font.id}_${font.name}`)
         }
@@ -729,21 +828,65 @@ export struct ReaderThemeEditorContent {
     return this.editorMode === 0 ? this.editorLightCustomFontId : this.editorDarkCustomFontId;
   }
 
-  /** 字体列表滚到当前选中项（预设档按档位；自定义字体按下标；未命中不动）。 */
-  private scrollToFontSelection(): void {
-    let index: number = this.curFontIndex();
+  /** 当前模式系统字体族名（fontIndex=4 时生效）。 */
+  private curSystemFontFamily(): string {
+    return this.editorMode === 0 ? this.editorLightSystemFontFamily : this.editorDarkSystemFontFamily;
+  }
+
+  /** 系统字体 Select 选项：首项「跟随系统」+ 字体服务枚举的字体列表。 */
+  private systemFontSelectOptions(): SelectOption[] {
+    const options: SelectOption[] = [{ value: '跟随系统' }];
+    for (const entry of this.systemFontEntries) {
+      options.push({ value: entry.family });
+    }
+    return options;
+  }
+
+  /** 系统字体 Select 当前选中下标（0 跟随系统；档 4 按族名定位，未命中回 0）。 */
+  private systemFontSelectIndex(): number {
+    if (this.curFontIndex() === 4) {
+      for (let i: number = 0; i < this.systemFontEntries.length; i++) {
+        if (this.systemFontEntries[i].family === this.curSystemFontFamily()) {
+          return i + 1;
+        }
+      }
+    }
+    return 0;
+  }
+
+  /** 系统字体 Select 显示文案（跟随系统/系统字体族名/旧预设档/「自定义字体」）。 */
+  private systemFontSelectValue(): string {
+    const index: number = this.curFontIndex();
+    if (index === 4 && this.curSystemFontFamily().length > 0) {
+      return this.curSystemFontFamily();
+    }
+    if (index === 1 || index === 2) {
+      const option: FqFontOption | undefined = FQ_FONT_OPTIONS[index];
+      return option !== undefined ? option.label : '跟随系统';
+    }
     if (index === 3) {
-      let pos: number = -1;
+      return '自定义字体';
+    }
+    return '跟随系统';
+  }
+
+  /** 字体列表滚到当前选中项（旧预设档 chip 置顶；档 3 按选中 id 定位导入字体；
+   *  跟随系统/系统字体由 Select 呈现，列表无需滚动；未命中不动）。 */
+  private scrollToFontSelection(): void {
+    let index: number = -1;
+    const fontIndex: number = this.curFontIndex();
+    if (fontIndex === 1 || fontIndex === 2) {
+      index = 0;
+    } else if (fontIndex === 3) {
       for (let i: number = 0; i < this.customFonts.length; i++) {
         if (this.customFonts[i].id === this.curCustomFontId()) {
-          pos = i;
+          index = i;
           break;
         }
       }
-      if (pos < 0) {
-        return;
-      }
-      index = 3 + pos;
+    }
+    if (index < 0) {
+      return;
     }
     this.fontScroller.scrollToIndex(index, false, ScrollAlign.AUTO);
   }
@@ -894,6 +1037,100 @@ export struct ReaderThemeEditorContent {
       this.editorDarkCustomFontId = fontId;
       DialogManager.readerThemeDarkFontIndex = 3;
       DialogManager.readerThemeDarkCustomFontId = fontId;
+    }
+  }
+
+  /** 选中系统字体族（档位固定 4，按模式记录族名）。 */
+  private applyCurSystemFont(family: string): void {
+    const clean: string = family.trim().substring(0, 64);
+    if (this.editorMode === 0) {
+      this.editorLightFontIndex = 4;
+      this.editorLightSystemFontFamily = clean;
+      DialogManager.readerThemeLightFontIndex = 4;
+      DialogManager.readerThemeLightSystemFontFamily = clean;
+    } else {
+      this.editorDarkFontIndex = 4;
+      this.editorDarkSystemFontFamily = clean;
+      DialogManager.readerThemeDarkFontIndex = 4;
+      DialogManager.readerThemeDarkSystemFontFamily = clean;
+    }
+  }
+
+  /** 字体行「添加」：文档选择器选 ttf/otf/ttc → 拷入 Download/包名/fonts/ →
+   *  新增条目并选中（与阅读设置字体导入同链路）。 */
+  private async pickCustomFont(): Promise<void> {
+    const context: common.Context = getContext(this);
+    const docPicker: picker.DocumentViewPicker = new picker.DocumentViewPicker(context);
+    let uris: string[] = [];
+    try {
+      uris = await docPicker.select({
+        maxSelectNumber: 1,
+        fileSuffixFilters: ['ttf', 'otf', 'ttc'],
+      });
+    } catch (error) {
+      return;
+    }
+    if (uris.length === 0) {
+      return;
+    }
+    const fileName: string = fqEditorFileNameFromUri(uris[0]).replace(/[\\/:*?"<>|]/g, ' ').trim();
+    if (fileName.length === 0) {
+      promptAction.showToast({ message: '导入字体失败' });
+      return;
+    }
+    try {
+      const dir: string = await fqEnsureDownloadSubdir(context, 'fonts');
+      const dst: string = `${dir}/${fileName}`;
+      if (fqEditorFileExists(dst)) {
+        fqEditorDeleteFileQuietly(dst);
+      }
+      await fileIo.copyFile(new fileUri.FileUri(uris[0]).path, dst);
+    } catch (error) {
+      promptAction.showToast({ message: '导入字体失败' });
+      return;
+    }
+    const name: string = fileName.replace(/\.(ttf|otf|ttc)$/i, '');
+    const entry: FqCustomReaderFont | null = FqReaderStore.addCustomFont(name, fileName);
+    if (entry === null) {
+      promptAction.showToast({ message: '导入字体失败' });
+      return;
+    }
+    this.customFonts = FqReaderStore.getSettings().customFonts;
+    this.applyCurCustomFont(entry.id);
+  }
+
+  /** 长按自定义字体：确认后删除字体文件与条目（草稿正引用该字体时回退跟随全局）。 */
+  private confirmRemoveCustomFont(font: FqCustomReaderFont): void {
+    DialogManager.ShowConfirm('删除自定义字体', `将删除「${font.name}」字体文件与条目，删除后不可恢复`,
+      '删除', (): void => {
+        void this.performRemoveCustomFont(font.id);
+      });
+  }
+
+  /** 自定义字体删除执行：删 Download 文件与条目（主题内引用由 Store 统一清理）。 */
+  private async performRemoveCustomFont(id: string): Promise<void> {
+    const font: FqCustomReaderFont | null = FqReaderStore.fontById(id);
+    if (font !== null) {
+      try {
+        const dir: string = await fqEnsureDownloadSubdir(getContext(this), 'fonts');
+        fqEditorDeleteFileQuietly(`${dir}/${font.fileName}`);
+      } catch (error) {
+        // 目录不可用仅跳过文件删除
+      }
+    }
+    if (!FqReaderStore.removeCustomFont(id)) {
+      return;
+    }
+    this.customFonts = FqReaderStore.getSettings().customFonts;
+    if (this.curFontIndex() === 3 && this.curCustomFontId() === id) {
+      this.applyCurFontIndex(-1);
+      if (this.editorMode === 0) {
+        this.editorLightCustomFontId = '';
+        DialogManager.readerThemeLightCustomFontId = '';
+      } else {
+        this.editorDarkCustomFontId = '';
+        DialogManager.readerThemeDarkCustomFontId = '';
+      }
     }
   }
 

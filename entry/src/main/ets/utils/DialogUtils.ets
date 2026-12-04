@@ -128,6 +128,8 @@ export class DialogManager {
   public static readerThemeLightFontIndex: number = -1;
   /** 编辑中浅色模式自定义字体 id（fontIndex=3 时生效）。 */
   public static readerThemeLightCustomFontId: string = '';
+  /** 编辑中浅色模式系统字体族名（fontIndex=4 时生效）。 */
+  public static readerThemeLightSystemFontFamily: string = '';
   /** 编辑中浅色模式行距（0 = 跟随全局）。 */
   public static readerThemeLightLineHeight: number = 0;
   /** 编辑中深色模式背景图路径。 */
@@ -142,6 +144,8 @@ export class DialogManager {
   public static readerThemeDarkFontIndex: number = -1;
   /** 编辑中深色模式自定义字体 id（fontIndex=3 时生效）。 */
   public static readerThemeDarkCustomFontId: string = '';
+  /** 编辑中深色模式系统字体族名（fontIndex=4 时生效）。 */
+  public static readerThemeDarkSystemFontFamily: string = '';
   /** 编辑中深色模式行距（0 = 跟随全局）。 */
   public static readerThemeDarkLineHeight: number = 0;
   /** 编辑中浅色模式对话高亮配置（override=false 跟随全局）。 */
@@ -388,6 +392,7 @@ export class DialogManager {
     DialogManager.readerThemeLightFontSize = initial === null ? 0 : initial.lightFontSize;
     DialogManager.readerThemeLightFontIndex = initial === null ? -1 : initial.lightFontIndex;
     DialogManager.readerThemeLightCustomFontId = initial === null ? '' : initial.lightCustomFontId;
+    DialogManager.readerThemeLightSystemFontFamily = initial === null ? '' : initial.lightSystemFontFamily;
     DialogManager.readerThemeLightLineHeight = initial === null ? 0 : initial.lightLineHeight;
     DialogManager.readerThemeDarkBg = initial === null ? '' : initial.darkBgPath;
     DialogManager.readerThemeDarkBgColor = initial === null ? '' : initial.darkBgColor;
@@ -395,6 +400,7 @@ export class DialogManager {
     DialogManager.readerThemeDarkFontSize = initial === null ? 0 : initial.darkFontSize;
     DialogManager.readerThemeDarkFontIndex = initial === null ? -1 : initial.darkFontIndex;
     DialogManager.readerThemeDarkCustomFontId = initial === null ? '' : initial.darkCustomFontId;
+    DialogManager.readerThemeDarkSystemFontFamily = initial === null ? '' : initial.darkSystemFontFamily;
     DialogManager.readerThemeDarkLineHeight = initial === null ? 0 : initial.darkLineHeight;
     DialogManager.readerThemeLightDialogue =
       initial === null ? new FqThemeDialogueConfig() : initial.lightDialogue.clone();
@@ -466,6 +472,7 @@ export class DialogManager {
     draft.lightFontSize = DialogManager.readerThemeLightFontSize;
     draft.lightFontIndex = DialogManager.readerThemeLightFontIndex;
     draft.lightCustomFontId = DialogManager.readerThemeLightCustomFontId;
+    draft.lightSystemFontFamily = DialogManager.readerThemeLightSystemFontFamily;
     draft.lightLineHeight = DialogManager.readerThemeLightLineHeight;
     draft.darkBgPath = DialogManager.readerThemeDarkBg;
     draft.darkBgColor = DialogManager.readerThemeDarkBgColor;
@@ -473,6 +480,7 @@ export class DialogManager {
     draft.darkFontSize = DialogManager.readerThemeDarkFontSize;
     draft.darkFontIndex = DialogManager.readerThemeDarkFontIndex;
     draft.darkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
+    draft.darkSystemFontFamily = DialogManager.readerThemeDarkSystemFontFamily;
     draft.darkLineHeight = DialogManager.readerThemeDarkLineHeight;
     draft.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
     draft.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
@@ -513,6 +521,7 @@ export class DialogManager {
     DialogManager.readerThemeLightFontSize = 0;
     DialogManager.readerThemeLightFontIndex = -1;
     DialogManager.readerThemeLightCustomFontId = '';
+    DialogManager.readerThemeLightSystemFontFamily = '';
     DialogManager.readerThemeLightLineHeight = 0;
     DialogManager.readerThemeDarkBg = '';
     DialogManager.readerThemeDarkBgColor = '';
@@ -520,6 +529,7 @@ export class DialogManager {
     DialogManager.readerThemeDarkFontSize = 0;
     DialogManager.readerThemeDarkFontIndex = -1;
     DialogManager.readerThemeDarkCustomFontId = '';
+    DialogManager.readerThemeDarkSystemFontFamily = '';
     DialogManager.readerThemeDarkLineHeight = 0;
     DialogManager.readerThemeLightDialogue = new FqThemeDialogueConfig();
     DialogManager.readerThemeDarkDialogue = new FqThemeDialogueConfig();

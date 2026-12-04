@@ -131,10 +131,12 @@ export class FqCustomReaderTheme {
   lightFontColor: string = '';
   /** 浅色模式字号（0 = 跟随全局）。 */
   lightFontSize: number = 0;
-  /** 浅色模式字体档位（-1 = 跟随全局；3 = 自定义字体，配 lightCustomFontId）。 */
+  /** 浅色模式字体档位（-1 = 跟随全局；3 = 自定义字体，配 lightCustomFontId；4 = 系统字体，配 lightSystemFontFamily）。 */
   lightFontIndex: number = -1;
   /** 浅色模式自定义字体 id（lightFontIndex=3 时生效）。 */
   lightCustomFontId: string = '';
+  /** 浅色模式系统字体族名（lightFontIndex=4 时生效；空 = 未选择）。 */
+  lightSystemFontFamily: string = '';
   /** 浅色模式行距（0 = 跟随全局）。 */
   lightLineHeight: number = 0;
   /** 浅色模式对话高亮配置（override=false 跟随全局）。 */
@@ -147,10 +149,12 @@ export class FqCustomReaderTheme {
   darkFontColor: string = '';
   /** 深色模式字号（0 = 跟随全局）。 */
   darkFontSize: number = 0;
-  /** 深色模式字体档位（-1 = 跟随全局；3 = 自定义字体，配 darkCustomFontId）。 */
+  /** 深色模式字体档位（-1 = 跟随全局；3 = 自定义字体，配 darkCustomFontId；4 = 系统字体，配 darkSystemFontFamily）。 */
   darkFontIndex: number = -1;
   /** 深色模式自定义字体 id（darkFontIndex=3 时生效）。 */
   darkCustomFontId: string = '';
+  /** 深色模式系统字体族名（darkFontIndex=4 时生效；空 = 未选择）。 */
+  darkSystemFontFamily: string = '';
   /** 深色模式行距（0 = 跟随全局）。 */
   darkLineHeight: number = 0;
   /** 深色模式对话高亮配置（override=false 跟随全局）。 */
@@ -772,6 +776,7 @@ export class FqReaderStore {
       entry.lightFontIndex = Number.isFinite(lightFontIndexRaw) && lightFontIndexRaw >= -1
         ? Math.trunc(lightFontIndexRaw) : -1;
       entry.lightCustomFontId = fqStr(rec, 'lightCustomFontId').trim();
+      entry.lightSystemFontFamily = fqStr(rec, 'lightSystemFontFamily').trim().substring(0, 64);
       entry.lightLineHeight = fqClampThemeLineHeight(fqNum(rec, 'lightLineHeight'));
       entry.darkBgPath = darkBgPath;
       entry.darkBgColor = darkBgColor;
@@ -781,6 +786,7 @@ export class FqReaderStore {
       entry.darkFontIndex = Number.isFinite(darkFontIndexRaw) && darkFontIndexRaw >= -1
         ? Math.trunc(darkFontIndexRaw) : -1;
       entry.darkCustomFontId = fqStr(rec, 'darkCustomFontId').trim();
+      entry.darkSystemFontFamily = fqStr(rec, 'darkSystemFontFamily').trim().substring(0, 64);
       entry.darkLineHeight = fqClampThemeLineHeight(fqNum(rec, 'darkLineHeight'));
     }
     entry.lightDialogue = FqReaderStore.decodeThemeDialogue(rec['lightDialogue']);
@@ -833,6 +839,7 @@ export class FqReaderStore {
     entry.lightFontSize = fqClampThemeFontSize(draft.lightFontSize);
     entry.lightFontIndex = draft.lightFontIndex >= -1 ? Math.trunc(draft.lightFontIndex) : -1;
     entry.lightCustomFontId = draft.lightCustomFontId.trim();
+    entry.lightSystemFontFamily = draft.lightSystemFontFamily.trim().substring(0, 64);
     entry.lightLineHeight = fqClampThemeLineHeight(draft.lightLineHeight);
     entry.darkBgPath = draft.darkBgPath;
     entry.darkBgColor = fqNormalizeThemeFontColor(draft.darkBgColor);
@@ -840,6 +847,7 @@ export class FqReaderStore {
     entry.darkFontSize = fqClampThemeFontSize(draft.darkFontSize);
     entry.darkFontIndex = draft.darkFontIndex >= -1 ? Math.trunc(draft.darkFontIndex) : -1;
     entry.darkCustomFontId = draft.darkCustomFontId.trim();
+    entry.darkSystemFontFamily = draft.darkSystemFontFamily.trim().substring(0, 64);
     entry.darkLineHeight = fqClampThemeLineHeight(draft.darkLineHeight);
     entry.lightDialogue = FqReaderStore.sanitizeThemeDialogue(draft.lightDialogue);
     entry.darkDialogue = FqReaderStore.sanitizeThemeDialogue(draft.darkDialogue);
@@ -1279,7 +1287,8 @@ export class FqReaderStore {
     lightBgColor: string = '', darkBgColor: string = '',
     lightCustomFontId: string = '', darkCustomFontId: string = '',
     lightDialogue: FqThemeDialogueConfig | null = null,
-    darkDialogue: FqThemeDialogueConfig | null = null): boolean {
+    darkDialogue: FqThemeDialogueConfig | null = null,
+    lightSystemFontFamily: string = '', darkSystemFontFamily: string = ''): boolean {
     const cleanId: string = id.trim();
     if (cleanId.length === 0) {
       return false;
@@ -1303,6 +1312,7 @@ export class FqReaderStore {
       entry.lightFontSize = fqClampThemeFontSize(lightFontSize);
       entry.lightFontIndex = lightFontIndex >= -1 ? Math.trunc(lightFontIndex) : -1;
       entry.lightCustomFontId = lightCustomFontId.trim();
+      entry.lightSystemFontFamily = lightSystemFontFamily.trim().substring(0, 64);
       entry.lightLineHeight = fqClampThemeLineHeight(lightLineHeight);
       entry.lightDialogue = FqReaderStore.sanitizeThemeDialogue(
         lightDialogue !== null ? lightDialogue : new FqThemeDialogueConfig());
@@ -1316,6 +1326,7 @@ export class FqReaderStore {
       entry.darkFontSize = fqClampThemeFontSize(darkFontSize);
       entry.darkFontIndex = darkFontIndex >= -1 ? Math.trunc(darkFontIndex) : -1;
       entry.darkCustomFontId = darkCustomFontId.trim();
+      entry.darkSystemFontFamily = darkSystemFontFamily.trim().substring(0, 64);
       entry.darkLineHeight = fqClampThemeLineHeight(darkLineHeight);
       entry.darkDialogue = FqReaderStore.sanitizeThemeDialogue(
         darkDialogue !== null ? darkDialogue : new FqThemeDialogueConfig());
@@ -1385,6 +1396,7 @@ export class FqReaderStore {
       themeRec['lightFontSize'] = item.lightFontSize;
       themeRec['lightFontIndex'] = item.lightFontIndex;
       themeRec['lightCustomFontId'] = item.lightCustomFontId;
+      themeRec['lightSystemFontFamily'] = item.lightSystemFontFamily;
       themeRec['lightLineHeight'] = item.lightLineHeight;
       themeRec['darkBgPath'] = item.darkBgPath;
       themeRec['darkBgColor'] = item.darkBgColor;
@@ -1392,6 +1404,7 @@ export class FqReaderStore {
       themeRec['darkFontSize'] = item.darkFontSize;
       themeRec['darkFontIndex'] = item.darkFontIndex;
       themeRec['darkCustomFontId'] = item.darkCustomFontId;
+      themeRec['darkSystemFontFamily'] = item.darkSystemFontFamily;
       themeRec['darkLineHeight'] = item.darkLineHeight;
       themeRec['lightDialogue'] = fqThemeDialogueToRecord(item.lightDialogue);
       themeRec['darkDialogue'] = fqThemeDialogueToRecord(item.darkDialogue);

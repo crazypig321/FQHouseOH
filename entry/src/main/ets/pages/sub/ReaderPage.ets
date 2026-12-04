@@ -1210,7 +1210,7 @@ export struct ReaderPage {
             .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
           }
         }, (item: FqVerticalTextItem): string =>
-          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}`)
+              `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -2494,6 +2494,21 @@ export struct ReaderPage {
     return this.customFontId;
   }
 
+  /** 生效系统字体族名（字体档 4）：自定义主题当前模式覆盖时取主题对应族名，否则全局族名；
+   *  生效档位非 4 时返回空串（族名不参与排版）。 */
+  private effSystemFontFamily(): string {
+    const entry: FqCustomReaderTheme | null = this.activeCustomTheme();
+    if (entry !== null) {
+      const index: number = this.usingDarkVariant() ? entry.darkFontIndex : entry.lightFontIndex;
+      if (index >= 0) {
+        return index === 4
+          ? (this.usingDarkVariant() ? entry.darkSystemFontFamily : entry.lightSystemFontFamily) : '';
+      }
+      return '';
+    }
+    return this.fontIndex === 4 ? this.systemFontFamily : '';
+  }
+
   /** 生效正文字色：自定义主题当前模式覆盖（非空）优先，否则模式预设色（浅墨黑/深夜间灰）。 */
   private effFontColor(): string {
     const entry: FqCustomReaderTheme | null = this.activeCustomTheme();
@@ -3090,7 +3105,7 @@ export struct ReaderPage {
    *  （对齐档 1/2 拷贝注册模式，绕开 font_config 未收录字体如汉仪旗黑）；
    *  无文件（不可读的主题字体/仅配置名）时回退直引族名。 */
   private async prepareSystemReaderFont(): Promise<void> {
-    const family: string = this.systemFontFamily;
+    const family: string = this.effSystemFontFamily();
     if (family.length === 0) {
       this.readerFontFamily = '';
       return;
@@ -3420,10 +3435,11 @@ export struct ReaderPage {
 
   /** 主题切换统一收口：先记生效排版参数基线 → 应用变更 → 字体档/自定义字体变化重备字体、参数变化保位重排。 */
   private async applyThemeSelection(mutate: () => void): Promise<void> {
-    const beforeFontKey: string = `${this.effFontIndex()}_${this.effCustomFontId()}`;
+    const beforeFontKey: string = `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}`;
     const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}`;
     mutate();
-    const fontChanged: boolean = `${this.effFontIndex()}_${this.effCustomFontId()}` !== beforeFontKey;
+    const fontChanged: boolean =
+      `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}` !== beforeFontKey;
     if (fontChanged) {
       await this.prepareReaderFont();
     }
@@ -3479,6 +3495,7 @@ export struct ReaderPage {
     draft.lightFontSize = DialogManager.readerThemeLightFontSize;
     draft.lightFontIndex = DialogManager.readerThemeLightFontIndex;
     draft.lightCustomFontId = DialogManager.readerThemeLightCustomFontId;
+    draft.lightSystemFontFamily = DialogManager.readerThemeLightSystemFontFamily;
     draft.lightLineHeight = DialogManager.readerThemeLightLineHeight;
     draft.darkBgPath = DialogManager.readerThemeDarkBg;
     draft.darkBgColor = DialogManager.readerThemeDarkBgColor;
@@ -3486,6 +3503,7 @@ export struct ReaderPage {
     draft.darkFontSize = DialogManager.readerThemeDarkFontSize;
     draft.darkFontIndex = DialogManager.readerThemeDarkFontIndex;
     draft.darkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
+    draft.darkSystemFontFamily = DialogManager.readerThemeDarkSystemFontFamily;
     draft.darkLineHeight = DialogManager.readerThemeDarkLineHeight;
     return draft;
   }
@@ -3528,7 +3546,7 @@ export struct ReaderPage {
       return;
     }
     const active: boolean = this.themeIndex === 4 && this.customThemeId === draft.id;
-    const beforeFontKey: string = `${this.effFontIndex()}_${this.effCustomFontId()}`;
+    const beforeFontKey: string = `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}`;
     const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}`;
     let replacedLight: string = '';
     let replacedDark: string = '';
@@ -3562,7 +3580,8 @@ export struct ReaderPage {
     if (!active) {
       return;
     }
-    const fontChanged: boolean = `${this.effFontIndex()}_${this.effCustomFontId()}` !== beforeFontKey;
+    const fontChanged: boolean =
+      `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}` !== beforeFontKey;
     if (fontChanged) {
       await this.prepareReaderFont();
     }
