@@ -1,7 +1,8 @@
 /**
  * 缓存与管理页（设置-数据-缓存与管理）：
  * 集中罗列四类离线缓存入口（章节 / 剧集 / 听书 / 漫画），实时显示各类占用，
- * 点击进入对应缓存管理页；底部提供「清空全部离线缓存」一键清理入口。
+ * 点击进入对应缓存管理页；「播放缓存」区展示后端代下载占用并支持一键清空；
+ * 底部提供「清空全部离线缓存」一键清理入口。
  */
 
 import { CommonNav } from '../../view/CommonNav';
@@ -20,6 +21,7 @@ import { FqChapterCacheStore } from '../../core/FqChapterCacheStore';
 import { FqDramaCacheStore } from '../../core/FqDramaCacheStore';
 import { FqAudioCacheStore } from '../../core/FqAudioCacheStore';
 import { FqComicCacheStore } from '../../core/FqComicCacheStore';
+import { FqBackend } from '../../core/FqBackend';
 import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
 import { fqFormatCacheBytes } from '../../view/FqCacheCommon';
 
@@ -59,9 +61,12 @@ export struct CacheManagePage {
   @Local dramaBytes: number = 0;
   @Local audioBytes: number = 0;
   @Local comicBytes: number = 0;
+  /** 后端播放代下载缓存（src/）占用；-1 表示尚未取到。 */
+  @Local mediaCacheBytes: number = -1;
 
   aboutToAppear(): void {
     this.refreshSizes();
+    this.refreshMediaCacheBytes();
   }
 
   /** 任一类缓存变更（下载完成/删除/清空）时重算占用。 */
@@ -97,6 +102,37 @@ export struct CacheManagePage {
   /** 行副标题：固定说明 + 实时占用（无缓存时只显示说明）。 */
   private sizeSubtitle(bytes: number): string {
     return bytes > 0 ? ` · ${fqFormatCacheBytes(bytes)}` : '';
+  }
+
+  /** 拉取后端播放代下载缓存占用（失败保持 -1 不显示占用）。 */
+  private refreshMediaCacheBytes(): void {
+    FqBackend.get().start(getContext(this))
+      .then((): Promise<number> => FqBackend.get().mediaCacheBytes())
+      .then((bytes: number): void => {
+        this.mediaCacheBytes = bytes;
+      })
+      .catch((): void => {
+      });
+  }
+
+  /** 清空后端播放代下载缓存（确认弹窗）。 */
+  private confirmClearMediaCache(): void {
+    DialogManager.ShowConfirm('清空播放缓存',
+      '在线播放代下载产生的临时文件会被删除，不影响离线缓存和正在播放的内容。', '清空',
+      (): void => {
+        this.clearMediaCache();
+      });
+  }
+
+  private async clearMediaCache(): Promise<void> {
+    try {
+      await FqBackend.get().mediaCacheClear();
+    } catch (error) {
+      this.getUIContext().getPromptAction().showToast({ message: '清空失败，请稍后重试', duration: 2000 });
+      return;
+    }
+    this.refreshMediaCacheBytes();
+    this.getUIContext().getPromptAction().showToast({ message: '已清空播放缓存', duration: 2000 });
   }
 
   /** 清空四类离线缓存（确认弹窗）。 */
@@ -143,6 +179,14 @@ export struct CacheManagePage {
               '已下载的漫画图片' + this.sizeSubtitle(this.comicBytes), (): void => {
                 NavPathUtils.push(ROUTE_CACHED_COMICS);
               })
+          }
+        }
+        ListItem() {
+          this.SectionHeader('播放缓存')
+        }
+        ListItem() {
+          FqCacheManageCard() {
+            this.MediaCacheRow()
           }
         }
         if (this.chapterBytes + this.dramaBytes + this.audioBytes + this.comicBytes > 0) {
@@ -227,6 +271,45 @@ export struct CacheManagePage {
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })
     .width('100%')
     .onClick(onTap)
+  }
+
+  /** 播放缓存行（红字「清空播放缓存」+ 右侧实时占用，无箭头）。 */
+  @Builder
+  private MediaCacheRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.play'))
+          .fontSize(17)
+          .fontColor(['#FF8B5CF6'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FF8B5CF6', 0.12))
+
+      Column({ space: 3 }) {
+        Text('清空播放缓存')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor('#FFEF4444')
+        Text('在线播放代下载的临时文件，达上限自动清理')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      if (this.mediaCacheBytes >= 0) {
+        Text(fqFormatCacheBytes(this.mediaCacheBytes))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_tertiary'))
+      }
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+    .onClick((): void => {
+      this.confirmClearMediaCache();
+    })
   }
 
   /** 危险操作行（红色图标块 + 标题/副标题，无箭头）。 */

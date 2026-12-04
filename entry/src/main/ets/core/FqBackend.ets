@@ -790,7 +790,7 @@ export class FqBackend {
   /** 红果取流（同源贯穿：仅红果目录会话调用；失败不跨源回退，调用方重试）。
    * chapterJson 为会话章节串（番茄目录数字 itemId 构建；rawByIndex 快照），
    * qualityHeight 为短边像素（fqHongguoQualityHeight 换算；0 = 默认最高档）；
-   * url 为 Go 本地流代理绝对地址，mpv 直连。refresh 为播放失败重试专用：
+       * url 为 CDN 直链或 VVC 回退 /src/ 锚定后的绝对地址，mpv 直连。refresh 为播放失败重试专用：
    * 跳过后端 5 分钟取流缓存强制重取（换签名换 CDN 边缘），正常切集不传。 */
   public async hongguoEpisodeSource(dramaId: string, chapterJson: string, index: number,
     qualityHeight: number, title: string = '', refresh: boolean = false): Promise<FqEpisodeSource> {
@@ -804,10 +804,14 @@ export class FqBackend {
     const payload: Record<string, Object> = await this.hongguoHealthRequest(
       '/api/v1/hongguo/native/media', query);
     const source: FqEpisodeSource = fqParseHongguoMedia(payload);
-    if (!source.url.startsWith('http://') && !source.url.startsWith('https://')) {
+    // 全 bvc2（VVC）集后端自动回退代下载：url 为 /src/ 明文相对路径
+    // （box 已重写 bvc2→vvi1/vvcC），resourceUrl 锚定成后端绝对地址供
+    // mpv 软解；普通编码集 url 仍是 CDN 直链（resourceUrl 原样返回）。
+    const url: string = this.resourceUrl(source.url);
+    if (!url.startsWith('http://') && !url.startsWith('https://')) {
       throw new FqRequestError('获取播放地址失败', 502);
     }
-    return source;
+    return new FqEpisodeSource(url, source.keyHex, source.variants, source.quality);
   }
 
   /** 红果代下载取流（mode=download，离线缓存/边看边缓存专用）：后端先解析
@@ -881,6 +885,21 @@ export class FqBackend {
     } catch (error) {
       return 0;
     }
+  }
+
+  /** 后端播放代下载缓存占用（/api/v1/media_cache）：听书/剧集代下载与
+   * VVC 回退落在后端 src/ 的临时媒体（512MB 共享预算自动驱逐），返回
+   * 占用字节数；后端未启动 src 目录不存在时返回 0。 */
+  public async mediaCacheBytes(): Promise<number> {
+    const payload: Record<string, Object> = await this.getJson('/api/v1/media_cache', '');
+    const bytes: Object | undefined = payload['bytes'];
+    return typeof bytes === 'number' ? bytes : 0;
+  }
+
+  /** 清空后端播放代下载缓存（/api/v1/media_cache/clear）：删除 src/ 下
+   * 全部代下载临时文件（含 .part 残留），正在播放/下载中的文件自动跳过。 */
+  public async mediaCacheClear(): Promise<void> {
+    await this.getJson('/api/v1/media_cache/clear', '');
   }
 
   /**

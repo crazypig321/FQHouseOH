@@ -2219,9 +2219,11 @@ export function fqParseHongguoChapters(payload: Record<string, Object>): FqHongg
 }
 
 /**
- * 红果取流结果（/api/v1/hongguo/native/media）：url 为 Go 本地流代理绝对
- * 地址（直用，不经 resourceUrl 锚定）；keyHex=decryptionKey；variants 按
- * qualities 生成档位（换档走带 quality 重取流链路，variant 自身不携带 url）。
+ * 红果取流结果（/api/v1/hongguo/native/media）：url 为 CDN 直链，或全 VVC
+ * （bytevc2）集代下载回退时后端返回的 `/src/` 明文相对路径（由调用方
+ * resourceUrl 锚定，box 已重写 bvc2→vvi1 供 mpv 软解）；keyHex=
+ * decryptionKey；variants 按 qualities 生成档位（换档走带 quality 重取流
+ * 链路，variant 自身不携带 url）。
  */
 export function fqParseHongguoMedia(payload: Record<string, Object>): FqEpisodeSource {
   const url: string = fqStr(payload, 'url').trim();
