@@ -428,7 +428,7 @@ export struct ReaderSettingsDialogContent {
         Text('高亮对话形式')
           .fontSize(14)
           .fontColor(themeUtils.textColor)
-        Text('对话引号内文本的标记方式')
+        Text('对话引号内文本，可多选')
           .fontSize(12)
           .fontColor(themeUtils.terTextColor)
           .layoutWeight(1)
