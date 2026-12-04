@@ -14,7 +14,7 @@ import { FqShelfGroup, FqShelfGroupStore } from './FqShelfGroupStore';
 import { FqBrowseItem, FqBrowseStore } from './FqBrowseStore';
 import { FqListenRecord, FqAudioHistory } from './FqAudioHistory';
 import { FqWatchedMergeOutcome, FqWatchedProgress, FqWatchedStore, FqWatchHistoryRecord } from './FqWatchedStore';
-import { FqReaderProgress, FqReaderSettings, FqReaderStore,
+import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqThemeDialogueConfig,
 fqDecodeReadRanges, fqEncodeReadRanges, fqNormalizeThemeFontColor, fqNormalizeDialogueColor } from './FqReaderStore';
 import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_DANMAKU_ALPHA_MIN_PERCENT, FQ_DANMAKU_ALPHA_MAX_PERCENT,
@@ -216,6 +216,64 @@ export class FqBackupBookmark {
   }
 }
 
+/** 备份内主题对话高亮配置（override=false 跟随全局阅读设置）。 */
+export class FqBackupThemeDialogue {
+  readonly override: boolean;
+  readonly bgOn: boolean;
+  readonly underlineOn: boolean;
+  readonly fontColorOn: boolean;
+  readonly underlineStyle: number;
+  readonly color: string;
+
+  constructor(override: boolean = false, bgOn: boolean = true, underlineOn: boolean = false,
+    fontColorOn: boolean = false, underlineStyle: number = 0, color: string = '') {
+    this.override = override;
+    this.bgOn = bgOn;
+    this.underlineOn = underlineOn;
+    this.fontColorOn = fontColorOn;
+    this.underlineStyle = underlineStyle;
+    this.color = color;
+  }
+}
+
+/** 采集：本机主题对话高亮配置 → 备份模型。 */
+function fqBackupDialogueFromConfig(cfg: FqThemeDialogueConfig): FqBackupThemeDialogue {
+  return new FqBackupThemeDialogue(cfg.override, cfg.bgOn, cfg.underlineOn,
+    cfg.fontColorOn, cfg.underlineStyle, cfg.color);
+}
+
+/** 恢复：备份模型 → 主题对话高亮配置（mergeCustomTheme 入参）。 */
+function fqBackupDialogueToConfig(cfg: FqBackupThemeDialogue): FqThemeDialogueConfig {
+  const out: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+  out.override = cfg.override;
+  out.bgOn = cfg.bgOn;
+  out.underlineOn = cfg.underlineOn;
+  out.fontColorOn = cfg.fontColorOn;
+  out.underlineStyle = cfg.underlineStyle;
+  out.color = cfg.color;
+  return out;
+}
+
+/** 解码：主题对话高亮配置段（旧备份缺省跟随全局；override=true 时字段白名单校验）。 */
+function fqBackupDecodeThemeDialogue(themeRec: Record<string, Object>, key: string,
+  label: string): FqBackupThemeDialogue {
+  const raw: Object | undefined = themeRec[key];
+  if (raw === undefined) {
+    return new FqBackupThemeDialogue();
+  }
+  const rec: Record<string, Object> | null = fqAsRecord(raw);
+  if (rec === null || rec['override'] !== true) {
+    return new FqBackupThemeDialogue();
+  }
+  const style: number = fqBackupCheckRange(rec, 'underlineStyle', 0, 4);
+  const color: string = fqStr(rec, 'color');
+  if (color.length > 0 && fqNormalizeDialogueColor(color).length === 0) {
+    throw new Error(`备份字段 ${label} 无效`);
+  }
+  return new FqBackupThemeDialogue(true, rec['bgOn'] === true, rec['underlineOn'] === true,
+    rec['fontColorOn'] === true, style, color);
+}
+
 /** 备份内自定义阅读主题：浅色/深色双模式参数白名单 + 背景图 base64 内嵌（跨设备迁移）。 */
 export class FqBackupCustomTheme {
   readonly id: string;
@@ -242,6 +300,10 @@ export class FqBackupCustomTheme {
   readonly lightCustomFontId: string;
   /** 深色模式自定义字体 id（darkFontIndex=3 时生效，空 = 未设置）。 */
   readonly darkCustomFontId: string;
+  /** 浅色模式对话高亮配置（override=false 跟随全局）。 */
+  readonly lightDialogue: FqBackupThemeDialogue;
+  /** 深色模式对话高亮配置（override=false 跟随全局）。 */
+  readonly darkDialogue: FqBackupThemeDialogue;
 
   constructor(id: string, name: string,
     lightBgFile: string, lightFontColor: string, lightFontSize: number,
@@ -250,7 +312,9 @@ export class FqBackupCustomTheme {
     darkFontIndex: number, darkLineHeight: number,
     lightBgData: string = '', darkBgData: string = '',
     lightBgColor: string = '', darkBgColor: string = '',
-    lightCustomFontId: string = '', darkCustomFontId: string = '') {
+    lightCustomFontId: string = '', darkCustomFontId: string = '',
+    lightDialogue: FqBackupThemeDialogue = new FqBackupThemeDialogue(),
+    darkDialogue: FqBackupThemeDialogue = new FqBackupThemeDialogue()) {
     this.id = id;
     this.name = name;
     this.lightBgFile = lightBgFile;
@@ -269,6 +333,8 @@ export class FqBackupCustomTheme {
     this.darkBgColor = darkBgColor;
     this.lightCustomFontId = lightCustomFontId;
     this.darkCustomFontId = darkCustomFontId;
+    this.lightDialogue = lightDialogue;
+    this.darkDialogue = darkDialogue;
   }
 }
 
@@ -646,7 +712,9 @@ export class FqLibraryBackup {
         darkBgFile, theme.darkFontColor, theme.darkFontSize,
         theme.darkFontIndex, theme.darkLineHeight,
         lightBgData, darkBgData, theme.lightBgColor, theme.darkBgColor,
-        theme.lightCustomFontId, theme.darkCustomFontId));
+        theme.lightCustomFontId, theme.darkCustomFontId,
+        fqBackupDialogueFromConfig(theme.lightDialogue),
+        fqBackupDialogueFromConfig(theme.darkDialogue)));
     }
     const playback: FqBackupPlaybackSettings = new FqBackupPlaybackSettings(
       FqAppSettingsStore.getDanmakuAlphaPercent(),
@@ -915,6 +983,26 @@ export class FqLibraryBackup {
         themeRec['darkLineHeight'] = theme.darkLineHeight;
         themeRec['lightCustomFontId'] = theme.lightCustomFontId;
         themeRec['darkCustomFontId'] = theme.darkCustomFontId;
+        const lightDialogueRec: Record<string, Object> = {};
+        lightDialogueRec['override'] = theme.lightDialogue.override;
+        const darkDialogueRec: Record<string, Object> = {};
+        darkDialogueRec['override'] = theme.darkDialogue.override;
+        if (theme.lightDialogue.override) {
+          lightDialogueRec['bgOn'] = theme.lightDialogue.bgOn;
+          lightDialogueRec['underlineOn'] = theme.lightDialogue.underlineOn;
+          lightDialogueRec['fontColorOn'] = theme.lightDialogue.fontColorOn;
+          lightDialogueRec['underlineStyle'] = theme.lightDialogue.underlineStyle;
+          lightDialogueRec['color'] = theme.lightDialogue.color;
+        }
+        if (theme.darkDialogue.override) {
+          darkDialogueRec['bgOn'] = theme.darkDialogue.bgOn;
+          darkDialogueRec['underlineOn'] = theme.darkDialogue.underlineOn;
+          darkDialogueRec['fontColorOn'] = theme.darkDialogue.fontColorOn;
+          darkDialogueRec['underlineStyle'] = theme.darkDialogue.underlineStyle;
+          darkDialogueRec['color'] = theme.darkDialogue.color;
+        }
+        themeRec['lightDialogue'] = lightDialogueRec;
+        themeRec['darkDialogue'] = darkDialogueRec;
         if (theme.lightBgData.length > 0) {
           themeRec['lightBgData'] = theme.lightBgData;
         }
@@ -1332,6 +1420,11 @@ export class FqLibraryBackup {
             || (darkCustomFontId.length > 0 && !FQ_BACKUP_ID_PATTERN.test(darkCustomFontId))) {
             throw new Error('备份字段 customFontId 无效');
           }
+          // 主题对话高亮配置（旧备份缺省跟随全局阅读设置）
+          const lightDialogue: FqBackupThemeDialogue =
+            fqBackupDecodeThemeDialogue(themeRec, 'lightDialogue', 'lightDialogue');
+          const darkDialogue: FqBackupThemeDialogue =
+            fqBackupDecodeThemeDialogue(themeRec, 'darkDialogue', 'darkDialogue');
           if (lightBgFile.length === 0 && darkBgFile.length === 0
             && lightBgColor.length === 0 && darkBgColor.length === 0) {
             // 旧版单模式备份（bgFile + dark 标记）：按 dark 路由到对应模式
@@ -1421,7 +1514,7 @@ export class FqLibraryBackup {
             lightBgFile, lightFontColor, lightFontSize, lightFontIndex, lightLineHeight,
             darkBgFile, darkFontColor, darkFontSize, darkFontIndex, darkLineHeight,
             lightBgData, darkBgData, lightBgColor, darkBgColor,
-            lightCustomFontId, darkCustomFontId));
+            lightCustomFontId, darkCustomFontId, lightDialogue, darkDialogue));
         }
       }
       const customThemeId: string = fqStr(settingsRec, 'readerCustomThemeId');
@@ -1841,7 +1934,9 @@ export class FqLibraryBackup {
           theme.darkBgFile, theme.darkFontColor, theme.darkFontSize,
           theme.darkFontIndex, theme.darkLineHeight,
           theme.lightBgColor, theme.darkBgColor,
-          theme.lightCustomFontId, theme.darkCustomFontId);
+          theme.lightCustomFontId, theme.darkCustomFontId,
+          fqBackupDialogueToConfig(theme.lightDialogue),
+          fqBackupDialogueToConfig(theme.darkDialogue));
       }
       if (settings.readerCustomThemeId.length > 0
         && FqReaderStore.hasCustomTheme(settings.readerCustomThemeId)) {

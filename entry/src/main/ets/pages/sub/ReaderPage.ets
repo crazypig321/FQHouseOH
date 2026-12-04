@@ -28,7 +28,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
-import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
+import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
@@ -936,11 +936,11 @@ export struct ReaderPage {
       pageBgColor: this.pageBg(),
       commentCounts: this.layoutForSlot(slot)?.commentCounts ?? [],
       paragraphs: this.layoutForSlot(slot)?.paragraphs ?? [],
-      dialogueHighlightColor: this.dialogueHighlightColor,
-      dialogueBgOn: this.dialogueBgOn,
-      dialogueUnderlineOn: this.dialogueUnderlineOn,
-      dialogueFontColorOn: this.dialogueFontColorOn,
-      dialogueUnderlineStyle: this.dialogueUnderlineStyle,
+      dialogueHighlightColor: this.effDialogueHighlightColor(),
+      dialogueBgOn: this.effDialogueBgOn(),
+      dialogueUnderlineOn: this.effDialogueUnderlineOn(),
+      dialogueFontColorOn: this.effDialogueFontColorOn(),
+      dialogueUnderlineStyle: this.effDialogueUnderlineStyle(),
       fontFamily: this.readerFontFamily,
       highlightParaIndex: this.slotHighlightPara(slot),
       highlightColor: this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1),
@@ -1147,20 +1147,20 @@ export struct ReaderPage {
           ListItem() {
             Column() {
               Text() {
-                if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && item.paraIndex > 0) {
+                if (this.effDialogueHighlightColor().length > 0 && this.effDialogueFormsOn() && item.paraIndex > 0) {
                   ForEach(this.verticalSegments(item), (seg: FqDialogueSegment) => {
                     if (seg.dialogue) {
                       Span(seg.text)
                         .textBackgroundStyle({
-                          color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
+                          color: this.effDialogueBgOn() ? fqSemiDialogueColor(this.effDialogueHighlightColor()) : Color.Transparent,
                           radius: 4,
                         })
                         .decoration({
-                          type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
-                          color: this.dialogueHighlightColor,
-                          style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
+                          type: this.effDialogueUnderlineOn() ? TextDecorationType.Underline : TextDecorationType.None,
+                          color: this.effDialogueHighlightColor(),
+                          style: FQ_DIALOGUE_DECORATION_STYLES[this.effDialogueUnderlineStyle()],
                         })
-                        .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.effFontColor())
+                        .fontColor(this.effDialogueFontColorOn() ? this.effDialogueHighlightColor() : this.effFontColor())
                     } else {
                       Span(seg.text)
                     }
@@ -1210,7 +1210,7 @@ export struct ReaderPage {
             .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
           }
         }, (item: FqVerticalTextItem): string =>
-          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
+          `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.systemFontFamily}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -2505,6 +2505,51 @@ export struct ReaderPage {
       return this.usingDarkVariant() ? '#9AA0A6' : '#1F2329';
     }
     return this.theme().fontColor;
+  }
+
+  /** 生效自定义主题当前模式的对话高亮配置（无自定义主题或该模式未覆盖返回 null = 跟随全局）。 */
+  private effThemeDialogue(): FqThemeDialogueConfig | null {
+    const entry: FqCustomReaderTheme | null = this.activeCustomTheme();
+    if (entry === null) {
+      return null;
+    }
+    const cfg: FqThemeDialogueConfig = this.usingDarkVariant() ? entry.darkDialogue : entry.lightDialogue;
+    return cfg.override ? cfg : null;
+  }
+
+  /** 生效对话高亮色（自定义主题当前模式覆盖优先）。 */
+  private effDialogueHighlightColor(): string {
+    const cfg: FqThemeDialogueConfig | null = this.effThemeDialogue();
+    return cfg !== null ? cfg.color : this.dialogueHighlightColor;
+  }
+
+  /** 生效对话高亮底色开关（自定义主题当前模式覆盖优先）。 */
+  private effDialogueBgOn(): boolean {
+    const cfg: FqThemeDialogueConfig | null = this.effThemeDialogue();
+    return cfg !== null ? cfg.bgOn : this.dialogueBgOn;
+  }
+
+  /** 生效对话高亮下划线开关（自定义主题当前模式覆盖优先）。 */
+  private effDialogueUnderlineOn(): boolean {
+    const cfg: FqThemeDialogueConfig | null = this.effThemeDialogue();
+    return cfg !== null ? cfg.underlineOn : this.dialogueUnderlineOn;
+  }
+
+  /** 生效对话高亮字色开关（自定义主题当前模式覆盖优先）。 */
+  private effDialogueFontColorOn(): boolean {
+    const cfg: FqThemeDialogueConfig | null = this.effThemeDialogue();
+    return cfg !== null ? cfg.fontColorOn : this.dialogueFontColorOn;
+  }
+
+  /** 生效对话高亮下划线线型（自定义主题当前模式覆盖优先）。 */
+  private effDialogueUnderlineStyle(): number {
+    const cfg: FqThemeDialogueConfig | null = this.effThemeDialogue();
+    return cfg !== null ? cfg.underlineStyle : this.dialogueUnderlineStyle;
+  }
+
+  /** 生效高亮形式是否有任一开启（含自定义主题覆盖，全关 = 关闭高亮）。 */
+  private effDialogueFormsOn(): boolean {
+    return this.effDialogueBgOn() || this.effDialogueUnderlineOn() || this.effDialogueFontColorOn();
   }
 
   /** 上次已锁定的应用色彩模式（去重，避免重复 setColorMode/刷新）。 */

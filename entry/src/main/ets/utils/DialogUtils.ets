@@ -10,7 +10,7 @@ import { ButtonOptions } from '@kit.ArkUI';
 import { fileIo } from '@kit.CoreFileKit';
 import { appState } from '../entryability/AppState';
 import { FqWebDavBackupEntry } from '../core/FqWebDav';
-import { FqCustomReaderTheme } from '../core/FqReaderStore';
+import { FqCustomReaderTheme, FqThemeDialogueConfig } from '../core/FqReaderStore';
 
 /** 公共弹窗管理器：弹窗标识/宿主动作/生命周期回调的静态集散地。 */
 export class DialogManager {
@@ -144,6 +144,10 @@ export class DialogManager {
   public static readerThemeDarkCustomFontId: string = '';
   /** 编辑中深色模式行距（0 = 跟随全局）。 */
   public static readerThemeDarkLineHeight: number = 0;
+  /** 编辑中浅色模式对话高亮配置（override=false 跟随全局）。 */
+  public static readerThemeLightDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+  /** 编辑中深色模式对话高亮配置（override=false 跟随全局）。 */
+  public static readerThemeDarkDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
   /** 保存回调（保存按钮触发，回传双模式草稿；取消/关闭不触发）。 */
   private static readerThemeSaveCallback: ((draft: FqCustomReaderTheme) => void) | null = null;
   /** 删除回调（弹窗内「删除该主题」触发；取消/关闭不触发）。 */
@@ -392,6 +396,10 @@ export class DialogManager {
     DialogManager.readerThemeDarkFontIndex = initial === null ? -1 : initial.darkFontIndex;
     DialogManager.readerThemeDarkCustomFontId = initial === null ? '' : initial.darkCustomFontId;
     DialogManager.readerThemeDarkLineHeight = initial === null ? 0 : initial.darkLineHeight;
+    DialogManager.readerThemeLightDialogue =
+      initial === null ? new FqThemeDialogueConfig() : initial.lightDialogue.clone();
+    DialogManager.readerThemeDarkDialogue =
+      initial === null ? new FqThemeDialogueConfig() : initial.darkDialogue.clone();
     DialogManager.readerThemeImportedFiles = [];
     DialogManager.readerThemeSaveCallback = onSave;
     DialogManager.readerThemeDeleteCallback = onDelete;
@@ -466,6 +474,8 @@ export class DialogManager {
     draft.darkFontIndex = DialogManager.readerThemeDarkFontIndex;
     draft.darkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
     draft.darkLineHeight = DialogManager.readerThemeDarkLineHeight;
+    draft.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
+    draft.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
     if (draft.lightBgPath.length === 0 && draft.darkBgPath.length === 0
       && draft.lightBgColor.length === 0 && draft.darkBgColor.length === 0) {
       DialogManager.Toast('请至少选择一张背景图或一个背景色');
@@ -511,6 +521,8 @@ export class DialogManager {
     DialogManager.readerThemeDarkFontIndex = -1;
     DialogManager.readerThemeDarkCustomFontId = '';
     DialogManager.readerThemeDarkLineHeight = 0;
+    DialogManager.readerThemeLightDialogue = new FqThemeDialogueConfig();
+    DialogManager.readerThemeDarkDialogue = new FqThemeDialogueConfig();
     DialogManager.readerThemeSaveCallback = null;
     DialogManager.readerThemeDeleteCallback = null;
     DialogManager.readerThemeNameLiveCallback = null;

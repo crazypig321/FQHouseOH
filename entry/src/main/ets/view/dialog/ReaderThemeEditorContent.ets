@@ -6,6 +6,8 @@
  * 字色（「添加」固定卡片第一位不随滚动 +
  *  横向滚动色列表：默认 + 预设色 + 自定义字色板（取色器新增色入板持久化、新色在前））/
  * 字号 / 行距 / 字体（0/-1/空 = 跟随全局），均按当前模式独立；
+ * 高亮对话形式/颜色（默认跟随全局阅读设置，自定义后按模式独立：多级菜单选形式、
+ * 色卡选色，自定义色板与阅读设置共用），颜色行显隐切换包动画；
  * 编辑值经 @Local 驱动刷新、onChange 同步回 DialogManager（保存按钮经其统一读取）；
  * 本页 UI 一律内联写法，禁用 @Builder 传参（按值传参不刷新，选中态会冻结在初始值）；
  * 「删除该主题」仅编辑模式显示，先关编辑弹窗再回调（回调内可再开通用确认弹窗）。
@@ -13,17 +15,22 @@
 import { promptAction } from '@kit.ArkUI';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { DialogManager } from '../../utils/DialogUtils';
-import { fqNormalizeThemeFontColor, FqReaderStore, FqCustomReaderFont } from '../../core/FqReaderStore';
+import { fqNormalizeThemeFontColor, fqNormalizeDialogueColor, FqReaderStore, FqCustomReaderFont,
+  FqThemeDialogueConfig, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS,
+  FQ_DIALOGUE_COLOR_LABELS } from '../../core/FqReaderStore';
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
 import { appState } from '../../entryability/AppState';
 import { themeUtils } from '../../utils/ThemeUtils';
 import { rowImmersiveModifier } from '../../utils/ModifierUtils';
+import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { SettingChip } from '../CommonCom';
 
 /** 编辑弹窗预设字色（配合自定义背景：深色 4 档 + 浅色 1 档）。 */
 const FQ_EDITOR_FONT_COLORS: string[] = ['#1F2329', '#5B4636', '#33506B', '#3D5A4C', '#E8E6E1'];
 const FQ_EDITOR_FONT_COLOR_LABELS: string[] = ['墨黑', '深棕', '黛蓝', '墨绿', '米白'];
 const FQ_EDITOR_TITLE_WIDTH: Length = 36
+/** 「高亮对话形式」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
+const FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_editor_dialogue_forms_anchor';
 
 @ComponentV2
 export struct ReaderThemeEditorContent {
@@ -44,6 +51,14 @@ export struct ReaderThemeEditorContent {
   @Local editorDarkFontIndex: number = -1;
   @Local editorDarkCustomFontId: string = '';
   @Local editorDarkLineHeight: number = 0;
+  /** 编辑中浅色模式对话高亮配置（override=false 跟随全局）。 */
+  @Local lightDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+  /** 编辑中深色模式对话高亮配置（override=false 跟随全局）。 */
+  @Local darkDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+  /** 自定义对话高亮色板（与设置弹窗共用一份持久化色板）。 */
+  @Local customDialogueColors: string[] = [];
+  /** 当前模式「高亮对话颜色」行可见（已自定义且形式未全关；切换包动画防卡片瞬缩裁掉转场）。 */
+  @Local dialogueColorRowVisible: boolean = false;
   /** 自定义字色板（新色在前；打开时并入当前主题双模式旧自定义色保证可见）。 */
   @Local customColors: string[] = [];
   /** 自定义字体列表（与设置字体列表一致，新建字体即时可见）。 */
@@ -65,6 +80,18 @@ export struct ReaderThemeEditorContent {
     this.scrollToFontSelection();
   }
 
+  /** 对话高亮配置/模式变化：颜色行显隐翻转包动画（不包动画卡片瞬缩会裁掉行退出转场）。 */
+  @Monitor('editorMode', 'lightDialogue', 'darkDialogue')
+  onDialogueConfigChanged(): void {
+    const next: boolean = this.curDialogueColorRowOn();
+    if (next === this.dialogueColorRowVisible) {
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.EaseInOut }, (): void => {
+      this.dialogueColorRowVisible = next;
+    });
+  }
+
   aboutToAppear(): void {
     this.editorName = DialogManager.readerThemeName;
     this.editorLightBg = DialogManager.readerThemeLightBg;
@@ -81,6 +108,10 @@ export struct ReaderThemeEditorContent {
     this.editorDarkFontIndex = DialogManager.readerThemeDarkFontIndex;
     this.editorDarkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
     this.editorDarkLineHeight = DialogManager.readerThemeDarkLineHeight;
+    this.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
+    this.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
+    this.customDialogueColors = FqReaderStore.getCustomDialogueColors();
+    this.dialogueColorRowVisible = this.curDialogueColorRowOn();
     this.customColors = FqReaderStore.getCustomFontColors();
     this.customColors = this.mergeLegacyColor(this.customColors, this.editorLightFontColor);
     this.customColors = this.mergeLegacyColor(this.customColors, this.editorDarkFontColor);
@@ -507,6 +538,131 @@ export struct ReaderThemeEditorContent {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
+      Row({ space: 12 }) {
+        Text('高亮对话形式')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+        Text('对话引号内文本，可多选')
+          .fontSize(12)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+        Row({ space: 2 }) {
+          Text(this.editorDialogueFormsLabel())
+            .fontSize(12)
+            .fontColor(this.editorDialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(12)
+            .fontColor([this.editorDialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor])
+        }
+        .backgroundColor(this.editorDialogueFormsOn() ? appState.accentColor : $r('app.color.reader_chip_bg'))
+        .borderRadius(13)
+        .padding({ left: 10, right: 8, top: 5, bottom: 5 })
+        .constraintSize({ maxWidth: 150 })
+        .id(FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID)
+        .onClick((): void => {
+          this.openThemeDialogueFormsMenu();
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      if (this.dialogueColorRowVisible) {
+        Row({ space: 12 }) {
+          Text('高亮对话颜色')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Column({ space: 3 }) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(14)
+                .fontColor([themeUtils.terTextColor])
+            }
+            .width(24)
+            .height(24)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.reader_chip_bg'))
+            .border({
+              width: 1,
+              color: themeUtils.terTextColor,
+              style: BorderStyle.Dashed,
+            })
+            .justifyContent(FlexAlign.Center)
+            Text('添加')
+              .fontSize(9)
+              .fontColor(themeUtils.textColor)
+              .opacity(0.6)
+          }
+          .alignItems(HorizontalAlign.Center)
+          .onClick((): void => {
+            this.openThemeDialogueColorPicker();
+          })
+          List({ space: 8 }) {
+            ForEach(FQ_DIALOGUE_COLORS, (color: string, index: number) => {
+              ListItem() {
+                Column({ space: 3 }) {
+                  Column()
+                    .width(24)
+                    .height(24)
+                    .borderRadius(12)
+                    .backgroundColor(color)
+                    .border({
+                      width: this.curDialogue().color === color ? 2 : 1,
+                      color: this.curDialogue().color === color ? appState.accentColor : themeUtils.terTextColor,
+                    })
+                  Text(FQ_DIALOGUE_COLOR_LABELS[index])
+                    .fontSize(9)
+                    .fontColor(themeUtils.textColor)
+                    .opacity(this.curDialogue().color === color ? 1 : 0.6)
+                }
+                .alignItems(HorizontalAlign.Center)
+                .onClick((): void => {
+                  this.applyCurDialogueColor(color);
+                })
+              }
+            }, (color: string): string => color)
+            ForEach(this.customDialogueColors, (color: string) => {
+              ListItem() {
+                Column({ space: 3 }) {
+                  Column()
+                    .width(24)
+                    .height(24)
+                    .borderRadius(12)
+                    .backgroundColor(color)
+                    .border({
+                      width: this.curDialogue().color === color ? 2 : 1,
+                      color: this.curDialogue().color === color ? appState.accentColor : themeUtils.terTextColor,
+                    })
+                  Text('自定义')
+                    .fontSize(9)
+                    .fontColor(themeUtils.textColor)
+                    .opacity(this.curDialogue().color === color ? 1 : 0.6)
+                }
+                .alignItems(HorizontalAlign.Center)
+                .onClick((): void => {
+                  this.applyCurDialogueColor(color);
+                })
+                .gesture(LongPressGesture()
+                  .onAction((): void => {
+                    this.confirmRemoveDialogueColor(color);
+                  }))
+              }
+            }, (color: string): string => `cd_${color}`)
+          }
+          .listDirection(Axis.Horizontal)
+          .layoutWeight(1)
+          .height(44)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .alignListItem(ListItemAlign.Center)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut })
+          .combine(TransitionEffect.translate({ y: 10 })))
+      }
+
       if (DialogManager.IsReaderThemeEditorEdit()) {
         Text('删除该主题')
           .fontSize(13)
@@ -754,5 +910,229 @@ export struct ReaderThemeEditorContent {
   private stepCurLineHeight(delta: number): void {
     const base: number = this.curLineHeight() > 0 ? this.curLineHeight() : 1.9;
     this.applyCurLineHeight(Math.min(2.6, Math.max(1.2, Math.round((base + delta) * 10) / 10)));
+  }
+
+  /** 当前模式对话高亮配置。 */
+  private curDialogue(): FqThemeDialogueConfig {
+    return this.editorMode === 0 ? this.lightDialogue : this.darkDialogue;
+  }
+
+  /** 当前模式已自定义且形式未全关（「高亮对话颜色」行显示条件；全关 = 该主题关闭高亮）。 */
+  private curDialogueColorRowOn(): boolean {
+    const cfg: FqThemeDialogueConfig = this.curDialogue();
+    return cfg.override && (cfg.bgOn || cfg.underlineOn || cfg.fontColorOn);
+  }
+
+  /** 形式值 chip 高亮（已自定义且有任一形式开启）。 */
+  private editorDialogueFormsOn(): boolean {
+    return this.curDialogueColorRowOn();
+  }
+
+  /** 形式文案拼接：已开形式名以「 + 」拼接，全关「关闭」。 */
+  private dialogueFormsTextOf(cfg: FqThemeDialogueConfig): string {
+    if (!cfg.bgOn && !cfg.underlineOn && !cfg.fontColorOn) {
+      return '关闭';
+    }
+    const parts: string[] = [];
+    if (cfg.bgOn) {
+      parts.push('底色');
+    }
+    if (cfg.underlineOn) {
+      parts.push('下划线');
+    }
+    if (cfg.fontColorOn) {
+      parts.push('字色');
+    }
+    return parts.join(' + ');
+  }
+
+  /** 形式值 chip 文案：跟随显示「跟随」（与菜单「跟随」项同步），已自定义显示已选形式，全关「关闭」。 */
+  private editorDialogueFormsLabel(): string {
+    const cfg: FqThemeDialogueConfig = this.curDialogue();
+    if (!cfg.override) {
+      return '跟随';
+    }
+    return this.dialogueFormsTextOf(cfg);
+  }
+
+  /** 应用当前模式对话高亮配置（整实例克隆重赋值驱动 V2 刷新），同步编辑弹窗静态值。 */
+  private updateCurDialogue(cfg: FqThemeDialogueConfig): void {
+    const clean: FqThemeDialogueConfig = cfg.clone();
+    if (this.editorMode === 0) {
+      this.lightDialogue = clean;
+      DialogManager.readerThemeLightDialogue = clean.clone();
+    } else {
+      this.darkDialogue = clean;
+      DialogManager.readerThemeDarkDialogue = clean.clone();
+    }
+  }
+
+  /** 回退跟随全局阅读设置（override=false）。 */
+  private applyCurDialogueFollow(): void {
+    this.updateCurDialogue(new FqThemeDialogueConfig());
+  }
+
+  /** 应用当前模式对话高亮形式（三开关；开启任一即视为已自定义）。 */
+  private applyCurDialogueForms(bgOn: boolean, underlineOn: boolean, fontColorOn: boolean): void {
+    const next: FqThemeDialogueConfig = this.curDialogue().clone();
+    next.override = true;
+    next.bgOn = bgOn;
+    next.underlineOn = underlineOn;
+    next.fontColorOn = fontColorOn;
+    this.updateCurDialogue(next);
+  }
+
+  /** 切换当前模式下划线线型。 */
+  private applyCurDialogueUnderlineStyle(style: number): void {
+    const next: FqThemeDialogueConfig = this.curDialogue().clone();
+    next.override = true;
+    next.underlineStyle = style;
+    this.updateCurDialogue(next);
+  }
+
+  /** 打开「高亮对话形式」多级菜单：跟随 / 关闭 / 底色 / 下划线（子菜单：关闭 + 五种线型）/ 字色。
+   *  跟随、关闭为单选（与形式项互斥带尾勾；跟随时颜色行不显示）；三个形式项为开关，
+   *  跟随态点任一形式 = 按全局阅读设置种子后强制开启该形式。 */
+  private openThemeDialogueFormsMenu(): void {
+    const cfg: FqThemeDialogueConfig = this.curDialogue().clone();
+    const following: boolean = !cfg.override;
+    const items: FqMenuItem[] = [];
+    const followItem: FqMenuItem = new FqMenuItem();
+    followItem.label = '跟随';
+    if (following) {
+      followItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    followItem.onAction = (): void => {
+      this.applyCurDialogueFollow();
+    };
+    items.push(followItem);
+    const offItem: FqMenuItem = new FqMenuItem();
+    offItem.label = '关闭';
+    if (!following && !cfg.bgOn && !cfg.underlineOn && !cfg.fontColorOn) {
+      offItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    offItem.onAction = (): void => {
+      this.applyCurDialogueForms(false, false, false);
+    };
+    items.push(offItem);
+    const bgItem: FqMenuItem = new FqMenuItem();
+    bgItem.label = '底色';
+    if (!following && cfg.bgOn) {
+      bgItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    bgItem.onAction = (): void => {
+      if (following) {
+        this.startCustomFromFollow(true, false, false);
+      } else {
+        this.applyCurDialogueForms(!cfg.bgOn, cfg.underlineOn, cfg.fontColorOn);
+      }
+    };
+    items.push(bgItem);
+    const ulItem: FqMenuItem = new FqMenuItem();
+    ulItem.label = '下划线';
+    if (!following && cfg.underlineOn) {
+      ulItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    const ulOffItem: FqMenuItem = new FqMenuItem();
+    ulOffItem.label = '关闭';
+    if (!following && !cfg.underlineOn) {
+      ulOffItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    ulOffItem.onAction = (): void => {
+      if (following) {
+        this.startCustomFromFollow(false, false, false);
+      } else {
+        this.applyCurDialogueForms(cfg.bgOn, false, cfg.fontColorOn);
+      }
+    };
+    ulItem.subItems.push(ulOffItem);
+    for (let index: number = 0; index < FQ_DIALOGUE_DECORATION_STYLE_LABELS.length; index++) {
+      const styleItem: FqMenuItem = new FqMenuItem();
+      styleItem.label = FQ_DIALOGUE_DECORATION_STYLE_LABELS[index];
+      if (!following && cfg.underlineOn && cfg.underlineStyle === index) {
+        styleItem.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: number = index;
+      styleItem.onAction = (): void => {
+        if (following) {
+          this.startCustomFromFollow(false, true, false);
+          this.applyCurDialogueUnderlineStyle(picked);
+        } else {
+          this.applyCurDialogueUnderlineStyle(picked);
+          this.applyCurDialogueForms(cfg.bgOn, true, cfg.fontColorOn);
+        }
+      };
+      ulItem.subItems.push(styleItem);
+    }
+    items.push(ulItem);
+    const fcItem: FqMenuItem = new FqMenuItem();
+    fcItem.label = '字色';
+    if (!following && cfg.fontColorOn) {
+      fcItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    fcItem.onAction = (): void => {
+      if (following) {
+        this.startCustomFromFollow(false, false, true);
+      } else {
+        this.applyCurDialogueForms(cfg.bgOn, cfg.underlineOn, !cfg.fontColorOn);
+      }
+    };
+    items.push(fcItem);
+    FqMenu.open(this.getUIContext(), FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID, items);
+  }
+
+  /** 跟随态点任一高亮形式：按全局阅读设置种子（未选形式沿用全局）后强制开启所选形式。 */
+  private startCustomFromFollow(bgOn: boolean, underlineOn: boolean, fontColorOn: boolean): void {
+    const settings = FqReaderStore.getSettings();
+    const next: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+    next.override = true;
+    next.bgOn = bgOn || settings.dialogueBgOn;
+    next.underlineOn = underlineOn || settings.dialogueUnderlineOn;
+    next.fontColorOn = fontColorOn || settings.dialogueFontColorOn;
+    next.underlineStyle = settings.dialogueUnderlineStyle;
+    next.color = settings.dialogueHighlightColor;
+    this.updateCurDialogue(next);
+  }
+
+  /** 当前模式对话高亮自定义选色：取色器初始值为当前色（无当前色给预设首色）。 */
+  private openThemeDialogueColorPicker(): void {
+    const cfg: FqThemeDialogueConfig = this.curDialogue();
+    DialogManager.ShowCustomColorPicker(
+      cfg.color.length > 0 ? cfg.color : FQ_DIALOGUE_COLORS[0],
+      (hex: string): void => {
+        this.confirmPickedDialogueColor(hex);
+      });
+  }
+
+  /** 取色确认：规范化后与预设同色不进色板；新色入板（持久保留）并选中。 */
+  private confirmPickedDialogueColor(hex: string): void {
+    const normalized: string = fqNormalizeDialogueColor(hex);
+    if (normalized.length === 0) {
+      return;
+    }
+    if (FQ_DIALOGUE_COLORS.indexOf(normalized) < 0) {
+      FqReaderStore.addCustomDialogueColor(normalized);
+      this.customDialogueColors = FqReaderStore.getCustomDialogueColors();
+    }
+    this.applyCurDialogueColor(normalized);
+  }
+
+  /** 应用当前模式对话高亮颜色。 */
+  private applyCurDialogueColor(color: string): void {
+    const next: FqThemeDialogueConfig = this.curDialogue().clone();
+    next.override = true;
+    next.color = color;
+    this.updateCurDialogue(next);
+  }
+
+  /** 长按自定义对话色卡：确认后从色板移除（不自动消失）；移除的是当前色则清空高亮色。 */
+  private confirmRemoveDialogueColor(color: string): void {
+    DialogManager.ShowConfirm('移除自定义颜色', '从色卡中移除该颜色', '移除', (): void => {
+      FqReaderStore.removeCustomDialogueColor(color);
+      this.customDialogueColors = FqReaderStore.getCustomDialogueColors();
+      if (this.curDialogue().color === color) {
+        this.applyCurDialogueColor('');
+      }
+    });
   }
 }

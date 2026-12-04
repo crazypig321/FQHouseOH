@@ -92,6 +92,33 @@ export class FqCustomReaderFont {
   fileName: string = '';
 }
 
+/** 自定义主题的对话高亮配置（override=false 跟随全局阅读设置；true 时用本组形式/颜色）。 */
+export class FqThemeDialogueConfig {
+  /** 是否覆盖全局对话高亮设置（false = 跟随）。 */
+  override: boolean = false;
+  /** 底色形式开关。 */
+  bgOn: boolean = true;
+  /** 下划线形式开关。 */
+  underlineOn: boolean = false;
+  /** 字色形式开关。 */
+  fontColorOn: boolean = false;
+  /** 下划线线型（0-4）。 */
+  underlineStyle: number = 0;
+  /** 高亮颜色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
+  color: string = '';
+
+  clone(): FqThemeDialogueConfig {
+    const cfg: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+    cfg.override = this.override;
+    cfg.bgOn = this.bgOn;
+    cfg.underlineOn = this.underlineOn;
+    cfg.fontColorOn = this.fontColorOn;
+    cfg.underlineStyle = this.underlineStyle;
+    cfg.color = this.color;
+    return cfg;
+  }
+}
+
 /** 自定义阅读主题：浅色/深色双模式（各配背景图 + 独立排版参数，0/-1/空 = 跟随全局阅读设置）。 */
 export class FqCustomReaderTheme {
   id: string = '';
@@ -110,6 +137,8 @@ export class FqCustomReaderTheme {
   lightCustomFontId: string = '';
   /** 浅色模式行距（0 = 跟随全局）。 */
   lightLineHeight: number = 0;
+  /** 浅色模式对话高亮配置（override=false 跟随全局）。 */
+  lightDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
   /** 深色模式背景图沙箱绝对路径（空 = 未设置深色模式背景图）。 */
   darkBgPath: string = '';
   /** 深色模式背景色（#RRGGBB，空 = 未设置；图片背景优先于背景色）。 */
@@ -124,6 +153,8 @@ export class FqCustomReaderTheme {
   darkCustomFontId: string = '';
   /** 深色模式行距（0 = 跟随全局）。 */
   darkLineHeight: number = 0;
+  /** 深色模式对话高亮配置（override=false 跟随全局）。 */
+  darkDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
 }
 
 /** 模式背景齐备（该模式有背景图或背景色）。 */
@@ -196,6 +227,25 @@ export const FQ_DIALOGUE_DECORATION_STYLES: TextDecorationStyle[] = [
 
 /** 对话高亮下划线线型标签（与 FQ_DIALOGUE_DECORATION_STYLES 下标对应）。 */
 export const FQ_DIALOGUE_DECORATION_STYLE_LABELS: string[] = ['实线', '双线', '点线', '虚线', '波浪线'];
+
+/** 对话高亮预设色（实色：下划线/字色直接使用，底色渲染时派生半透明；标签与色值一一对应）。 */
+export const FQ_DIALOGUE_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
+export const FQ_DIALOGUE_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
+
+/** 主题对话高亮配置序列化（FqThemeDialogueConfig → JSON 记录；override=false 只写 override）。 */
+export function fqThemeDialogueToRecord(cfg: FqThemeDialogueConfig): Record<string, Object> {
+  const rec: Record<string, Object> = {};
+  rec['override'] = cfg.override;
+  if (!cfg.override) {
+    return rec;
+  }
+  rec['bgOn'] = cfg.bgOn;
+  rec['underlineOn'] = cfg.underlineOn;
+  rec['fontColorOn'] = cfg.fontColorOn;
+  rec['underlineStyle'] = cfg.underlineStyle;
+  rec['color'] = cfg.color;
+  return rec;
+}
 
 function fqClampThemeName(value: string): string {
   const text: string = value.trim().substring(0, 12);
@@ -733,7 +783,44 @@ export class FqReaderStore {
       entry.darkCustomFontId = fqStr(rec, 'darkCustomFontId').trim();
       entry.darkLineHeight = fqClampThemeLineHeight(fqNum(rec, 'darkLineHeight'));
     }
+    entry.lightDialogue = FqReaderStore.decodeThemeDialogue(rec['lightDialogue']);
+    entry.darkDialogue = FqReaderStore.decodeThemeDialogue(rec['darkDialogue']);
     return entry;
+  }
+
+  /** 主题对话高亮配置解析（JSON 记录 → 模型；缺省/非法字段回落默认值，override=false 跟随全局）。 */
+  private static decodeThemeDialogue(item: Object): FqThemeDialogueConfig {
+    const cfg: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+    const rec: Record<string, Object> | null = fqAsRecord(item);
+    if (rec === null) {
+      return cfg;
+    }
+    cfg.override = rec['override'] === true;
+    if (!cfg.override) {
+      return cfg;
+    }
+    cfg.bgOn = rec['bgOn'] === true;
+    cfg.underlineOn = rec['underlineOn'] === true;
+    cfg.fontColorOn = rec['fontColorOn'] === true;
+    const styleRaw: number = fqNum(rec, 'underlineStyle');
+    cfg.underlineStyle = Number.isFinite(styleRaw) ? Math.min(4, Math.max(0, Math.trunc(styleRaw))) : 0;
+    cfg.color = fqNormalizeDialogueColor(fqStr(rec, 'color'));
+    return cfg;
+  }
+
+  /** 主题对话高亮配置净化（override=false 时其余字段回落默认；线型/颜色钳制）。 */
+  private static sanitizeThemeDialogue(draft: FqThemeDialogueConfig): FqThemeDialogueConfig {
+    const cfg: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+    if (!draft.override) {
+      return cfg;
+    }
+    cfg.override = true;
+    cfg.bgOn = draft.bgOn;
+    cfg.underlineOn = draft.underlineOn;
+    cfg.fontColorOn = draft.fontColorOn;
+    cfg.underlineStyle = Math.min(4, Math.max(0, Math.trunc(draft.underlineStyle)));
+    cfg.color = fqNormalizeDialogueColor(draft.color);
+    return cfg;
   }
 
   /** 主题草稿参数净化（名称/字色/字号/字体/行距钳制；背景图路径原样透传）。 */
@@ -754,6 +841,8 @@ export class FqReaderStore {
     entry.darkFontIndex = draft.darkFontIndex >= -1 ? Math.trunc(draft.darkFontIndex) : -1;
     entry.darkCustomFontId = draft.darkCustomFontId.trim();
     entry.darkLineHeight = fqClampThemeLineHeight(draft.darkLineHeight);
+    entry.lightDialogue = FqReaderStore.sanitizeThemeDialogue(draft.lightDialogue);
+    entry.darkDialogue = FqReaderStore.sanitizeThemeDialogue(draft.darkDialogue);
     return entry;
   }
 
@@ -1188,7 +1277,9 @@ export class FqReaderStore {
     darkBgFile: string, darkFontColor: string, darkFontSize: number,
     darkFontIndex: number, darkLineHeight: number,
     lightBgColor: string = '', darkBgColor: string = '',
-    lightCustomFontId: string = '', darkCustomFontId: string = ''): boolean {
+    lightCustomFontId: string = '', darkCustomFontId: string = '',
+    lightDialogue: FqThemeDialogueConfig | null = null,
+    darkDialogue: FqThemeDialogueConfig | null = null): boolean {
     const cleanId: string = id.trim();
     if (cleanId.length === 0) {
       return false;
@@ -1213,6 +1304,8 @@ export class FqReaderStore {
       entry.lightFontIndex = lightFontIndex >= -1 ? Math.trunc(lightFontIndex) : -1;
       entry.lightCustomFontId = lightCustomFontId.trim();
       entry.lightLineHeight = fqClampThemeLineHeight(lightLineHeight);
+      entry.lightDialogue = FqReaderStore.sanitizeThemeDialogue(
+        lightDialogue !== null ? lightDialogue : new FqThemeDialogueConfig());
     }
     if (FqReaderStore.themeBgFileExists(darkBgFile) || cleanDarkColor.length > 0) {
       if (FqReaderStore.themeBgFileExists(darkBgFile)) {
@@ -1224,6 +1317,8 @@ export class FqReaderStore {
       entry.darkFontIndex = darkFontIndex >= -1 ? Math.trunc(darkFontIndex) : -1;
       entry.darkCustomFontId = darkCustomFontId.trim();
       entry.darkLineHeight = fqClampThemeLineHeight(darkLineHeight);
+      entry.darkDialogue = FqReaderStore.sanitizeThemeDialogue(
+        darkDialogue !== null ? darkDialogue : new FqThemeDialogueConfig());
     }
     if (!fqCustomThemeModeSet(entry, false) && !fqCustomThemeModeSet(entry, true)) {
       return false;
@@ -1298,6 +1393,8 @@ export class FqReaderStore {
       themeRec['darkFontIndex'] = item.darkFontIndex;
       themeRec['darkCustomFontId'] = item.darkCustomFontId;
       themeRec['darkLineHeight'] = item.darkLineHeight;
+      themeRec['lightDialogue'] = fqThemeDialogueToRecord(item.lightDialogue);
+      themeRec['darkDialogue'] = fqThemeDialogueToRecord(item.darkDialogue);
       themes.push(themeRec);
     }
     rec['customThemes'] = JSON.stringify(themes);

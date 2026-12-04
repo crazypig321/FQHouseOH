@@ -8,7 +8,7 @@
  * 配色跟随系统深浅色（弹窗卡片为系统色），阅读主题常量集中于此导出供宿主页共用。
  */
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
-import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark, FQ_DIALOGUE_DECORATION_STYLE_LABELS } from '../../core/FqReaderStore';
+import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS, FQ_DIALOGUE_COLOR_LABELS } from '../../core/FqReaderStore';
 import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
@@ -40,9 +40,6 @@ export const FQ_READER_FLIP_LABELS: string[] = ['仿真', '横滑', '上下'];
 /** 双页栏布局标签（下标与 columnMode 对应；仅分页阅读生效，上下滚动恒单栏）。 */
 export const FQ_READER_COLUMN_LABELS: string[] = ['自动', '单栏', '双栏'];
 
-/** 对话高亮预设色（实色：下划线/字色直接使用，底色渲染时派生半透明；标签与色值一一对应）。 */
-const FQ_DIALOGUE_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
-const FQ_DIALOGUE_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
 /** 「高亮对话形式」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
 const FQ_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_dialogue_forms_anchor';
 
@@ -432,17 +429,24 @@ export struct ReaderSettingsDialogContent {
           .fontSize(12)
           .fontColor(themeUtils.terTextColor)
           .layoutWeight(1)
-        Text(this.dialogueFormsLabel())
-          .fontSize(12)
-          .fontColor(this.dialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor)
-          .backgroundColor(this.dialogueFormsOn() ? appState.accentColor : $r('app.color.reader_chip_bg'))
-          .borderRadius(13)
-          .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-          .maxLines(1)
-          .id(FQ_DIALOGUE_FORMS_ANCHOR_ID)
-          .onClick((): void => {
-            this.openDialogueFormsMenu();
-          })
+        Row({ space: 2 }) {
+          Text(this.dialogueFormsLabel())
+            .fontSize(12)
+            .fontColor(this.dialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(12)
+            .fontColor([this.dialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor])
+        }
+        .backgroundColor(this.dialogueFormsOn() ? appState.accentColor : $r('app.color.reader_chip_bg'))
+        .borderRadius(13)
+        .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+        .constraintSize({ maxWidth: 150 })
+        .id(FQ_DIALOGUE_FORMS_ANCHOR_ID)
+        .onClick((): void => {
+          this.openDialogueFormsMenu();
+        })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
