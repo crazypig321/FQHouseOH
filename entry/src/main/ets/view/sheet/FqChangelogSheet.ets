@@ -23,6 +23,9 @@ export class FqChangelogEntry {
 
 /** 全部版本更新日志（新版本在前）。 */
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
+  new FqChangelogEntry('1.3.2', '2026-12-04', [
+    '修复进入播放页起播瞬间画面尺寸被拉扯闪变一下的问题',
+  ]),
   new FqChangelogEntry('1.3.1', '2026-12-04', [
     '短剧/漫剧详情页新增「同系列」版块：展示同系列其他季，点击直达该季详情',
     '播放新增「跨季续播」开关（设置-阅读与播放，默认关）：开启后本季最后一集播完自动接播同系列下一季',

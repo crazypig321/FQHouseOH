@@ -635,6 +635,16 @@ export struct PlayerPage {
   private lastVideoDw: number = 0;
   /** 上一次有效画面高（dh）。 */
   private lastVideoDh: number = 0;
+  /** 进页首集封面遮罩已撤（video-params 到达且矩形稳定后短延时置位）。
+   *  起播前沿用 9:16 回退矩形，非 9:16 片源首帧先落进错误几何的 surface，
+   *  params 到达矩形重算瞬间旧帧会被拉伸一下（可见闪变）——首集用封面
+   *  盖到矩形重算 + mpv 按新尺寸重呈现落地后再撤，过渡帧全部被遮住；
+   *  切集有上一集比例锁存矩形稳定，不受此延长影响。 */
+  @Local firstCoverHidden: boolean = false;
+  /** 首集封面撤除延时（params 首达后排；0 = 未排）。 */
+  private firstCoverRevealTimer: number = 0;
+  /** 首集封面安全兜底延时（起播 4s 未见 params 强制撤，防纯音频流永久遮罩）。 */
+  private firstCoverSafetyTimer: number = 0;
   /** 全屏顶栏电量百分比（0-100；时钟由 TextClock 自渲染）。 */
   @Local fsBatteryPercent: number = 0;
   /** 全屏顶栏充电中（chargingStatus=ENABLE）。 */
@@ -731,6 +741,14 @@ export struct PlayerPage {
     // 切集瞬间画面矩形不闪回 9:16 竖条（全屏横屏切集「先缩后撑」根因）
     this.player.stream.videoParams.listen((params): void => {
       if (params.dw > 0 && params.dh > 0) {
+        // 进页首集 params 首达：短延时撤封面（等矩形重算与 mpv 按新尺寸
+        // 重新呈现落地，撤早了会把回退几何旧帧被拉伸的过渡帧露出来）
+        if (!this.firstCoverHidden && this.firstCoverRevealTimer === 0) {
+          this.firstCoverRevealTimer = setTimeout((): void => {
+            this.firstCoverRevealTimer = 0;
+            this.firstCoverHidden = true;
+          }, 120);
+        }
         this.lastVideoDw = params.dw;
         this.lastVideoDh = params.dh;
       }
@@ -880,6 +898,14 @@ export struct PlayerPage {
       this.autoCacheTimer = 0;
       this.autoCacheTimerIndex = -1;
     }
+    if (this.firstCoverRevealTimer !== 0) {
+      clearTimeout(this.firstCoverRevealTimer);
+      this.firstCoverRevealTimer = 0;
+    }
+    if (this.firstCoverSafetyTimer !== 0) {
+      clearTimeout(this.firstCoverSafetyTimer);
+      this.firstCoverSafetyTimer = 0;
+    }
     if (this.danmakuTimer !== 0) {
       clearInterval(this.danmakuTimer);
       this.danmakuTimer = 0;
@@ -967,11 +993,14 @@ export struct PlayerPage {
           .width(this.videoRectWidth())
           .height(this.videoRectHeight())
 
-          if (this.errorMsg.length === 0 && this.loading) {
+          // 进页首集 params 就位前沿用封面盖住 9:16 回退矩形 → 实际比例矩形的
+          // 重算过渡（非 9:16 片源旧帧被拉伸的闪变帧全部被封面遮住）
+          if (this.errorMsg.length === 0 && (this.loading || this.firstPlayCoverPending())) {
             this.LoadingOverlay()
           }
 
-          if (this.errorMsg.length === 0 && !this.loading && this.player.state.buffering) {
+          if (this.errorMsg.length === 0 && !this.loading && !this.firstPlayCoverPending()
+            && this.player.state.buffering) {
             this.BufferingOverlay()
           }
 
@@ -1104,7 +1133,8 @@ export struct PlayerPage {
           }, this.settingsPage === 'danmaku' ? 380 : 330, false))
 
         // 中央播放/暂停按钮（非全屏渲染：点击才出现：暂停时常驻、播放 3s 后隐藏）
-        if (this.errorMsg.length === 0 && !this.loading && !this.sheetVisible && !this.fullScreen &&
+        if (this.errorMsg.length === 0 && !this.loading && !this.firstPlayCoverPending() &&
+          !this.sheetVisible && !this.fullScreen &&
           (!this.player.state.playing || this.centerBtnVisible)) {
           this.CenterPlayButton()
         }
@@ -3877,6 +3907,24 @@ export struct PlayerPage {
     return this.videoDw() > this.videoDh();
   }
 
+  /** 进页首集起播封面遮罩是否仍需延长（撤除时机见 firstCoverHidden 注释；
+   *  切集有上一集比例锁存矩形稳定，不延长）。 */
+  private firstPlayCoverPending(): boolean {
+    return !this.firstCoverHidden;
+  }
+
+  /** 首集封面安全兜底：起播后 4s 内 video-params 始终未到（纯音频流/解码异常）
+   *  也强制撤封面，避免永久遮罩。 */
+  private scheduleFirstCoverSafety(): void {
+    if (this.firstCoverHidden || this.firstCoverSafetyTimer !== 0) {
+      return;
+    }
+    this.firstCoverSafetyTimer = setTimeout((): void => {
+      this.firstCoverSafetyTimer = 0;
+      this.firstCoverHidden = true;
+    }, 4000);
+  }
+
   /** 打开播放设置（横屏全屏走右侧边栏，其余右上角菜单半模态）。 */
   private openSettings(): void {
     this.speedPreview = -1;
@@ -4870,6 +4918,8 @@ export struct PlayerPage {
     // 记录当前集流的 CENC key（空 = 明文/本地缓存/代理回退）：流式直连未起播
     // 的 eof 据此判定是否可回退后端代理
     this.streamKeyInUse = keyHex;
+    // 进页首集起播：排封面遮罩安全兜底（params 4s 未到也撤，防永久遮罩）
+    this.scheduleFirstCoverSafety();
     // surface 未就绪：暂存 Media 延到 onReady 回调补播（loading 保持 true 盖住空窗）；
     // 就绪则立即起播并关 loading
     if (this.surfaceReady) {
