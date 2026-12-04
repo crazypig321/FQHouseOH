@@ -24,8 +24,11 @@ import { FqReadStatsStore } from '../core/FqReadStatsStore';
 import { FqLocalBookStore } from '../core/FqLocalBookStore';
 import { FqShareKit } from '../utils/share/FqShareKit';
 import { FqBackend } from '../core/FqBackend';
-import { FqMediaItem, FqSearchTab, fqKindLabel } from '../model/FqModels';
-import { FqMediaCard } from '../view/FqMediaCard';
+import { FqMediaItem, FqSearchTab, fqKindLabel, fqKindToTab, FqBookDetail } from '../model/FqModels';
+import { FqShuqiBook, fqShuqiBookToDetail } from '../model/FqShuqiModels';
+import { FqDetailCacheEntry, fqDetailCacheGet } from '../core/FqDetailCache';
+import { FqSerialStatusStore } from '../core/FqSerialStatusStore';
+import { FqMediaCard, fqSerialStatusLabel, fqSerialStatusColor } from '../view/FqMediaCard';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { appState, AppState } from '../entryability/AppState';
 import { rowImmersiveModifier, stackImmersiveModifier } from '../utils/ModifierUtils';
@@ -44,8 +47,14 @@ const SHELF_PREF_NAME: string = 'fq_shelf_prefs';
 const SHELF_PREF_LAYOUT: string = 'layout';
 /** 书架排序偏好（0..7，见 sortMode）。 */
 const SHELF_PREF_SORT: string = 'sort';
-/** 书架筛选偏好：状态（0=全部 1=未看完 2=已看完）。 */
+/** 书架筛选偏好：阅读状态（0=全部 1=未看完 2=已看完）。 */
 const SHELF_PREF_FILTER_STATUS: string = 'filter_status';
+/** 书架筛选偏好：连载状态（0=全部 1=连载中 2=已完结）。 */
+const SHELF_PREF_FILTER_SERIAL: string = 'filter_serial';
+/** 连载状态筛选项文案（下标即 filterSerial 值；状态由持久缓存/详情缓存/后台联网补全，见 serialStatusOf）。 */
+const SHELF_FILTER_SERIAL_LABELS: string[] = ['全部', '连载中', '已完结', '停更'];
+/** 书旗详情缓存虚拟 kind（对齐 DetailPage FQ_SHUQI_CACHE_KIND：raw id 防与番茄纯数字 bookId 撞号）。 */
+const SHELF_SHUQI_CACHE_KIND: string = 'shuqi_book';
 /** 书架筛选偏好：来源（0=全部 1=本地 2=在线）。 */
 const SHELF_PREF_FILTER_SOURCE: string = 'filter_source';
 /** 书架筛选偏好：类目（0=全部 1=小说 2=短剧 3=漫剧 4=漫画 5=听书）。 */
@@ -79,14 +88,18 @@ class ShelfRow {
   readonly sub: string;
   /** 整书阅读百分比 0..100（封面右上角角标）；-1 = 无进度。 */
   readonly percent: number;
+  /** 连载状态（0 完结 / 1 连载中 / 4 停更；-1 未知）：封面右下角角标与连载筛选共用。 */
+  readonly serial: number;
 
-  constructor(id: string, kind: string, title: string, cover: string, sub: string, percent: number = -1) {
+  constructor(id: string, kind: string, title: string, cover: string, sub: string,
+    percent: number = -1, serial: number = -1) {
     this.id = id;
     this.kind = kind;
     this.title = title;
     this.cover = cover;
     this.sub = sub;
     this.percent = percent;
+    this.serial = serial;
   }
 }
 
@@ -153,8 +166,17 @@ export struct ShelfPage {
   @Local todayMinutesNum: number = 0;
   @Local importing: boolean = false;
   @Local visibleCount: number = 0;
-  /** 书架筛选：状态（0=全部 1=未看完 2=已看完，持久化，仅书架 tab）。 */
+  /** 书架筛选：阅读状态（0=全部 1=未看完 2=已看完，持久化，仅书架 tab）。 */
   @Local filterStatus: number = 0;
+  /** 书架筛选：连载状态（0=全部 1=连载中 2=已完结 3=停更，持久化，仅书架 tab；
+   *  状态由持久缓存/详情缓存/后台联网补全，见 serialStatusOf）。 */
+  @Local filterSerial: number = 0;
+  /** 连载状态会话缓存（kind:id → creationStatus，含未知 -1 负缓存）。 */
+  private serialStatusMemo: Map<string, number> = new Map<string, number>();
+  /** 连载状态后台补全进行中（防重入）。 */
+  private serialFetching: boolean = false;
+  /** 会话内已尝试联网补状态的条目（成功失败都记，避免反复重试）。 */
+  private serialFetchTried: Set<string> = new Set<string>();
   /** 书架筛选：来源（0=全部 1=本地 2=在线，持久化，仅书架 tab）。 */
   @Local filterSource: number = 0;
   /** 书架筛选：类目（0=全部 1=小说 2=短剧 3=漫剧 4=漫画 5=听书，持久化，仅书架 tab）。 */
@@ -220,6 +242,7 @@ export struct ShelfPage {
     FqBrowseStore.init(getContext(this));
     FqReadStatsStore.init(getContext(this));
     FqLocalBookStore.init(getContext(this));
+    FqSerialStatusStore.init(getContext(this));
     try {
       this.layoutPref = preferences.getPreferencesSync(getContext(this), { name: SHELF_PREF_NAME });
       const raw: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_LAYOUT, 0);
@@ -233,6 +256,10 @@ export struct ShelfPage {
       const rawStatus: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_FILTER_STATUS, 0);
       if (typeof rawStatus === 'number' && rawStatus >= 0 && rawStatus <= 2) {
         this.filterStatus = rawStatus;
+      }
+      const rawSerial: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_FILTER_SERIAL, 0);
+      if (typeof rawSerial === 'number' && rawSerial >= 0 && rawSerial <= 3) {
+        this.filterSerial = rawSerial;
       }
       const rawSource: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_FILTER_SOURCE, 0);
       if (typeof rawSource === 'number' && rawSource >= 0 && rawSource <= 2) {
@@ -296,6 +323,7 @@ export struct ShelfPage {
                   item: this.rowToMediaItem(row),
                   chipText: this.rowChip(row),
                   badgePercent: row.percent,
+                  serialStatus: row.serial,
                   onItemClick: (clicked: FqMediaItem): void => {
                     this.onRowTap(row);
                   },
@@ -309,7 +337,7 @@ export struct ShelfPage {
                 this.onRowLongPress(row);
               }))
           }, (row: ShelfRow, index: number): string =>
-            `${row.id}_${row.cover.length > 0 ? 'c' : 'n'}_${this.layout}_${row.percent}`)
+            `${row.id}_${row.cover.length > 0 ? 'c' : 'n'}_${this.layout}_${row.percent}_${row.serial}`)
         }
         .width('100%')
         .height('100%')
@@ -467,6 +495,7 @@ export struct ShelfPage {
   private rebuildRows(): void {
     const keyword: string = this.searchKeyword;
     const rows: ShelfRow[] = [];
+    const serialUnknowns: ShelfRow[] = [];
     if (this.currentTab === 0) {
       // 最近观看排序依据：浏览记录的 visitedAt
       const visitedAtMap: Map<string, number> = new Map<string, number>();
@@ -478,10 +507,17 @@ export struct ShelfPage {
       for (const entry of FqShelfStore.all()) {
         if (keyword.length === 0 || entry.title.includes(keyword)) {
           const percent: number = this.entryPercent(entry.id, entry.kind);
-          if (this.rowMatchesFilter(entry.id, entry.kind, percent)) {
+          // 连载状态：会话缓存 → 持久缓存（内存级，零读盘开销）；角标与筛选共用
+          const creationStatus: number = this.serialStatusOf(entry.kind, entry.id);
+          // 无本地状态的在线条目进后台补全队列（本地书无连载概念，跳过；书旗走 shuqiBook 链路）
+          if (creationStatus === -1 && !FqLocalBookStore.isLocalBookId(entry.id)) {
+            serialUnknowns.push(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
+              '', percent, -1));
+          }
+          if (this.rowMatchesFilter(entry.id, entry.kind, percent, creationStatus)) {
             entries.push(new ShelfSortEntry(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
               FqLocalBookStore.isLocalBookId(entry.id) ? '本地书籍' : fqKindLabel(entry.kind),
-              percent), addedIndex, visitedAtMap.get(entry.id) ?? 0));
+              percent, creationStatus), addedIndex, visitedAtMap.get(entry.id) ?? 0));
           }
         }
         addedIndex++;
@@ -506,6 +542,9 @@ export struct ShelfPage {
     }
     this.visibleCount = rows.length;
     this.dataSource.reload(rows);
+    if (this.currentTab === 0) {
+      this.scheduleSerialFetch(serialUnknowns);
+    }
   }
 
   /** 封面角标百分比 0..100（-1 无进度不显示）：
@@ -559,14 +598,16 @@ export struct ShelfPage {
     return '';
   }
 
-  /** 筛选是否生效（类目/状态/来源任一非「全部」；分组选择由标签行表达，不计入筛选 pill）。 */
+  /** 筛选是否生效（类目/阅读状态/连载状态/来源任一非「全部」；分组选择由标签行表达，不计入筛选 pill）。 */
   private hasActiveFilter(): boolean {
     return this.currentTab === 0
-      && (this.filterStatus !== 0 || this.filterSource !== 0 || this.filterKind !== 0);
+      && (this.filterStatus !== 0 || this.filterSerial !== 0 || this.filterSource !== 0
+        || this.filterKind !== 0);
   }
 
-  /** 书架行是否通过当前组合筛选（类目/状态/来源/分组 AND）。 */
-  private rowMatchesFilter(id: string, kind: string, percent: number): boolean {
+  /** 书架行是否通过当前组合筛选（类目/阅读状态/连载状态/来源/分组 AND；
+   *  creationStatus 为条目连载状态（0 完结 / 1 连载中 / 4 停更 / -1 未知），由 rebuildRows 恒定查询）。 */
+  private rowMatchesFilter(id: string, kind: string, percent: number, creationStatus: number): boolean {
     // 类目：小说 = 其余 kind 归小说（fqKindLabel 同映射）
     if (this.filterKind !== 0 && fqKindLabel(kind) !== SHELF_FILTER_KIND_LABELS[this.filterKind]) {
       return false;
@@ -576,6 +617,16 @@ export struct ShelfPage {
       return false;
     }
     if (this.filterStatus === 1 && percent >= 100) {
+      return false;
+    }
+    // 连载状态：取详情缓存 creationStatus；未知条目仅出现在「全部」
+    if (this.filterSerial === 1 && creationStatus !== 1) {
+      return false;
+    }
+    if (this.filterSerial === 2 && creationStatus !== 0) {
+      return false;
+    }
+    if (this.filterSerial === 3 && creationStatus !== 4) {
       return false;
     }
     const isLocal: boolean = FqLocalBookStore.isLocalBookId(id);
@@ -597,7 +648,7 @@ export struct ShelfPage {
     return true;
   }
 
-  /** 筛选 pill 标签：默认「筛选」，生效时组合类目/状态/来源维度（分组选择由分组标签行表达，不进 pill 文案）。 */
+  /** 筛选 pill 标签：默认「筛选」，生效时组合类目/阅读状态/连载状态/来源维度（分组选择由分组标签行表达，不进 pill 文案）。 */
   private filterPillLabel(): string {
     if (!this.hasActiveFilter()) {
       return '筛选';
@@ -611,6 +662,12 @@ export struct ShelfPage {
     }
     if (this.filterStatus === 2) {
       parts.push('已看完');
+    }
+    if (this.filterSerial === 1) {
+      parts.push('连载中');
+    }
+    if (this.filterSerial === 2) {
+      parts.push('已完结');
     }
     if (this.filterSource === 1) {
       parts.push('本地');
@@ -645,7 +702,7 @@ export struct ShelfPage {
     }
   }
 
-  /** 筛选菜单：类目/状态/来源级联 + 清除筛选（分组选择走胶囊下方的分组标签行）。 */
+  /** 筛选菜单：类目/阅读状态/连载状态/来源级联 + 清除筛选（分组选择走胶囊下方的分组标签行）。 */
   private openFilterMenu(): void {
     const items: Array<FqMenuItem> = [];
 
@@ -659,12 +716,22 @@ export struct ShelfPage {
 
     const statusLabels: string[] = ['全部', '未看完', '已看完'];
     const statusItem = new FqMenuItem();
-    statusItem.label = this.filterStatus === 0 ? '状态' : `状态 · ${statusLabels[this.filterStatus]}`;
+    statusItem.label = this.filterStatus === 0 ? '阅读状态'
+      : `阅读状态 · ${statusLabels[this.filterStatus]}`;
     statusItem.subItems = this.buildFilterEnumSubItems(statusLabels, this.filterStatus,
       (mode: number): void => {
         this.setFilterStatus(mode);
       });
     items.push(statusItem);
+
+    const serialItem = new FqMenuItem();
+    serialItem.label = this.filterSerial === 0 ? '连载状态'
+      : `连载状态 · ${SHELF_FILTER_SERIAL_LABELS[this.filterSerial]}`;
+    serialItem.subItems = this.buildFilterEnumSubItems(SHELF_FILTER_SERIAL_LABELS, this.filterSerial,
+      (mode: number): void => {
+        this.setFilterSerial(mode);
+      });
+    items.push(serialItem);
 
     const sourceLabels: string[] = ['全部', '本地', '在线'];
     const sourceItem = new FqMenuItem();
@@ -687,7 +754,7 @@ export struct ShelfPage {
     FqMenu.open(this.getUIContext(), SHELF_FILTER_ANCHOR_ID, items);
   }
 
-  /** 清除全部筛选：类目/状态/来源还原默认值（含持久化）；分组选择由标签行表达，不受影响。 */
+  /** 清除全部筛选：类目/阅读状态/连载状态/来源还原默认值（含持久化）；分组选择由标签行表达，不受影响。 */
   private clearAllFilters(): void {
     let changed: boolean = false;
     if (this.filterKind !== 0) {
@@ -698,6 +765,11 @@ export struct ShelfPage {
     if (this.filterStatus !== 0) {
       this.filterStatus = 0;
       this.persistFilterPref(SHELF_PREF_FILTER_STATUS, 0);
+      changed = true;
+    }
+    if (this.filterSerial !== 0) {
+      this.filterSerial = 0;
+      this.persistFilterPref(SHELF_PREF_FILTER_SERIAL, 0);
       changed = true;
     }
     if (this.filterSource !== 0) {
@@ -734,6 +806,102 @@ export struct ShelfPage {
     }
     this.filterStatus = mode;
     this.persistFilterPref(SHELF_PREF_FILTER_STATUS, mode);
+    this.rebuildRows();
+  }
+
+  private setFilterSerial(mode: number): void {
+    if (this.filterSerial === mode) {
+      return;
+    }
+    this.filterSerial = mode;
+    // 显式切换连载档位时清会话缓存重读持久缓存（后台补全完成/详情刷新后状态可能变化）
+    this.serialStatusMemo.clear();
+    this.persistFilterPref(SHELF_PREF_FILTER_SERIAL, mode);
+    this.rebuildRows();
+  }
+
+  /** 条目连载状态（0 完结 / 1 连载中 / 4 停更；-1 未知）：
+   *  会话缓存 → 持久缓存（联网补全后落盘，内存级查询零读盘）。
+   *  详情缓存与联网拉详情由后台队列 fetchSerialStatuses 补全，不在主线程同步读盘。 */
+  private serialStatusOf(kind: string, id: string): number {
+    const key: string = `${kind}:${id}`;
+    const memo: number | undefined = this.serialStatusMemo.get(key);
+    if (memo !== undefined) {
+      return memo;
+    }
+    const status: number = FqSerialStatusStore.get(kind, id);
+    this.serialStatusMemo.set(key, status);
+    return status;
+  }
+
+  /** 无本地连载状态的在线条目：后台逐条补状态（详情缓存 → 联网拉详情）写入持久缓存并刷新列表；
+   *  会话内每条只试一次（成功失败都记），书架 tab 专属、进行中防重入。 */
+  private scheduleSerialFetch(unknowns: ShelfRow[]): void {
+    if (this.currentTab !== 0 || this.serialFetching || unknowns.length === 0) {
+      return;
+    }
+    const queue: ShelfRow[] = [];
+    for (const row of unknowns) {
+      const key: string = `${row.kind}:${row.id}`;
+      if (this.serialFetchTried.has(key)) {
+        continue;
+      }
+      this.serialFetchTried.add(key);
+      queue.push(row);
+    }
+    if (queue.length === 0) {
+      return;
+    }
+    this.serialFetching = true;
+    this.fetchSerialStatuses(queue)
+      .then((): void => {
+        this.serialFetching = false;
+        this.refreshData();
+      });
+  }
+
+  /** 逐条补连载状态：先查详情缓存（曾打开过详情页的免请求；书旗走 shuqi_book 虚拟 kind + raw id），
+   *  无缓存再联网拉详情（书旗走 shuqiBook，番茄走 bookDetail）。 */
+  private async fetchSerialStatuses(queue: ShelfRow[]): Promise<void> {
+    for (const row of queue) {
+      if (this.currentTab !== 0) {
+        return;
+      }
+      const shuqi: boolean = row.id.startsWith('shuqi:');
+      const rawId: string = shuqi ? row.id.substring('shuqi:'.length) : row.id;
+      const cached: FqDetailCacheEntry | null =
+        fqDetailCacheGet(shuqi ? SHELF_SHUQI_CACHE_KIND : row.kind, rawId);
+      if (cached !== null
+        && (cached.detail.creationStatus === 0
+          || cached.detail.creationStatus === 1
+          || cached.detail.creationStatus === 4)) {
+        this.applySerialStatus(row.kind, row.id, cached.detail.creationStatus);
+        continue;
+      }
+      try {
+        await FqBackend.get().start(getContext(this));
+        if (shuqi) {
+          const book: FqShuqiBook = await FqBackend.get().shuqiBook(rawId);
+          const shuqiStatus: number = fqShuqiBookToDetail(book).creationStatus;
+          if (shuqiStatus >= 0) {
+            this.applySerialStatus(row.kind, row.id, shuqiStatus);
+          }
+        } else {
+          const detail: FqBookDetail = await FqBackend.get().bookDetail(row.id, fqKindToTab(row.kind));
+          if (detail.creationStatus === 0 || detail.creationStatus === 1 || detail.creationStatus === 4) {
+            this.applySerialStatus(row.kind, row.id, detail.creationStatus);
+          }
+        }
+      } catch (error) {
+        // 单条失败跳过，不阻断队列（本轮已记 tried，不再重试）
+      }
+    }
+  }
+
+  /** 状态落盘持久缓存 + 更新会话缓存 + 重建列表（角标渐进出现）。 */
+  private applySerialStatus(kind: string, id: string, status: number): void {
+    FqSerialStatusStore.put(kind, id, status);
+    this.serialStatusMemo.set(`${kind}:${id}`, status);
     this.rebuildRows();
   }
 
@@ -1981,6 +2149,24 @@ export struct ShelfPage {
               .borderRadius(3)
               .backgroundColor(appState.accentColor)
               .margin(3)
+          }
+          if (!appState.isBatchMode && fqSerialStatusLabel(row.serial).length > 0) {
+            // 连载状态角标：封面右下角（与 FqMediaCard 同语义配色）
+            Column() {
+              Text(fqSerialStatusLabel(row.serial))
+                .fontSize(8)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .maxLines(1)
+                .padding({ left: 3, right: 3, top: 1, bottom: 1 })
+                .borderRadius(3)
+                .backgroundColor(fqSerialStatusColor(row.serial))
+                .margin(2)
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .alignItems(HorizontalAlign.End)
           }
         }
         .width(60)

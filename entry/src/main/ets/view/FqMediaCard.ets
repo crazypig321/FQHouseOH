@@ -10,6 +10,31 @@ import { FqColorUtils } from '../utils/FqColorUtils';
 
 const MARGIN_LABEL: Length = 5
 
+/** 连载状态角标文案（0 已完结 / 1 连载中 / 4 停更；其余空不显示）。 */
+export function fqSerialStatusLabel(status: number): string {
+  if (status === 0) {
+    return '已完结';
+  }
+  if (status === 1) {
+    return '连载中';
+  }
+  if (status === 4) {
+    return '停更';
+  }
+  return '';
+}
+
+/** 连载状态角标底色（半透明语义色，白字可读）：完结蓝 / 连载绿 / 停更灰。 */
+export function fqSerialStatusColor(status: number): string {
+  if (status === 0) {
+    return '#B32196F3';
+  }
+  if (status === 1) {
+    return '#B34CAF50';
+  }
+  return '#B390A4AE';
+}
+
 @ComponentV2
 export struct FqMediaCard {
   @Param item: FqMediaItem = fqEmptyMediaItem();
@@ -22,6 +47,8 @@ export struct FqMediaCard {
   @Param chipText: string = '';
   /** 整书阅读百分比 0..100（封面右上角渐变角标）；-1 = 无进度不显示。 */
   @Param badgePercent: number = -1;
+  /** 连载状态（0 完结 / 1 连载 / 4 停更；-1 未知不显示）：封面右下角角标（书架封面用）。 */
+  @Param serialStatus: number = -1;
 
   build() {
     Column({ space: 6 }) {
@@ -113,6 +140,26 @@ export struct FqMediaCard {
               .padding({ left: 5, right: 5, top: 2, bottom: 2 })
               .borderRadius(5)
               .backgroundColor('#B81C1B1A')
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.End)
+          .alignItems(HorizontalAlign.End)
+          .padding(MARGIN_LABEL)
+          .transition(TransitionEffect.OPACITY)
+        }
+        if (!this.batchMode && this.item.ep.length === 0
+          && fqSerialStatusLabel(this.serialStatus).length > 0) {
+          // 连载状态角标：封面右下角（与集数文案同位互斥；未知不显示）
+          Column() {
+            Text(fqSerialStatusLabel(this.serialStatus))
+              .fontSize(9)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .maxLines(1)
+              .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+              .borderRadius(5)
+              .backgroundColor(fqSerialStatusColor(this.serialStatus))
           }
           .width('100%')
           .height('100%')
