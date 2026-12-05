@@ -22,8 +22,9 @@ export struct FqPlayerSettingsSheet {
   @Param danmakuOn: boolean = true;
   /** 解码方式（true 硬解 ohcodec / false 软解 FFmpeg）。 */
   @Param hwdecOn: boolean = true;
-  /** 画面铺满（true 铺满屏幕 / false 原始尺寸）。 */
+  /** 画面比例（true 铺满屏幕 / false 原始比例）。 */
   @Param fillScreen: boolean = false;
+  @Param showCleanScreen: boolean = false;
   // ---- 弹幕设置参数 ----
   /** 「显示区域」行语义：true 横屏片源；false 竖屏片源。 */
   @Param danmakuIsLandscape: boolean = false;
@@ -136,6 +137,7 @@ export struct FqPlayerSettingsSheet {
         danmakuOn: this.danmakuOn,
         hwdecOn: this.hwdecOn,
         fillScreen: this.fillScreen,
+        showCleanScreen: this.showCleanScreen,
         speedCommit: (value: number): void => {
           this.speedCommit(value);
         },
