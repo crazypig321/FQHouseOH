@@ -652,7 +652,8 @@ export struct ReaderPage {
     });
   }
 
-  /** 标题栏听书：携当前章进入听书页，从当前正在看的段落开始听（字幕定位失败回退章首）。 */
+  /** 标题栏听书：携当前章进入听书页，从当前正在看的段落开始听（字幕定位失败回退章首）；
+   *  覆盖跳转（替换栈顶）：返回不再回到旧阅读页，避免阅读页重建后进度与听书不一致。 */
   private openListenFromReader(): void {
     if (this.chapters.length === 0) {
       promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
@@ -665,7 +666,7 @@ export struct ReaderPage {
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = this.chapterIndex;
     ListenNavParams.startCueText = this.currentReadingParaText();
-    NavPathUtils.push(ROUTE_LISTEN);
+    NavPathUtils.replace(ROUTE_LISTEN);
   }
 
   /** 当前阅读位置段落原文（翻页取页首段、上下滚动取首可见段），供听书页字幕定位起播点。 */
