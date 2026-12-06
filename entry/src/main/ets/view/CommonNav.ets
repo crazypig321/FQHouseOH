@@ -23,6 +23,7 @@ import { LengthMetrics } from '@kit.ArkUI';
 import { themeUtils } from '../utils/ThemeUtils';
 import { FqColorUtils } from '../utils/FqColorUtils';
 import { FqWindowManager } from '../utils/FqWindowManager';
+import { fqHdsMenuActionRecent, fqWrapHdsMenuActions } from '../model/FqNavModels';
 
 export function titleBarOf(mainTitle: ResourceStr, subTitle?: ResourceStr,
   menus?: Array<HdsNavigationMenuItemOptions>, bottomBuilder?: BottomBuilderParams): TitleBarContentOptions {
@@ -35,7 +36,7 @@ export function titleBarOf(mainTitle: ResourceStr, subTitle?: ResourceStr,
   };
   if (menus !== undefined && menus.length > 0) {
     options.menu = {
-      value: menus
+      value: fqWrapHdsMenuActions(menus)
     };
   }
   options.bottomBuilder = bottomBuilder
@@ -146,6 +147,10 @@ export struct CommonNav {
       return;
     }
     const now: number = Date.now();
+    // 菜单项 action 刚触发（350ms 内）说明这是点菜单图标起的第二击，不回顶也不记双击
+    if (fqHdsMenuActionRecent(350)) {
+      return;
+    }
     if (this.lastTitleTapTime > 0 && now - this.lastTitleTapTime <= 300) {
       this.lastTitleTapTime = 0;
       this.scroller.scrollTo({ xOffset: 0, yOffset: this.scrollToTopYOffset, animation: { duration: 300, curve: Curve.EaseOut } });
@@ -179,7 +184,13 @@ export struct CommonNav {
     const up: TouchObject = event.changedTouches[0];
     // 位移超阈值视为滑动/拖拽，不触发单击
     if (Math.abs(up.x - downX) <= 10 && Math.abs(up.y - downY) <= 10 && this.inTitleTapBand(up)) {
-      this.onTitleTap();
+      // 菜单图标超出右侧 130vp 避让带时，点菜单项同时命中本触带检测；菜单 action（native）
+      // 与本回调先后次序不定，延迟一拍后按「菜单 action 是否刚触发」让位，避免点菜单项误跳详情页
+      setTimeout((): void => {
+        if (!fqHdsMenuActionRecent(200)) {
+          this.onTitleTap();
+        }
+      }, 120);
     }
   }
 

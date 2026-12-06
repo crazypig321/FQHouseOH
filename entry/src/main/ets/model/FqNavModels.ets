@@ -11,6 +11,47 @@ import { appState } from '../entryability/AppState';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
 
 export const ROUTE_SEARCH: string = 'search';
+
+/** 最近一次 HDS 标题栏菜单项 action 触发时刻（ms，fqWrapHdsMenuActions 包装时记录）。
+ *  CommonNav 标题单击/双击回顶靠 onTouch 触带检测（HDS 标题栏为 native 组件无点击 API），
+ *  右侧菜单按钮只避让 130vp，菜单图标更多时点菜单项会同时命中触带检测——
+ *  触带检测据此时间戳让位（菜单 action 刚触发则不当作标题点击）。 */
+let lastHdsMenuActionAt: number = 0;
+
+/** HDS 标题栏菜单项 action 是否在 withinMs 内刚触发（CommonNav 触带检测让位用）。 */
+export function fqHdsMenuActionRecent(withinMs: number): boolean {
+  return Date.now() - lastHdsMenuActionAt < withinMs;
+}
+
+/** 统一包装标题栏菜单 action：触发时记录时刻（全部标题栏构造点经此包装；
+ *  菜单 content 仅 icon/label/action 三字段，原样拷贝 + 包一层时间戳，
+ *  HDS 菜单项挂载冻结对闭包 action 无影响）。 */
+export function fqWrapHdsMenuActions(menus: Array<HdsNavigationMenuItemOptions>):
+  Array<HdsNavigationMenuItemOptions> {
+  const wrapped: Array<HdsNavigationMenuItemOptions> = [];
+  for (const item of menus) {
+    const src = item.content;
+    if (src === undefined) {
+      wrapped.push(item);
+      continue;
+    }
+    const srcAction: (() => void) | undefined = src.action;
+    wrapped.push({
+      content: {
+        icon: src.icon,
+        label: src.label,
+        action: (): void => {
+          lastHdsMenuActionAt = Date.now();
+          if (srcAction !== undefined) {
+            srcAction();
+          }
+        },
+      },
+    });
+  }
+  return wrapped;
+}
+
 export const ROUTE_DETAIL: string = 'detail';
 export const ROUTE_RANK: string = 'rank';
 /** 作者主页。 */
@@ -240,7 +281,7 @@ export function FqTitleBarMenuOptions(mainTitle: ResourceStr, menuIcon: Resource
   }];
   const content: TitleBarContentOptions = {
     title: title,
-    menu: { value: menus },
+    menu: { value: fqWrapHdsMenuActions(menus) },
   };
   return content;
 }
@@ -274,7 +315,7 @@ export function FqTitleBarTwoMenusOptions(mainTitle: ResourceStr,
   }];
   const content: TitleBarContentOptions = {
     title: title,
-    menu: { value: menus },
+    menu: { value: fqWrapHdsMenuActions(menus) },
   };
   return content;
 }
@@ -366,7 +407,7 @@ export function FqTitleBarOptions(mainTitle: ResourceStr, showSearch: boolean,
     });
   }
   if (menus.length > 0) {
-    content.menu = { value: menus };
+    content.menu = { value: fqWrapHdsMenuActions(menus) };
   }
   if (bottomBuilder !== undefined) {
     content.bottomBuilder = bottomBuilder;
