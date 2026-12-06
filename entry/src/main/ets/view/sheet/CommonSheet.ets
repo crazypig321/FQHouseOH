@@ -18,9 +18,10 @@ import { CommonSearch } from '../CommonCom';
 import { CommonNav } from '../CommonNav';
 import { SymbolGlyphModifier, uiMaterial } from '@kit.ArkUI';
 
-/** 通用 bindSheet 参数：拖拽条 + 关闭回调 + 可选高度（默认 600）；前景光感模糊可选关闭。 */
+/** 通用 bindSheet 参数：拖拽条 + 关闭回调 + 可选高度（默认 600）；前景光感模糊可选关闭；
+ *  interceptDismiss 返回 true 时消费本次关闭动作（返回手势/下拉），sheet 保持打开。 */
 export function FqSheetOptions(onClose: () => void, height?: SheetSize | Length,
-  foregroundBlur: boolean = true): SheetOptions {
+  foregroundBlur: boolean = true, interceptDismiss?: () => boolean): SheetOptions {
   const options: SheetOptions = {
     height: height === undefined ? 600 : height,
     dragBar: true,
@@ -31,6 +32,9 @@ export function FqSheetOptions(onClose: () => void, height?: SheetSize | Length,
       style: uiMaterial.ImmersiveStyle.ULTRA_THICK,
     }),
     shouldDismiss: (sheetDismiss: SheetDismiss): void => {
+      if (interceptDismiss !== undefined && interceptDismiss()) {
+        return;
+      }
       sheetDismiss.dismiss();
       onClose();
     },

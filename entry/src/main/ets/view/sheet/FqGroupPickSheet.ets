@@ -119,7 +119,8 @@ export struct FqGroupPickSheet {
               this.pick(group.id, group.name);
             })
           }
-        }, (group: FqShelfGroup): string => group.id)
+        // key 含名称/加锁位：锁与重命名即时刷新（仅 id 相同会被 ForEach 复用旧行不重渲染）
+        }, (group: FqShelfGroup): string => group.id + '_' + group.name + (group.locked ? '_1' : '_0'))
 
         if (this.groups.length === 0) {
           ListItem() {

@@ -469,12 +469,19 @@ export struct ShelfPage {
       .width('100%')
       .height('100%')
       // 分组 sheet：assign=多选归组 / manage=分组管理（共用单 bindSheet）
+      // 批量模式中返回/下拉先退批量模式，再次返回才关闭 sheet
       .bindSheet(this.groupSheetVisible, this.GroupSheetBuilder(),
         FqSheetOptions((): void => {
           this.exitGroupSortMode();
           this.exitGroupBatchMode();
           this.groupSheetVisible = false;
-        }, 480))
+        }, 480, true, (): boolean => {
+          if (this.groupBatchMode) {
+            this.exitGroupBatchMode();
+            return true;
+          }
+          return false;
+        }))
     }
   }
 
@@ -1035,12 +1042,14 @@ export struct ShelfPage {
     this.sortGroups = [];
   }
 
-  /** 长按分组行进入批量模式（批量中长按切换勾选）。 */
+  /** 长按分组行进入批量模式（批量中长按切换勾选；进入/退出带淡入淡出动画）。 */
   private onGroupRowLongPress(group: FqShelfGroup): void {
     if (!this.groupBatchMode) {
       this.exitGroupSortMode();
-      this.groupBatchMode = true;
-      this.groupBatchIds = [group.id];
+      this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
+        this.groupBatchMode = true;
+        this.groupBatchIds = [group.id];
+      });
       return;
     }
     this.toggleGroupBatch(group.id);
@@ -1058,9 +1067,15 @@ export struct ShelfPage {
     this.groupBatchIds = next;
   }
 
-  /** 退出分组批量模式。 */
+  /** 退出分组批量模式（带淡出动画；非批量态直接返回）。 */
   private exitGroupBatchMode(): void {
-    this.groupBatchMode = false;
+    if (!this.groupBatchMode) {
+      this.groupBatchIds = [];
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
+      this.groupBatchMode = false;
+    });
     this.groupBatchIds = [];
   }
 
@@ -1136,6 +1151,38 @@ export struct ShelfPage {
     }
     this.exitGroupBatchMode();
     this.showToast(`已加锁 ${targets.length} 个分组`);
+  }
+
+  /** 批量取消加锁所选分组（已锁的才解锁；验证一次覆盖全部）。 */
+  private batchUnlockSelectedGroups(): void {
+    const ids: string[] = this.groupBatchIds.slice();
+    if (ids.length === 0) {
+      this.showToast('请先选择分组');
+      return;
+    }
+    const targets: FqShelfGroup[] = [];
+    for (const group of this.sheetGroups) {
+      if (group.locked && ids.indexOf(group.id) !== -1) {
+        targets.push(group);
+      }
+    }
+    if (targets.length === 0) {
+      this.showToast('所选分组均未加锁');
+      return;
+    }
+    DialogManager.ShowConfirm('取消加锁',
+      `取消加锁选中的 ${targets.length} 个分组后，组内作品将恢复在书架、搜索和浏览历史中显示。`,
+      '取消加锁', (): void => {
+        FqGroupLock.verifyGroupAccess((): void => {
+          for (const group of targets) {
+            FqShelfGroupStore.setLocked(group.id, false);
+          }
+          this.exitGroupBatchMode();
+          this.showToast(`已取消 ${targets.length} 个分组的加锁`);
+        }, (): void => {
+          this.showToast('验证未通过');
+        });
+      }, '暂不');
   }
 
   /** 批量删除所选分组（含加锁分组时先验证，验证一次覆盖全部）。 */
@@ -1396,7 +1443,7 @@ export struct ShelfPage {
   /** 分组 sheet（assign 归组 / manage 管理，共用单 bindSheet）。
    *  HDS 标题栏菜单为挂载期静态配置（结构变更不重应用，同 FqCacheSheet）：
    *  按 mode 走 if/else 分支整树重建，右上角按钮组随模式正确挂载——
-   *  manage = 新建/排序/关闭，assign = 新建/移出分组/关闭。 */
+   *  manage = 新建/排序/关闭，assign = 新建/移出分组/关闭（公共 FqGroupPickSheet）。 */
   @Builder
   private GroupSheetBuilder() {
     if (this.groupSheetMode === 'assign') {
@@ -1406,143 +1453,255 @@ export struct ShelfPage {
     }
   }
 
-  /** CommonSheet 宿主（两分支同构：靠 if/else 分支互换强制整树重建）。 */
+  /** sheet 宿主（靠 if/else 分支互换强制整树重建：assign = 公共选分组 sheet，manage = CommonSheet）。 */
   @Builder
   private GroupSheetHost() {
-    CommonSheet({
-      sheetTitle: this.groupSheetMode === 'assign' ? '移入分组' : '分组管理',
-      showAdd: true,
-      addClick: (): void => {
-        this.promptCreateGroup();
-      },
-      showOrder: this.groupSheetMode === 'manage',
-      orderActive: this.groupSortMode,
-      orderClick: (): void => {
-        if (this.groupSortMode) {
+    if (this.groupSheetMode === 'assign') {
+      FqGroupPickSheet({
+        sheetTitle: '移入分组',
+        showRemove: true,
+        pick: (groupId: string, groupName: string): void => {
+          this.assignSelectedTo(groupId, groupName);
+        },
+        removeClick: (): void => {
+          this.removeSelectedFromGroup();
+        },
+        addClick: (): void => {
+          this.promptCreateGroup();
+        },
+        closeClick: (): void => {
           this.exitGroupSortMode();
-        } else {
-          this.enterGroupSortMode();
-        }
-      },
-      showRemove: this.groupSheetMode === 'assign',
-      removeClick: (): void => {
-        this.removeSelectedFromGroup();
-      },
-      showClose: true,
-      closeClick: (): void => {
-        this.exitGroupSortMode();
-        this.groupSheetVisible = false;
-      },
-    }) {
-      Column() {
-
-        List() {
-          if (this.groupSheetMode === 'manage' && this.groupSortMode) {
-            ForEach(this.sortGroups, (group: FqShelfGroup, index: number) => {
-              ListItem() {
-                Row({ space: 12 }) {
-                  Text((index + 1).toString())
-                    .fontSize(13)
-                    .fontColor($r('sys.color.font_tertiary'))
-                    .width(20)
-                    .textAlign(TextAlign.Center)
-                  Text(group.name)
-                    .fontSize(15)
-                    .fontColor($r('sys.color.font_primary'))
-                    .maxLines(1)
-                    .textOverflow({ overflow: TextOverflow.Ellipsis })
-                    .layoutWeight(1)
-                  SymbolGlyph($r('sys.symbol.chevron_up'))
-                    .fontSize(14)
-                    .fontColor([$r('sys.color.icon_secondary')])
-                    .onClick(() => {
-                      this.moveSortGroup(index, -1);
-                    })
-                  SymbolGlyph($r('sys.symbol.chevron_down'))
-                    .fontSize(14)
-                    .fontColor([$r('sys.color.icon_secondary')])
-                    .onClick(() => {
-                      this.moveSortGroup(index, 1);
-                    })
-                  SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
-                    .fontSize(14)
-                    .fontColor([$r('sys.color.icon_secondary')])
-                    .onClick(() => {
-                      this.openSortGroupJump(index);
-                    })
-                }
-                .width('100%')
-                .height(52)
-                .padding({ left: 20, right: 20 })
-              }
-            }, (group: FqShelfGroup, index: number): string => group.id + '_' + index.toString())
+          this.exitGroupBatchMode();
+          this.groupSheetVisible = false;
+        },
+      })
+    } else {
+      CommonSheet({
+        sheetTitle: '分组管理',
+        showAdd: true,
+        addClick: (): void => {
+          this.promptCreateGroup();
+        },
+        showOrder: true,
+        orderActive: this.groupSortMode,
+        orderClick: (): void => {
+          if (this.groupSortMode) {
+            this.exitGroupSortMode();
           } else {
-            ForEach(this.sheetGroups, (group: FqShelfGroup) => {
-              ListItem() {
-                Row() {
-                  Column({ space: 2 }) {
-                    Row({ space: 4 }) {
-                      Text(group.name)
-                        .fontSize(15)
-                        .fontColor($r('sys.color.font_primary'))
-                        .maxLines(1)
-                        .textOverflow({ overflow: TextOverflow.Ellipsis })
-                      if (group.locked) {
-                        SymbolGlyph($r('sys.symbol.lock'))
-                          .fontSize(11)
-                          .fontColor([$r('sys.color.icon_tertiary')])
-                      }
-                    }
-                    Text(`${this.groupShelfCount(group.id)} 本`)
-                      .fontSize(12)
-                      .fontColor($r('sys.color.font_secondary'))
+            this.enterGroupSortMode();
+          }
+        },
+        showClose: true,
+        closeClick: (): void => {
+          this.exitGroupSortMode();
+          this.exitGroupBatchMode();
+          this.groupSheetVisible = false;
+        },
+      }) {
+        Stack({ alignContent: Alignment.Bottom }) {
+          List() {
+            if (this.groupSortMode) {
+              ForEach(this.sortGroups, (group: FqShelfGroup, index: number) => {
+                ListItem() {
+                  Row({ space: 12 }) {
+                    Text((index + 1).toString())
+                      .fontSize(13)
+                      .fontColor($r('sys.color.font_tertiary'))
+                      .width(20)
+                      .textAlign(TextAlign.Center)
+                    Text(group.name)
+                      .fontSize(15)
+                      .fontColor($r('sys.color.font_primary'))
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                      .layoutWeight(1)
+                    SymbolGlyph($r('sys.symbol.chevron_up'))
+                      .fontSize(14)
+                      .fontColor([$r('sys.color.icon_secondary')])
+                      .onClick(() => {
+                        this.moveSortGroup(index, -1);
+                      })
+                    SymbolGlyph($r('sys.symbol.chevron_down'))
+                      .fontSize(14)
+                      .fontColor([$r('sys.color.icon_secondary')])
+                      .onClick(() => {
+                        this.moveSortGroup(index, 1);
+                      })
+                    SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
+                      .fontSize(14)
+                      .fontColor([$r('sys.color.icon_secondary')])
+                      .onClick(() => {
+                        this.openSortGroupJump(index);
+                      })
                   }
-                  .layoutWeight(1)
-                  .alignItems(HorizontalAlign.Start)
-                  if (this.groupSheetMode === 'manage') {
-                    SymbolGlyph($r('sys.symbol.chevron_right'))
-                      .fontSize(12)
-                      .fontColor([$r('sys.color.icon_tertiary')])
-                  }
-                }
-                .width('100%')
-                .constraintSize({ minHeight: 52 })
-                .padding({ top: 6, bottom: 6, left: 20, right: 20 })
-                .id(SHELF_GROUP_ROW_ANCHOR_PREFIX + group.id)
-                .onClick(() => {
-                  if (this.groupSheetMode === 'assign') {
-                    this.assignSelectedTo(group.id, group.name);
-                  } else {
-                    this.openGroupManageMenu(group, SHELF_GROUP_ROW_ANCHOR_PREFIX + group.id);
-                  }
-                })
-              }
-            }, (group: FqShelfGroup): string => group.id)
-
-            if (this.sheetGroups.length === 0) {
-              ListItem() {
-                Text(this.groupSheetMode === 'assign' ? '还没有分组，点右上角 + 新建一个吧' : '还没有分组')
-                  .fontSize(13)
-                  .fontColor($r('sys.color.font_secondary'))
                   .width('100%')
-                  .textAlign(TextAlign.Center)
-                  .padding({ top: 24, bottom: 24 })
+                  .height(52)
+                  .padding({ left: 20, right: 20 })
+                }
+              }, (group: FqShelfGroup, index: number): string => group.id + '_' + index.toString())
+            } else {
+              ForEach(this.sheetGroups, (group: FqShelfGroup) => {
+                ListItem() {
+                  Row() {
+                    if (this.groupBatchMode) {
+                      SymbolGlyph(this.groupBatchIds.indexOf(group.id) !== -1
+                        ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
+                        .fontSize(22)
+                        .fontColor([this.groupBatchIds.indexOf(group.id) !== -1
+                          ? appState.accentColor : $r('sys.color.icon_tertiary')])
+                        .margin({ right: 12 })
+                        .transition(TransitionEffect.OPACITY)
+                    }
+                    Column({ space: 2 }) {
+                      Row({ space: 4 }) {
+                        Text(group.name)
+                          .fontSize(15)
+                          .fontColor($r('sys.color.font_primary'))
+                          .maxLines(1)
+                          .textOverflow({ overflow: TextOverflow.Ellipsis })
+                        if (group.locked) {
+                          SymbolGlyph($r('sys.symbol.lock'))
+                            .fontSize(11)
+                            .fontColor([$r('sys.color.icon_tertiary')])
+                        }
+                      }
+                      Text(`${this.groupShelfCount(group.id)} 本`)
+                        .fontSize(12)
+                        .fontColor($r('sys.color.font_secondary'))
+                    }
+                    .layoutWeight(1)
+                    .alignItems(HorizontalAlign.Start)
+                    if (!this.groupBatchMode) {
+                      SymbolGlyph($r('sys.symbol.chevron_right'))
+                        .fontSize(12)
+                        .fontColor([$r('sys.color.icon_tertiary')])
+                        .transition(TransitionEffect.OPACITY)
+                    }
+                  }
+                  .width('100%')
+                  .constraintSize({ minHeight: 52 })
+                  .padding({ top: 6, bottom: 6, left: 20, right: 20 })
+                  .id(SHELF_GROUP_ROW_ANCHOR_PREFIX + group.id)
+                  .onClick(() => {
+                    if (this.groupBatchMode) {
+                      this.toggleGroupBatch(group.id);
+                    } else {
+                      this.openGroupManageMenu(group, SHELF_GROUP_ROW_ANCHOR_PREFIX + group.id);
+                    }
+                  })
+                  .gesture(LongPressGesture()
+                    .onAction((): void => {
+                      this.onGroupRowLongPress(group);
+                    }))
+                }
+              // key 含名称/加锁位：锁与重命名即时刷新（仅 id 相同会被 ForEach 复用旧行不重渲染）
+              }, (group: FqShelfGroup): string => group.id + '_' + group.name + (group.locked ? '_1' : '_0'))
+
+              if (this.sheetGroups.length === 0) {
+                ListItem() {
+                  Text('还没有分组')
+                    .fontSize(13)
+                    .fontColor($r('sys.color.font_secondary'))
+                    .width('100%')
+                    .textAlign(TextAlign.Center)
+                    .padding({ top: 24, bottom: 24 })
+                }
               }
             }
           }
+          .width('100%')
+          .height('100%')
+          .scrollBar(BarState.Off)
+          .divider({
+            strokeWidth: 0.6,
+            color: $r('sys.color.comp_divider'),
+            startMargin: 20,
+            endMargin: 20
+          })
+          .contentEndOffset(appState.bottomRect + (this.groupBatchMode ? SHELF_GROUP_BATCH_BAR_HEIGHT : 0))
+
+          // 批量模式底部操作栏（对齐书架页批量底栏样式）
+          if (this.groupBatchMode) {
+            Stack() {
+              CommonBlur()
+              Column({ space: 10 }) {
+                Row() {
+                  Text(`已选 ${this.groupBatchIds.length} 个分组`)
+                    .fontSize(13)
+                    .fontColor($r('sys.color.font_secondary'))
+                  Blank()
+                  Text('取消')
+                    .fontSize(16)
+                    .fontColor($r('sys.color.font_secondary'))
+                    .onClick(() => {
+                      this.exitGroupBatchMode();
+                    })
+                }
+                .width('100%')
+
+                Row({ space: 8 }) {
+                  Button(this.allGroupsBatchSelected() ? '取消全选' : '全选')
+                    .layoutWeight(1)
+                    .height(36)
+                    .fontSize(13)
+                    .padding({ left: 8, right: 8 })
+                    .fontWeight(FontWeight.Medium)
+                    .borderRadius(10)
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .fontColor($r('sys.color.font_primary'))
+                    .onClick(() => {
+                      this.toggleGroupBatchSelectAll();
+                    })
+                  Button('加锁')
+                    .layoutWeight(1)
+                    .height(36)
+                    .fontSize(13)
+                    .padding({ left: 8, right: 8 })
+                    .fontWeight(FontWeight.Medium)
+                    .borderRadius(10)
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .fontColor($r('sys.color.font_primary'))
+                    .onClick(() => {
+                      this.batchLockSelectedGroups();
+                    })
+                  Button('取消加锁')
+                    .layoutWeight(1)
+                    .height(36)
+                    .fontSize(13)
+                    .padding({ left: 8, right: 8 })
+                    .fontWeight(FontWeight.Medium)
+                    .borderRadius(10)
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .fontColor($r('sys.color.font_primary'))
+                    .onClick(() => {
+                      this.batchUnlockSelectedGroups();
+                    })
+                  Button('删除')
+                    .layoutWeight(1)
+                    .height(36)
+                    .fontSize(13)
+                    .padding({ left: 8, right: 8 })
+                    .fontWeight(FontWeight.Medium)
+                    .borderRadius(10)
+                    .backgroundColor($r('sys.color.comp_background_tertiary'))
+                    .fontColor($r('sys.color.font_primary'))
+                    .onClick(() => {
+                      this.batchDeleteSelectedGroups();
+                    })
+                }
+                .width('100%')
+              }
+              .width('100%')
+              .position({ bottom: 0 })
+              .padding({ top: 14, left: 16, right: 16, bottom: appState.bottomRect })
+              .transition(TransitionEffect.OPACITY)
+            }
+            .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 300, curve: Curve.EaseOut }))
+          }
         }
         .width('100%')
-        .layoutWeight(1)
-        .scrollBar(BarState.Off)
-        .divider({
-          strokeWidth: 0.6,
-          color: $r('sys.color.comp_divider'),
-          startMargin: 20,
-          endMargin: 20
-        })
+        .height('100%')
       }
-      .width('100%')
-      .height('100%')
     }
   }
 
@@ -2264,7 +2423,8 @@ export struct ShelfPage {
                   this.openGroupManageMenu(group, SHELF_GROUP_TAG_ANCHOR_PREFIX + group.id);
                 }))
             }
-          }, (group: FqShelfGroup): string => group.id)
+          // key 含名称/加锁位：锁与重命名即时刷新（仅 id 相同会被 ForEach 复用旧行不重渲染）
+          }, (group: FqShelfGroup): string => group.id + '_' + group.name + (group.locked ? '_1' : '_0'))
         }
         .listDirection(Axis.Horizontal)
         .width('100%')
