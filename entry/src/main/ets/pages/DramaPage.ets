@@ -13,14 +13,13 @@
  *   切回续播，surface 不销毁保活）；
  *   信息层（官方 cjc.xml）：药丸行（观看全集 / 选集）+ 剧名行（进详情）+
  *   类型 chips + 「第N集丨」简介展开 + AI 声明；选集走 FqStoryPanel 半模态；
- * - 看剧 / 漫剧：t8 / t24 海报网格（3 列深色卡片，点击直进播放页）；
+ * - 看剧 / 漫剧：t8 / t24 海报网格（随内容宽度调整列数，点击直进播放页）；
  * - 最近：观看历史（FqWatchedStore historyAll，全部/短剧/漫剧筛选，
  *   「已看到第N集」副标题）；收藏：书架短剧/漫剧（同款筛选与卡片）；
  * - 已看/续播直接写 FqWatchedStore，播放位置同时记入观看历史
  *   （recordHistory upsert，最近频道数据源，与播放页/听书视频页同链路）；
  * - 自动播放仅限「短剧主 Tab + 推荐频道 + 页面可见 + 应用前台」：
- *   主 Tab 切走经 @Monitor(currTabsIndex) 暂停（tabPaused 复位续播）；
- *   切频道 / 路由压顶分别经 channelPaused / visibilityPaused 暂停复位；
+ *   切主 Tab、频道或导航覆盖共用播放门控，只有推荐可见且用户没有手动暂停才续播；
  *   条件不满足时加载完成只 open 不起播（open(media, false)）；
  *   切后台走 backgroundPauseHandlers（不自动恢复）；常亮跟随可见性。
  */
@@ -83,6 +82,19 @@ const FQ_DRAMA_CHROME_FILTER_HEIGHT: number =
 /** 双击标签回顶：滚动距离不超过该值平滑回顶，超过直接跳顶
  *  （对齐目录 sheet 双击标题栏：远距离平滑滚动会逐行扫过中间条目，LazyForEach 反复建/销毁掉帧）。 */
 const FQ_DRAMA_TOP_SMOOTH_MAX: number = 1200;
+
+/** 四个海报网格共用的尺寸（vp）；以 100vp 为理想最小卡宽，最多展示 6 列。 */
+const FQ_DRAMA_GRID_SIDE_INSET: number = 16;
+const FQ_DRAMA_GRID_COLUMN_GAP: number = 12;
+const FQ_DRAMA_GRID_MIN_CARD_WIDTH: number = 100;
+const FQ_DRAMA_GRID_MAX_LANES: number = 6;
+
+function fqDramaGridLanes(contentWidthVp: number): number {
+  const available: number = contentWidthVp - 2 * FQ_DRAMA_GRID_SIDE_INSET;
+  const lanes: number = Math.floor((available + FQ_DRAMA_GRID_COLUMN_GAP) /
+    (FQ_DRAMA_GRID_MIN_CARD_WIDTH + FQ_DRAMA_GRID_COLUMN_GAP));
+  return Math.max(1, Math.min(FQ_DRAMA_GRID_MAX_LANES, lanes));
+}
 
 /** 边看边缓存日志标签（与播放页共用）。 */
 const FQ_AUTO_CACHE_LOG_TAG: string = 'FqAutoCache';
@@ -351,8 +363,8 @@ struct FqDramaPosterGrid {
       .width('100%')
       .height('100%')
       .cachedCount(3)
-      .lanes(this.lanes, 12)
-      .padding({ left: 16, right: 16 })
+      .lanes(this.lanes, FQ_DRAMA_GRID_COLUMN_GAP)
+      .padding({ left: FQ_DRAMA_GRID_SIDE_INSET, right: FQ_DRAMA_GRID_SIDE_INSET })
       .contentStartOffset(this.topInset)
       .contentEndOffset(this.bottomInset)
       .scrollBar(BarState.Off)
@@ -456,8 +468,8 @@ struct FqDramaHistoryGrid {
       .width('100%')
       .height('100%')
       .cachedCount(3)
-      .lanes(this.lanes, 12)
-      .padding({ left: 16, right: 16 })
+      .lanes(this.lanes, FQ_DRAMA_GRID_COLUMN_GAP)
+      .padding({ left: FQ_DRAMA_GRID_SIDE_INSET, right: FQ_DRAMA_GRID_SIDE_INSET })
       .contentStartOffset(this.topInset)
       .contentEndOffset(this.bottomInset)
       .scrollBar(BarState.Off)
@@ -479,9 +491,11 @@ export struct DramaPage {
   private pendingOpenMedia: Media | null = null;
   /** 当前频道（0 推荐 / 1 看剧 / 2 漫剧 / 3 最近 / 4 收藏）。 */
   @Local channelIndex: number = 0;
-  /** 看剧频道网格状态（t8 短剧，2 列）。 */
+  /** 四个网格根据实际内容区宽度共用列数；首帧测量前沿用原 3 列。 */
+  @Local gridLanes: number = 3;
+  /** 看剧频道网格状态（t8 短剧）。 */
   @Local watchGrid: FqDramaGridState = new FqDramaGridState();
-  /** 漫剧频道网格状态（t24 漫剧，3 列）。 */
+  /** 漫剧频道网格状态（t24 漫剧）。 */
   @Local manjuGrid: FqDramaGridState = new FqDramaGridState();
   /** 最近频道卡片（FqWatchedStore 观看历史）。 */
   @Local recentCards: FqDramaHistoryCardData[] = [];
@@ -522,14 +536,12 @@ export struct DramaPage {
   @Local relatedErrorMsg: string = '';
   /** 同系列加载令牌（切卡/重试作废旧请求）。 */
   private relatedLoadToken: number = 0;
-  /** 切离推荐频道时的自暂停（切回自动续播；用户手动暂停不置位）。 */
-  private channelPaused: boolean = false;
-  /** 主 Tab 切走时的自暂停（切回短剧主 Tab 自动续播）。 */
-  private tabPaused: boolean = false;
-  /** 页面当前可见（onVisibleAreaChange 维护；起播 guard 用）。 */
+  /** 推荐流的播放意图独立于 mpv 异步回报；离开频道仅暂歇，手动/后台暂停清除意图。 */
+  private feedPlayRequested: boolean = false;
+  private feedMediaOpened: boolean = false;
+  /** 播放要求同时满足可见区、导航和应用前后台。 */
   private pageVisible: boolean = true;
-  /** surface 未就绪时暂存媒体的起播方式（onReady 补播用）。 */
-  private pendingOpenAutoplay: boolean = true;
+  private pageCovered: boolean = false;
   /** 全局状态引用（@Monitor 监听 currTabsIndex 路径用）。 */
   @Local appStateUse: AppState = appState;
   /** feed 流条目（FqHomeFeed 聚合，触底翻页整体替换）。 */
@@ -592,8 +604,6 @@ export struct DramaPage {
   private hongguoStreamFailCount: number = 0;
   /** 已展开简介的条目 id（点击「展开/收起」增删）。 */
   @Local expandedIntroIds: string[] = [];
-  /** 可见性自暂停（切 Tab/路由压顶）：回到可见自动续播；用户手动暂停不置位。 */
-  private visibilityPaused: boolean = false;
   /** 切后台主动暂停回调（EntryAbility onBackground 调用）。 */
   private backgroundPause: () => void = (): void => {};
   /** 播放中常亮重申时间戳（20s 一次，抵御系统媒体中断后自动回收常亮锁）。 */
@@ -606,8 +616,10 @@ export struct DramaPage {
   /** 播放器播放/缓冲状态变化时同步屏幕常亮（播放恢复或缓冲结束重申常亮，暂停释放）。 */
   @Monitor('player.state.playing', 'player.state.buffering')
   onPlayerStateChange(): void {
-    const resuming: boolean = this.player.state.playing && !this.player.state.buffering;
-    this.syncKeepScreenOn(resuming);
+    if (this.surfaceReady && this.player.state.playing && (!this.shouldAutoPlay() || !this.feedPlayRequested)) {
+      this.player.pause();
+    }
+    this.syncKeepScreenOn(this.player.state.playing && !this.player.state.buffering);
   }
 
   aboutToAppear(): void {
@@ -622,9 +634,9 @@ export struct DramaPage {
       }
     });
     this.player.stream.position.listen((pos: number): void => {
-      if (pos > 0 && !this.episodeLoading) {
+      if (pos > 0 && this.feedMediaOpened && !this.episodeLoading && !this.directoryLoading && this.shouldAutoPlay()) {
         this.hasDisplayed = true;
-        this.videoStarted = true;
+        this.updateVideoStarted();
         const now: number = Date.now();
         if (now - this.lastKeepScreenReassertAt >= 20000) {
           this.lastKeepScreenReassertAt = now;
@@ -632,11 +644,13 @@ export struct DramaPage {
         }
       }
     });
-    // 切后台主动暂停（图标/状态一致，回前台不自动恢复）
+    this.player.stream.videoParams.listen((): void => {
+      this.updateVideoStarted();
+    });
+    // 切后台主动暂停，回前台不自动恢复。
     this.backgroundPause = (): void => {
-      this.player.pause();
-      this.saveCurrentProgress();
-      FqWindowManager.setKeepScreenOn('drama_feed', false);
+      this.feedPlayRequested = false;
+      this.pauseFeed();
     };
     appState.backgroundPauseHandlers.push(this.backgroundPause);
     // 冷启动优先读本地首屏缓存：秒出上次海报与信息层并立即起播，不再空等纯黑加载页。
@@ -674,8 +688,11 @@ export struct DramaPage {
     }
     this.markCurrentWatched();
     this.saveCurrentProgress();
+    this.feedPlayRequested = false;
+    this.pendingOpenMedia = null;
+    this.feedMediaOpened = false;
+    this.surfaceReady = false;
     FqWindowManager.setKeepScreenOn('drama_feed', false);
-    this.player.stop();
     this.player.destroy();
   }
 
@@ -711,10 +728,7 @@ export struct DramaPage {
   /** 推荐频道可见补激活：未进入前只铺缓存卡，真正进入推荐频道
    *  （短剧主 Tab + 页面可见 + 推荐频道）才拉目录与取流，杜绝未进入就主动获取播放数据。 */
   private maybeActivatePending(): void {
-    if (this.channelIndex !== 0 || this.activeIndex >= 0 || this.feedErrorMsg.length > 0) {
-      return;
-    }
-    if (!fqIsDramaTabActive() || !this.pageVisible || appState.appInBackground) {
+    if (this.activeIndex >= 0 || !this.shouldAutoPlay()) {
       return;
     }
     if (this.feedItems.length === 0) {
@@ -766,10 +780,12 @@ export struct DramaPage {
       // 翻页失败可见（fqapp：state.error 换错误页，不能静默谎称已到底）。
       if (this.feed.moreError.length > 0 && !this.feed.hasMore) {
         this.feedErrorMsg = this.feed.moreError;
+        this.pauseFeed();
       }
     } catch (error) {
       if (token === this.feedToken) {
         this.feedErrorMsg = fqErrorMessage(error);
+        this.pauseFeed();
       }
     } finally {
       this.loadMoreInFlight = false;
@@ -953,17 +969,17 @@ export struct DramaPage {
     this.watchGrid.loaded = false;
     this.manjuGrid.loaded = false;
     this.loadToken += 1;
-    this.player.stop();
+    this.resetFeedMedia();
+    this.feedPlayRequested = false;
     this.feedItems = [];
     this.activeIndex = -1;
     this.activeContentId = '';
-    this.videoStarted = false;
-    this.tabPaused = false;
-    this.channelPaused = false;
-    this.loadFeed();
+    this.feedLoadStarted = false;
+    this.feedErrorMsg = '';
+    this.maybeActivatePending();
   }
 
-  /** 主 Tab 切换：切走暂停存档（tabPaused），切回短剧主 Tab 自动续播。 */
+  /** 主 Tab 切换和频道切换共用同一套播放门控。 */
   @Monitor('appStateUse.currTabsIndex')
   onMainTabChange(): void {
     if (fqIsDramaTabActive()) {
@@ -975,25 +991,8 @@ export struct DramaPage {
       } else if (this.channelIndex === 2) {
         this.ensureGrid(this.manjuGrid, this.manjuGridSources());
       }
-      if (this.tabPaused) {
-        this.tabPaused = false;
-        if (this.channelIndex === 0) {
-          this.player.play();
-          FqWindowManager.setKeepScreenOn('drama_feed', this.pageVisible && !appState.appInBackground, true);
-          return;
-        }
-      }
-      this.syncKeepScreenOn(true);
-      return;
     }
-    FqWindowManager.setKeepScreenOn('drama_feed', false);
-    if (this.player.state.playing) {
-      this.tabPaused = true;
-      this.player.pause();
-      this.saveCurrentProgress();
-    } else {
-      this.tabPaused = false;
-    }
+    this.syncFeedPlayback();
   }
 
   /** 切换频道：离开推荐暂停存档、切回续播；目标频道懒加载数据。 */
@@ -1001,32 +1000,12 @@ export struct DramaPage {
     if (index === this.channelIndex) {
       return;
     }
-    const wasFeed: boolean = this.channelIndex === 0;
     this.channelIndex = index;
     appState.dramaChannelIndex = index;
-    if (wasFeed) {
-      FqWindowManager.setKeepScreenOn('drama_feed', false);
-      if (this.player.state.playing) {
-        this.channelPaused = true;
-        this.player.pause();
-        this.saveCurrentProgress();
-      } else {
-        this.channelPaused = false;
-      }
-    } else if (index === 0) {
-      if (this.channelPaused || this.visibilityPaused) {
-        this.channelPaused = false;
-        this.visibilityPaused = false;
-        this.player.play();
-        FqWindowManager.setKeepScreenOn('drama_feed', this.shouldAutoPlay(), true);
-      } else {
-        this.syncKeepScreenOn(true);
-      }
-      // 未进入时铺的缓存卡：切回推荐频道此刻才拉目录与取流
+    if (index === 0) {
       this.maybeActivatePending();
-    } else {
-      this.syncKeepScreenOn(index === 0);
     }
+    this.syncFeedPlayback();
     if (index === 1) {
       // 看剧网格：「自动切换」红果 catalog 优先（ID 与番茄互通），失败/熔断回退番茄 t8；
       // 「默认源」直接走番茄 t8 链路
@@ -1149,7 +1128,7 @@ export struct DramaPage {
 
   /** Swiper 卡片切换：激活新卡 + 倒数第 2 卡预取下一页。 */
   private onSwiperChange(index: number): void {
-    if (index === this.activeIndex) {
+    if (index === this.activeIndex || !this.shouldAutoPlay()) {
       return;
     }
     if (index >= this.feedItems.length - 2 && this.feed.hasMore) {
@@ -1168,7 +1147,8 @@ export struct DramaPage {
     // 离开的旧剧：实际播放过才标已看/存续播（activeContentId 尚未切换）
     this.markCurrentWatched();
     this.saveCurrentProgress();
-    this.player.stop();
+    this.resetFeedMedia();
+    this.feedPlayRequested = !appState.appInBackground;
     const token: number = ++this.loadToken;
     this.activeIndex = index;
     this.activeContentId = item.id;
@@ -1240,7 +1220,10 @@ export struct DramaPage {
     // 离开的旧集：实际播放过才标已看/存续播（activeEpisodeIndex 尚未切换）
     this.markCurrentWatched();
     this.saveCurrentProgress();
-    this.player.stop();
+    this.resetFeedMedia();
+    if (this.shouldAutoPlay()) {
+      this.feedPlayRequested = true;
+    }
     const token: number = ++this.loadToken;
     this.activeEpisodeIndex = index;
     this.episodeLoading = true;
@@ -1313,14 +1296,14 @@ export struct DramaPage {
     }
   }
 
-  /** 起播准备公共段：清加载态、关听书、转 startPlayback（open/暂存）。 */
+  /** 取流完成只入队；真正打开视频前重新验证可见性和 Surface。 */
   private beginPlayback(url: string, startSec: number, keyHex: string): void {
     this.episodeLoading = false;
-    // 播放视频即停止听书（fqAudioSession 完整关闭链路）
-    if (fqAudioSession.hasSession) {
-      fqAudioSession.close();
-    }
-    this.startPlayback(url, startSec, keyHex);
+    this.streamKeyInUse = keyHex;
+    this.pendingOpenMedia = startSec > 0
+      ? new Media(url, { start: startSec, decryptionKey: keyHex })
+      : new Media(url, { decryptionKey: keyHex });
+    this.syncFeedPlayback();
   }
 
   /** 流式直连失败的后端代理回退（整集下载 + /src/ 供流，mpv 拉明文无需 key）。 */
@@ -1344,78 +1327,78 @@ export struct DramaPage {
     }
   }
 
-  /** 自动起播上下文：短剧主 Tab + 推荐频道 + 页面可见 + 应用前台；
-    * 条件不满足时加载完成只 open 不起播（避免切页/切频道后仍有声音）。 */
+  /** 推荐流只能在推荐频道实际可见、导航未覆盖且处于应用前台时播放。 */
   private shouldAutoPlay(): boolean {
-    return this.channelIndex === 0
-      && fqIsDramaTabActive()
-      && this.pageVisible
-      && !appState.appInBackground;
+    return this.channelIndex === 0 && fqIsDramaTabActive() && this.pageVisible && !this.pageCovered &&
+      !appState.appInBackground && this.feedErrorMsg.length === 0;
   }
 
-  /** 起播公共尾段：surface 就绪立即 open，未就绪暂存待 onReady 补播；
-    * 流式直连带 CENC key（mpv mov demuxer decryption_key 边下边解密）；
-    * 非自动播放上下文 open(media, false) 并按拦截源置恢复标记。 */
-  private startPlayback(url: string, startSec: number, keyHex: string): void {
-    this.streamKeyInUse = keyHex;
-    const media: Media = startSec > 0
-      ? new Media(url, { start: startSec, decryptionKey: keyHex })
-      : new Media(url, { decryptionKey: keyHex });
-    const autoplay: boolean = this.shouldAutoPlay();
-    if (this.surfaceReady) {
-      this.player.open(media, autoplay);
-      if (autoplay) {
-        FqWindowManager.setKeepScreenOn('drama_feed', true, true);
-      }
-    } else {
-      this.pendingOpenMedia = media;
-      this.pendingOpenAutoplay = autoplay;
+  private syncFeedPlayback(): void {
+    if (!this.shouldAutoPlay()) {
+      this.pauseFeed();
+      return;
     }
-    if (!autoplay) {
-      if (this.channelIndex !== 0) {
-        this.channelPaused = true;
-      } else if (!fqIsDramaTabActive()) {
-        this.tabPaused = true;
-      } else if (!this.pageVisible) {
-        this.visibilityPaused = true;
-      }
-      // 后台拦截不置标记：回前台不自动恢复，用户手动续播
+    if (!this.surfaceReady || !this.feedPlayRequested || this.episodeLoading || this.directoryLoading) {
+      return;
     }
-    // 不排边看边缓存：推荐流停留短、跳集频繁，进播放页（观看全集）后再由
-    // 播放页排缓存，避免推荐流产生多余沙箱缓存
-  }
-
-  /** surface 挂载回调（PlayerConfig.onReady）：标记就绪并补播暂存媒体。 */
-  private onSurfaceReady(): void {
-    this.surfaceReady = true;
     const pending: Media | null = this.pendingOpenMedia;
     if (pending !== null) {
       this.pendingOpenMedia = null;
-      const autoplay: boolean = this.pendingOpenAutoplay && this.shouldAutoPlay();
-      this.player.open(pending, autoplay);
-      if (autoplay) {
-        FqWindowManager.setKeepScreenOn('drama_feed', true, true);
+      if (fqAudioSession.hasSession) {
+        fqAudioSession.close();
       }
+      this.feedMediaOpened = true;
+      this.player.open(pending);
+    } else if (this.feedMediaOpened && !this.player.state.eof) {
+      this.player.play();
+    }
+  }
+
+  private pauseFeed(): void {
+    if (this.surfaceReady && this.feedMediaOpened) {
+      // mpv 的 playing 是异步观察值；即使尚未收到 true，也要压住已发出的 open/play。
+      this.player.pause();
+      this.saveCurrentProgress();
+    }
+    FqWindowManager.setKeepScreenOn('drama_feed', false);
+  }
+
+  private resetFeedMedia(): void {
+    this.pendingOpenMedia = null;
+    this.feedMediaOpened = false;
+    this.videoStarted = false;
+    this.hasDisplayed = false;
+    this.player.stop();
+  }
+
+  /** Surface 持续挂载；首次准备好时只在当前条件允许的情况下打开排队媒体。 */
+  private onSurfaceReady(): void {
+    this.surfaceReady = true;
+    this.syncFeedPlayback();
+  }
+
+  private updateVideoStarted(): void {
+    if (this.feedMediaOpened && this.hasDisplayed && this.player.state.videoParams.dw > 0 &&
+      this.player.state.videoParams.dh > 0) {
+      this.videoStarted = true;
     }
   }
 
   /** 播放/暂停切换（手势层单击）：eof 态重播，暂停即存续播。 */
   private togglePlay(): void {
-    if (this.episodeErrorMsg.length > 0 || this.directoryLoading || this.episodeLoading) {
+    if (!this.shouldAutoPlay() || this.episodeErrorMsg.length > 0 || this.directoryLoading || this.episodeLoading) {
       return;
     }
-    const wasPlaying: boolean = this.player.state.playing;
-    if (this.player.state.eof) {
+    const replay: boolean = this.feedMediaOpened && this.player.state.eof;
+    this.feedPlayRequested = replay || !this.feedPlayRequested;
+    if (replay) {
       this.player.play();
+    } else if (this.feedPlayRequested) {
+      this.syncFeedPlayback();
     } else {
-      this.player.playOrPause();
+      this.pauseFeed();
     }
-    const nowPlaying: boolean = !wasPlaying;
-    this.showFeedback(nowPlaying);
-    FqWindowManager.setKeepScreenOn('drama_feed', nowPlaying && this.shouldAutoPlay(), nowPlaying);
-    if (wasPlaying) {
-      this.saveCurrentProgress();
-    }
+    this.showFeedback(this.feedPlayRequested);
   }
 
   /** 中央播放/暂停反馈图标（600ms 自动隐藏）。 */
@@ -1436,7 +1419,8 @@ export struct DramaPage {
     * 同样触发）出错误态；同剧下一集连播，末集切下一卡，末卡停在末尾。
     */
   private onEpisodeEnd(): void {
-    if (this.episodeLoading || this.directoryLoading) {
+    if (!this.feedMediaOpened || !this.feedPlayRequested || !this.shouldAutoPlay() ||
+      this.episodeLoading || this.directoryLoading) {
       return;
     }
     if (!this.hasDisplayed) {
@@ -1473,8 +1457,7 @@ export struct DramaPage {
       return;
     }
     this.markCurrentWatched();
-    this.saveCurrentProgress();
-    this.player.pause();
+    this.onPageHidden();
     PlayerNavParams.contentId = this.activeContentId;
     PlayerNavParams.kind = item.kind;
     PlayerNavParams.title = item.title;
@@ -1494,8 +1477,7 @@ export struct DramaPage {
     if (item === undefined) {
       return;
     }
-    this.player.pause();
-    this.saveCurrentProgress();
+    this.onPageHidden();
     fqPushBookOrDetail(item.id, item.kind, item.title, item.cover);
   }
 
@@ -1578,8 +1560,7 @@ export struct DramaPage {
       return;
     }
     this.closeRelatedSheet();
-    this.player.pause();
-    this.saveCurrentProgress();
+    this.onPageHidden();
     fqPushBookOrDetail(entry.id, entry.kind, entry.title, entry.cover);
   }
 
@@ -1720,44 +1701,36 @@ export struct DramaPage {
 
   /** 按当前前台可见播放态同步屏幕常亮（走 FqWindowManager 按 owner 持锁，避免与播放页互踩）。 */
   private syncKeepScreenOn(forceReassert: boolean = false): void {
-    const shouldKeep: boolean = fqIsDramaTabActive()
-      && this.channelIndex === 0
-      && this.pageVisible
-      && !appState.appInBackground
-      && this.player.state.playing;
+    const shouldKeep: boolean = this.shouldAutoPlay() && this.feedPlayRequested && this.player.state.playing;
     FqWindowManager.setKeepScreenOn('drama_feed', shouldKeep, forceReassert);
   }
 
-  /** 可见性变化：隐藏时自暂停（visibilityPaused 置位）+ 释放本页常亮；可见时续播 + 同步常亮与状态栏；
-    * 最近/收藏频道顺带刷新（从播放页返回进度/历史可能已变）。 */
   private onVisibleAreaChanged(currentRatio: number): void {
-    this.pageVisible = currentRatio > 0;
-    if (this.pageVisible) {
-      this.maybeActivatePending();
-      if (this.visibilityPaused && this.channelIndex === 0 && fqIsDramaTabActive()) {
-        this.visibilityPaused = false;
-        this.player.play();
-        FqWindowManager.setKeepScreenOn('drama_feed', !appState.appInBackground, true);
-      } else {
-        this.syncKeepScreenOn(true);
-      }
-      if (this.channelIndex === 3) {
-        this.refreshRecentCards();
-      } else if (this.channelIndex === 4) {
-        this.refreshFavoriteCards();
-      }
+    const visible: boolean = currentRatio > 0;
+    if (this.pageVisible === visible) {
       return;
     }
-    FqWindowManager.setKeepScreenOn('drama_feed', false);
-    if (this.player.state.playing) {
-      this.visibilityPaused = true;
-      this.player.pause();
-      this.saveCurrentProgress();
+    this.pageVisible = visible;
+    if (visible) {
+      this.onFeedVisible();
+    } else {
+      this.pauseFeed();
     }
   }
 
-  /** NavDestination onShown：最近/收藏频道刷新（从播放页返回）。 */
+  private onPageHidden(): void {
+    this.pageCovered = true;
+    this.pauseFeed();
+  }
+
   private onPageShown(): void {
+    this.pageCovered = false;
+    this.onFeedVisible();
+  }
+
+  private onFeedVisible(): void {
+    this.maybeActivatePending();
+    this.syncFeedPlayback();
     if (this.channelIndex === 3) {
       this.refreshRecentCards();
     } else if (this.channelIndex === 4) {
@@ -1768,7 +1741,15 @@ export struct DramaPage {
   @Builder
   private pageContent() {
     Stack() {
-      // 推荐频道（常驻保活：视频/激活态/进度不因切频道丢失）
+      // 首屏/翻页错误、切卡、切频道都不销毁播放器的原生 Surface。
+      Stack() {
+        PlayerSurface({ player: this.player, ignoreSafeArea: false })
+      }
+      .width(this.layoutW > 0 && this.layoutH > 0 ? this.videoRectWidth() : '100%')
+      .height(this.layoutW > 0 && this.layoutH > 0 ? this.videoRectHeight() : '100%')
+      .offset({ y: -this.videoRectLiftY() })
+      .opacity(this.channelIndex === 0 ? 1 : 0)
+      .hitTestBehavior(HitTestMode.None)
       this.FeedChannel()
       // 其余频道（覆盖在推荐之上，黑底）
       if (this.channelIndex === 1) {
@@ -1793,6 +1774,16 @@ export struct DramaPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.channelIndex === 0 ? Color.Black : Color.Transparent)
+    .onAreaChange((_oldArea: Area, newArea: Area): void => {
+      // 取网格实际占用的内容宽度，不取设备屏幕宽度；分屏或侧栏会自然减列。
+      const width: Length = newArea.width;
+      if (typeof width === 'number' && Number.isFinite(width) && width > 0) {
+        const lanes: number = fqDramaGridLanes(width);
+        if (lanes !== this.gridLanes) {
+          this.gridLanes = lanes;
+        }
+      }
+    })
     .bindSheet(this.catalogSheetVisible, this.CatalogSheetBuilder(),
       FqSheetOptions((): void => {
         this.closeCatalogSheet();
@@ -1840,15 +1831,6 @@ export struct DramaPage {
       .alignItems(HorizontalAlign.Center)
     } else {
       Stack() {
-        // 视频层（静态铺底）：活动卡封面隐藏后露出画面；contain 矩形整页居中
-        if (this.activeIndex >= 0) {
-          Stack() {
-            PlayerSurface({ player: this.player, ignoreSafeArea: false })
-          }
-          .width(this.videoRectWidth())
-          .height(this.videoRectHeight())
-          .offset({ y: -this.videoRectLiftY() })
-        }
         Swiper(this.swiperController) {
           ForEach(this.feedItems, (item: FqMediaItem, index: number) => {
             this.DramaCard(item, index)
@@ -1899,14 +1881,14 @@ export struct DramaPage {
     .visibility(this.channelIndex === 0 ? Visibility.Visible : Visibility.Hidden)
   }
 
-  /** 看剧频道：t8 短剧海报网格（3 列，与漫剧同款布局）。 */
+  /** 看剧频道：t8 短剧海报网格（与漫剧同款布局）。 */
   @Builder
   private WatchGridChannel() {
     FqDramaPosterGrid({
       grid: this.watchGrid,
       itemsSource: this.watchSource,
       scroller: this.watchScroller,
-      lanes: 3,
+      lanes: this.gridLanes,
       emptyText: '暂无短剧',
       topInset: this.gridTopAvoid(),
       bottomInset: this.bottomInset(),
@@ -1922,14 +1904,14 @@ export struct DramaPage {
     })
   }
 
-  /** 漫剧频道：t24 漫剧海报网格（3 列）。 */
+  /** 漫剧频道：t24 漫剧海报网格。 */
   @Builder
   private ManjuGridChannel() {
     FqDramaPosterGrid({
       grid: this.manjuGrid,
       itemsSource: this.manjuSource,
       scroller: this.manjuScroller,
-      lanes: 3,
+      lanes: this.gridLanes,
       emptyText: '暂无漫剧',
       topInset: this.gridTopAvoid(),
       bottomInset: this.bottomInset(),
@@ -1945,14 +1927,14 @@ export struct DramaPage {
     })
   }
 
-  /** 最近频道：观看历史网格（3 列；筛选行在标题栏 bottomBuilder）。 */
+  /** 最近频道：观看历史网格（筛选行在标题栏 bottomBuilder）。 */
   @Builder
   private RecentChannel() {
     FqDramaHistoryGrid({
       cards: this.recentCards,
       cardsSource: this.recentSource,
       scroller: this.recentScroller,
-      lanes: 3,
+      lanes: this.gridLanes,
       emptyText: '暂无观看记录',
       topInset: this.filterTopAvoid(),
       bottomInset: this.bottomInset(),
@@ -1962,14 +1944,14 @@ export struct DramaPage {
     })
   }
 
-  /** 收藏频道：书架短剧/漫剧网格（3 列；筛选行在标题栏 bottomBuilder）。 */
+  /** 收藏频道：书架短剧/漫剧网格（筛选行在标题栏 bottomBuilder）。 */
   @Builder
   private FavoriteChannel() {
     FqDramaHistoryGrid({
       cards: this.favoriteCards,
       cardsSource: this.favoriteSource,
       scroller: this.favoriteScroller,
-      lanes: 3,
+      lanes: this.gridLanes,
       emptyText: this.favoriteEmptyText(),
       topInset: this.filterTopAvoid(),
       bottomInset: this.bottomInset(),
@@ -2170,14 +2152,15 @@ export struct DramaPage {
   @Builder
   private DramaCard(item: FqMediaItem, index: number) {
     Stack() {
-      // 封面（活动卡出画面后隐藏露出底层视频画面，fqapp firstFrame 语义）
-      Image(FqBackend.get().resourceUrl(item.cover))
-        .objectFit(ImageFit.Cover)
-        .draggable(false)
-        .backgroundColor(Color.Black)
-        .visibility(index === this.activeIndex && this.videoStarted
-          && this.episodeErrorMsg.length === 0
-          ? Visibility.Hidden : Visibility.Visible)
+      // 只在缓冲或非活动卡保留封面节点，起播后让上层 Swiper 直接露出底层画面。
+      if (index !== this.activeIndex || !this.videoStarted || this.episodeErrorMsg.length > 0) {
+        Image(FqBackend.get().resourceUrl(item.cover))
+          .width('100%')
+          .height('100%')
+          .objectFit(ImageFit.Cover)
+          .draggable(false)
+          .backgroundColor(Color.Black)
+      }
       // 底部渐变遮罩（官方 yp：#01000000 → #80000000）
       Column()
         .width('100%')
@@ -2430,6 +2413,9 @@ export struct DramaPage {
       blurStrategy: this.channelIndex === 0 ? BlurStrategy.DISABLE : BlurStrategy.ADAPTIVE,
       onShown: (): void => {
         this.onPageShown();
+      },
+      onHidden: (): void => {
+        this.onPageHidden();
       },
     }) {
       this.pageContent()

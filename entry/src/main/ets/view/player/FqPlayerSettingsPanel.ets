@@ -65,8 +65,10 @@ export struct FqPlayerSettingsPanel {
   @Param danmakuOn: boolean = true;
   /** 解码方式（true 硬解 ohcodec / false 软解 FFmpeg）。 */
   @Param hwdecOn: boolean = true;
-  /** 画面铺满（true 铺满屏幕 cover 撑满裁溢出 / false 原始尺寸留黑边）。 */
+  /** 画面比例（true 裁边铺满 / false 按原始比例完整显示）。 */
   @Param fillScreen: boolean = false;
+  /** 常驻播放页通过设置进入清屏，沉浸全屏侧栏不显示此入口。 */
+  @Param showCleanScreen: boolean = false;
   /** 倍速松手/点按提交（宿主调 mpv setSpeed）。 */
   @Event speedCommit: (value: number) => void = (_value: number): void => {};
   /** 倍速拖动预览（宿主更新 speedPreview 驱动文案高亮）。 */
@@ -192,9 +194,9 @@ export struct FqPlayerSettingsPanel {
           })
         } else if (item.key === 'fill') {
           // 铺满屏幕：当前值 + 箭头（FqMenu 锚点）；整行点击弹菜单直选
-          // （铺满屏幕/原始尺寸，当前项尾勾），选中经宿主 setFillScreen 切画面矩形 + 持久化
+          // （铺满屏幕/原始比例，当前项尾勾），选中经宿主 setFillScreen 切画面矩形 + 持久化
           Row({ space: 3 }) {
-            Text(this.fillScreen ? '铺满屏幕' : '原始尺寸')
+            Text(this.fillScreen ? '铺满屏幕' : '原始比例')
               .fontSize(12.5)
               .fontColor(this.dark ? FQ_DARK_TERTIARY_TEXT : $r('sys.color.font_secondary'))
             SymbolGlyph($r('sys.symbol.chevron_right'))
@@ -226,12 +228,15 @@ export struct FqPlayerSettingsPanel {
     const items: FqSettingItem[] = [
       new FqSettingItem('speed', '倍速', $r('sys.symbol.speed_multiple')),
       new FqSettingItem('hwdec', '解码方式', $r('sys.symbol.video')),
-      new FqSettingItem('fill', '铺满屏幕', $r('sys.symbol.arrow_up_left_and_arrow_down_right')),
+      new FqSettingItem('fill', '画面比例', $r('sys.symbol.arrow_up_left_and_arrow_down_right')),
       new FqSettingItem('cache', '离线缓存', $r('sys.symbol.download')),
-      new FqSettingItem('listen', '听视频', $r('sys.symbol.waveform_tv')),
-      new FqSettingItem('danmaku', '弹幕开关', $r('sys.symbol.ellipsis_bubble')),
-      new FqSettingItem('danmakuSettings', '弹幕设置', $r('sys.symbol.textformat'))
     ];
+    if (this.showCleanScreen) {
+      items.push(new FqSettingItem('cleanScreen', '清屏播放', $r('sys.symbol.eye_slash')));
+    }
+    items.push(new FqSettingItem('listen', '听视频', $r('sys.symbol.waveform_tv')),
+      new FqSettingItem('danmaku', '弹幕开关', $r('sys.symbol.ellipsis_bubble')),
+      new FqSettingItem('danmakuSettings', '弹幕设置', $r('sys.symbol.textformat')));
     return items;
   }
 
@@ -269,7 +274,7 @@ export struct FqPlayerSettingsPanel {
     FqMenu.open(this.getUIContext(), FQ_SETTINGS_HWDEC_ANCHOR_ID, items);
   }
 
-  /** 铺满屏幕菜单：公共 FqMenu 档位直选（铺满屏幕/原始尺寸，当前项尾勾）。
+  /** 铺满屏幕菜单：公共 FqMenu 档位直选（铺满屏幕/原始比例，当前项尾勾）。
    *  选中即经宿主 setFillScreen 切全屏画面矩形 cover/contain + 偏好持久化。 */
   private openFillMenu(): void {
     const items: Array<FqMenuItem> = [];
@@ -283,7 +288,7 @@ export struct FqPlayerSettingsPanel {
     };
     items.push(fillItem);
     const originItem: FqMenuItem = new FqMenuItem();
-    originItem.label = '原始尺寸';
+    originItem.label = '原始比例';
     if (!this.fillScreen) {
       originItem.endIcon = $r('sys.symbol.checkmark');
     }

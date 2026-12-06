@@ -1,7 +1,8 @@
 /**
  * 已看剧集记录 + 续播进度（播放页选集灰字/续播，对齐 fqapp watched_episodes.dart
  * 与 video_progress 一族）：已看按剧 id + 集 itemId 逐集持久化，与下标无关；
- * 续播进度按剧单条记录（集 itemId + 位置/时长），与已看集合分开存、互不推断；
+ * 续播进度保留每剧的最近播放集，并按剧 id + 集 itemId 独立记住实际播放位置；
+ * 续播与已看集合分开存、互不推断；
  * 绝不按「当前集之前」补造中间集（跳集观看不误标）。
  */
 
@@ -14,6 +15,8 @@ import { fqStoreBus } from './FqStoreBus';
 const FQ_WATCHED_STORE_NAME: string = 'fq_watched';
 /** 续播进度 key 前缀（与已看集合同文件、不同 key 命名空间）。 */
 const FQ_WATCHED_PROGRESS_PREFIX: string = 'progress.';
+/** 逐集位置：独立键，避免把整剧所有集的进度塞进同一个偏好值。 */
+const FQ_WATCHED_EPISODE_PROGRESS_PREFIX: string = 'episodeProgress.';
 /** 观看历史 key（同文件；短剧页「最近」频道数据源，最新在前）。 */
 const FQ_WATCHED_HISTORY_KEY: string = 'history';
 /** 观看历史容量上限（超出裁最旧）。 */
@@ -182,17 +185,37 @@ export class FqWatchedStore {
     fqStoreBus.watchedVersion++;
   }
 
-  /** 读取某剧续播进度（无记录返回 null）。 */
-  public static progress(seriesId: string): FqWatchedProgress | null {    if (seriesId.length === 0) {
+  /** 读取某剧最近播放集（无记录返回 null）。 */
+  public static progress(seriesId: string): FqWatchedProgress | null {
+    return seriesId.length > 0 ? FqWatchedStore.readProgress(FQ_WATCHED_PROGRESS_PREFIX + seriesId) : null;
+  }
+
+  /** 读取指定集的位置；旧版本最近播放集仍可续播。 */
+  public static episodeProgress(seriesId: string, episodeId: string): FqWatchedProgress | null {
+    if (seriesId.length === 0 || episodeId.length === 0) {
       return null;
     }
+    const saved: FqWatchedProgress | null = FqWatchedStore.readProgress(
+      FqWatchedStore.episodeProgressKey(seriesId, episodeId));
+    if (saved !== null && saved.episodeId === episodeId) {
+      return saved;
+    }
+    const latest: FqWatchedProgress | null = FqWatchedStore.progress(seriesId);
+    return latest !== null && latest.episodeId === episodeId ? latest : null;
+  }
+
+  private static episodeProgressKey(seriesId: string, episodeId: string): string {
+    return FQ_WATCHED_EPISODE_PROGRESS_PREFIX + JSON.stringify([seriesId, episodeId]);
+  }
+
+  private static readProgress(key: string): FqWatchedProgress | null {
     const pref: preferences.Preferences | null = FqWatchedStore.pref;
     if (pref === null) {
       return null;
     }
     let text: string = '';
     try {
-      const raw: preferences.ValueType = pref.getSync(FQ_WATCHED_PROGRESS_PREFIX + seriesId, '');
+      const raw: preferences.ValueType = pref.getSync(key, '');
       if (typeof raw === 'string') {
         text = raw;
       }
@@ -227,8 +250,9 @@ export class FqWatchedStore {
     }
   }
 
-  /** 保存某剧续播进度（高频调用：putSync 内存写 + flush 异步落盘）。 */
-  public static saveProgress(seriesId: string, progress: FqWatchedProgress): void {
+  /** 保存某剧最近播放集。切集起播但尚未实播时，rememberEpisode=false 只更新指针。 */
+  public static saveProgress(seriesId: string, progress: FqWatchedProgress,
+    rememberEpisode: boolean = true, completed: boolean = false): void {
     if (seriesId.length === 0 || progress.episodeId.length === 0) {
       return;
     }
@@ -236,20 +260,41 @@ export class FqWatchedStore {
     if (pref === null) {
       return;
     }
+    // 换集前保留旧版/旧备份仅有的一条实际位置，避免升级后首次切集丢失。
+    const previous: FqWatchedProgress | null = FqWatchedStore.progress(seriesId);
+    if (previous !== null && previous.episodeId !== progress.episodeId && previous.position > 0) {
+      const previousKey: string = FqWatchedStore.episodeProgressKey(seriesId, previous.episodeId);
+      if (FqWatchedStore.readProgress(previousKey) === null) {
+        FqWatchedStore.putProgress(pref, previousKey, previous);
+      }
+    }
+    if (rememberEpisode) {
+      const position: number = completed ? progress.duration : progress.position;
+      FqWatchedStore.putProgress(pref, FqWatchedStore.episodeProgressKey(seriesId, progress.episodeId),
+        new FqWatchedProgress(progress.episodeId, position, progress.duration, progress.percent));
+    }
+    FqWatchedStore.putProgress(pref, FQ_WATCHED_PROGRESS_PREFIX + seriesId, progress);
+    try {
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略落盘失败
+    }
+    fqStoreBus.watchedVersion++;
+  }
+
+  private static putProgress(pref: preferences.Preferences, key: string, progress: FqWatchedProgress): void {
     const rec: Record<string, Object> = {};
     rec['episodeId'] = progress.episodeId;
     rec['position'] = progress.position;
     rec['duration'] = progress.duration;
     rec['percent'] = progress.percent;
     try {
-      pref.putSync(FQ_WATCHED_PROGRESS_PREFIX + seriesId, JSON.stringify(rec));
-      pref.flush().catch((_error: BusinessError): void => {
-        // 落盘失败不阻断
-      });
+      pref.putSync(key, JSON.stringify(rec));
     } catch (error) {
-      // 忽略写入失败
+      // 单个键写失败不阻断播放或其它进度键。
     }
-    fqStoreBus.watchedVersion++;
   }
 
   /** 全部已看记录（剧 id → 已看集集合；备份导出用，遍历落盘 key 走读穿缓存）。 */
@@ -264,7 +309,7 @@ export class FqWatchedStore {
       return result;
     }
     for (const key of Object.keys(all)) {
-      if (key.startsWith(FQ_WATCHED_PROGRESS_PREFIX)) {
+      if (key.startsWith(FQ_WATCHED_PROGRESS_PREFIX) || key.startsWith(FQ_WATCHED_EPISODE_PROGRESS_PREFIX)) {
         continue;
       }
       const ids: Set<string> = FqWatchedStore.ids(key);

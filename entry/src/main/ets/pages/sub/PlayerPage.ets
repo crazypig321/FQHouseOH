@@ -1,12 +1,9 @@
 /**
- * 视频播放页（PlayerPage，mpv 播放器，对齐 fqapp 官方短剧竖屏播放页布局）：
- * - 竖屏（fqapp video_player_chrome.dart catalog 样式）：
- *   顶栏（返回 + 「第N集」+ 播放设置菜单）、视频区 contain（底部预留 163vp 信息区）、
- *   「全屏观看」药丸 + 右侧评论按钮跟随播放区域下方（videoBottom+30）、
- *   底部信息区（自上而下：剧名行 → 细进度线（#FFFA6725、4vp）→
- *   「选集 · 已完结 · 全N集」胶囊（#E6222222、圆角 8））；
- *   控件常驻（官方竖屏无自动收起）；画面中央播放/暂停按钮点击才出现
- *   （仅非全屏渲染；暂停时常驻、播放 3s 后自动隐藏，单击画面切播放）。
+ * 视频播放页（PlayerPage，mpv 播放器）：
+ * - 常驻播放布局：视频贯穿播放区，顶栏与渐变底部工具栏叠放，不占画面布局空间。
+ *   常驻、全屏与清屏采用同一画面设置：默认原比例完整居中，仅「铺满屏幕」裁切。
+ *   够高的窗口把收藏、评论放在右侧；紧凑窗口将评论收回底部，收藏仍可从选集操作。
+ *   中央播放按钮暂停时常驻、播放后自动隐藏；单击画面切换播放。
  * - 全屏（fqapp _landscapeBar / _fullscreenPill）：
  *   横屏片源（videoParams.dw > dh）进入沉浸横屏（AUTO_ROTATION_LANDSCAPE +
  *   隐藏系统栏），底部控制条（播放/下一集/时间/进度/倍速/选集）3s 自动隐藏；
@@ -14,17 +11,11 @@
  *   maxTopRect（沉浸隐藏状态栏后 topRect 归零），且不渲染中央播放按钮。
  *   横屏片源全屏的选集/播放设置改走右侧边栏（深色面板 + 全屏遮罩，
  *   遮罩点击收起；底部 sheet 遮幅大影响观看，侧边栏只占右侧一条）。
- * - 选集半模态 FqStoryPanel（官方 StoryPlayerPanel 白底样式）；剧名行与
- *   「全屏观看」药丸层锚定底部信息区，恒在进度线与选集胶囊上方。
- * - 原著横幅（官方 _originalBookCard）：剧名行与进度线之间，仅剧有原著
- *   （/api/v1/series/{id} 的 video_relate_book.book_info）才显示；白方徽
- *   书本图标 + 「原著《书名》」+ 右箭头，点击进原著详情页。横幅出现时信息
- *   列向上生长（官方 informationTop 上移），全屏药丸钳制让位（官方 maximumTop）。
+ * - 选集半模态 FqStoryPanel 保留；剧名及可选原著横幅叠在进度条上方，点击可进入对应详情。
+ *   选集行右侧提供缓存、清屏和全屏；极窄窗口的缓存和清屏仍可从设置进入。
  * - 半模态均走公共框架 FqSheetOptions，只是不触发前景光感模糊；
  *   右上角菜单呼出「播放设置」半模态（倍速档位）；
- *   评论按钮呼出「剧评」半模态（公共 FqCommentSheet + 剧评接口加载器：
- *   /api/v1/series/{id}/comments 整部剧评论列表，sort=1 cursor 分页，
- *   对齐官方播放页评论区；弹幕接口按 30s 窗口实时分页，只适合浮层轮播）。
+ *   播放器的评论入口展示明确标注的全剧评论，独立于单集弹幕。
  * - 离线缓存（fqapp DramaDownloadSheet 语义）：选集胶囊行「缓存」入口 /
  *   播放设置「离线缓存」行呼出缓存选集半模态（已缓存集置灰打勾、任务态
  *   实时进度、默认全选未缓存集、头部「管理」进剧集缓存管理页）；
@@ -54,10 +45,9 @@
  *   半透明黑底），竖屏片源最底部左边（无底色）；锁定后上下工具不可呼出、
  *   画面操作与返回手势全吞（禁止手势退出全屏），仅锁按钮可唤出
  *   （5s 自隐，任意触摸重新唤出）；解锁立即恢复控件。
- * - 清屏播放（非全屏选集行「清屏」按钮，缓存右侧/PC 全屏按钮左侧）：隐藏
- *   顶栏、底部信息区与 PC 详情侧栏等全部非播放组件，画面几何改为整页铺满
- *   （videoTopAbs/videoRegionHeight 同全屏；PC 布局同步隐藏 PcTitleBar 窗口
- *   顶栏，surface 由 contain 改 cover：横屏撑满高度、竖屏撑满宽度，无黑边），
+ * - 清屏播放（选集行快捷按钮或播放设置）：隐藏
+ *   顶栏、底部信息区与 PC 详情侧栏等全部非播放组件，整页作为播放区，画面沿用尺寸设置
+ *   （PC 布局同步隐藏 PcTitleBar 窗口顶栏），
  *   仅留画面与右下角「恢复」按钮（5s 自隐，任意触摸/PC 鼠标移动唤出）；
  *   只控显隐、不拦手势（双击切播放暂停、竖滑切集等照常可用，单击仅唤出
  *   「恢复」按钮）。
@@ -124,8 +114,18 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqWindowManager } from '../../utils/FqWindowManager';
 import { appState } from '../../entryability/AppState';
 
-/** 官方竖屏播放页底部信息/进度/选集区高度（PlayerVideoLayout bottom 163）。 */
-const FQ_STORY_BOTTOM_INSET: number = 163;
+/** 窗口足够高时才使用两层右侧快捷入口，避免矮窗口里压住画面中心。 */
+const FQ_INLINE_RAIL_MIN_HEIGHT: number = 460;
+/** 常驻控制区：右侧互动贴着进度条上沿，保持非重叠的触控区域。 */
+const FQ_INLINE_FOOTER_SIDE_INSET: number = 12;
+const FQ_INLINE_FOOTER_BOTTOM_INSET: number = 4;
+const FQ_INLINE_CONTROL_SIZE: number = 44;
+const FQ_INLINE_FOOTER_GAP: number = 6;
+const FQ_INLINE_CATALOG_MIN_WIDTH: number = 112;
+const FQ_INLINE_SEEK_HEIGHT: number = 28;
+const FQ_INLINE_BOOK_HEIGHT: number = 34;
+const FQ_INLINE_BOOK_SEEK_SPACING: number = 6;
+const FQ_INLINE_RAIL_SEEK_GAP: number = 8;
 /** 全屏控件自动隐藏延时（官方横屏 3s，_scheduleHide）。 */
 const FQ_FS_HIDE_MS: number = 3000;
 /** 播放设置倍速滑杆范围与步进（0.5-2.0、步进 0.25）。 */
@@ -343,10 +343,10 @@ export struct PlayerPage {
   @Local settingsVisible: boolean = false;
   /** 倍速滑杆拖动预览值（-1 未拖动；拖动中文案实时跟随，松手提交 mpv）。 */
   @Local speedPreview: number = -1;
-  /** 剧评半模态（评论按钮呼出：公共 FqCommentSheet，整部剧的评论列表）。 */
+  /** 全剧评论半模态显隐及重开代际。 */
   @Local commentSheetVisible: boolean = false;
-  /** 剧评打开令牌（每次打开 +1，FqCommentSheet 据此重置重载）。 */
   @Local commentOpenToken: number = 0;
+  private seriesCommentCursor: string = '';
   /** 全屏沉浸态（「全屏观看」进入；横屏片源锁横屏 + 隐藏系统栏）。 */
   @Local fullScreen: boolean = false;
   /** 进入 PC 沉浸全屏前窗口是否为最大化（true 退出回最大化，false recover 回自由窗口原尺寸）。 */
@@ -431,7 +431,7 @@ export struct PlayerPage {
   @Local qualityIndex: number = -1;
   /** 解码方式（true 硬解 ohcodec / false 软解 FFmpeg；偏好经 FqAppSettingsStore 持久化）。 */
   @Local hwDecode: boolean = FqAppSettingsStore.isVideoHwdec();
-  /** 画面铺满（开 = 全屏画面矩形 cover 撑满裁溢出不变形；关 = 原始比例留黑边；全屏底部「铺满」菜单切换）。 */
+  /** 普通播放、全屏和清屏共用：开 = 等比居中铺满，关 = 等比完整显示。 */
   @Local fillScreen: boolean = FqAppSettingsStore.isVideoFillScreen();
   /** 侧边栏缓存网格滚动器。 */
   private sideCacheScroller: Scroller = new Scroller();
@@ -441,8 +441,11 @@ export struct PlayerPage {
   /** 当前剧标题（@Local：跨季续播换季后标题栏实时刷新）。 */
   @Local title: string = '';
   private tab: string = '短剧';
-  /** 书架状态刷新令牌（toggle 后 +1 驱动 inShelf 重算）。 */
-  @Local shelfRefresh: number = 0;
+  /** 当前剧在书架中的实际状态；各收藏入口直接读取，由 FqShelfStore 同步。 */
+  @Local inShelf: boolean = false;
+  /** 收藏目标记录在播放页实例上，避免打开下一级详情/播放页后全局导航参数被覆盖。 */
+  @Local shelfContentId: string = '';
+  private shelfContentKind: string = '';
   /** 剧集状态（0 完结 / 1 连载中 / -1 未知）。 */
   private creationStatus: number = -1;
   /** 异步加载令牌（页面销毁/切集后旧请求作废）。 */
@@ -461,8 +464,6 @@ export struct PlayerPage {
   private relatedLoadToken: number = 0;
   /** 同系列半模态关闭令牌。 */
   private relatedCloseToken: number = 0;
-  /** 剧评游标（/api/v1/series/{id}/comments 不透明续拉串；重开由加载器重置）。 */
-  private seriesCommentCursor: string = '';
   /** 全屏控件自动隐藏定时器（0 无任务）。 */
   private fsHideTimer: number = 0;
   /** 中央播放按钮 3s 自动隐藏定时器（0 无任务）。 */
@@ -514,8 +515,8 @@ export struct PlayerPage {
   private autoCacheTimerIndex: number = -1;
   /** 本剧续播进度（进页恢复；暂停/切集/周期/退出保存）。 */
   private progress: FqWatchedProgress | null = null;
-  /** 进页待恢复的续播位置（秒；仅首开命中的那一次消费）。 */
-  private pendingResumeSec: number = -1;
+  /** 分享链接显式首开秒数（含 0；-1 未指定，走逐集续播）。 */
+  private initialStartSec: number = -1;
   /** 显式起播集下标（详情目录点击进页播对应集）；-1 未指定走续播/从头。 */
   private explicitStartIndex: number = -1;
   /** 预览模式（分享「保持我的进度」）：本次不写已看/续播记录。 */
@@ -689,9 +690,9 @@ export struct PlayerPage {
     if (PlayerNavParams.startIndex >= 0) {
       this.explicitStartIndex = PlayerNavParams.startIndex;
     }
-    // 分享链接定位：显式起播集带分享秒偏移（loadEpisode 首开 Media start 消费）
-    if (this.explicitStartIndex >= 0 && PlayerNavParams.startPositionSec > 0) {
-      this.pendingResumeSec = PlayerNavParams.startPositionSec;
+    // 分享明确指定的位置（包括从 0 开始）优先于本机逐集续播。
+    if (this.explicitStartIndex >= 0 && PlayerNavParams.startPositionSec >= 0) {
+      this.initialStartSec = PlayerNavParams.startPositionSec;
     }
     PlayerNavParams.startPositionSec = -1;
     this.previewNoSave = PlayerNavParams.previewNoSave;
@@ -713,7 +714,8 @@ export struct PlayerPage {
     // 已看集：按集 itemId 持久化（FqWatchedStore），加载本剧已看集合与续播进度
     FqWatchedStore.init(getContext(this));
     FqShelfStore.init(getContext(this));
-    this.progress = FqWatchedStore.progress(PlayerNavParams.contentId);
+    this.setShelfTarget(PlayerNavParams.contentId, PlayerNavParams.kind);
+    this.progress = FqWatchedStore.progress(this.shelfContentId);
     this.watchedIds = this.copyWatchedIds();
     // 弹幕样式：载入持久化设置（fqapp danmaku_config 五项 + 背景透明）
     this.danmakuAlphaPercent = FqAppSettingsStore.getDanmakuAlphaPercent();
@@ -860,7 +862,7 @@ export struct PlayerPage {
       }
       // 番茄会话：弹幕走 map 标题搜索映射红果（hg源会话在 loadEpisodes 里直连，不发 map）
       this.tryLoadHongguoMap();
-      this.loadEpisode(this.index);
+      this.loadInitialEpisode(this.index);
     }
     // 关联原著（官方 _loadBandExtras：装饰性数据，失败静默不影响播放）
     this.loadOriginalBook();
@@ -981,12 +983,9 @@ export struct PlayerPage {
     }) {
       Row() {
         Stack() {
-        // 视频区（contain；面板展开时几何不变）
+        // 视频在整块播放区内居中；顶部与底部工具不改变 surface 几何。
         Stack() {
-          // surface 只取画面矩形（区域内居中，常规 contain；PC 清屏态 cover 撑满裁边），
-          // mpv 填满 surface 即画面居中，黑边交给容器背景；
-          // 全屏同样取 contain 矩形不撑满：PiP 小窗比例取自退后台瞬间 surface 布局尺寸，
-          // 全屏撑满会让小窗比例变成屏幕比例（横屏片源左右黑边、竖屏片源上下黑边）
+          // surface 始终保留片源比例（PiP 也依据其尺寸），铺满时只裁容器外溢出的部分。
           Stack() {
             PlayerSurface({ player: this.player, ignoreSafeArea: false })
           }
@@ -1058,8 +1057,8 @@ export struct PlayerPage {
           }
         }
         .width('100%')
-        .height(this.fullScreen ? '100%' : this.videoRegionHeight())
-        .position({ x: 0, y: this.fullScreen ? 0 : this.videoTopAbs() })
+        .height('100%')
+        .clip(true)
         .backgroundColor(Color.Black)
         // 全屏：单击切控件显隐、双击切播放/暂停（互斥识别，双击优先）；
         // 长按屏幕右侧 2 倍速快进（锁定态全部吞掉，只唤出锁按钮）；
@@ -1156,12 +1155,12 @@ export struct PlayerPage {
             durationMs: Math.floor(this.player.state.duration * 1000),
           })
             .width('100%')
-            .height(this.fullScreen ? this.danmakuLayerHeight() : Math.max(1, this.pageH() - this.videoTopAbs()))
+            .height(this.fullScreen ? this.danmakuLayerHeight() : Math.max(1, this.pageH() - this.inlineDanmakuTop()))
             .position({
               x: 0,
               y: this.fullScreen
                 ? (this.isLandscapeVideo() ? appState.topRect : appState.maxTopRect)
-                : this.videoTopAbs(),
+                : this.inlineDanmakuTop(),
             })
             .hitTestBehavior(HitTestMode.None)
         }
@@ -1170,6 +1169,9 @@ export struct PlayerPage {
         if (!this.fullScreen && !this.cleanScreen) {
           this.TopBar()
           this.CatalogBar()
+          if (this.useInlineActionRail()) {
+            this.InlineActionRail()
+          }
         }
 
         // 清屏恢复按钮：清屏态右下角显示，5s 自隐，任意触摸/鼠标移动唤出（不拦手势）
@@ -1189,8 +1191,17 @@ export struct PlayerPage {
           this.LockButton()
         }
 
-        // 离线缓存 sheet 常驻宿主：缓存入口在非全屏选集行内，全屏态不渲染；
-        // bindSheet 挂本常驻零尺寸节点，保证任意形态（全屏/侧边栏/设置 sheet）都能呼出
+        // 评论入口会随窗口在右侧与底部之间切换，半模态宿主保持稳定。
+        Column()
+          .width(1)
+          .height(1)
+          .hitTestBehavior(HitTestMode.None)
+          .bindSheet(this.commentSheetVisible, this.CommentsSheetBuilder(),
+            FqSheetOptions((): void => {
+              this.closeComments();
+            }, fqCommentSheetHeightVp(), false))
+
+        // 离线缓存 sheet 常驻宿主，确保设置面板或侧边栏均能打开。
         Column()
           .width(1)
           .height(1)
@@ -1281,7 +1292,7 @@ export struct PlayerPage {
   }
 
   // ---------------------------------------------------------------------------
-  // 控件层（官方竖屏常驻：顶栏 / 剧名行 / 全屏药丸+评论 / 细进度线 / 选集胶囊）
+  // 常驻播放浮层：顶栏、剧集信息、互动入口、进度和选集
   // ---------------------------------------------------------------------------
 
   /** 顶栏：渐变底、返回 + 「第N集」+ 倍速菜单（官方竖屏顶栏标题就是集数）。 */
@@ -1289,14 +1300,16 @@ export struct PlayerPage {
   private TopBar() {
     Column() {
       Row() {
-        Row() {
+        Button({ type: ButtonType.Normal }) {
           SymbolGlyph($r('sys.symbol.chevron_left'))
             .fontSize(22)
             .fontColor([Color.White])
         }
-        .width(40)
+        .width(44)
         .height(44)
-        .justifyContent(FlexAlign.Center)
+        .padding(0)
+        .backgroundColor(Color.Transparent)
+        .accessibilityText('返回')
         .onClick((): void => {
           NavPathUtils.pop();
         })
@@ -1312,14 +1325,16 @@ export struct PlayerPage {
 
         // PC 侧边栏在场时设置按钮移入侧边栏标题右侧，顶栏不再显示
         if (!this.pcSidebarOn()) {
-          Row() {
+          Button({ type: ButtonType.Normal }) {
             SymbolGlyph($r('sys.symbol.dot_grid_2x2'))
               .fontSize(22)
               .fontColor([Color.White])
           }
-          .width(40)
+          .width(44)
           .height(44)
-          .justifyContent(FlexAlign.Center)
+          .padding(0)
+          .backgroundColor(Color.Transparent)
+          .accessibilityText('播放设置')
           .onClick((): void => {
             this.openSettings();
           })
@@ -1398,24 +1413,25 @@ export struct PlayerPage {
    * （官方 /related kind=book 跳转链路）。
    */
   @Builder
-  private OriginalBookBanner() {
+  private OriginalBookBanner(inline: boolean) {
     Row({ space: 8 }) {
       Row() {
         SymbolGlyph($r('sys.symbol.book_open_fill'))
-          .fontSize(13)
-          .fontColor(['#FF1B1B1B'])
+          .fontSize(inline ? 16 : 13)
+          .fontColor(inline ? [Color.White] : ['#FF1B1B1B'])
       }
       .width(20)
       .height(20)
       .borderRadius(5)
-      .backgroundColor(Color.White)
+      .backgroundColor(inline ? Color.Transparent : Color.White)
       .justifyContent(FlexAlign.Center)
       .alignItems(VerticalAlign.Center)
 
       Text(`原著《${this.originalBookTitle()}》`)
-        .fontSize(14)
-        .fontWeight(FontWeight.Bold)
+        .fontSize(inline ? 13 : 14)
+        .fontWeight(inline ? FontWeight.Medium : FontWeight.Bold)
         .fontColor(Color.White)
+        .textShadow({ radius: inline ? 4 : 0, color: '#B3000000', offsetX: 0, offsetY: 1 })
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
@@ -1426,37 +1442,13 @@ export struct PlayerPage {
         .opacity(0.85)
     }
     .width('100%')
-    .height(44)
-    .padding({ left: 12, right: 12 })
-    .borderRadius(10)
-    .backgroundColor('rgba(255,255,255,0.08)')
+    .height(inline ? FQ_INLINE_BOOK_HEIGHT : 44)
+    .padding({ left: inline ? 6 : 12, right: 12 })
+    .borderRadius(inline ? 4 : 10)
+    .backgroundColor(inline ? '#34000000' : 'rgba(255,255,255,0.08)')
     .alignItems(VerticalAlign.Center)
     .onClick((): void => {
       this.openOriginalBook();
-    })
-  }
-
-  /**
-   * 「全屏观看」药丸（官方 _fullscreenPill）：水平居中，纵向在画面下沿与
-   * 底部信息区之间的空带居中（不与剧名行/进度线/选集胶囊重叠）。
-   */
-  @Builder
-  private FullscreenPill() {
-    Row({ space: 4 }) {
-      SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
-        .fontSize(16)
-        .fontColor([Color.White])
-      Text('全屏观看')
-        .fontSize(14)
-        .fontWeight(FontWeight.Bold)
-        .fontColor(Color.White)
-    }
-    .padding({ left: 16, right: 16, top: 6, bottom: 6 })
-    .borderRadius(8)
-    .backgroundColor('#B3262626')
-    .alignItems(VerticalAlign.Center)
-    .onClick((): void => {
-      this.enterFullscreen();
     })
   }
 
@@ -1474,38 +1466,26 @@ export struct PlayerPage {
     .justifyContent(FlexAlign.Center)
     .backgroundColor('rgba(0,0,0,0.28)')
     .opacity(this.player.state.playing ? 0.45 : 1)
-    .position({
-      x: this.pageW() / 2,
-      y: this.videoTopAbs() + this.videoRegionHeight() / 2,
-    })
+    .position({ x: '50%', y: '50%' })
     .markAnchor({ x: '50%', y: '50%' })
     .onClick((): void => {
       this.syncFsControls(this.togglePlay());
     })
   }
 
-  /** 细进度线：4vp 轨道、官方橙进度、白拖点；两侧显示当前时间/总时长。 */
+  /** 常驻播放页使用白色细进度线；拖动时由画面中央浮层显示时间。 */
   @Builder
-  private SeekBar() {
+  private InlineSeekBar() {
     Row() {
-      Text(fqFormatClock(this.displayPosition()))
-        .fontSize(11)
-        .fontColor('rgba(255,255,255,0.85)')
-        .margin({ right: 8 })
-      this.SeekSlider()
-      Text(fqFormatClock(this.player.state.duration))
-        .fontSize(11)
-        .fontColor('rgba(255,255,255,0.85)')
-        .margin({ left: 8 })
+      this.SeekSlider(true)
     }
     .width('100%')
-    .padding({ left: 16, right: 16 })
-    .height(30)
+    .height(FQ_INLINE_SEEK_HEIGHT)
   }
 
-  /** 进度滑杆（竖屏进度线与横屏控制条共用）。 */
+  /** 进度滑杆：常驻页缩小视觉轨道，不缩小拖动区域；保留原有全屏控制条样式。 */
   @Builder
-  private SeekSlider() {
+  private SeekSlider(inline: boolean) {
     Slider({
       value: this.displayPosition(),
       min: 0,
@@ -1513,12 +1493,13 @@ export struct PlayerPage {
       step: 1,
     })
       .layoutWeight(1)
-      .height(30)
-      .trackThickness(4)
-      .trackColor('rgba(255,255,255,0.3)')
-      .selectedColor(appState.accentColor)
+      .height(inline ? FQ_INLINE_SEEK_HEIGHT : 30)
+      .trackThickness(inline ? 2 : 4)
+      .trackColor('rgba(255,255,255,0.28)')
+      .selectedColor(inline ? Color.White : appState.accentColor)
       .blockColor(Color.White)
-      .blockSize({ width: 14, height: 14 })
+      .blockSize({ width: inline ? 6 : 14, height: inline ? 6 : 14 })
+      .accessibilityText('播放进度')
       .onChange((value: number, mode: SliderChangeMode) => {
         if (mode === SliderChangeMode.Begin || mode === SliderChangeMode.Moving) {
           this.seekPreview = value;
@@ -1533,152 +1514,140 @@ export struct PlayerPage {
       })
   }
 
-  /** 选集胶囊：深灰条「选集 · 已完结 · 全82集 ↑」（官方 player-catalog-bar）。 */
+  /** 参考短视频播放布局：独立的剧名/原著、白色细进度线、选集与全屏入口。 */
   @Builder
   private CatalogBar() {
-    Column({ space: 12 }){
-      // 「全屏观看」药丸：视频实际画面出现（尺寸就绪）才显示，加载占位期不出现；
-      // PC 布局不出药丸，全屏入口移到选集行缓存按钮右侧
-      if (this.player.state.videoParams.dw > 0 && !this.pcSidebarOn()) {
-        this.FullscreenPill()
-      }
-
-      Column({ space: 2 }){
+    Column() {
+      Column({ space: 3 }) {
         this.SeriesTitleRow()
-
-        // 原著横幅（官方 _originalBookCard）：剧名行与进度线之间，仅有原著时显示
         if (this.originalBook !== null) {
-          this.OriginalBookBanner()
+          this.OriginalBookBanner(true)
         }
-      }.padding({ left: 10, right: 10 })
+      }
+      .width('100%')
+      .padding({
+        right: this.useInlineActionRail() ? FQ_INLINE_CONTROL_SIZE + FQ_INLINE_FOOTER_GAP : 0,
+        bottom: this.useInlineActionRail() && this.originalBook !== null ? FQ_INLINE_BOOK_SEEK_SPACING : 0,
+      })
 
-      this.SeekBar()
+      this.InlineSeekBar()
 
-      Row() {
-        Row() {
-          Text(this.catalogLabel())
-            .fontSize(14)
-            .fontWeight(FontWeight.Bold)
-            .fontColor(Color.White)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          // 官方 keyboard_arrow_up：本地用已验证的 chevron_right 旋转 -90° 等价
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(20)
-            .fontColor([Color.White])
-            .rotate({ angle: -90 })
+      Row({ space: FQ_INLINE_FOOTER_GAP }) {
+        Button({ type: ButtonType.Normal }) {
+          Row({ space: 4 }) {
+            Text(this.catalogLabel())
+              .fontSize(14)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(14)
+              .fontColor([Color.White])
+              .rotate({ angle: -90 })
+          }
+          .width('100%')
         }
-        .height(40)
-        .padding({ left: 16, right: 12 })
-        .borderRadius(8)
-        .backgroundColor('#E6222222')
-        .alignItems(VerticalAlign.Center)
+        .height(FQ_INLINE_CONTROL_SIZE)
+        .padding({ left: 12, right: 12 })
+        .borderRadius(10)
+        .backgroundColor('#38222222')
         .layoutWeight(1)
+        .accessibilityText(this.catalogLabel())
         .onClick((): void => {
           this.openCatalog();
         })
 
-        // 评论入口：并入选集行右端，呼出剧评半模态（公共 FqCommentSheet）
-        Column({ space: 1 }) {
-          SymbolGlyph($r('sys.symbol.message'))
-            .fontSize(22)
-            .fontColor([Color.White])
-            .opacity(0.9)
-          Text('评论')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('rgba(255,255,255,0.9)')
-        }
-        .width(44)
-        .height(40)
-        .margin({ left: 8 })
-        .borderRadius(8)
-        .backgroundColor('#E6222222')
-        .alignItems(HorizontalAlign.Center)
-        .justifyContent(FlexAlign.Center)
-        .onClick((): void => {
-          this.openComments();
-        })
-        .bindSheet(this.commentSheetVisible, this.CommentsSheetBuilder(),
-          FqSheetOptions((): void => {
-            this.closeComments();
-          }, fqCommentSheetHeightVp(), false))
-
-        // 缓存入口：并入选集行右端（评论旁），呼出离线缓存选集半模态
-        Column({ space: 1 }) {
-          SymbolGlyph($r('sys.symbol.download'))
-            .fontSize(22)
-            .fontColor([Color.White])
-            .opacity(0.9)
-          Text('缓存')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('rgba(255,255,255,0.9)')
-        }
-        .width(44)
-        .height(40)
-        .margin({ left: 8 })
-        .borderRadius(8)
-        .backgroundColor('#E6222222')
-        .alignItems(HorizontalAlign.Center)
-        .justifyContent(FlexAlign.Center)
-        .onClick((): void => {
-          this.openCacheSheet();
-        })
-
-        // 清屏播放入口：缓存按钮右侧（PC 布局位于全屏按钮左侧），
-        // 隐藏全部非播放组件，仅留画面与右下角恢复按钮
-        Column({ space: 1 }) {
-          SymbolGlyph($r('sys.symbol.eye_slash'))
-            .fontSize(22)
-            .fontColor([Color.White])
-            .opacity(0.9)
-          Text('清屏')
-            .fontSize(11)
-            .fontWeight(FontWeight.Bold)
-            .fontColor('rgba(255,255,255,0.9)')
-        }
-        .width(44)
-        .height(40)
-        .margin({ left: 8 })
-        .borderRadius(8)
-        .backgroundColor('#E6222222')
-        .alignItems(HorizontalAlign.Center)
-        .justifyContent(FlexAlign.Center)
-        .onClick((): void => {
-          this.enterCleanScreen();
-        })
-
-        // 全屏入口（PC 布局）：缓存按钮右侧按钮，替代「全屏观看」药丸
-        if (this.pcSidebarOn()) {
-          Column({ space: 1 }) {
-            SymbolGlyph($r('sys.symbol.arrow_up_left_and_arrow_down_right'))
-              .fontSize(22)
-              .fontColor([Color.White])
-              .opacity(0.9)
-            Text('全屏')
-              .fontSize(11)
-              .fontWeight(FontWeight.Bold)
-              .fontColor('rgba(255,255,255,0.9)')
+        if (!this.useInlineActionRail() && !this.pcSidebarOn()) {
+          if (this.shelfContentId.length > 0) {
+            this.InlineFavorite()
           }
-          .width(44)
-          .height(40)
-          .margin({ left: 8 })
-          .borderRadius(8)
-          .backgroundColor('#E6222222')
-          .alignItems(HorizontalAlign.Center)
-          .justifyContent(FlexAlign.Center)
-          .onClick((): void => {
+          this.InlineIconAction($r('sys.symbol.message'), '评论', (): void => {
+            this.openComments();
+          })
+        }
+        if (this.hasSpaceForInlineShortcuts()) {
+          this.InlineIconAction($r('sys.symbol.download'), '离线缓存', (): void => {
+            this.openCacheSheet();
+          })
+          this.InlineIconAction($r('sys.symbol.eye_slash'), '清屏播放', (): void => {
+            this.enterCleanScreen();
+          })
+        }
+        if (this.player.state.videoParams.dw > 0 || this.pcSidebarOn()) {
+          this.InlineIconAction($r('sys.symbol.arrow_up_left_and_arrow_down_right'), '全屏观看', (): void => {
             this.enterFullscreen();
           })
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
-    }.layoutGravity(LocalizedAlignment.BOTTOM_END)// stack组件中子组件对齐位置
-    // PC 窗口无底部手势区（bottomRect 为 0），底部组件整体抬高留出下边距
-    .offset({ bottom: appState.bottomRect + (this.pcSidebarOn() ? FQ_PC_BOTTOM_LIFT_VP : 0) })
+    }
+    .width('100%')
+    .padding({
+      top: 8, left: FQ_INLINE_FOOTER_SIDE_INSET, right: FQ_INLINE_FOOTER_SIDE_INSET,
+      bottom: appState.bottomRect + (this.pcSidebarOn() ? FQ_PC_BOTTOM_LIFT_VP : FQ_INLINE_FOOTER_BOTTOM_INSET),
+    })
+    .linearGradient({
+      direction: GradientDirection.Bottom,
+      colors: [['#00000000', 0.0], ['#26000000', 0.60], ['#4D000000', 1.0]],
+    })
+    .layoutGravity(LocalizedAlignment.BOTTOM_END)
+  }
+
+  @Builder
+  private InlineActionRail() {
+    Column({ space: 8 }) {
+      if (this.shelfContentId.length > 0) {
+        this.InlineFavorite()
+      }
+      this.InlineIconAction($r('sys.symbol.message'), '评论', (): void => {
+        this.openComments();
+      })
+    }
+    .position({
+      right: FQ_INLINE_FOOTER_SIDE_INSET,
+      bottom: this.inlineRailBottom(),
+    })
+  }
+
+  /** 收藏直接从响应式状态取值，不经按值传参的 Builder。 */
+  @Builder
+  private InlineFavorite() {
+    Button({ type: ButtonType.Normal }) {
+      if (this.inShelf) {
+        SymbolGlyph($r('sys.symbol.star_fill'))
+          .fontSize(25)
+          .fontColor([appState.accentColor])
+      } else {
+        SymbolGlyph($r('sys.symbol.star'))
+          .fontSize(25)
+          .fontColor([Color.White])
+      }
+    }
+    .width(44)
+    .height(44)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .accessibilityText(this.inShelf ? '已收藏，点击取消收藏' : '收藏')
+    .onClick((): void => {
+      this.toggleShelf();
+    })
+  }
+
+  @Builder
+  private InlineIconAction(icon: Resource, label: string, action: () => void) {
+    Button({ type: ButtonType.Normal }) {
+      SymbolGlyph(icon)
+        .fontSize(25)
+        .fontColor([Color.White])
+    }
+    .width(44)
+    .height(44)
+    .padding(0)
+    .backgroundColor(Color.Transparent)
+    .accessibilityText(label)
+    .onClick(action)
   }
 
   /**
@@ -1869,7 +1838,7 @@ export struct PlayerPage {
           .fontColor(Color.White)
           .margin({ left: 18, right: 10 })
 
-        this.SeekSlider()
+        this.SeekSlider(false)
 
         Text(fqFormatClock(this.player.state.duration))
           .fontSize(14)
@@ -2120,18 +2089,17 @@ export struct PlayerPage {
     })
   }
 
-  /** 剧评半模态：公共 FqCommentSheet + 剧评接口加载器 + 剧评回复 cursor 加载器
-   *  （首拉 Loading / 错误重试 / 空态 / cursor 分页列表，评论为整部剧的；
-   *  回复展开走 series 剧评回复端点，游标由 FqReplySection 记账）。 */
+  /** 评论面板展示整部剧的列表与回复，不随同一部剧内切集刷新。 */
   @Builder
   private CommentsSheetBuilder() {
     FqCommentSheet({
-      bookId: PlayerNavParams.contentId,
+      bookId: this.shelfContentId,
       fontColor: $r('sys.color.font_primary'),
-      commentLabel: '剧评',
-      cursorLoader: (refresh: boolean): Promise<FqBookCommentPage> => this.loadSeriesComments(refresh),
+      commentLabel: '全剧评论',
+      cursorLoader: (refresh: boolean, sort: number): Promise<FqBookCommentPage> =>
+        this.loadSeriesComments(refresh, sort),
       replyCursorLoader: (commentId: string, cursor: string): Promise<FqCommentReplyPage> =>
-        FqBackend.get().seriesCommentReplies(PlayerNavParams.contentId, commentId, cursor),
+        FqBackend.get().seriesCommentReplies(this.shelfContentId, commentId, cursor),
       openToken: this.commentOpenToken,
     })
   }
@@ -2476,6 +2444,7 @@ export struct PlayerPage {
       danmakuOn: this.danmakuOn,
       hwdecOn: this.hwDecode,
       fillScreen: this.fillScreen,
+      showCleanScreen: !this.fullScreen,
       danmakuIsLandscape: this.isLandscapeDanmaku(),
       alphaPercent: this.danmakuAlphaPercent,
       speedTier: this.danmakuSpeedTier,
@@ -2538,6 +2507,9 @@ export struct PlayerPage {
   private onSettingRowClick(key: string): void {
     if (key === 'cache') {
       this.openCacheSheet(true);
+    } else if (key === 'cleanScreen') {
+      this.closeSettings();
+      this.enterCleanScreen();
     } else if (key === 'listen') {
       this.openListenMode();
     } else if (key === 'share') {
@@ -2572,8 +2544,8 @@ export struct PlayerPage {
     this.saveCurrentProgress();
     // 让路听视频页：释放本页 AVSession/后台任务（通知栏由听视频会话接管）
     this.media.release();
-    ListenVideoNavParams.contentId = PlayerNavParams.contentId;
-    ListenVideoNavParams.kind = PlayerNavParams.kind;
+    ListenVideoNavParams.contentId = this.shelfContentId;
+    ListenVideoNavParams.kind = this.shelfContentKind;
     ListenVideoNavParams.title = this.title;
     ListenVideoNavParams.cover = PlayerNavParams.cover;
     ListenVideoNavParams.chapters = this.episodes;
@@ -2594,6 +2566,8 @@ export struct PlayerPage {
    * 续播记录由听视频页退出时写入，这里跳过 loadEpisode 的旧集回写。
    */
   private onNavShown(): void {
+    // 从详情等页面返回时，使用本播放实例的剧集 ID 同步外部收藏变更。
+    this.refreshShelfState();
     // 剧集缓存管理页删除后返回：离线缓存 sheet/侧边栏还开着的话同步刷新
     // 已缓存集合与任务态（删除不会主动通知播放页，不刷新会一直显示已缓存）。
     if (this.cacheSheetVisible || this.sidePanel === 'cache') {
@@ -2611,11 +2585,9 @@ export struct PlayerPage {
       return;
     }
     if (listenIndex !== this.index && listenIndex < this.episodes.length) {
-      this.pendingResumeSec = listenPos > 0 ? listenPos : -1;
-      // 听视频页已把（新集,听到位置）写入 FqWatchedStore：
-      // loadEpisode 跳过旧集续播回写与新集 0 位置覆盖，起播位置由 Media start 对齐
+      // 听视频页已把（新集,听到位置）写入 FqWatchedStore，不用视频旧位置回写。
       this.listenReturnSwitch = true;
-      this.loadEpisode(listenIndex);
+      this.loadEpisode(listenIndex, false, Math.max(0, listenPos));
       // 中央按钮随新集起播短暂显示暂停态，3s 自动隐藏（对齐手动点击播放）
       this.centerBtnVisible = true;
       this.scheduleCenterHide();
@@ -3045,12 +3017,6 @@ export struct PlayerPage {
         this.sideEpisodePage = Math.floor(this.index / FQ_CACHE_PAGE_SIZE);
         this.sideScroller.scrollToIndex(this.index, false, ScrollAlign.CENTER);
       },
-      showFavorite: true,
-      favoriteAtLeading: true,
-      favoriteActive: this.inShelf,
-      favoriteClick: (): void => {
-        this.toggleShelf();
-      },
       showClose: true,
       closeClick: (): void => {
         this.closeSidePanel();
@@ -3068,6 +3034,17 @@ export struct PlayerPage {
   @Builder
   private SideEpisodesBody() {
     Column() {
+      if (this.shelfContentId.length > 0) {
+        Row({ space: 6 }) {
+          this.InlineFavorite()
+          Text(this.inShelf ? '已收藏' : '收藏')
+            .fontSize(13)
+            .fontColor(Color.White)
+        }
+        .width('100%')
+        .padding({ left: 8, right: 12 })
+        .alignItems(VerticalAlign.Center)
+      }
       if (this.episodes.length === 0) {
         Column() {
           Text('暂无剧集')
@@ -3311,7 +3288,7 @@ export struct PlayerPage {
 
         // 原著横幅（有原著才显示）
         if (this.originalBook !== null) {
-          this.OriginalBookBanner()
+          this.OriginalBookBanner(false)
         }
 
         // 入口药丸（fqapp 桌面 Wrap 按钮组）
@@ -3714,7 +3691,7 @@ export struct PlayerPage {
   }
 
   // ---------------------------------------------------------------------------
-  // 布局几何（官方 PlayerVideoLayout 竖屏语义）
+  // 按实际播放窗口适配画面与操作浮层
   // ---------------------------------------------------------------------------
 
   /**
@@ -3736,92 +3713,49 @@ export struct PlayerPage {
       appState.windowWidthVp >= FQ_PC_DETAIL_SIDEBAR_MIN_W;
   }
 
-  /** 视频区顶：全屏/清屏铺满贴顶；常驻态顶栏 44 + 状态栏（与面板展开无关，面板只是覆盖）。 */
-  private videoTopAbs(): number {
-    if (this.fullScreen || this.cleanScreen) {
-      return 0;
-    }
-    return appState.topRect + 44;
+  private inlineDanmakuTop(): number {
+    return this.cleanScreen ? 0 : appState.topRect + 44;
   }
 
-  /** 视频区高：全屏/清屏撑满整页；常驻态 = 屏高 − 顶栏 − 底部 163 信息区（与面板展开无关）。 */
-  private videoRegionHeight(): number {
-    if (this.fullScreen || this.cleanScreen) {
-      return this.pageH();
-    }
-    return Math.max(0,
-      this.pageH() - (appState.topRect + 44) - appState.bottomRect - FQ_STORY_BOTTOM_INSET);
+  private useInlineActionRail(): boolean {
+    return !this.pcSidebarOn() && this.pageH() >= FQ_INLINE_RAIL_MIN_HEIGHT;
   }
 
-  /**
-   * 底部信息区顶（官方 163 信息区）：剧名行锚点，
-   * 恒在细进度线与选集胶囊上方（自上而下：剧名行 → 进度线 → 选集胶囊）。
-   */
-  private infoTop(): number {
-    return this.pageH() - appState.bottomRect - FQ_STORY_BOTTOM_INSET;
+  private inlineRailBottom(): number {
+    const aboveSeek: number = this.originalBook !== null
+      ? FQ_INLINE_BOOK_SEEK_SPACING + (FQ_INLINE_BOOK_HEIGHT - FQ_INLINE_CONTROL_SIZE) / 2
+      : FQ_INLINE_RAIL_SEEK_GAP;
+    return appState.bottomRect + FQ_INLINE_FOOTER_BOTTOM_INSET + FQ_INLINE_CONTROL_SIZE +
+      FQ_INLINE_SEEK_HEIGHT + aboveSeek;
   }
 
-  /**
-   * 画面（contain 矩形）下沿：「全屏观看」药丸 + 评论按钮跟随播放区域下方
-   * （官方 _PortraitControlsLayout videoBottom + 20；未知尺寸回退 9:16 预览）。
-   */
-  private videoBottom(): number {
-    const regionH: number = this.videoRegionHeight();
-    const videoH: number = Math.min(regionH, this.pageW() / this.videoDw() * this.videoDh());
-    return this.videoTopAbs() + (regionH + videoH) / 2;
+  /** 极窄窗口保留选集和基础按钮空间；缓存、清屏可继续从播放设置使用。 */
+  private hasSpaceForInlineShortcuts(): boolean {
+    const extraActions: number = this.useInlineActionRail() || this.pcSidebarOn()
+      ? 0 : (this.shelfContentId.length > 0 ? 2 : 1);
+    const required: number = 2 * FQ_INLINE_FOOTER_SIDE_INSET + FQ_INLINE_CATALOG_MIN_WIDTH +
+      (3 + extraActions) * (FQ_INLINE_CONTROL_SIZE + FQ_INLINE_FOOTER_GAP);
+    return this.pageW() >= required;
   }
 
-  /**
-   * PC 布局清屏态横屏视频 surface 走 cover 矩形：撑满窗口高度（无上下黑边），
-   * 溢出部分居中裁剪，窗口内只见画面内容。
-   * 竖屏视频不做 cover 裁切（裁完只剩中间一竖条）：按原比例 contain 居中显示。
-   * （contain → cover = 两边约束同取 min 改取 max；手机清屏保持 contain 不变。）
-   */
-  private cleanCoverRect(): boolean {
-    if (!this.cleanScreen || this.fullScreen ||
-      !useSidebarLayout(appState.WidthBp, appState.windowWidthVp, appState.displayWidthVp)) {
-      return false;
-    }
-    return this.videoDw() >= this.videoDh();
+  /** 所有播放模式仅在用户选择「铺满屏幕」时裁切。 */
+  private usesCoverFrame(): boolean {
+    return this.fillScreen;
   }
 
-  /** 全屏铺满矩形（全屏底部「铺满」菜单开启 + 全屏态）：画面矩形按视频比例
-   *  cover 撑满区域、溢出居中由屏幕边缘裁掉（无黑边不变形）；非全屏保持 contain
-   *  （inline 区域 cover 溢出会遮挡底部信息带）。 */
-  private fillCoverRect(): boolean {
-    return this.fullScreen && this.fillScreen;
+  /** 同一缩放比例作用于宽高：contain 完整居中，cover 由外层播放区裁掉居中后的溢出。 */
+  private videoFrameScale(): number {
+    const widthScale: number = this.pageW() / this.videoDw();
+    const heightScale: number = this.pageH() / this.videoDh();
+    return this.usesCoverFrame() ? Math.max(widthScale, heightScale) : Math.min(widthScale, heightScale);
   }
 
-  /** 非全屏画面矩形宽：surface 只取画面比例矩形（区域内居中，mpv 填满无黑边）；
-   *  常规 contain；PC 清屏态 / 全屏「铺满」态 cover（撑满裁溢出）。 */
   private videoRectWidth(): number {
-    const regionH: number = this.videoRegionHeight();
-    const byHeight: number = regionH / this.videoDh() * this.videoDw();
-    const cover: boolean = this.cleanCoverRect() || this.fillCoverRect();
-    return cover
-      ? Math.max(1, Math.max(this.pageW(), byHeight))
-      : Math.max(1, Math.min(this.pageW(), byHeight));
+    return Math.max(1, this.videoFrameScale() * this.videoDw());
   }
 
-  /** 非全屏画面矩形高：与 videoRectWidth 同一约束的另一边（contain 取 min；cover 取 max）。 */
   private videoRectHeight(): number {
-    const regionH: number = this.videoRegionHeight();
-    const byWidth: number = this.pageW() / this.videoDw() * this.videoDh();
-    const cover: boolean = this.cleanCoverRect() || this.fillCoverRect();
-    return cover
-      ? Math.max(1, Math.max(regionH, byWidth))
-      : Math.max(1, Math.min(regionH, byWidth));
-  }
-
-  /** 底部信息列内容高：剧名行 22 + 进度线 30 + 选集行 40 + 间距 12×3；原著横幅 +12+44。 */
-  private bandContentHeight(): number {
-    const base: number = 22 + 12 + 30 + 12 + 40;
-    return this.originalBook !== null ? base + 12 + 44 : base;
-  }
-
-  /** 底部信息列顶（列自底向上生长，官方 informationTop；药丸让位钳制用）。 */
-  private bandTopAbs(): number {
-    return this.pageH() - appState.bottomRect - this.bandContentHeight();
+    return Math.max(1, this.videoFrameScale() * this.videoDh());
   }
 
   // ---------------------------------------------------------------------------
@@ -3852,18 +3786,25 @@ export struct PlayerPage {
     return `共${count}集`;
   }
 
-  /** 当前剧是否在书架（选集面板/全屏选集侧边栏收藏按钮状态）。 */
-  @Computed
-  get inShelf(): boolean {
-    const tick: number = this.shelfRefresh;
-    return tick >= 0 && FqShelfStore.contains(PlayerNavParams.contentId);
+  /** 首次进入或原位换季时切换收藏目标并同步实际状态。 */
+  private setShelfTarget(id: string, kind: string): void {
+    this.shelfContentId = id;
+    this.shelfContentKind = kind;
+    this.refreshShelfState();
   }
 
-  /** 选集面板/全屏侧边栏收藏：一键加入/移出书架。 */
+  private refreshShelfState(): void {
+    this.inShelf = FqShelfStore.contains(this.shelfContentId);
+  }
+
+  /** 一键加入/移出书架；用 store 返回的切换结果刷新控件，不做乐观翻转。 */
   private toggleShelf(): void {
+    if (this.shelfContentId.length === 0) {
+      return;
+    }
     const added: boolean = FqShelfStore.toggle(
-      new FqShelfItem(PlayerNavParams.contentId, PlayerNavParams.kind, this.title, this.coverUrl));
-    this.shelfRefresh += 1;
+      new FqShelfItem(this.shelfContentId, this.shelfContentKind, this.title, this.coverUrl));
+    this.inShelf = added;
     promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
   }
 
@@ -3942,28 +3883,26 @@ export struct PlayerPage {
     }
   }
 
-  /** 打开剧评半模态：bump 打开令牌（重置重载剧评列表），数据由 FqCommentSheet 自理。 */
   private openComments(): void {
     this.commentCloseToken += 1;
     this.commentOpenToken += 1;
     this.commentSheetVisible = true;
   }
 
-  /**
-   * 剧评页加载器（/api/v1/series/{id}/comments，官方 gx1/m.java：整部剧评论列表，
-   * sort=1 最热 + cursor 续拉）：refresh 自动作废旧游标从首页重取；
-   * 失败向上抛由 FqCommentSheet 落错误态。
-   */
-  private async loadSeriesComments(refresh: boolean): Promise<FqBookCommentPage> {
-    if (PlayerNavParams.contentId.length === 0) {
+  private async loadSeriesComments(refresh: boolean, sort: number): Promise<FqBookCommentPage> {
+    const seriesId: string = this.shelfContentId;
+    if (seriesId.length === 0) {
       return new FqBookCommentPage([], 0, 0, '', false, 0);
     }
+    const token: number = this.commentOpenToken;
     if (refresh) {
       this.seriesCommentCursor = '';
     }
-    const cursorIn: string = this.seriesCommentCursor;
-    const page: FqEpisodeCommentPage = await FqBackend.get().seriesComments(
-      PlayerNavParams.contentId, cursorIn);
+    const cursor: string = this.seriesCommentCursor;
+    const page: FqEpisodeCommentPage = await FqBackend.get().seriesComments(seriesId, cursor, sort);
+    if (token !== this.commentOpenToken || seriesId !== this.shelfContentId) {
+      return new FqBookCommentPage([], 0, 0, '', false, 0);
+    }
     this.seriesCommentCursor = page.cursor;
     return new FqBookCommentPage(page.comments, page.totalCount, 0, '', page.hasMore, 0);
   }
@@ -4058,10 +3997,11 @@ export struct PlayerPage {
     if (!FqAppSettingsStore.isVideoCrossSeasonNext() || this.crossSeasonBusy) {
       return;
     }
-    const seriesId: string = PlayerNavParams.contentId;
+    const seriesId: string = this.shelfContentId;
     if (seriesId.length === 0) {
       return;
     }
+    const token: number = this.loadToken;
     this.crossSeasonBusy = true;
     try {
       await FqBackend.get().start(getContext(this));
@@ -4072,15 +4012,21 @@ export struct PlayerPage {
       }
       const chapters: FqChapter[] =
         await FqBackend.get().directoryChapters(next.id, fqKindToTab(next.kind));
-      if (chapters.length === 0) {
+      if (chapters.length === 0 || token !== this.loadToken) {
         return;
       }
-      // 旧季进度随播放持续落盘；此处再兜一次存，然后原位换季
+      // 换身份前保存旧季状态；旧季播放头不能被写给新季的任一集。
+      this.markCurrentWatched();
       this.saveCurrentProgress();
+      this.hasDisplayed = false;
       PlayerNavParams.contentId = next.id;
       PlayerNavParams.kind = next.kind;
       PlayerNavParams.title = next.title;
       PlayerNavParams.cover = next.cover;
+      if (this.commentSheetVisible) {
+        this.closeComments();
+      }
+      this.setShelfTarget(next.id, next.kind);
       this.title = next.title;
       this.tab = fqKindToTab(next.kind);
       this.creationStatus = -1;
@@ -4099,7 +4045,7 @@ export struct PlayerPage {
       this.resolveCover();
       this.tryLoadHongguoMap();
       promptAction.showToast({ message: `已连播《${next.title}》`, duration: 1500 });
-      this.loadEpisode(0);
+      this.loadEpisode(0, false, 0);
     } catch (error) {
       // 下一季定位/目录拉取失败：静默停在末帧
     } finally {
@@ -4259,7 +4205,7 @@ export struct PlayerPage {
   }
 
   /** 全屏底部铺满按钮：公共 FqMenu 直选（铺满屏幕 = 画面矩形 cover 撑满裁溢出，无黑边不变形 /
-   *  原始尺寸 = 保持比例留黑边），当前项尾勾；切换即时生效 + 偏好持久化。
+   *  原始比例 = 保持比例留黑边），当前项尾勾；切换即时生效 + 偏好持久化。
    *  菜单打开期间暂停控件自动隐藏（关闭后恢复空闲计时）。 */
   private openFillMenu(): void {
     const items: Array<FqMenuItem> = [];
@@ -4273,7 +4219,7 @@ export struct PlayerPage {
     };
     items.push(fillItem);
     const originItem: FqMenuItem = new FqMenuItem();
-    originItem.label = '原始尺寸';
+    originItem.label = '原始比例';
     if (!this.fillScreen) {
       originItem.endIcon = $r('sys.symbol.checkmark');
     }
@@ -4289,7 +4235,7 @@ export struct PlayerPage {
     });
   }
 
-  /** 切换画面铺满（全屏态生效：画面矩形 cover 撑满裁溢出，无黑边不变形，@Local 驱动即时重排），
+  /** 切换画面铺满（普通播放、全屏和清屏均由 @Local 驱动即时重排），
    * 偏好经 FqAppSettingsStore 持久化（下次进页沿用）。 */
   private setFillScreen(fill: boolean): void {
     if (fill === this.fillScreen) {
@@ -4314,10 +4260,7 @@ export struct PlayerPage {
     const position: number = this.player.state.position;
     this.qualityPreference = name;
     FqAppSettingsStore.setVideoQualityPref(name);
-    if (position > 0) {
-      this.pendingResumeSec = position;
-    }
-    this.loadEpisode(this.index, true);
+    this.loadEpisode(this.index, true, this.hasDisplayed ? position : this.currentLoadStartSec);
   }
 
   /**
@@ -4719,7 +4662,7 @@ export struct PlayerPage {
       if (!this.hongguoSession) {
         this.tryLoadHongguoMap();
       }
-      this.loadEpisode(target);
+      this.loadInitialEpisode(target);
     } catch (error) {
       if (token !== this.loadToken) {
         return;
@@ -4793,10 +4736,17 @@ export struct PlayerPage {
     return FqBackend.get().episodeSourceStream(episode.itemId, this.tab, this.qualityPreference);
   }
 
+  /** 分享秒数只消费一次；目录点选未指定秒数时同样按集续播。 */
+  private loadInitialEpisode(index: number): void {
+    const startSec: number = this.initialStartSec;
+    this.initialStartSec = -1;
+    this.loadEpisode(index, false, startSec);
+  }
+
   /** 加载并起播一集（/api/content 取流 → mpv open）。refresh 为播放失败
    * 重试/切清晰度档专用：跳过后端 5 分钟取流缓存强制重取（换签名换 CDN
    * 边缘），正常切集/连播不传保持缓存秒开。 */
-  private async loadEpisode(index: number, refresh: boolean = false): Promise<void> {
+  private async loadEpisode(index: number, refresh: boolean = false, requestedStartSec: number = -1): Promise<void> {
     const episode: FqChapter | undefined = this.episodes[index];
     if (episode === undefined) {
       return;
@@ -4816,17 +4766,23 @@ export struct PlayerPage {
     if (!keepListenProgress) {
       this.saveCurrentProgress();
     }
-    // 选集/切集立即停掉旧集播放（旧集声音即刻消失），不等新集取流完成
+    // 先保存旧集，再按目标 itemId 找位置。分享/听视频/换画质等明确位置优先（含 0）。
+    const remembered: FqWatchedProgress | null = requestedStartSec >= 0 ? null
+      : FqWatchedStore.episodeProgress(this.shelfContentId, episode.itemId);
+    let startSec: number = Math.max(0, requestedStartSec);
+    let rememberedDuration: number = 0;
+    if (remembered !== null && remembered.position > 0 &&
+      (remembered.duration <= 0 || remembered.position < remembered.duration - 0.5)) {
+      startSec = remembered.position;
+      rememberedDuration = remembered.duration;
+    }
+    // 切集立即停旧流；加载期间不能用旧集 hasDisplayed/暂存 Media 污染新集记录。
+    this.loading = true;
+    this.hasDisplayed = false;
+    this.pendingOpenMedia = null;
     this.player.stop();
     const token: number = ++this.loadToken;
-    // 续播位置（仅进页首开那一次）：Media start 偏移起播
-    let startSec: number = -1;
-    if (this.pendingResumeSec > 0) {
-      startSec = this.pendingResumeSec;
-      this.pendingResumeSec = -1;
-    }
     this.index = index;
-    this.loading = true;
     this.errorMsg = '';
     this.seekPreview = -1;
     // 流式直连状态重置（新集重新判定未起播回退；currentLoadStartSec 记录
@@ -4834,10 +4790,6 @@ export struct PlayerPage {
     this.streamKeyInUse = '';
     this.streamProxyFallbackTried = false;
     this.currentLoadStartSec = startSec;
-    // 切集且剧评面板开着：bump 打开令牌让面板重置重载（顺带刷新最新评论）
-    if (switched && this.commentSheetVisible) {
-      this.commentOpenToken += 1;
-    }
     try {
       let playUrl: string = '';
       // CENC 内容密钥（红果 cenc-aes-ctr 流必带；番茄 /src/ 与本地缓存为明文，空串）
@@ -4880,7 +4832,8 @@ export struct PlayerPage {
       if (token !== this.loadToken) {
         return;
       }
-      this.startEpisodePlayback(episode, playUrl, playKeyHex, startSec, wasDisplayed, switched, keepListenProgress);
+      this.startEpisodePlayback(episode, playUrl, playKeyHex, startSec,
+        wasDisplayed, switched, keepListenProgress, rememberedDuration);
     } catch (error) {
       if (token !== this.loadToken) {
         return;
@@ -4888,7 +4841,7 @@ export struct PlayerPage {
       // 在线取流失败回退离线缓存（联网失败仍可看已缓存集）
       if (FqDramaCacheStore.has(episode.itemId)) {
         this.startEpisodePlayback(episode, FqDramaCacheStore.filePath(episode.itemId), '',
-          startSec, wasDisplayed, switched, keepListenProgress);
+          startSec, wasDisplayed, switched, keepListenProgress, rememberedDuration);
         return;
       }
       this.loading = false;
@@ -4911,10 +4864,10 @@ export struct PlayerPage {
   /**
    * 起播公共尾段（在线取流 / 离线缓存命中 / 取流失败回退缓存共用）：
    * 关听书、mpv open（含续播 start 偏移与 CENC decryptionKey）、AVSession/后台任务、
-   * 续播记录重置与弹幕整池作废。keyHex 为空即明文流（番茄 /src/、本地缓存）。
+   * 更新本剧最近播放集指针与弹幕整池作废。keyHex 为空即明文流（番茄 /src/、本地缓存）。
    */
   private startEpisodePlayback(episode: FqChapter, url: string, keyHex: string, startSec: number,
-    wasDisplayed: boolean, switched: boolean, keepListenProgress: boolean): void {
+    wasDisplayed: boolean, switched: boolean, keepListenProgress: boolean, rememberedDuration: number = 0): void {
     // 记录当前集流的 CENC key（空 = 明文/本地缓存/代理回退）：流式直连未起播
     // 的 eof 据此判定是否可回退后端代理
     this.streamKeyInUse = keyHex;
@@ -4940,20 +4893,17 @@ export struct PlayerPage {
     if (fqAudioSession.hasSession) {
       fqAudioSession.close();
     }
-    // 新集起播：重置「实际播放」guard（旧集残余走表不再计入）
-    this.hasDisplayed = false;
     // AVSession/后台长时任务：会话确保 + 元数据（时长随 1s tick 补发）
     this.mediaDurationSynced = -1;
     this.media.ensureSession('video');
     this.media.startBackground();
     this.pushMediaMetadata();
     if (wasDisplayed && switched && !keepListenProgress && !this.previewNoSave) {
-      // 切集：续播记录立即指向新集（位置 0；周期/暂停/退出再精化），
-      // 避免切集后立刻退出仍续播回旧集；同集重试不覆盖原位置
-      // （听视频返回切集跳过：新集起播位置由听到的位置决定，不重置为 0；
-      //  预览模式跳过：续播记录保持本机值）
-      this.progress = new FqWatchedProgress(episode.itemId, 0, 0, this.seriesPercent(0));
-      FqWatchedStore.saveProgress(PlayerNavParams.contentId, this.progress);
+      // 切集后立即指向新集；尚未实播，不能把起播位置覆盖到逐集记录或「最近」。
+      const fraction: number = rememberedDuration > 0 ? startSec / rememberedDuration : 0;
+      this.progress = new FqWatchedProgress(episode.itemId, startSec,
+        rememberedDuration, this.seriesPercent(fraction));
+      FqWatchedStore.saveProgress(this.shelfContentId, this.progress, false);
     }
     // 弹幕整池作废（切集），按 0 起取新集首批
     this.resetDanmaku();
@@ -5106,7 +5056,7 @@ export struct PlayerPage {
     if (episode === undefined || episode.itemId.length === 0) {
       return;
     }
-    if (FqWatchedStore.mark(PlayerNavParams.contentId, episode.itemId)) {
+    if (FqWatchedStore.mark(this.shelfContentId, episode.itemId)) {
       this.watchedIds = this.copyWatchedIds();
     }
   }
@@ -5114,16 +5064,15 @@ export struct PlayerPage {
   /** 从 store 拷贝本剧已看集合（Set 重赋值驱动选集面板刷新）。 */
   private copyWatchedIds(): Set<string> {
     const ids: Set<string> = new Set<string>();
-    FqWatchedStore.ids(PlayerNavParams.contentId).forEach((id: string): void => {
+    FqWatchedStore.ids(this.shelfContentId).forEach((id: string): void => {
       ids.add(id);
     });
     return ids;
   }
 
   /**
-   * 进页续播集下标（fqapp startEpisodeIndex ?? resumeEpisodeIndex ?? 0）：
-   * 按集 itemId 匹配进度记录；命中且未播完时挂待恢复位置（首开 Media start 消费），
-   * 播完则该集从头；无记录/不在目录返回 -1。
+   * 进页目录中匹配本剧最近播放集；无记录/不在目录返回 -1。
+   * 具体位置由 loadEpisode 统一读取逐集记录，完播集仍从头重播。
    */
   private resumeStartIndex(): number {
     const saved: FqWatchedProgress | null = this.progress;
@@ -5132,8 +5081,6 @@ export struct PlayerPage {
     }
     for (let index: number = 0; index < this.episodes.length; index++) {
       if (this.episodes[index].itemId === saved.episodeId) {
-        const finished: boolean = saved.duration > 0 && saved.position >= saved.duration - 0.5;
-        this.pendingResumeSec = finished ? -1 : saved.position;
         return index;
       }
     }
@@ -5156,15 +5103,16 @@ export struct PlayerPage {
     if (episode === undefined || episode.itemId.length === 0) {
       return;
     }
-    this.progress = new FqWatchedProgress(episode.itemId,
-      this.player.state.position, this.player.state.duration,
+    const position: number = this.player.state.position;
+    const duration: number = this.player.state.duration;
+    const completed: boolean = this.player.state.eof && (duration <= 0 || position >= duration * FQ_EOF_FINISHED_RATIO);
+    this.progress = new FqWatchedProgress(episode.itemId, position, duration,
       this.seriesPercent(this.episodeFraction()));
-    FqWatchedStore.saveProgress(PlayerNavParams.contentId, this.progress);
-    // 观看历史（短剧页「最近」频道）：按剧 upsert，最新在前
+    FqWatchedStore.saveProgress(this.shelfContentId, this.progress, true, completed);
+    // 观看历史（短剧页「最近」频道）：仍按剧 upsert，保存实际位置而非完播标记
     FqWatchedStore.recordHistory(new FqWatchHistoryRecord(
-      PlayerNavParams.contentId, PlayerNavParams.kind, PlayerNavParams.title,
-      PlayerNavParams.cover, episode.itemId, this.index,
-      this.player.state.position, this.player.state.duration,
+      this.shelfContentId, this.shelfContentKind, this.title,
+      PlayerNavParams.cover, episode.itemId, this.index, position, duration,
       this.progress.percent, Date.now()));
   }
 
@@ -6021,9 +5969,12 @@ export struct PlayerPage {
     const duration: number = this.player.state.duration;
     const position: number = this.player.state.position;
     if (duration > 0 && position < duration * FQ_EOF_FINISHED_RATIO) {
-      this.pendingResumeSec = position;
       this.errorMsg = '播放中断，请重试';
       return;
+    }
+    if (this.index + 1 >= this.episodes.length) {
+      // 末集没有下一集替它在切集前落盘，立即记住自然完播。
+      this.saveCurrentProgress();
     }
     this.nextEpisode();
   }
@@ -6057,7 +6008,8 @@ export struct PlayerPage {
     if (this.episodes.length === 0) {
       this.loadEpisodes();
     } else {
-      this.loadEpisode(this.index, true);
+      const position: number = this.hasDisplayed ? this.player.state.position : this.currentLoadStartSec;
+      this.loadEpisode(this.index, true, position);
     }
   }
 
