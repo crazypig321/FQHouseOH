@@ -430,7 +430,7 @@ export struct ReaderSettingsDialogContent {
             .fontSize(14)
             .fontColor(themeUtils.textColor)
           Text(this.tapPagingDesc())
-            .fontSize(12)
+            .fontSize(this.tapPagingMode === 2 ? 10 : 12)
             .fontColor(themeUtils.terTextColor)
             .layoutWeight(1)
             .maxLines(2)
@@ -712,7 +712,7 @@ export struct ReaderSettingsDialogContent {
       return '点击左侧下一页，右侧上一页';
     }
     if (this.tapPagingMode === 2) {
-      return '随握持手方向翻页';
+      return '随握持手方向翻页，需软件设置智感握姿开启';
     }
     return '点击右侧下一页，左侧上一页';
   }

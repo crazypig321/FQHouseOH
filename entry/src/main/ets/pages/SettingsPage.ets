@@ -661,7 +661,7 @@ export struct SettingsPage {
           .fontSize(14.5)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
-        Text('识别握持手，播控球与底部标签栏随拇指可达区域换边')
+        Text('识别握持手，播控球、底部标签栏与阅读屏幕区域点击翻页区域随拇指可达区域换边')
           .fontSize(11.5)
           .fontColor($r('sys.color.font_secondary'))
       }

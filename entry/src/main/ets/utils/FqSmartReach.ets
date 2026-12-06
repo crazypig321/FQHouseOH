@@ -10,6 +10,7 @@ import { motion } from '@kit.MultimodalAwarenessKit';
 import { Callback, BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { appState } from '../entryability/AppState';
+import { FqReaderStore } from '../core/FqReaderStore';
 
 const DOMAIN = 0x0000;
 
@@ -25,20 +26,27 @@ export class FqSmartReach {
       appState.holdingHand = next;
     };
 
-  /** 启动时按持久化开关恢复订阅（EntryAbility.onCreate 在 FqAppSettingsStore.init 后调用）。 */
+  /** 启动时按持久化开关恢复订阅（EntryAbility.onCreate 在 FqAppSettingsStore.init 后调用）；
+   *  开关关闭但屏幕区域点击翻页仍停在智感握姿档的历史状态，启动即切回右翻页。 */
   static setup(): void {
     if (appState.smartReachEnabled) {
       FqSmartReach.start();
+    } else if (appState.tapPagingMode === 2) {
+      FqReaderStore.saveTapPagingMode(0);
     }
   }
 
-  /** 设置开关（设置页 Toggle 切换时调用）：开=订阅识别，关=退订并复位右手布局。 */
+  /** 设置开关（设置页 Toggle 切换时调用）：开=订阅识别，关=退订并复位右手布局；
+   *  关闭时屏幕区域点击翻页停在智感握姿档的自动切回右翻页（该档依赖握持手识别）。 */
   static setEnabled(enabled: boolean): void {
     appState.smartReachEnabled = enabled;
     if (enabled) {
       FqSmartReach.start();
     } else {
       FqSmartReach.stop();
+      if (appState.tapPagingMode === 2) {
+        FqReaderStore.saveTapPagingMode(0);
+      }
     }
   }
 
