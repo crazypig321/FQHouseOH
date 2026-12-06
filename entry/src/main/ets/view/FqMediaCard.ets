@@ -45,6 +45,8 @@ export struct FqMediaCard {
   @Param selected: boolean = false;
   /** 角标文案覆盖（非空时替代 kind 标签，如本地书"本地书籍"）。 */
   @Param chipText: string = '';
+  /** 副行文案覆盖（非空时替代 author/badge/kind 默认链，如短剧页「分类」）。 */
+  @Param subLabelText: string = '';
   /** 整书阅读百分比 0..100（封面右上角渐变角标）；-1 = 无进度不显示。 */
   @Param badgePercent: number = -1;
   /** 连载状态（0 完结 / 1 连载 / 4 停更；-1 未知不显示）：封面右下角角标（书架封面用）。 */
@@ -231,6 +233,9 @@ export struct FqMediaCard {
   }
 
   private subLabel(): string {
+    if (this.subLabelText.length > 0) {
+      return this.subLabelText;
+    }
     if (this.chipText.length > 0) {
       return this.chipText;
     }

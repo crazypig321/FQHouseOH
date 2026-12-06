@@ -46,6 +46,8 @@ import { NavPathUtils } from '../utils/NavPathUtils';
 import { FqWindowManager } from '../utils/FqWindowManager';
 import { textImmersiveModifier } from '../utils/ModifierUtils';
 import { appState, AppState } from '../entryability/AppState';
+import { FqMediaCard } from '../view/FqMediaCard';
+import { feedColumns } from '../utils/BreakpointUtils';
 import { FqStoryPanel } from '../view/FqStoryPanel';
 import { FqRelatedSheet } from '../view/sheet/FqRelatedSheet';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
@@ -223,23 +225,20 @@ class FqDramaCardsDataSource implements IDataSource {
   }
 }
 
-/** 海报卡副标题（fqapp「分类·集数」：首个分类 + 集数，空回退类型名）。 */
+/** 海报卡副标题（首页卡片同款排版后集数由封面右下角角标承载，副行只留分类）。 */
 function fqDramaGridSubLabel(item: FqMediaItem): string {
   const parts: string[] = [];
-  if (item.categories.length > 0 && item.categories[0].length > 0) {
-    parts.push(item.categories[0]);
-  }
-  const parsed: number = Number.parseInt(item.ep, 10);
-  if (!Number.isNaN(parsed) && parsed > 0) {
-    parts.push(`${parsed}集`);
-  }
-  if (parts.length === 0) {
-    return item.kind === 'manju' ? '漫剧' : '短剧';
+  const max: number = Math.min(item.categories.length, 2);
+  for (let index: number = 0; index < max; index++) {
+    if (item.categories[index].length > 0) {
+      parts.push(item.categories[index]);
+    }
   }
   return parts.join('·');
 }
 
-/** 看剧/漫剧海报网格（跟随应用深浅色与主色调：封面 + 剧名 + 「分类·集数」；点击直进播放页）。 */
+/** 看剧/漫剧海报网格（首页「发现更多好故事」同款 FqMediaCard：
+ *  评分角标 + 热门/上新渐变角标 + 分类副行；点击直进播放页）。 */
 @ComponentV2
 struct FqDramaPosterGrid {
   @Param grid: FqDramaGridState = new FqDramaGridState();
@@ -302,38 +301,15 @@ struct FqDramaPosterGrid {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
     } else {
-      List({ space: 12, scroller: this.scroller }) {
+      List({ space: 14, scroller: this.scroller }) {
         LazyForEach(this.itemsSource, (item: FqMediaItem) => {
           ListItem() {
-            Column() {
-              Image(FqBackend.get().resourceUrl(item.cover))
-                .width('100%')
-                .aspectRatio(0.72)
-                .borderRadius(10)
-                .objectFit(ImageFit.Cover)
-                .draggable(false)
-                .backgroundColor($r('sys.color.comp_background_secondary'))
-                .border({ width: 0.5, color: $r('sys.color.comp_divider') })
-              Text(item.title)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
-                .fontColor($r('sys.color.font_primary'))
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .textAlign(TextAlign.Start)
-                .width('100%')
-                .margin({ top: 6 })
-              Text(fqDramaGridSubLabel(item))
-                .fontSize(11)
-                .fontColor($r('sys.color.font_secondary'))
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .textAlign(TextAlign.Start)
-                .width('100%')
-                .margin({ top: 2 })
-            }
-            .onClick((): void => {
-              this.itemClick(item);
+            FqMediaCard({
+              item: item,
+              subLabelText: fqDramaGridSubLabel(item),
+              onItemClick: (clicked: FqMediaItem): void => {
+                this.itemClick(clicked);
+              },
             })
           }
         }, (item: FqMediaItem) => `${item.kind}:${item.id}`)
@@ -351,8 +327,8 @@ struct FqDramaPosterGrid {
       .width('100%')
       .height('100%')
       .cachedCount(3)
-      .lanes(this.lanes, 12)
-      .padding({ left: 16, right: 16 })
+      .lanes(this.lanes, 20)
+      .padding({ left: 20, right: 20 })
       .contentStartOffset(this.topInset)
       .contentEndOffset(this.bottomInset)
       .scrollBar(BarState.Off)
@@ -364,7 +340,8 @@ struct FqDramaPosterGrid {
   }
 }
 
-/** 最近/收藏网格（跟随应用深浅色：封面 + 中央播放 + 漫剧角标 + 「已看到第N集」）。 */
+/** 最近/收藏网格（首页卡片同款排版：封面 + 中央播放 + 漫剧角标 + 「已看到第N集」；
+ *  本地历史/书架无评分数据，不显示评分角标）。 */
 @ComponentV2
 struct FqDramaHistoryGrid {
   @Param cards: FqDramaHistoryCardData[] = [];
@@ -390,19 +367,17 @@ struct FqDramaHistoryGrid {
       .justifyContent(FlexAlign.Center)
       .alignItems(HorizontalAlign.Center)
     } else {
-      List({ space: 12, scroller: this.scroller }) {
+      List({ space: 14, scroller: this.scroller }) {
         LazyForEach(this.cardsSource, (card: FqDramaHistoryCardData) => {
           ListItem() {
-            Column() {
+            Column({ space: 6 }) {
               Stack() {
                 Image(FqBackend.get().resourceUrl(card.cover))
                   .width('100%')
-                  .aspectRatio(0.714)
-                  .borderRadius(10)
+                  .aspectRatio(5 / 7)
                   .objectFit(ImageFit.Cover)
                   .draggable(false)
                   .backgroundColor($r('sys.color.comp_background_secondary'))
-                  .border({ width: 0.5, color: $r('sys.color.comp_divider') })
                 Row() {
                   SymbolGlyph($r('sys.symbol.play_fill'))
                     .fontSize(18)
@@ -427,15 +402,17 @@ struct FqDramaHistoryGrid {
                 }
               }
               .width('100%')
+              .borderRadius(12)
+              .clip(true)
+              .border({ width: 0.5, color: $r('sys.color.comp_divider') })
               Text(card.title)
-                .fontSize(13)
-                .fontWeight(FontWeight.Medium)
+                .fontSize(14)
+                .fontWeight(FontWeight.Bold)
                 .fontColor($r('sys.color.font_primary'))
                 .maxLines(2)
                 .textOverflow({ overflow: TextOverflow.Ellipsis })
                 .textAlign(TextAlign.Start)
                 .width('100%')
-                .margin({ top: 6 })
               if (card.subtitle.length > 0) {
                 Text(card.subtitle)
                   .fontSize(11)
@@ -444,9 +421,10 @@ struct FqDramaHistoryGrid {
                   .textOverflow({ overflow: TextOverflow.Ellipsis })
                   .textAlign(TextAlign.Start)
                   .width('100%')
-                  .margin({ top: 2 })
               }
             }
+            .width('100%')
+            .alignItems(HorizontalAlign.Start)
             .onClick((): void => {
               this.cardClick(card);
             })
@@ -456,8 +434,8 @@ struct FqDramaHistoryGrid {
       .width('100%')
       .height('100%')
       .cachedCount(3)
-      .lanes(this.lanes, 12)
-      .padding({ left: 16, right: 16 })
+      .lanes(this.lanes, 20)
+      .padding({ left: 20, right: 20 })
       .contentStartOffset(this.topInset)
       .contentEndOffset(this.bottomInset)
       .scrollBar(BarState.Off)
@@ -920,20 +898,21 @@ export struct DramaPage {
     return appState.topRect + FQ_DRAMA_TITLE_ROW_HEIGHT + FQ_DRAMA_CHROME_FILTER_HEIGHT + FQ_DRAMA_CHROME_GAP;
   }
 
-  /** 看剧网格源：「自动切换」= 红果 catalog 优先 + 番茄 t8 兜底；
+  /** 看剧网格源：「自动切换」= 红果 landpage 优先（封面带评分/上新角标）+ 番茄 t8 兜底；
    *  「默认源」= 原番茄链路（homepage t8 推荐流 + 搜索兜底）。 */
   private watchGridSources(): FqHomeSource[] {
     return [FqAppSettingsStore.getVideoFanqieOnly()
       ? FqHomeSource.homepageFallback(8, 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)
-      : FqHomeSource.hongguoCatalog('short_play', 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)];
+      : FqHomeSource.hongguoDiscoveryFallback('short_play', '', 'video', FQ_SOURCE_SEARCH_PAGED, '短剧', 0)];
   }
 
-  /** 漫剧网格源：「自动切换」= 红果 comic_series 优先 + 番茄 t24 兜底；
-   *  「默认源」= 原番茄链路（homepage t24 推荐流 + 搜索兜底）。 */
+  /** 漫剧网格源：「自动切换」= 红果 landpage 优先（按最新上线，封面带评分/上新角标）
+   *  + 番茄 t24 兜底；「默认源」= 原番茄链路（homepage t24 推荐流 + 搜索兜底）。 */
   private manjuGridSources(): FqHomeSource[] {
     return [FqAppSettingsStore.getVideoFanqieOnly()
       ? FqHomeSource.homepageFallback(24, 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)
-      : FqHomeSource.hongguoCatalog('comic_series', 'manju', FQ_SOURCE_SEARCH, '漫剧', 11)];
+      : FqHomeSource.hongguoDiscoveryFallback('comic_series', 'sort=online_time', 'manju',
+        FQ_SOURCE_SEARCH, '漫剧', 11)];
   }
 
   /** 当前「账号个性化推荐」生效模式（'off'/'none'/'fanqie'/'hongguo'）。 */
@@ -1028,11 +1007,11 @@ export struct DramaPage {
       this.syncKeepScreenOn(index === 0);
     }
     if (index === 1) {
-      // 看剧网格：「自动切换」红果 catalog 优先（ID 与番茄互通），失败/熔断回退番茄 t8；
-      // 「默认源」直接走番茄 t8 链路
+      // 看剧网格：「自动切换」红果 landpage 优先（封面带评分/上新角标，ID 与番茄互通），
+      // 失败/翻完回退番茄 t8；「默认源」直接走番茄 t8 链路
       this.ensureGrid(this.watchGrid, this.watchGridSources());
     } else if (index === 2) {
-      // 漫剧网格：「自动切换」红果 comic_series 优先，回退番茄 t24；「默认源」直接走番茄 t24
+      // 漫剧网格：「自动切换」红果 landpage 优先（按最新上线），回退番茄 t24；「默认源」直接走番茄 t24
       this.ensureGrid(this.manjuGrid, this.manjuGridSources());
     } else if (index === 3) {
       this.refreshRecentCards();
@@ -1899,14 +1878,14 @@ export struct DramaPage {
     .visibility(this.channelIndex === 0 ? Visibility.Visible : Visibility.Hidden)
   }
 
-  /** 看剧频道：t8 短剧海报网格（3 列，与漫剧同款布局）。 */
+  /** 看剧频道：t8 短剧海报网格（首页同款卡片，列数随断点）。 */
   @Builder
   private WatchGridChannel() {
     FqDramaPosterGrid({
       grid: this.watchGrid,
       itemsSource: this.watchSource,
       scroller: this.watchScroller,
-      lanes: 3,
+      lanes: feedColumns(appState.WidthBp),
       emptyText: '暂无短剧',
       topInset: this.gridTopAvoid(),
       bottomInset: this.bottomInset(),
@@ -1922,14 +1901,14 @@ export struct DramaPage {
     })
   }
 
-  /** 漫剧频道：t24 漫剧海报网格（3 列）。 */
+  /** 漫剧频道：t24 漫剧海报网格（首页同款卡片，列数随断点）。 */
   @Builder
   private ManjuGridChannel() {
     FqDramaPosterGrid({
       grid: this.manjuGrid,
       itemsSource: this.manjuSource,
       scroller: this.manjuScroller,
-      lanes: 3,
+      lanes: feedColumns(appState.WidthBp),
       emptyText: '暂无漫剧',
       topInset: this.gridTopAvoid(),
       bottomInset: this.bottomInset(),
@@ -1945,14 +1924,14 @@ export struct DramaPage {
     })
   }
 
-  /** 最近频道：观看历史网格（3 列；筛选行在标题栏 bottomBuilder）。 */
+  /** 最近频道：观看历史网格（首页同款卡片排版，列数随断点；筛选行在标题栏 bottomBuilder）。 */
   @Builder
   private RecentChannel() {
     FqDramaHistoryGrid({
       cards: this.recentCards,
       cardsSource: this.recentSource,
       scroller: this.recentScroller,
-      lanes: 3,
+      lanes: feedColumns(appState.WidthBp),
       emptyText: '暂无观看记录',
       topInset: this.filterTopAvoid(),
       bottomInset: this.bottomInset(),
@@ -1962,14 +1941,14 @@ export struct DramaPage {
     })
   }
 
-  /** 收藏频道：书架短剧/漫剧网格（3 列；筛选行在标题栏 bottomBuilder）。 */
+  /** 收藏频道：书架短剧/漫剧网格（首页同款卡片排版，列数随断点；筛选行在标题栏 bottomBuilder）。 */
   @Builder
   private FavoriteChannel() {
     FqDramaHistoryGrid({
       cards: this.favoriteCards,
       cardsSource: this.favoriteSource,
       scroller: this.favoriteScroller,
-      lanes: 3,
+      lanes: feedColumns(appState.WidthBp),
       emptyText: this.favoriteEmptyText(),
       topInset: this.filterTopAvoid(),
       bottomInset: this.bottomInset(),
