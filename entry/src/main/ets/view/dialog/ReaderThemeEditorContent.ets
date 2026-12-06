@@ -1,7 +1,10 @@
 /**
  * 「自定义主题编辑」弹窗内容（经 DialogManager.ShowReaderThemeEditor 打开，
  * 独立宿主弹窗叠加于「阅读设置」之上）：
- * 浅色/深色模式滑块切换 + 图片位点击选图（即选即拷沙箱，取消自动清理）+
+ * 「深浅模式分别设置」开关（开 = 浅色/深色模式滑块切换、参数按模式独立；
+ * 关 = 隐藏模式滑块、参数同时写入两种模式；打开弹窗时按浅深参数是否一致自动初始化，
+ * 运行中关闭时另一模式整套归一为当前模式值）+
+ * 图片位点击选图（即选即拷沙箱，取消自动清理）+
  * 名称（实时写回主题行标签）/ 背景色（透明重置 + 取色器自定义，图片背景优先）/
  * 字色（「添加」固定卡片第一位不随滚动 +
  *  横向滚动色列表：默认 + 预设色 + 自定义字色板（取色器新增色入板持久化、新色在前））/
@@ -70,6 +73,9 @@ function fqEditorDeleteFileQuietly(path: string): void {
 export struct ReaderThemeEditorContent {
   /** 当前编辑模式：0 浅色 / 1 深色。 */
   @Local editorMode: number = 0;
+  /** 深浅模式分别设置：关 = 隐藏模式滑块、编辑参数同时写入两种模式；
+   *  开 = 显示模式滑块、按模式独立编辑（打开弹窗时按浅深参数是否一致自动初始化）。 */
+  @Local separateMode: boolean = false;
   @Local editorName: string = '';
   @Local editorLightBg: string = '';
   @Local editorLightBgColor: string = '';
@@ -152,6 +158,7 @@ export struct ReaderThemeEditorContent {
     this.editorDarkLineHeight = DialogManager.readerThemeDarkLineHeight;
     this.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
     this.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
+    this.separateMode = !this.lightDarkEqual();
     this.customDialogueColors = FqReaderStore.getCustomDialogueColors();
     this.dialogueColorRowVisible = this.curDialogueColorRowOn();
     this.customColors = FqReaderStore.getCustomFontColors();
@@ -172,46 +179,68 @@ export struct ReaderThemeEditorContent {
 
   build() {
     Column({ space: 14 }) {
-      Row() {
-        Stack({ alignContent: Alignment.Start }) {
-          Row()
-            .width('50%')
-            .height(34)
-            .borderRadius(8)
-            .layoutGravity(this.editorMode === 0 ? LocalizedAlignment.START : LocalizedAlignment.END)// stack组件中子组件对齐位置
-            .backgroundColor($r('sys.color.comp_background_list_card'))
-
-          Row() {
-            Text('浅色模式')
-              .fontSize(13)
-              .fontWeight(this.editorMode === 0 ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(this.editorMode === 0 ? appState.accentColor : $r('sys.color.font_tertiary'))
-              .height(26)
-              .layoutWeight(1)
-              .textAlign(TextAlign.Center)
-              .onClick((): void => {
-                this.switchEditorMode(0);
-              })
-            Text('深色模式')
-              .fontSize(13)
-              .fontWeight(this.editorMode === 1 ? FontWeight.Bold : FontWeight.Normal)
-              .fontColor(this.editorMode === 1 ? appState.accentColor : $r('sys.color.font_tertiary'))
-              .height(26)
-              .layoutWeight(1)
-              .textAlign(TextAlign.Center)
-              .onClick((): void => {
-                this.switchEditorMode(1);
-              })
-          }
-          .width('100%')
-        }
-        .width('100%')
-        .borderRadius(10)
-        .backgroundColor($r('app.color.reader_chip_bg'))
-        .padding(3)
+      Row({ space: 12 }) {
+        Text('深浅模式分别设置')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+        Text(this.separateMode ? '浅色与深色参数分开保存' : '参数同时用于浅色与深色')
+          .fontSize(12)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.separateMode })
+          .selectedColor(appState.accentColor)
+          .switchPointColor(Color.White)
+          .onChange((isOn: boolean): void => {
+            this.onSeparateModeToggle(isOn);
+          })
       }
       .width('100%')
-      .justifyContent(FlexAlign.Center)
+      .alignItems(VerticalAlign.Center)
+
+      if (this.separateMode) {
+        Row() {
+          Stack({ alignContent: Alignment.Start }) {
+            Row()
+              .width('50%')
+              .height(34)
+              .borderRadius(8)
+              .layoutGravity(this.editorMode === 0 ? LocalizedAlignment.START : LocalizedAlignment.END)// stack组件中子组件对齐位置
+              .backgroundColor($r('sys.color.comp_background_list_card'))
+
+            Row() {
+              Text('浅色模式')
+                .fontSize(13)
+                .fontWeight(this.editorMode === 0 ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(this.editorMode === 0 ? appState.accentColor : $r('sys.color.font_tertiary'))
+                .height(26)
+                .layoutWeight(1)
+                .textAlign(TextAlign.Center)
+                .onClick((): void => {
+                  this.switchEditorMode(0);
+                })
+              Text('深色模式')
+                .fontSize(13)
+                .fontWeight(this.editorMode === 1 ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(this.editorMode === 1 ? appState.accentColor : $r('sys.color.font_tertiary'))
+                .height(26)
+                .layoutWeight(1)
+                .textAlign(TextAlign.Center)
+                .onClick((): void => {
+                  this.switchEditorMode(1);
+                })
+            }
+            .width('100%')
+          }
+          .width('100%')
+          .borderRadius(10)
+          .backgroundColor($r('app.color.reader_chip_bg'))
+          .padding(3)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.Center)
+        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut })
+          .combine(TransitionEffect.translate({ y: 10 })))
+      }
 
       Row({ space: 10 }) {
         Column({ space: 3 }) {
@@ -783,6 +812,17 @@ export struct ReaderThemeEditorContent {
     return this.editorMode === 0 ? this.editorLightBg : this.editorDarkBg;
   }
 
+  /** 应用背景图路径到指定模式。 */
+  private applyBgTo(mode: number, path: string): void {
+    if (mode === 0) {
+      this.editorLightBg = path;
+      DialogManager.readerThemeLightBg = path;
+    } else {
+      this.editorDarkBg = path;
+      DialogManager.readerThemeDarkBg = path;
+    }
+  }
+
   /** 当前模式背景色（空 = 透明，未设置）。 */
   private curBgColor(): string {
     return this.editorMode === 0 ? this.editorLightBgColor : this.editorDarkBgColor;
@@ -797,14 +837,21 @@ export struct ReaderThemeEditorContent {
     this.applyCurBgColor(normalized);
   }
 
-  /** 应用当前模式背景色（空串 = 透明），并同步编辑弹窗静态值。 */
-  private applyCurBgColor(color: string): void {
-    if (this.editorMode === 0) {
+  /** 应用背景色到指定模式（空串 = 透明），并同步编辑弹窗静态值。 */
+  private applyBgColorTo(mode: number, color: string): void {
+    if (mode === 0) {
       this.editorLightBgColor = color;
       DialogManager.readerThemeLightBgColor = color;
     } else {
       this.editorDarkBgColor = color;
       DialogManager.readerThemeDarkBgColor = color;
+    }
+  }
+
+  /** 应用当前编辑背景色（共用设置时双模式同写）。 */
+  private applyCurBgColor(color: string): void {
+    for (const mode of this.editModes()) {
+      this.applyBgColorTo(mode, color);
     }
   }
 
@@ -906,6 +953,55 @@ export struct ReaderThemeEditorContent {
     });
   }
 
+  /** 本次编辑写入的目标模式：分别设置仅当前模式；共用设置双模式同写。 */
+  private editModes(): number[] {
+    return this.separateMode ? [this.editorMode] : [0, 1];
+  }
+
+  /** 「深浅模式分别设置」开关切换：关闭时另一模式整套归一为当前模式值（参数开始双模式同写）。 */
+  private onSeparateModeToggle(on: boolean): void {
+    if (on === this.separateMode) {
+      return;
+    }
+    if (!on) {
+      this.collapseOtherMode();
+    }
+    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
+      this.separateMode = on;
+    });
+  }
+
+  /** 关闭分别设置：另一模式背景图/背景色/字色/字号/字体/行距/对话高亮整套同步为当前模式值。 */
+  private collapseOtherMode(): void {
+    const other: number = this.editorMode === 0 ? 1 : 0;
+    this.applyBgTo(other, this.curBg());
+    this.applyBgColorTo(other, this.curBgColor());
+    this.applyFontColorTo(other, this.curFontColor());
+    this.applyFontSizeTo(other, this.curFontSize());
+    this.applyFontStateTo(other, this.curFontIndex(), this.curCustomFontId(), this.curSystemFontFamily());
+    this.applyLineHeightTo(other, this.curLineHeight());
+    this.updateDialogueTo(other, this.curDialogue());
+  }
+
+  /** 浅深两模式全部编辑参数是否一致（打开弹窗时一致则默认关闭分别设置）。 */
+  private lightDarkEqual(): boolean {
+    return this.editorLightBg === this.editorDarkBg
+      && this.editorLightBgColor === this.editorDarkBgColor
+      && this.editorLightFontColor === this.editorDarkFontColor
+      && this.editorLightFontSize === this.editorDarkFontSize
+      && this.editorLightFontIndex === this.editorDarkFontIndex
+      && this.editorLightCustomFontId === this.editorDarkCustomFontId
+      && this.editorLightSystemFontFamily === this.editorDarkSystemFontFamily
+      && this.editorLightLineHeight === this.editorDarkLineHeight
+      && this.dialogueEqual(this.lightDialogue, this.darkDialogue);
+  }
+
+  /** 对话高亮配置逐字段相等。 */
+  private dialogueEqual(a: FqThemeDialogueConfig, b: FqThemeDialogueConfig): boolean {
+    return a.override === b.override && a.bgOn === b.bgOn && a.underlineOn === b.underlineOn
+      && a.fontColorOn === b.fontColorOn && a.underlineStyle === b.underlineStyle && a.color === b.color;
+  }
+
   /** 图片位点击选图：图库选图 → 拷入沙箱 → 记入未保存清单 → 预览当前模式。 */
   private async pickImage(): Promise<void> {
     try {
@@ -924,12 +1020,8 @@ export struct ReaderThemeEditorContent {
         return;
       }
       DialogManager.TrackReaderThemeBgImport(previous, path);
-      if (this.editorMode === 0) {
-        this.editorLightBg = path;
-        DialogManager.readerThemeLightBg = path;
-      } else {
-        this.editorDarkBg = path;
-        DialogManager.readerThemeDarkBg = path;
+      for (const mode of this.editModes()) {
+        this.applyBgTo(mode, path);
       }
     } catch (error) {
       // 用户取消选图或选择器异常，保持现状
@@ -990,8 +1082,9 @@ export struct ReaderThemeEditorContent {
     return [normalized].concat(colors);
   }
 
-  private applyCurFontColor(color: string): void {
-    if (this.editorMode === 0) {
+  /** 应用字色到指定模式，并同步编辑弹窗静态值。 */
+  private applyFontColorTo(mode: number, color: string): void {
+    if (mode === 0) {
       this.editorLightFontColor = color;
       DialogManager.readerThemeLightFontColor = color;
     } else {
@@ -1000,8 +1093,16 @@ export struct ReaderThemeEditorContent {
     }
   }
 
-  private applyCurFontSize(size: number): void {
-    if (this.editorMode === 0) {
+  /** 应用当前编辑字色（共用设置时双模式同写）。 */
+  private applyCurFontColor(color: string): void {
+    for (const mode of this.editModes()) {
+      this.applyFontColorTo(mode, color);
+    }
+  }
+
+  /** 应用字号到指定模式，并同步编辑弹窗静态值。 */
+  private applyFontSizeTo(mode: number, size: number): void {
+    if (mode === 0) {
       this.editorLightFontSize = size;
       DialogManager.readerThemeLightFontSize = size;
     } else {
@@ -1010,49 +1111,61 @@ export struct ReaderThemeEditorContent {
     }
   }
 
+  /** 应用当前编辑字号（共用设置时双模式同写）。 */
+  private applyCurFontSize(size: number): void {
+    for (const mode of this.editModes()) {
+      this.applyFontSizeTo(mode, size);
+    }
+  }
+
   private stepCurFontSize(delta: number): void {
     const base: number = this.curFontSize() > 0 ? this.curFontSize() : 19;
     this.applyCurFontSize(Math.min(32, Math.max(12, base + delta)));
   }
 
-  private applyCurFontIndex(index: number): void {
-    if (this.editorMode === 0) {
-      this.editorLightFontIndex = index;
-      DialogManager.readerThemeLightFontIndex = index;
+  /** 应用字体档位/自定义字体 id/系统字体族名三件套到指定模式，并同步编辑弹窗静态值。 */
+  private applyFontStateTo(mode: number, fontIndex: number, customFontId: string,
+    systemFontFamily: string): void {
+    if (mode === 0) {
+      this.editorLightFontIndex = fontIndex;
+      this.editorLightCustomFontId = customFontId;
+      this.editorLightSystemFontFamily = systemFontFamily;
+      DialogManager.readerThemeLightFontIndex = fontIndex;
+      DialogManager.readerThemeLightCustomFontId = customFontId;
+      DialogManager.readerThemeLightSystemFontFamily = systemFontFamily;
     } else {
-      this.editorDarkFontIndex = index;
-      DialogManager.readerThemeDarkFontIndex = index;
+      this.editorDarkFontIndex = fontIndex;
+      this.editorDarkCustomFontId = customFontId;
+      this.editorDarkSystemFontFamily = systemFontFamily;
+      DialogManager.readerThemeDarkFontIndex = fontIndex;
+      DialogManager.readerThemeDarkCustomFontId = customFontId;
+      DialogManager.readerThemeDarkSystemFontFamily = systemFontFamily;
+    }
+  }
+
+  /** 应用当前编辑字体档位（共用设置时双模式同写）。 */
+  private applyCurFontIndex(index: number): void {
+    for (const mode of this.editModes()) {
+      this.applyFontStateTo(mode, index,
+        mode === 0 ? this.editorLightCustomFontId : this.editorDarkCustomFontId,
+        mode === 0 ? this.editorLightSystemFontFamily : this.editorDarkSystemFontFamily);
     }
   }
 
   /** 选中自定义字体：档位固定 3，同时记录字体 id（两个不同自定义字体需可区分）。 */
   private applyCurCustomFont(fontId: string): void {
-    if (this.editorMode === 0) {
-      this.editorLightFontIndex = 3;
-      this.editorLightCustomFontId = fontId;
-      DialogManager.readerThemeLightFontIndex = 3;
-      DialogManager.readerThemeLightCustomFontId = fontId;
-    } else {
-      this.editorDarkFontIndex = 3;
-      this.editorDarkCustomFontId = fontId;
-      DialogManager.readerThemeDarkFontIndex = 3;
-      DialogManager.readerThemeDarkCustomFontId = fontId;
+    for (const mode of this.editModes()) {
+      this.applyFontStateTo(mode, 3, fontId,
+        mode === 0 ? this.editorLightSystemFontFamily : this.editorDarkSystemFontFamily);
     }
   }
 
   /** 选中系统字体族（档位固定 4，按模式记录族名）。 */
   private applyCurSystemFont(family: string): void {
     const clean: string = family.trim().substring(0, 64);
-    if (this.editorMode === 0) {
-      this.editorLightFontIndex = 4;
-      this.editorLightSystemFontFamily = clean;
-      DialogManager.readerThemeLightFontIndex = 4;
-      DialogManager.readerThemeLightSystemFontFamily = clean;
-    } else {
-      this.editorDarkFontIndex = 4;
-      this.editorDarkSystemFontFamily = clean;
-      DialogManager.readerThemeDarkFontIndex = 4;
-      DialogManager.readerThemeDarkSystemFontFamily = clean;
+    for (const mode of this.editModes()) {
+      this.applyFontStateTo(mode, 4,
+        mode === 0 ? this.editorLightCustomFontId : this.editorDarkCustomFontId, clean);
     }
   }
 
@@ -1123,24 +1236,29 @@ export struct ReaderThemeEditorContent {
     }
     this.customFonts = FqReaderStore.getSettings().customFonts;
     if (this.curFontIndex() === 3 && this.curCustomFontId() === id) {
-      this.applyCurFontIndex(-1);
-      if (this.editorMode === 0) {
-        this.editorLightCustomFontId = '';
-        DialogManager.readerThemeLightCustomFontId = '';
-      } else {
-        this.editorDarkCustomFontId = '';
-        DialogManager.readerThemeDarkCustomFontId = '';
+      // 草稿正引用被删字体：回退跟随全局（清档位与字体 id，保留族名）
+      for (const mode of this.editModes()) {
+        this.applyFontStateTo(mode, -1, '',
+          mode === 0 ? this.editorLightSystemFontFamily : this.editorDarkSystemFontFamily);
       }
     }
   }
 
-  private applyCurLineHeight(value: number): void {
-    if (this.editorMode === 0) {
+  /** 应用行距到指定模式，并同步编辑弹窗静态值。 */
+  private applyLineHeightTo(mode: number, value: number): void {
+    if (mode === 0) {
       this.editorLightLineHeight = value;
       DialogManager.readerThemeLightLineHeight = value;
     } else {
       this.editorDarkLineHeight = value;
       DialogManager.readerThemeDarkLineHeight = value;
+    }
+  }
+
+  /** 应用当前编辑行距（共用设置时双模式同写）。 */
+  private applyCurLineHeight(value: number): void {
+    for (const mode of this.editModes()) {
+      this.applyLineHeightTo(mode, value);
     }
   }
 
@@ -1192,15 +1310,22 @@ export struct ReaderThemeEditorContent {
     return this.dialogueFormsTextOf(cfg);
   }
 
-  /** 应用当前模式对话高亮配置（整实例克隆重赋值驱动 V2 刷新），同步编辑弹窗静态值。 */
-  private updateCurDialogue(cfg: FqThemeDialogueConfig): void {
+  /** 应用对话高亮配置到指定模式（整实例克隆重赋值驱动 V2 刷新），同步编辑弹窗静态值。 */
+  private updateDialogueTo(mode: number, cfg: FqThemeDialogueConfig): void {
     const clean: FqThemeDialogueConfig = cfg.clone();
-    if (this.editorMode === 0) {
+    if (mode === 0) {
       this.lightDialogue = clean;
       DialogManager.readerThemeLightDialogue = clean.clone();
     } else {
       this.darkDialogue = clean;
       DialogManager.readerThemeDarkDialogue = clean.clone();
+    }
+  }
+
+  /** 应用当前编辑对话高亮配置（共用设置时双模式同写）。 */
+  private updateCurDialogue(cfg: FqThemeDialogueConfig): void {
+    for (const mode of this.editModes()) {
+      this.updateDialogueTo(mode, cfg);
     }
   }
 

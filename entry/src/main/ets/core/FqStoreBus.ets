@@ -19,8 +19,11 @@ export class FqStoreBus {
   @Trace comicCacheVersion: number = 0;
   /** 已看剧集/续播进度数据版本（FqWatchedStore 每次变更 +1）。 */
   @Trace watchedVersion: number = 0;
-  /** 阅读进度版本（FqReaderStore.saveProgress 整书百分比变化 +1；驱动书架角标实时刷新）。 */
+  /** 阅读进度版本（FqReaderStore.saveProgress 整书百分比变化、阅读/漫画页退出 +1；
+   *  驱动书架角标与「最近观看」排序实时刷新）。 */
   @Trace readerProgressVersion: number = 0;
+  /** 听书记录数据版本（FqAudioHistory.put 每次变更 +1）。 */
+  @Trace listenVersion: number = 0;
   /** 书架分组数据版本（FqShelfGroupStore 每次变更 +1）。 */
   @Trace shelfGroupVersion: number = 0;
 }

@@ -18,6 +18,7 @@ import { FqGroupLock } from '../utils/FqGroupLock';
 import { FqBrowseStore } from '../core/FqBrowseStore';
 import { FqReaderStore } from '../core/FqReaderStore';
 import { FqWatchedProgress, FqWatchedStore } from '../core/FqWatchedStore';
+import { FqAudioHistory, FqListenRecord } from '../core/FqAudioHistory';
 import { fqStoreBus, FqStoreBus } from '../core/FqStoreBus';
 import { DialogManager } from '../utils/DialogUtils';
 import { FqReadStatsStore } from '../core/FqReadStatsStore';
@@ -108,7 +109,7 @@ class ShelfSortEntry {
   readonly row: ShelfRow;
   /** 加入顺序（书架 store 插入序，0 最早）。 */
   readonly addedIndex: number;
-  /** 最近浏览时间戳（毫秒；0 = 未浏览过）。 */
+  /** 最近使用时间戳（毫秒；0 = 未使用过）：浏览/阅读/观看/听书取最新。 */
   readonly visitedAt: number;
 
   constructor(row: ShelfRow, addedIndex: number, visitedAt: number) {
@@ -207,9 +208,9 @@ export struct ShelfPage {
   /** 已尝试封面匹配的本地书（会话内去重，避免重复搜索）。 */
   private coverMatchTried: Set<string> = new Set<string>();
 
-  /** 书架/浏览历史/已看剧集/阅读进度/分组数据变化（详情页收藏、阅读记录、看剧/阅读进度、批量移除、归组等）实时刷新列表。 */
+  /** 书架/浏览历史/已看剧集/阅读进度/听书记录/分组数据变化（详情页收藏、阅读/观看/听书记录、看剧/阅读进度、批量移除、归组等）实时刷新列表。 */
   @Monitor('storeBus.shelfVersion', 'storeBus.browseVersion', 'storeBus.watchedVersion',
-    'storeBus.readerProgressVersion', 'storeBus.shelfGroupVersion')
+    'storeBus.readerProgressVersion', 'storeBus.listenVersion', 'storeBus.shelfGroupVersion')
   onStoreDataChange(): void {
     this.refreshData();
     // 分组快照常驻刷新：标签行与管理/归组 sheet 共用
@@ -497,10 +498,18 @@ export struct ShelfPage {
     const rows: ShelfRow[] = [];
     const serialUnknowns: ShelfRow[] = [];
     if (this.currentTab === 0) {
-      // 最近观看排序依据：浏览记录的 visitedAt
+      // 最近观看排序依据：浏览记录 + 阅读/观看/听书真实使用时间取最新（见 lastUsedAt）
       const visitedAtMap: Map<string, number> = new Map<string, number>();
       for (const browse of FqBrowseStore.all()) {
         visitedAtMap.set(browse.id, browse.visitedAt);
+      }
+      // 观看历史 updatedAt（video/manju；内存缓存，容量 100）
+      const watchAtMap: Map<string, number> = new Map<string, number>();
+      for (const record of FqWatchedStore.historyAll()) {
+        const prev: number = watchAtMap.get(record.id) ?? 0;
+        if (record.updatedAt > prev) {
+          watchAtMap.set(record.id, record.updatedAt);
+        }
       }
       const entries: ShelfSortEntry[] = [];
       let addedIndex: number = 0;
@@ -517,7 +526,8 @@ export struct ShelfPage {
           if (this.rowMatchesFilter(entry.id, entry.kind, percent, creationStatus)) {
             entries.push(new ShelfSortEntry(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
               FqLocalBookStore.isLocalBookId(entry.id) ? '本地书籍' : fqKindLabel(entry.kind),
-              percent, creationStatus), addedIndex, visitedAtMap.get(entry.id) ?? 0));
+              percent, creationStatus), addedIndex,
+              this.lastUsedAt(entry.id, entry.kind, visitedAtMap.get(entry.id) ?? 0, watchAtMap)));
           }
         }
         addedIndex++;
@@ -545,6 +555,30 @@ export struct ShelfPage {
     if (this.currentTab === 0) {
       this.scheduleSerialFetch(serialUnknowns);
     }
+  }
+
+  /** 最近使用时间（ms）：浏览时间、阅读进度 updatedAt、观看历史 updatedAt、听书记录 updatedAt
+   *  取最新（直读模式跳过详情页不记浏览，靠真实使用时间兜底「最近观看」排序；
+   *  watchAtMap 为 rebuildRows 预构建的剧→观看历史时间表）。 */
+  private lastUsedAt(id: string, kind: string, browseAt: number,
+    watchAtMap: Map<string, number>): number {
+    let latest: number = browseAt;
+    if (kind === 'video' || kind === 'manju') {
+      const watchedAt: number = watchAtMap.get(id) ?? 0;
+      if (watchedAt > latest) {
+        latest = watchedAt;
+      }
+    } else {
+      const readAt: number = FqReaderStore.getProgress(id).updatedAt;
+      if (readAt > latest) {
+        latest = readAt;
+      }
+    }
+    const listened: FqListenRecord | null = FqAudioHistory.get(id);
+    if (listened !== null && listened.updatedAt > latest) {
+      latest = listened.updatedAt;
+    }
+    return latest;
   }
 
   /** 封面角标百分比 0..100（-1 无进度不显示）：

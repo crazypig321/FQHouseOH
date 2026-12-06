@@ -22,6 +22,7 @@ import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDes
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
+import { fqStoreBus } from '../../core/FqStoreBus';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { ComicNavParams, ROUTE_CACHED_COMICS, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
@@ -271,6 +272,9 @@ export struct ComicPage {
     FqVolumeKeyPaging.disable();
     this.loadToken += 1;
     this.saveProgressNow();
+    // 内嵌书架页无 onShown，短读（整书百分比未变）不会触发总线：
+    // 离页强制 +1，保证「最近观看」排序即时刷新
+    fqStoreBus.readerProgressVersion++;
     fqComicSettingsBus.handler = null;
     DialogManager.CloseDialog();
     if (this.clockTimer >= 0) {

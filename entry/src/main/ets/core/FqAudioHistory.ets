@@ -10,6 +10,7 @@ import preferences from '@ohos.data.preferences';
 import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fqAsArray, fqAsInt, fqAsRecord, fqNum, fqStr } from './FqJson';
+import { fqStoreBus } from './FqStoreBus';
 
 const FQ_LISTEN_STORE_NAME: string = 'fq_listen_history';
 const FQ_LISTEN_KEY_ITEMS: string = 'items';
@@ -118,11 +119,12 @@ export class FqAudioHistory {
     return FqAudioHistory.records.get(bookId) ?? null;
   }
 
-  /** 写入（内存即时 + 落盘异步）。 */
+  /** 写入（内存即时 + 落盘异步；版本总线 +1 驱动书架「最近观看」排序刷新）。 */
   public static put(record: FqListenRecord): void {
     FqAudioHistory.records.delete(record.bookId);
     FqAudioHistory.records.set(record.bookId, record);
     FqAudioHistory.persist();
+    fqStoreBus.listenVersion++;
   }
 
   /** 全部收听记录（备份导出用）。 */

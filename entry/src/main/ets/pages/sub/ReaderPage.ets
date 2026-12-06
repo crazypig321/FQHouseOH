@@ -29,6 +29,7 @@ import { HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, Titl
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
+import { fqStoreBus } from '../../core/FqStoreBus';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
@@ -465,6 +466,9 @@ export struct ReaderPage {
     FqVolumeKeyPaging.disable();
     this.loadToken += 1;
     this.saveProgressNow();
+    // 内嵌书架页无 onShown，短读（整书百分比未变）不会触发总线：
+    // 离页强制 +1，保证「最近观看」排序即时刷新
+    fqStoreBus.readerProgressVersion++;
     fqReaderSettingsBus.handler = null;
     DialogManager.CloseDialog();
     if (this.clockTimer >= 0) {
