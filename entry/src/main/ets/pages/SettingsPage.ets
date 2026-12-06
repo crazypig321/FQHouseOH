@@ -944,7 +944,7 @@ export struct SettingsPage {
           .fontSize(14.5)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
-        Text('开启后加入书架前先选一个分组，关闭则直接加入全部')
+        Text('开启后加入书架前先选一个分组，关闭则直接加入书架未分组')
           .fontSize(11.5)
           .fontColor($r('sys.color.font_secondary'))
       }
