@@ -1,22 +1,64 @@
 /**
  * 「漫画设置」弹窗内容（经 utils/DialogUtils 的 DialogManager.OpenDialog('漫画设置') 打开，
  * 由宿主页 CustomContentDialog 装配：无标题无按钮仅内容区，悬于工具条上方居中）：
- * 翻页方式（仿真/覆盖/上下）+ 音量键翻页开关两行；当前值经 @Param 注入、变更经 @Event 回调宿主页；
+ * 翻页方式（仿真/覆盖/上下）+ 音量键翻页开关 + 屏幕区域点击翻页功能菜单三行；
+ * 当前值经 @Param 注入、变更经 @Event 回调宿主页；
  * 配色跟随系统深浅色（弹窗卡片为系统色）。
  */
 import { themeUtils } from '../../utils/ThemeUtils';
 import { appState } from '../../entryability/AppState';
+import { FqMenu, FqMenuItem } from '../CommonMenu';
+import { FQ_TAP_PAGING_LABELS } from './ReaderSettingsDialogContent';
 
 /** 漫画翻页模式标签（下标与 comicFlipIndex 对应）。 */
 export const FQ_COMIC_FLIP_LABELS: string[] = ['仿真', '覆盖', '上下'];
+
+/** 「屏幕区域点击翻页功能」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
+const FQ_COMIC_TAP_PAGING_ANCHOR_ID: string = 'fq_comic_tap_paging_anchor';
 
 @ComponentV2
 export struct ComicSettingsDialogContent {
   @Param comicFlipIndex: number = 0;
   /** 音量键翻页开关（与小说阅读共用 FqReaderStore 全局设置；分页模式拦截音量上/下）。 */
   @Param volumeKeyPaging: boolean = false;
+  /** 屏幕区域点击翻页模式（与小说阅读共用；0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
+  @Param tapPagingMode: number = 0;
   @Event flipChange: (index: number) => void = (_index: number): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
+  @Event tapPagingModeChange: (mode: number) => void = (_mode: number): void => {};
+
+  /** 「屏幕区域点击翻页功能」行说明文案（按当前模式）。 */
+  private tapPagingDesc(): string {
+    if (this.tapPagingMode === 1) {
+      return '点击左侧下一页，右侧上一页';
+    }
+    if (this.tapPagingMode === 2) {
+      return '随握持手方向翻页';
+    }
+    return '点击右侧下一页，左侧上一页';
+  }
+
+  /** 打开「屏幕区域点击翻页」菜单：右翻页（默认）/ 左翻页 / 智感握姿（设置开启智感握姿时可选，
+   *  未开启时置灰不可选）；选中项带尾勾。 */
+  private openTapPagingMenu(): void {
+    const items: FqMenuItem[] = [];
+    for (let mode: number = 0; mode < FQ_TAP_PAGING_LABELS.length; mode++) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = FQ_TAP_PAGING_LABELS[mode];
+      if (mode === 2) {
+        item.enabled = appState.smartReachEnabled;
+      }
+      if (this.tapPagingMode === mode) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: number = mode;
+      item.onAction = (): void => {
+        this.tapPagingModeChange(picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_COMIC_TAP_PAGING_ANCHOR_ID, items);
+  }
 
   build() {
     Column({ space: 16 }) {
@@ -55,6 +97,39 @@ export struct ComicSettingsDialogContent {
           .onChange((isOn: boolean): void => {
             this.volumeKeyPagingChange(isOn);
           })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 12 }) {
+        Text('屏幕区域点击翻页')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+          .width(36)
+        Text(this.tapPagingDesc())
+          .fontSize(12)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 2 }) {
+          Text(FQ_TAP_PAGING_LABELS[this.tapPagingMode])
+            .fontSize(12)
+            .fontColor('#FFFFFF')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(12)
+            .fontColor(['#FFFFFF'])
+        }
+        .backgroundColor(appState.accentColor)
+        .borderRadius(13)
+        .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+        .constraintSize({ maxWidth: 150 })
+        .id(FQ_COMIC_TAP_PAGING_ANCHOR_ID)
+        .onClick((): void => {
+          this.openTapPagingMenu();
+        })
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)

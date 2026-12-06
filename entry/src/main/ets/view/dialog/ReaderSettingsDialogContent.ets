@@ -44,6 +44,12 @@ export const FQ_READER_COLUMN_LABELS: string[] = ['自动', '单栏', '双栏'];
 /** 「高亮对话形式」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
 const FQ_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_dialogue_forms_anchor';
 
+/** 「屏幕区域点击翻页功能」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
+const FQ_TAP_PAGING_ANCHOR_ID: string = 'fq_tap_paging_anchor';
+
+/** 屏幕区域点击翻页模式标签（下标与 tapPagingMode 对应；智感握姿档设置未开启时置灰不可选）。 */
+export const FQ_TAP_PAGING_LABELS: string[] = ['右翻页', '左翻页', '智感握姿'];
+
 /** 生效阅读主题（-1 跟随系统：深色→夜间，浅色→纸白；4 自定义主题：字色随系统；供弹窗宿主计算跟随色卡预览）。 */
 export function fqEffectiveReaderTheme(themeIndex: number, systemDark: boolean): FqReaderTheme {
   const index: number = themeIndex === -1 || themeIndex === 4 ? (systemDark ? 3 : 0) : themeIndex;
@@ -83,6 +89,8 @@ export struct ReaderSettingsDialogContent {
   @Param dialogueUnderlineStyle: number = 0;
   /** 音量键翻页开关（分页模式音量上/下 = 上/下一页，优先于调节音量）。 */
   @Param volumeKeyPaging: boolean = false;
+  /** 屏幕区域点击翻页模式（0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
+  @Param tapPagingMode: number = 0;
   /** 自定义阅读主题列表（数组整体替换，经 @Monitor 同步数据源）。 */
   @Param customThemes: FqCustomReaderTheme[] = [];
   /** 当前选中的自定义主题 id（themeIndex=3 时生效）。 */
@@ -112,6 +120,7 @@ export struct ReaderSettingsDialogContent {
   /** 切换下划线线型（0-4）。 */
   @Event dialogueUnderlineStyleChange: (style: number) => void = (_style: number): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
+  @Event tapPagingModeChange: (mode: number) => void = (_mode: number): void => {};
   /** 图库选图新增自定义主题。 */
   @Event addCustomThemeChange: () => void = (): void => {};
   /** 选中指定自定义主题。 */
@@ -417,6 +426,40 @@ export struct ReaderSettingsDialogContent {
 
       ListItem() {
         Row({ space: 12 }) {
+          Text('屏幕区域点击翻页')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text(this.tapPagingDesc())
+            .fontSize(12)
+            .fontColor(themeUtils.terTextColor)
+            .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Row({ space: 2 }) {
+            Text(FQ_TAP_PAGING_LABELS[this.tapPagingMode])
+              .fontSize(12)
+              .fontColor('#FFFFFF')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor(['#FFFFFF'])
+          }
+          .backgroundColor(appState.accentColor)
+          .borderRadius(13)
+          .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+          .constraintSize({ maxWidth: 150 })
+          .id(FQ_TAP_PAGING_ANCHOR_ID)
+          .onClick((): void => {
+            this.openTapPagingMenu();
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      ListItem() {
+        Row({ space: 12 }) {
           Text('段评')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
@@ -661,6 +704,39 @@ export struct ReaderSettingsDialogContent {
     };
     items.push(fcItem);
     FqMenu.open(this.getUIContext(), FQ_DIALOGUE_FORMS_ANCHOR_ID, items);
+  }
+
+  /** 「屏幕区域点击翻页功能」行说明文案（按当前模式）。 */
+  private tapPagingDesc(): string {
+    if (this.tapPagingMode === 1) {
+      return '点击左侧下一页，右侧上一页';
+    }
+    if (this.tapPagingMode === 2) {
+      return '随握持手方向翻页';
+    }
+    return '点击右侧下一页，左侧上一页';
+  }
+
+  /** 打开「屏幕区域点击翻页」菜单：右翻页（默认）/ 左翻页 / 智感握姿（设置开启智感握姿时可选，
+   *  未开启时置灰不可选）；选中项带尾勾。 */
+  private openTapPagingMenu(): void {
+    const items: FqMenuItem[] = [];
+    for (let mode: number = 0; mode < FQ_TAP_PAGING_LABELS.length; mode++) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = FQ_TAP_PAGING_LABELS[mode];
+      if (mode === 2) {
+        item.enabled = appState.smartReachEnabled;
+      }
+      if (this.tapPagingMode === mode) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: number = mode;
+      item.onAction = (): void => {
+        this.tapPagingModeChange(picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_TAP_PAGING_ANCHOR_ID, items);
   }
 
   /** 对话高亮预设色板（实色单板；底色形式渲染时派生半透明）。 */

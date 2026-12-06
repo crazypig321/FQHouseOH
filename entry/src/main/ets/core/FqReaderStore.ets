@@ -59,6 +59,8 @@ export class FqReaderSettings {
   showParagraphComment: boolean = true;
   /** 音量键翻页开关（阅读页/漫画页共用；分页模式拦截音量上/下 = 上/下一页，上下滚动模式不拦截）。 */
   volumeKeyPaging: boolean = false;
+  /** 屏幕区域点击翻页模式（阅读页/漫画页共用；0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
+  tapPagingMode: number = 0;
   /** 自定义阅读主题列表（背景图/背景色 + 独立排版参数；themeIndex=4 生效）。 */
   customThemes: FqCustomReaderTheme[] = [];
   /** 当前选中的自定义主题 id（themeIndex=4 时生效；空 = 无选中）。 */
@@ -364,6 +366,14 @@ export class FqReaderStore {
       if (typeof volumeKeyPaging === 'boolean') {
         FqReaderStore.settings.volumeKeyPaging = volumeKeyPaging;
       }
+      const swapTapPaging: Object | undefined = rec['swapTapPaging'];
+      if (typeof swapTapPaging === 'boolean') {
+        FqReaderStore.settings.tapPagingMode = swapTapPaging ? 1 : 0;
+      }
+      const tapPagingMode: Object | undefined = rec['tapPagingMode'];
+      if (typeof tapPagingMode === 'number') {
+        FqReaderStore.settings.tapPagingMode = Math.min(2, Math.max(0, Math.trunc(tapPagingMode)));
+      }
       // 旧版单张自定义背景（v4 及以前 customBgPath）迁移为自定义主题列表首项
       const customBgPath: Object | undefined = rec['customBgPath'];
       if (typeof customBgPath === 'string' && customBgPath.length > 0
@@ -654,6 +664,14 @@ export class FqReaderStore {
   public static saveVolumeKeyPaging(enabled: boolean): void {
     FqReaderStore.settings.volumeKeyPaging = enabled;
     appState.volumeKeyPaging = enabled;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 屏幕区域点击翻页模式保存（阅读页/漫画页共用；同步 AppState 供触区点击实时读取）。 */
+  public static saveTapPagingMode(mode: number): void {
+    const clamped: number = Math.min(2, Math.max(0, Math.trunc(mode)));
+    FqReaderStore.settings.tapPagingMode = clamped;
+    appState.tapPagingMode = clamped;
     FqReaderStore.persistSettings();
   }
 
@@ -1383,6 +1401,7 @@ export class FqReaderStore {
     rec['fontIndex'] = FqReaderStore.settings.fontIndex;
     rec['showParagraphComment'] = FqReaderStore.settings.showParagraphComment;
     rec['volumeKeyPaging'] = FqReaderStore.settings.volumeKeyPaging;
+    rec['tapPagingMode'] = FqReaderStore.settings.tapPagingMode;
     rec['dialogueHighlightColor'] = FqReaderStore.settings.dialogueHighlightColor;
     rec['dialogueBgOn'] = FqReaderStore.settings.dialogueBgOn;
     rec['dialogueUnderlineOn'] = FqReaderStore.settings.dialogueUnderlineOn;

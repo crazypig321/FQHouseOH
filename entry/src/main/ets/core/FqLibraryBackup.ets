@@ -430,6 +430,8 @@ export class FqBackupAppSettings {
   readonly readerShowParagraphComment: boolean;
   /** 音量键翻页开关（旧备份缺省为 false）。 */
   readonly readerVolumeKeyPaging: boolean;
+  /** 屏幕区域点击翻页模式（0 右翻页 / 1 左翻页 / 2 智感握姿；旧备份缺省 -1，恢复时跳过不重置本机）。 */
+  readonly readerTapPagingMode: number;
   /** 自定义阅读主题参数（旧备份缺省为空列表）。 */
   readonly readerCustomThemes: FqBackupCustomTheme[];
   /** 当前选中的自定义主题 id（旧备份缺省为空串）。 */
@@ -484,7 +486,8 @@ export class FqBackupAppSettings {
     readerDialogueUnderlineOn: boolean | null = null,
     readerDialogueFontColorOn: boolean | null = null,
     readerDialogueUnderlineStyle: number = -1,
-    directReadMode: number = -1) {
+    directReadMode: number = -1,
+    readerTapPagingMode: number = -1) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -514,6 +517,7 @@ export class FqBackupAppSettings {
     this.readerDialogueFontColorOn = readerDialogueFontColorOn;
     this.readerDialogueUnderlineStyle = readerDialogueUnderlineStyle;
     this.directReadMode = directReadMode;
+    this.readerTapPagingMode = readerTapPagingMode;
     this.playback = playback;
   }
 }
@@ -780,7 +784,8 @@ export class FqLibraryBackup {
       readerSettings.dialogueUnderlineOn,
       readerSettings.dialogueFontColorOn,
       readerSettings.dialogueUnderlineStyle,
-      FqAppSettingsStore.getDirectReadMode());
+      FqAppSettingsStore.getDirectReadMode(),
+      readerSettings.tapPagingMode);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1069,6 +1074,10 @@ export class FqLibraryBackup {
       // 点击书籍直接进入阅读档位（旧备份无此字段跳过）
       if (data.settings.directReadMode >= 0) {
         settings['directReadMode'] = data.settings.directReadMode;
+      }
+      // 屏幕区域点击翻页模式（旧备份无此字段跳过）
+      if (data.settings.readerTapPagingMode >= 0) {
+        settings['readerTapPagingMode'] = data.settings.readerTapPagingMode;
       }
       if (data.settings.playback !== null) {
         const playback: Record<string, Object> = {};
@@ -1626,6 +1635,9 @@ export class FqLibraryBackup {
       // 点击书籍直接进入阅读档位（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-2）
       const directReadMode: number = settingsRec['directReadMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'directReadMode', 0, 2);
+      // 屏幕区域点击翻页模式（旧备份无此字段：-1，恢复时跳过不重置本机；范围与 store 钳制一致 0-2）
+      const readerTapPagingMode: number = settingsRec['readerTapPagingMode'] === undefined ? -1
+        : fqBackupCheckRange(settingsRec, 'readerTapPagingMode', 0, 2);
       // 双页栏布局（旧备份无此字段：-1，恢复时跳过不重置本机）
       const readerColumnMode: number = settingsRec['readerColumnMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerColumnMode', 0, 2);
@@ -1739,7 +1751,8 @@ export class FqLibraryBackup {
         readerDialogueUnderlineOn,
         readerDialogueFontColorOn,
         readerDialogueUnderlineStyle,
-        directReadMode);
+        directReadMode,
+        readerTapPagingMode);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1945,6 +1958,10 @@ export class FqLibraryBackup {
       // 点击书籍直接进入阅读档位（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.directReadMode >= 0) {
         FqAppSettingsStore.setDirectReadMode(settings.directReadMode);
+      }
+      // 屏幕区域点击翻页模式（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerTapPagingMode >= 0) {
+        FqReaderStore.saveTapPagingMode(settings.readerTapPagingMode);
       }
       // 自定义阅读主题：先写回内嵌背景图文件（本机已有同名文件保留现状），
       // 再按模式校验重建条目（无内嵌数据的旧备份仍走沙箱文件存在性校验）

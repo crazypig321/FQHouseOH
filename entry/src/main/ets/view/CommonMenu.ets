@@ -12,6 +12,7 @@ import { appState } from '../entryability/AppState';
  *  经 SymbolGlyphModifier 渲染——MenuItem.endIcon 不支持 Symbol 图标，直接赋值不显示；
  *  swatch 非 null 时以自绘色板行渲染（主题色等颜色选择菜单）；
  *  selected 为 true 时高亮（MenuItem.selected，默认无对勾）；
+ *  enabled 为 false 时置灰不可点（文字灰色、无点击响应）；
  *  subItems 非空时为级联父项：点击侧滑展开子菜单（SIDE_EXPAND），此时
  *  onAction/icon/swatch 不生效，仅 label、endIcon 与 subItems 参与（endIcon 以尾图标渲染）。 */
 export class FqMenuItem {
@@ -20,6 +21,7 @@ export class FqMenuItem {
   endIcon: ResourceStr = '';
   swatch: ResourceColor | null = null;
   selected: boolean = false;
+  enabled: boolean = true;
   onAction: () => void = (): void => {};
   subItems: FqMenuItem[] = [];
 }
@@ -48,7 +50,15 @@ struct FqMenuContent {
   /** 叶子菜单项（无子菜单，点击触发 onAction）。 */
   @Builder
   EntryItem(item: FqMenuItem) {
-    if (item.swatch !== null) {
+    if (!item.enabled) {
+      MenuItem({
+        content: item.label,
+        symbolEndIcon: typeof item.endIcon === 'string'
+          ? undefined : new SymbolGlyphModifier(item.endIcon).fontColor([$r('sys.color.icon_tertiary')])
+      })
+        .selected(item.selected)
+        .contentFontColor($r('sys.color.font_tertiary'))
+    } else if (item.swatch !== null) {
       MenuItem({
         content: item.label,
         symbolStartIcon: new SymbolGlyphModifier($r('sys.symbol.circle_fill'))

@@ -219,31 +219,35 @@ export struct FqReaderFlip {
   }
 
   /** 整页点击分发：左/右三分之一翻页（按 x 定折点），中区呼出菜单。
-   *  段评气泡由正文行内计数 Span 消费（子级点击手势优先，本回调不触发）。 */
+   *  段评气泡由正文行内计数 Span 消费（子级点击手势优先，本回调不触发）。
+   *  屏幕区域点击翻页（appState.tapPagingMode）：0 右翻页 / 1 左翻页 / 2 智感握姿随握持手；
+   *  次页触区在左侧时仿真折点取镜像 x，动画与自然侧点击一致。 */
   private onPageTap(event: ClickEvent): void {
     const w: number = this.pageWidthVp();
+    const nextOnLeft: boolean = appState.tapPagingMode === 1
+      || (appState.tapPagingMode === 2 && appState.holdingHand === 'left');
+    const foldX: number = nextOnLeft ? w - event.x : event.x;
     if (event.x < w / 3) {
-      if (this.flipMode === 0) {
-        this.tapFlipSim(event.x, false);
-      } else if (this.flipMode === 2) {
-        this.tapFlipCover(false);
-      } else {
-        this.tapFlip(false);
-      }
+      this.tapZoneFlip(foldX, nextOnLeft);
       return;
     }
     if (event.x >= w * 2 / 3) {
-      if (this.flipMode === 0) {
-        this.tapFlipSim(event.x, true);
-      } else if (this.flipMode === 2) {
-        this.tapFlipCover(true);
-      } else {
-        this.tapFlip(true);
-      }
+      this.tapZoneFlip(foldX, !nextOnLeft);
       return;
     }
     if (!this.animating && !this.simDrawing && this.simTimer === -1) {
       this.onMenuTap();
+    }
+  }
+
+  /** 触区点击翻页分发（按模式走对应动画路径；foldXVp 仅仿真模式用作折点）。 */
+  private tapZoneFlip(foldXVp: number, isNext: boolean): void {
+    if (this.flipMode === 0) {
+      this.tapFlipSim(foldXVp, isNext);
+    } else if (this.flipMode === 2) {
+      this.tapFlipCover(isNext);
+    } else {
+      this.tapFlip(isNext);
     }
   }
 

@@ -531,6 +531,7 @@ struct Index {
         dialogueFontColorOn: fqReaderSettingsBus.dialogueFontColorOn,
         dialogueUnderlineStyle: fqReaderSettingsBus.dialogueUnderlineStyle,
         volumeKeyPaging: appState.volumeKeyPaging,
+        tapPagingMode: appState.tapPagingMode,
         customThemes: fqReaderSettingsBus.customThemes,
         customThemeId: fqReaderSettingsBus.customThemeId,
         customFonts: fqReaderSettingsBus.customFonts,
@@ -601,6 +602,9 @@ struct Index {
         volumeKeyPagingChange: (on: boolean): void => {
           FqReaderStore.saveVolumeKeyPaging(on);
         },
+        tapPagingModeChange: (mode: number): void => {
+          FqReaderStore.saveTapPagingMode(mode);
+        },
         addCustomThemeChange: (): void => {
           const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
           if (handler !== null) {
@@ -650,6 +654,7 @@ struct Index {
       ComicSettingsDialogContent({
         comicFlipIndex: fqComicSettingsBus.comicFlipIndex,
         volumeKeyPaging: appState.volumeKeyPaging,
+        tapPagingMode: appState.tapPagingMode,
         flipChange: (index: number): void => {
           const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
           if (handler !== null) {
@@ -658,6 +663,9 @@ struct Index {
         },
         volumeKeyPagingChange: (on: boolean): void => {
           FqReaderStore.saveVolumeKeyPaging(on);
+        },
+        tapPagingModeChange: (mode: number): void => {
+          FqReaderStore.saveTapPagingMode(mode);
         },
       })
     } else if (key === '自定义颜色') {

@@ -77,6 +77,8 @@ export default class EntryAbility extends UIAbility {
     FqReaderBookmarkStore.init(this.context);
     // 音量键翻页开关镜像到 AppState（设置页/小说/漫画三处开关共享）
     appState.volumeKeyPaging = FqReaderStore.getSettings().volumeKeyPaging;
+    // 屏幕区域点击翻页模式镜像到 AppState（小说/漫画触区点击实时读取）
+    appState.tapPagingMode = FqReaderStore.getSettings().tapPagingMode;
     // 应用设置（深色模式恢复 + 后台保活开关）初始化
     FqAppSettingsStore.init(this.context);
     // 智感握姿：按持久化开关恢复握持手识别订阅（播控球侧位 + 底部栏 handedness 适配）

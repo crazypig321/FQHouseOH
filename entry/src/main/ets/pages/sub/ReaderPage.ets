@@ -2352,15 +2352,19 @@ export struct ReaderPage {
     });
   }
 
-  /** 上下滚动模式点击分区：左 1/3 上滚一屏 / 右 1/3 下滚一屏 / 中区呼出菜单。 */
+  /** 上下滚动模式点击分区：左 1/3 / 右 1/3 滚一屏 / 中区呼出菜单；
+   *  屏幕区域点击翻页（appState.tapPagingMode）：0 右翻页 / 1 左翻页 / 2 智感握姿随握持手，
+   *  决定次页滚动方向绑定哪侧触区。 */
   private onVerticalTap(xVp: number): void {
     const w: number = this.screenWidthVp();
+    const nextOnLeft: boolean = appState.tapPagingMode === 1
+      || (appState.tapPagingMode === 2 && appState.holdingHand === 'left');
     if (xVp < w / 3) {
-      this.verticalScrollPage(false);
+      this.verticalScrollPage(nextOnLeft);
       return;
     }
     if (xVp >= w * 2 / 3) {
-      this.verticalScrollPage(true);
+      this.verticalScrollPage(!nextOnLeft);
       return;
     }
     this.toggleMenu();

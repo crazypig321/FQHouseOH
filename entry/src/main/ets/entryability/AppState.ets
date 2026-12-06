@@ -97,6 +97,11 @@ export class AppState {
    *  持久化于 FqReaderStore，EntryAbility 启动时初始化，写入统一走 FqReaderStore.saveVolumeKeyPaging）。 */
   @Trace volumeKeyPaging: boolean = false;
 
+  /** 屏幕区域点击翻页模式（0 右翻页：右侧点击下一页 / 1 左翻页：左侧点击下一页 /
+   *  2 智感握姿：握持手一侧点击下一页；小说阅读/漫画阅读触区点击实时读取；
+   *  持久化于 FqReaderStore，EntryAbility 启动时初始化，写入统一走 FqReaderStore.saveTapPagingMode）。 */
+  @Trace tapPagingMode: number = 0;
+
   /** 点击书籍直接进入阅读档位（0 关闭 / 1 仅书架生效 / 2 全局生效；
    *  点小说/漫画跳过详情页，从上次进度直接开读；
    *  持久化于 FqAppSettingsStore，写入统一走 FqAppSettingsStore.setDirectReadMode）。 */
