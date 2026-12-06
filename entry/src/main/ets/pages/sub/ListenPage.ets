@@ -26,6 +26,7 @@ import { FqAudioTone, FqRelatedWork, FqSubtitleTrack, fqSubtitleStartSec } from 
 import { FqChapter, FqCacheTaskView } from '../../model/FqModels';
 import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
+import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqAudioCacheStore } from '../../core/FqAudioCacheStore';
 import {
@@ -1561,10 +1562,12 @@ export struct ListenPage {
   }
 
   private toggleShelf(): void {
-    const added: boolean = FqShelfStore.toggle(
-      new FqShelfItem(fqAudioSession.bookId, 'audio', fqAudioSession.title, fqAudioSession.cover));
-    this.shelfRefresh += 1;
-    promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+    FqShelfAdd.toggle(
+      new FqShelfItem(fqAudioSession.bookId, 'audio', fqAudioSession.title, fqAudioSession.cover),
+      (added: boolean): void => {
+        this.shelfRefresh += 1;
+        promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+      });
   }
 
   private openRelated(work: FqRelatedWork): void {

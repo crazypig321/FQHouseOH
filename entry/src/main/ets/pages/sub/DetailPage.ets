@@ -25,6 +25,7 @@ import {
   fqKindLabel,
 } from '../../model/FqModels';
 import { FqShelfStore, FqShelfItem } from '../../core/FqShelfStore';
+import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqBrowseStore, FqBrowseItem } from '../../core/FqBrowseStore';
 import { FqDetailCacheEntry, fqDetailCacheGet, fqDetailCacheInit, fqDetailCachePut } from '../../core/FqDetailCache';
 import { FqChapterCacheStore } from '../../core/FqChapterCacheStore';
@@ -1096,11 +1097,12 @@ export struct DetailPage {
   }
 
   private toggleShelf(): void {
-    const added: boolean = FqShelfStore.toggle(
-      new FqShelfItem(this.shelfId(),
-        this.itemKind, this.detail.title, this.detail.cover));
-    this.inShelf = added;
-    promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+    FqShelfAdd.toggle(
+      new FqShelfItem(this.shelfId(), this.itemKind, this.detail.title, this.detail.cover),
+      (added: boolean): void => {
+        this.inShelf = added;
+        promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+      });
   }
 
   private comingSoon(feature: string): void {

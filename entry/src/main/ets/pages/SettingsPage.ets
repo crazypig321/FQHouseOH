@@ -105,6 +105,8 @@ export struct SettingsPage {
   @Local mineSettingsStyle: number = FQ_MINE_STYLE_SEPARATE;
   /** 点击书籍直接进入阅读档位（0 关闭 / 1 仅书架 / 2 全局生效）。 */
   @Local directReadMode: number = FQ_DIRECT_READ_OFF;
+  /** 加入书架时可选分组（开 = 加入书架前弹分组选择；关 = 直接加入书架「全部」）。 */
+  @Local addShelfPickGroup: boolean = false;
 
   aboutToAppear(): void {
     this.themeMode = FqAppSettingsStore.getThemeMode();
@@ -117,6 +119,7 @@ export struct SettingsPage {
     this.homeStyle = FqAppSettingsStore.getHomeStyle();
     this.mineSettingsStyle = FqAppSettingsStore.getMineSettingsStyle();
     this.directReadMode = FqAppSettingsStore.getDirectReadMode();
+    this.addShelfPickGroup = FqAppSettingsStore.isAddShelfPickGroupEnabled();
     // 进入设置页静默检查更新（会话内节流，与关于页共用）：
     // 发现新版本时「关于」条目显示红点，无新版本时清空红点
     FqUpdateChecker.checkLatestSilently();
@@ -166,6 +169,8 @@ export struct SettingsPage {
             this.DirectReadRow()
             this.RowDivider()
             this.VolumeKeyPagingRow()
+            this.RowDivider()
+            this.AddShelfPickGroupRow()
             this.RowDivider()
             this.BackgroundAudioRow()
             this.RowDivider()
@@ -914,6 +919,43 @@ export struct SettingsPage {
         .selectedColor(appState.accentColor)
         .onChange((isOn: boolean): void => {
           FqReaderStore.saveVolumeKeyPaging(isOn);
+        })
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+  }
+
+  /** 加入书架时可选分组行（Toggle：开=加入书架前弹分组选择，先归组再加入；关=直接加入书架「全部」）。 */
+  @Builder
+  private AddShelfPickGroupRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.arrow_right_folder_circle'))
+          .fontSize(17)
+          .fontColor(['#FFF59E0B'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FFF59E0B', 0.12))
+
+      Column({ space: 3 }) {
+        Text('加入书架时可选分组')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('开启后加入书架前先选一个分组，关闭则直接加入全部')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.addShelfPickGroup })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          this.addShelfPickGroup = isOn;
+          FqAppSettingsStore.setAddShelfPickGroupEnabled(isOn);
         })
     }
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })

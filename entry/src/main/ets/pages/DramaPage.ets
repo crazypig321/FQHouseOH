@@ -37,6 +37,7 @@ import { FqHomeCache } from '../core/FqHomeCache';
 import { FqBackend, FqRequestError, fqErrorMessage } from '../core/FqBackend';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../core/FqWatchedStore';
 import { FqShelfStore, FqShelfItem } from '../core/FqShelfStore';
+import { FqShelfAdd } from '../utils/FqShelfAdd';
 import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
 import { fqHongguoQualityHeight } from '../core/FqParser';
 import { fqPersonalRecommendMode } from '../core/FqPersonalRecommend';
@@ -1498,17 +1499,20 @@ export struct DramaPage {
     return tick >= 0 && FqShelfStore.contains(this.activeContentId);
   }
 
-  /** 选集面板收藏：一键加入/移出书架（对齐播放页 toggleShelf）。 */
+  /** 选集面板收藏：一键加入/移出书架（对齐播放页 toggleShelf；
+   *  开启「加入书架时可选分组」时先弹分组选择，取消不加书）。 */
   private toggleActiveShelf(): void {
     const item: FqMediaItem | null = this.activeItem();
     if (item === null || this.activeContentId.length === 0) {
       return;
     }
-    const added: boolean = FqShelfStore.toggle(
-      new FqShelfItem(this.activeContentId, item.kind, item.title, item.cover));
-    this.shelfRefresh += 1;
-    this.getUIContext().getPromptAction()
-      .showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+    FqShelfAdd.toggle(
+      new FqShelfItem(this.activeContentId, item.kind, item.title, item.cover),
+      (added: boolean): void => {
+        this.shelfRefresh += 1;
+        this.getUIContext().getPromptAction()
+          .showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+      });
   }
 
   /** 打开同系列半模态（选集面板「同系列」；加载失败落错误态可重试）。 */

@@ -464,6 +464,8 @@ export class FqBackupAppSettings {
   readonly directReadMode: number;
   /** 播放设置段（旧备份无此段时为 null，恢复时跳过播放设置）。 */
   readonly playback: FqBackupPlaybackSettings | null;
+  /** 加入书架时可选分组（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）。 */
+  readonly addShelfPickGroup: boolean | null;
 
   constructor(themeMode: number, themeColor: string, themeCustomColor: string,
     backgroundAudio: boolean, readerFontSize: number, readerLineHeight: number,
@@ -487,7 +489,8 @@ export class FqBackupAppSettings {
     readerDialogueFontColorOn: boolean | null = null,
     readerDialogueUnderlineStyle: number = -1,
     directReadMode: number = -1,
-    readerTapPagingMode: number = -1) {
+    readerTapPagingMode: number = -1,
+    addShelfPickGroup: boolean | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -518,6 +521,7 @@ export class FqBackupAppSettings {
     this.readerDialogueUnderlineStyle = readerDialogueUnderlineStyle;
     this.directReadMode = directReadMode;
     this.readerTapPagingMode = readerTapPagingMode;
+    this.addShelfPickGroup = addShelfPickGroup;
     this.playback = playback;
   }
 }
@@ -785,7 +789,8 @@ export class FqLibraryBackup {
       readerSettings.dialogueFontColorOn,
       readerSettings.dialogueUnderlineStyle,
       FqAppSettingsStore.getDirectReadMode(),
-      readerSettings.tapPagingMode);
+      readerSettings.tapPagingMode,
+      FqAppSettingsStore.isAddShelfPickGroupEnabled());
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1078,6 +1083,10 @@ export class FqLibraryBackup {
       // 屏幕区域点击翻页模式（旧备份无此字段跳过）
       if (data.settings.readerTapPagingMode >= 0) {
         settings['readerTapPagingMode'] = data.settings.readerTapPagingMode;
+      }
+      // 加入书架时可选分组（旧备份无此字段跳过）
+      if (data.settings.addShelfPickGroup !== null) {
+        settings['addShelfPickGroup'] = data.settings.addShelfPickGroup;
       }
       if (data.settings.playback !== null) {
         const playback: Record<string, Object> = {};
@@ -1638,6 +1647,9 @@ export class FqLibraryBackup {
       // 屏幕区域点击翻页模式（旧备份无此字段：-1，恢复时跳过不重置本机；范围与 store 钳制一致 0-2）
       const readerTapPagingMode: number = settingsRec['readerTapPagingMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerTapPagingMode', 0, 2);
+      // 加入书架时可选分组（旧备份无此字段：null，恢复时跳过不重置本机已有设置）
+      const addShelfPickGroup: boolean | null = settingsRec['addShelfPickGroup'] === undefined ? null
+        : fqBackupCheckBool(settingsRec, 'addShelfPickGroup');
       // 双页栏布局（旧备份无此字段：-1，恢复时跳过不重置本机）
       const readerColumnMode: number = settingsRec['readerColumnMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerColumnMode', 0, 2);
@@ -1752,7 +1764,8 @@ export class FqLibraryBackup {
         readerDialogueFontColorOn,
         readerDialogueUnderlineStyle,
         directReadMode,
-        readerTapPagingMode);
+        readerTapPagingMode,
+        addShelfPickGroup);
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks);
@@ -1962,6 +1975,10 @@ export class FqLibraryBackup {
       // 屏幕区域点击翻页模式（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.readerTapPagingMode >= 0) {
         FqReaderStore.saveTapPagingMode(settings.readerTapPagingMode);
+      }
+      // 加入书架时可选分组（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.addShelfPickGroup !== null) {
+        FqAppSettingsStore.setAddShelfPickGroupEnabled(settings.addShelfPickGroup);
       }
       // 自定义阅读主题：先写回内嵌背景图文件（本机已有同名文件保留现状），
       // 再按模式校验重建条目（无内嵌数据的旧备份仍走沙箱文件存在性校验）

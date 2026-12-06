@@ -36,6 +36,7 @@ import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/Fq
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
+import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqChapterCacheStore, FqCachedCatalog } from '../../core/FqChapterCacheStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
@@ -4127,13 +4128,16 @@ export struct ReaderPage {
   // 半模态 / 弹窗装配
   // ---------------------------------------------------------------------------
 
-  /** 标题栏收藏菜单：一键加入/移出书架（toggle 后重建标题栏刷新图标）。 */
+  /** 标题栏收藏菜单：一键加入/移出书架（toggle 后重建标题栏刷新图标；
+   *  开启「加入书架时可选分组」时先弹分组选择，取消不加书）。 */
   private toggleShelf(): void {
-    const added: boolean = FqShelfStore.toggle(
-      new FqShelfItem(this.bookId, this.kind, this.bookTitle, this.readerCover));
-    this.shelfRefresh += 1;
-    this.rebuildTitleBar();
-    promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+    FqShelfAdd.toggle(
+      new FqShelfItem(this.bookId, this.kind, this.bookTitle, this.readerCover),
+      (added: boolean): void => {
+        this.shelfRefresh += 1;
+        this.rebuildTitleBar();
+        promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+      });
   }
 
   /** 标题栏单击：进本书详情页（本地导入书无详情不响应；书旗剥前缀走书旗详情链路；

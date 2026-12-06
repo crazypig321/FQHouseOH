@@ -53,6 +53,8 @@
  *   0.5-2.0 与倍速滑杆范围一致，播放页/听剧页共用一份）。
  * - videoFillScreen：画面铺满（默认关 = 原始比例留黑边；开 = 全屏画面矩形 cover 撑满裁溢出，
  *   无黑边不变形；全屏底部「铺满」菜单切换）。
+ * - addShelfPickGroup：加入书架时可选分组（默认关）：开 = 各「加入书架」入口先弹分组选择
+ *   弹窗（不分组 + 全部分组单选），确认后加入书架并归入选中分组；关 = 直接加入书架（未分组）。
  */
 
 import preferences from '@ohos.data.preferences';
@@ -100,6 +102,7 @@ const FQ_SETTINGS_KEY_VIDEO_FILL_SCREEN: string = 'videoFillScreen';
 const FQ_SETTINGS_KEY_VIDEO_CROSS_SEASON: string = 'videoCrossSeasonNext';
 const FQ_SETTINGS_KEY_PERSONAL_RECOMMEND: string = 'personalRecommend';
 const FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT: string = 'personalRecommendAccount';
+const FQ_SETTINGS_KEY_ADD_SHELF_PICK_GROUP: string = 'addShelfPickGroup';
 
 /** 章节自动缓存大小上限默认值（MB）。 */
 export const FQ_CHAPTER_CACHE_LIMIT_DEFAULT_MB: number = 80;
@@ -246,6 +249,8 @@ export class FqAppSettingsStore {
   private static personalRecommend: boolean = false;
   /** 账号个性化推荐账号选择（'auto' 番茄优先 / 'fanqie' / 'hongguo'；白名单外回退 'auto'）。 */
   private static personalRecommendAccount: string = 'auto';
+  /** 加入书架时可选分组（开=加入前弹分组选择；关=直接加入书架「全部」）。 */
+  private static addShelfPickGroup: boolean = false;
 
   public static init(context: common.Context): void {
     if (FqAppSettingsStore.pref !== null) {
@@ -446,6 +451,11 @@ export class FqAppSettingsStore {
       if (typeof rawPersonalRecAccount === 'string'
         && FQ_PERSONAL_REC_ACCOUNT_WHITELIST.indexOf(rawPersonalRecAccount) >= 0) {
         FqAppSettingsStore.personalRecommendAccount = rawPersonalRecAccount;
+      }
+      const rawAddShelfPickGroup: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_ADD_SHELF_PICK_GROUP, false);
+      if (typeof rawAddShelfPickGroup === 'boolean') {
+        FqAppSettingsStore.addShelfPickGroup = rawAddShelfPickGroup;
       }
     } catch (error) {
       // 损坏数据按默认值处理
@@ -1233,6 +1243,27 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT, account);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 加入书架时可选分组（开=各加入书架入口先弹分组选择弹窗；关=直接加入书架「全部」）。 */
+  public static isAddShelfPickGroupEnabled(): boolean {
+    return FqAppSettingsStore.addShelfPickGroup;
+  }
+
+  public static setAddShelfPickGroupEnabled(enabled: boolean): void {
+    FqAppSettingsStore.addShelfPickGroup = enabled;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_ADD_SHELF_PICK_GROUP, enabled);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

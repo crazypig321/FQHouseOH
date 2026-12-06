@@ -10,6 +10,7 @@ import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, DetailNavParams, fqPus
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { CommonSearch, CommonBlur } from '../view/CommonCom';
 import { CommonSheet, FqSheetOptions } from '../view/sheet/CommonSheet';
+import { FqGroupPickSheet } from '../view/sheet/FqGroupPickSheet';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
 import { FqShelfStore, FqShelfItem } from '../core/FqShelfStore';
 import { FqShelfGroupStore, FqShelfGroup } from '../core/FqShelfGroupStore';
@@ -73,6 +74,8 @@ const SHELF_GROUP_ROW_ANCHOR_PREFIX: string = 'shelf_group_row_';
 const SHELF_GROUP_TAG_ANCHOR_PREFIX: string = 'shelf_group_tag_';
 /** 分组标签行高度（标题栏避让与滚动补偿共用）。 */
 const SHELF_GROUP_TAGS_HEIGHT: number = 36;
+/** 分组管理 sheet 批量底栏高度（List contentEndOffset 避让用）。 */
+const SHELF_GROUP_BATCH_BAR_HEIGHT: number = 130;
 /** 胶囊行高：margin 4 + 滑块 30 + margin 10（插槽声明高必须与实际内容一致）。 */
 const SHELF_CAPSULE_ROW_HEIGHT: number = 44;
 /** 搜索行高：CommonSearch（Search 默认高 40）+ 底部留白 10。 */
@@ -195,6 +198,10 @@ export struct ShelfPage {
   @Local groupSortMode: boolean = false;
   /** 排序模式编辑中的分组快照（进入排序时从 store 快照，保存时整体落盘）。 */
   @Local sortGroups: FqShelfGroup[] = [];
+  /** 分组管理 sheet 是否处于批量模式（长按分组行进入，底栏批量操作）。 */
+  @Local groupBatchMode: boolean = false;
+  /** 分组管理 sheet 批量勾选的分组 id。 */
+  @Local groupBatchIds: string[] = [];
   /** 筛选 pill 右侧可用区域实测宽度（vp，onAreaChange 捕获，用于长分组名省略号截断）。 */
   @Local filterAreaWidth: number = 0;
   /** store 版本总线（监听 shelf/browse 数据变化实时刷新列表）。 */
@@ -465,6 +472,7 @@ export struct ShelfPage {
       .bindSheet(this.groupSheetVisible, this.GroupSheetBuilder(),
         FqSheetOptions((): void => {
           this.exitGroupSortMode();
+          this.exitGroupBatchMode();
           this.groupSheetVisible = false;
         }, 480))
     }
@@ -991,6 +999,7 @@ export struct ShelfPage {
   /** 打开分组管理 sheet。 */
   private openManageSheet(): void {
     this.exitGroupSortMode();
+    this.exitGroupBatchMode();
     this.groupSheetMode = 'manage';
     this.sheetGroups = FqShelfGroupStore.all().slice();
     this.groupSheetVisible = true;
@@ -1003,6 +1012,7 @@ export struct ShelfPage {
       return;
     }
     this.exitGroupSortMode();
+    this.exitGroupBatchMode();
     this.groupSheetMode = 'assign';
     this.sheetGroups = FqShelfGroupStore.all().slice();
     this.groupSheetVisible = true;
@@ -1014,6 +1024,7 @@ export struct ShelfPage {
       this.showToast('至少需要 2 个分组才能排序');
       return;
     }
+    this.exitGroupBatchMode();
     this.sortGroups = this.sheetGroups.slice();
     this.groupSortMode = true;
   }
@@ -1022,6 +1033,153 @@ export struct ShelfPage {
   private exitGroupSortMode(): void {
     this.groupSortMode = false;
     this.sortGroups = [];
+  }
+
+  /** 长按分组行进入批量模式（批量中长按切换勾选）。 */
+  private onGroupRowLongPress(group: FqShelfGroup): void {
+    if (!this.groupBatchMode) {
+      this.exitGroupSortMode();
+      this.groupBatchMode = true;
+      this.groupBatchIds = [group.id];
+      return;
+    }
+    this.toggleGroupBatch(group.id);
+  }
+
+  /** 批量勾选切换。 */
+  private toggleGroupBatch(groupId: string): void {
+    const next: string[] = this.groupBatchIds.slice();
+    const idx: number = next.indexOf(groupId);
+    if (idx === -1) {
+      next.push(groupId);
+    } else {
+      next.splice(idx, 1);
+    }
+    this.groupBatchIds = next;
+  }
+
+  /** 退出分组批量模式。 */
+  private exitGroupBatchMode(): void {
+    this.groupBatchMode = false;
+    this.groupBatchIds = [];
+  }
+
+  /** 分组是否已全选（批量模式全选按钮文案/行为用）。 */
+  private allGroupsBatchSelected(): boolean {
+    return this.sheetGroups.length > 0 && this.groupBatchIds.length === this.sheetGroups.length;
+  }
+
+  /** 批量全选/取消全选。 */
+  private toggleGroupBatchSelectAll(): void {
+    if (this.allGroupsBatchSelected()) {
+      this.groupBatchIds = [];
+      return;
+    }
+    const ids: string[] = [];
+    for (const group of this.sheetGroups) {
+      ids.push(group.id);
+    }
+    this.groupBatchIds = ids;
+  }
+
+  /** 批量加锁所选分组（未锁的才加锁）。 */
+  private batchLockSelectedGroups(): void {
+    const ids: string[] = this.groupBatchIds.slice();
+    if (ids.length === 0) {
+      this.showToast('请先选择分组');
+      return;
+    }
+    const targets: FqShelfGroup[] = [];
+    for (const group of this.sheetGroups) {
+      if (!group.locked && ids.indexOf(group.id) !== -1) {
+        targets.push(group);
+      }
+    }
+    if (targets.length === 0) {
+      this.showToast('所选分组均已加锁');
+      return;
+    }
+    DialogManager.ShowConfirm('加锁分组',
+      `加锁后，进入分组需验证身份，组内作品将在书架、搜索和浏览历史中隐藏。确定为选中的 ${targets.length} 个分组加锁吗？`,
+      '加锁', (): void => {
+        this.ensurePasswordAndBatchLock(targets);
+      });
+  }
+
+  /** 确保验证手段后批量加锁：系统凭据可用或已有应用内密码时直接加锁，
+   *  否则等当前弹窗（确认/命名）关闭后再弹设置密码（避免弹窗键冲突）。 */
+  private ensurePasswordAndBatchLock(targets: FqShelfGroup[]): void {
+    if (FqGroupLock.systemAuthAvailable() || FqGroupLockStore.hasPassword()) {
+      this.applyBatchLock(targets);
+      return;
+    }
+    DialogManager.onDialogClosed = (): void => {
+      DialogManager.ShowGroupPassword('设置分组密码', (pwd: string): void => {
+        FqGroupLockStore.setPassword(pwd).then((ok: boolean): void => {
+          if (!ok) {
+            this.showToast('设置密码失败，分组暂未加锁');
+            return;
+          }
+          this.applyBatchLock(targets);
+        });
+      });
+    };
+  }
+
+  /** 执行批量加锁：正在查看的分组随加锁即刻退出（作品随加锁即刻隐藏）。 */
+  private applyBatchLock(targets: FqShelfGroup[]): void {
+    for (const group of targets) {
+      FqShelfGroupStore.setLocked(group.id, true);
+      if (this.filterGroupId === group.id) {
+        this.setFilterGroupId('');
+      }
+    }
+    this.exitGroupBatchMode();
+    this.showToast(`已加锁 ${targets.length} 个分组`);
+  }
+
+  /** 批量删除所选分组（含加锁分组时先验证，验证一次覆盖全部）。 */
+  private batchDeleteSelectedGroups(): void {
+    const ids: string[] = this.groupBatchIds.slice();
+    if (ids.length === 0) {
+      this.showToast('请先选择分组');
+      return;
+    }
+    const targets: FqShelfGroup[] = [];
+    let hasLocked: boolean = false;
+    for (const group of this.sheetGroups) {
+      if (ids.indexOf(group.id) !== -1) {
+        targets.push(group);
+        if (group.locked) {
+          hasLocked = true;
+        }
+      }
+    }
+    if (hasLocked) {
+      // 加锁分组删除需先验证（删除即解锁，未验证删除会绕过隐私保护）
+      FqGroupLock.verifyGroupAccess((): void => {
+        this.confirmBatchDeleteGroups(targets);
+      }, (): void => {
+        this.showToast('验证未通过');
+      });
+      return;
+    }
+    this.confirmBatchDeleteGroups(targets);
+  }
+
+  /** 批量删除分组确认弹窗。 */
+  private confirmBatchDeleteGroups(targets: FqShelfGroup[]): void {
+    DialogManager.ShowConfirm('删除分组', `删除选中的 ${targets.length} 个分组后，组内作品将回到未分组。`, '删除',
+      (): void => {
+        for (const group of targets) {
+          FqShelfGroupStore.removeGroup(group.id);
+          if (this.filterGroupId === group.id) {
+            this.setFilterGroupId('');
+          }
+        }
+        this.exitGroupBatchMode();
+        this.showToast(`已删除 ${targets.length} 个分组`);
+      });
   }
 
   /** 排序行上移/下移（越界忽略，即时落盘）。 */

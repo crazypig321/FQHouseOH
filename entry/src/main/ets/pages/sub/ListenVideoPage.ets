@@ -26,6 +26,7 @@ import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqVideoMedia } from '../../core/FqVideoMedia';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../../core/FqWatchedStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
+import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { NavPathUtils } from '../../utils/NavPathUtils';
@@ -289,13 +290,15 @@ export struct ListenVideoPage {
     return this.sleepDeadline > 0 || this.sleepAtEpisodeEnd;
   }
 
-  /** 标题栏右上角收藏：一键加入/移出书架。 */
+  /** 标题栏右上角收藏：一键加入/移出书架（开启「加入书架时可选分组」时先弹分组选择）。 */
   private toggleShelf(): void {
-    const added: boolean = FqShelfStore.toggle(
+    FqShelfAdd.toggle(
       new FqShelfItem(ListenVideoNavParams.contentId, ListenVideoNavParams.kind,
-        ListenVideoNavParams.title, ListenVideoNavParams.cover));
-    this.shelfRefresh += 1;
-    promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+        ListenVideoNavParams.title, ListenVideoNavParams.cover),
+      (added: boolean): void => {
+        this.shelfRefresh += 1;
+        promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+      });
   }
 
   /** 标题栏：收藏（一键加入/移出书架）+ 倍速 + 分享（直达链接）+ 流转接续。 */

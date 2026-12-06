@@ -25,6 +25,7 @@ import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { fqStoreBus } from '../../core/FqStoreBus';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
+import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { ComicNavParams, ROUTE_CACHED_COMICS, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
@@ -1954,13 +1955,16 @@ export struct ComicPage {
     })
   }
 
-  /** 标题栏收藏菜单：一键加入/移出书架（toggle 后重建标题栏刷新图标）。 */
+  /** 标题栏收藏菜单：一键加入/移出书架（toggle 后重建标题栏刷新图标；
+   *  开启「加入书架时可选分组」时先弹分组选择，取消不加书）。 */
   private toggleShelf(): void {
-    const added: boolean = FqShelfStore.toggle(
-      new FqShelfItem(this.bookId, 'manga', this.bookTitle, this.bookCover));
-    this.shelfRefresh += 1;
-    this.rebuildTitleBar();
-    promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+    FqShelfAdd.toggle(
+      new FqShelfItem(this.bookId, 'manga', this.bookTitle, this.bookCover),
+      (added: boolean): void => {
+        this.shelfRefresh += 1;
+        this.rebuildTitleBar();
+        promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+      });
   }
 
   /** 标题栏单击：进本漫画详情页（栈顶下一层已是同漫画详情页时直接返回，避免重复压栈）。 */

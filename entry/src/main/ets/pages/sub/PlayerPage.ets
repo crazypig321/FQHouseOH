@@ -113,6 +113,7 @@ import {
 } from '../../core/FqAppSettingsStore';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../../core/FqWatchedStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
+import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqDramaCacheStore, FqCachedEpisode } from '../../core/FqDramaCacheStore';
 import { fqDramaDownloader, FqDramaDownloader, FqDramaDownloadTask, DramaDownloadStatus } from '../../core/FqDramaDownloader';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
@@ -3859,12 +3860,14 @@ export struct PlayerPage {
     return tick >= 0 && FqShelfStore.contains(PlayerNavParams.contentId);
   }
 
-  /** 选集面板/全屏侧边栏收藏：一键加入/移出书架。 */
+  /** 选集面板/全屏侧边栏收藏：一键加入/移出书架（开启「加入书架时可选分组」时先弹分组选择）。 */
   private toggleShelf(): void {
-    const added: boolean = FqShelfStore.toggle(
-      new FqShelfItem(PlayerNavParams.contentId, PlayerNavParams.kind, this.title, this.coverUrl));
-    this.shelfRefresh += 1;
-    promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+    FqShelfAdd.toggle(
+      new FqShelfItem(PlayerNavParams.contentId, PlayerNavParams.kind, this.title, this.coverUrl),
+      (added: boolean): void => {
+        this.shelfRefresh += 1;
+        promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
+      });
   }
 
   // ---------------------------------------------------------------------------

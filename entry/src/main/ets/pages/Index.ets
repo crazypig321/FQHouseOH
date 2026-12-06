@@ -28,6 +28,8 @@ import { HongguoSmsLoginDialogContent } from '../view/dialog/HongguoSmsLoginDial
 import { FqPlaybackBall } from '../view/FqPlaybackBall';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
 import { FqChangelogSheet } from '../view/sheet/FqChangelogSheet';
+import { FqGroupPickSheet } from '../view/sheet/FqGroupPickSheet';
+import { FqShelfAdd, fqShelfPickBus } from '../utils/FqShelfAdd';
 import { FqAppSettingsStore, FQ_MINE_STYLE_MINE_WITH_SETTINGS } from '../core/FqAppSettingsStore';
 import { FqReaderStore } from '../core/FqReaderStore';
 import { HSBColorPicker, HSBColorPickerLayout } from '@keke/color-picker';
@@ -330,10 +332,40 @@ struct Index {
       if (this.showPlaybackBall) {
         FqPlaybackBall({ ballAtRight: appState.holdingHand !== 'left' })
       }
+      // 加入书架选分组 sheet 隐形宿主（1×1；独立节点挂 bindSheet，规避同节点多 bindSheet 互斥闪关）
+      Column()
+        .width(1)
+        .height(1)
+        .bindSheet(fqShelfPickBus.pickVisible, this.ShelfPickSheetBuilder(), this.shelfPickSheetOptions())
     }
     .width('100%')
     .height('100%')
     .bindSheet(this.showChangelogSheet, this.ChangelogSheetBuilder(), this.changelogSheetOptions())
+  }
+
+  /** 加入书架选分组 sheet 的 bindSheet 参数。 */
+  private shelfPickSheetOptions(): SheetOptions {
+    return FqSheetOptions((): void => {
+      FqShelfAdd.cancelPick();
+    }, 480);
+  }
+
+  /** 加入书架选分组半模态（与书架「移入分组」同款公共组件；不分组 + 全部分组）。 */
+  @Builder
+  ShelfPickSheetBuilder() {
+    FqGroupPickSheet({
+      sheetTitle: '加入书架',
+      showUngrouped: true,
+      pick: (groupId: string, _groupName: string): void => {
+        FqShelfAdd.pickGroupId(groupId);
+      },
+      addClick: (): void => {
+        FqShelfAdd.createGroupAndPick();
+      },
+      closeClick: (): void => {
+        FqShelfAdd.cancelPick();
+      },
+    })
   }
 
   /** 更新日志 sheet 的 bindSheet 参数（抽成方法，避免 @Entry build 根节点校验误报）。 */
