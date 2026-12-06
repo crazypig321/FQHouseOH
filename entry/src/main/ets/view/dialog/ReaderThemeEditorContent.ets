@@ -1,6 +1,10 @@
 /**
  * 「自定义主题编辑」弹窗内容（经 DialogManager.ShowReaderThemeEditor 打开，
  * 独立宿主弹窗叠加于「阅读设置」之上）：
+ * 内容 List 纵向排布（超屏可滚动）+
+ * 模式滑块下实时预览卡片（当前模式背景图/背景色/字色/字号/行距/字体/对话高亮即时生效，
+ * 回退口径与阅读页一致：0/空 = 回退全局设置与模式默认色；对话高亮未覆盖时按全局设置渲染；
+ * 深浅分别设置时预览随滑块切换模式）+
  * 「深浅模式分别设置」开关（开 = 浅色/深色模式滑块切换、参数按模式独立；
  * 关 = 隐藏模式滑块、参数同时写入两种模式；打开弹窗时按浅深参数是否一致自动初始化，
  * 运行中关闭时另一模式整套归一为当前模式值）+
@@ -23,10 +27,11 @@ import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { photoAccessHelper } from '@kit.MediaLibraryKit';
 import { DialogManager } from '../../utils/DialogUtils';
 import { fqNormalizeThemeFontColor, fqNormalizeDialogueColor, FqReaderStore, FqCustomReaderFont,
-  FqThemeDialogueConfig, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS,
+  FqThemeDialogueConfig, FqReaderSettings, fqSemiDialogueColor, FQ_DIALOGUE_DECORATION_STYLES,
+  FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS,
   FQ_DIALOGUE_COLOR_LABELS } from '../../core/FqReaderStore';
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
-import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFonts';
+import { FqSystemFontEntry, fqSystemFontListAsync, fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { appState } from '../../entryability/AppState';
 import { themeUtils } from '../../utils/ThemeUtils';
@@ -40,6 +45,9 @@ const FQ_EDITOR_FONT_COLOR_LABELS: string[] = ['墨黑', '深棕', '黛蓝', '�
 const FQ_EDITOR_TITLE_WIDTH: Length = 36
 /** 「高亮对话形式」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
 const FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_editor_dialogue_forms_anchor';
+/** 预览字体就绪探针（同阅读页 FONT_READY_PROBE：弯引号/省略/半角/全角混排，
+ *  注册字体与系统默认的测量宽度差异明显；宽度恰一致时超时亦无害）。 */
+const FQ_EDITOR_FONT_READY_PROBE: string = '“”‘’…—0W8i汉啊吧嗯的';
 
 /** 文档选择器 URI → 文件名（取最后一段并解码；异常回退原文）。 */
 function fqEditorFileNameFromUri(uri: string): string {
@@ -67,6 +75,32 @@ function fqEditorDeleteFileQuietly(path: string): void {
   } catch (error) {
     // 文件可能已被清理
   }
+}
+
+/** 静默取文件大小（不存在/异常返回 -1）。 */
+function fqEditorFileSizeQuietly(path: string): number {
+  try {
+    return fileIo.statSync(path).size;
+  } catch (error) {
+    return -1;
+  }
+}
+
+/** 沙箱字体副本完整性：存在且大小与任一候选源一致（同阅读页 fontCopyValid）。 */
+function fqEditorFontCopyValid(target: string, candidates: string[]): boolean {
+  if (!fqEditorFileExists(target)) {
+    return false;
+  }
+  const targetSize: number = fqEditorFileSizeQuietly(target);
+  if (targetSize <= 0) {
+    return false;
+  }
+  for (const src of candidates) {
+    if (fqEditorFileSizeQuietly(src) === targetSize) {
+      return true;
+    }
+  }
+  return false;
 }
 
 @ComponentV2
@@ -109,6 +143,8 @@ export struct ReaderThemeEditorContent {
   @Local customFonts: FqCustomReaderFont[] = [];
   /** 系统字体列表（字体服务 API 枚举，打开时异步拉取，进程内缓存）。 */
   @Local systemFontEntries: FqSystemFontEntry[] = [];
+  /** 预览字体族名（预览字体准备就绪后非空；未准备/失败回退系统字体）。 */
+  @Local previewFontFamily: string = '';
   /** 字色列表滚动控制器（打开/切模式/选中变化时滚到选中项）。 */
   private colorScroller: Scroller = new Scroller();
   /** 字体列表滚动控制器（打开/切模式/选中变化时滚到选中项）。 */
@@ -124,6 +160,15 @@ export struct ReaderThemeEditorContent {
     'editorLightCustomFontId', 'editorDarkCustomFontId')
   onFontSelectionChanged(): void {
     this.scrollToFontSelection();
+  }
+
+  /** 预览字体随模式/字体档位/自定义字体/系统族名变化重新准备（editorMode 必须监控：
+   *  浅深字体档不同时切模式不触发字体字段变化）。 */
+  @Monitor('editorMode', 'editorLightFontIndex', 'editorDarkFontIndex',
+    'editorLightCustomFontId', 'editorDarkCustomFontId', 'editorLightSystemFontFamily',
+    'editorDarkSystemFontFamily')
+  onPreviewFontTargetChanged(): void {
+    void this.preparePreviewFont();
   }
 
   /** 对话高亮配置/模式变化：颜色行显隐翻转包动画（不包动画卡片瞬缩会裁掉行退出转场）。 */
@@ -166,6 +211,7 @@ export struct ReaderThemeEditorContent {
     this.customColors = this.mergeLegacyColor(this.customColors, this.editorDarkFontColor);
     this.customFonts = FqReaderStore.getSettings().customFonts;
     void this.loadSystemFonts();
+    void this.preparePreviewFont();
   }
 
   /** 拉取系统字体列表（字体服务 API 主链路，失败回退扫描，均无则空列表）。 */
@@ -178,529 +224,169 @@ export struct ReaderThemeEditorContent {
   }
 
   build() {
-    Column({ space: 14 }) {
-      Row({ space: 12 }) {
-        Text('深浅模式分别设置')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
-        Text(this.separateMode ? '浅色与深色参数分开保存' : '参数同时用于浅色与深色')
-          .fontSize(12)
-          .fontColor(themeUtils.terTextColor)
-          .layoutWeight(1)
-        Toggle({ type: ToggleType.Switch, isOn: this.separateMode })
-          .selectedColor(appState.accentColor)
-          .switchPointColor(Color.White)
-          .onChange((isOn: boolean): void => {
-            this.onSeparateModeToggle(isOn);
-          })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      if (this.separateMode) {
-        Row() {
-          Stack({ alignContent: Alignment.Start }) {
-            Row()
-              .width('50%')
-              .height(34)
-              .borderRadius(8)
-              .layoutGravity(this.editorMode === 0 ? LocalizedAlignment.START : LocalizedAlignment.END)// stack组件中子组件对齐位置
-              .backgroundColor($r('sys.color.comp_background_list_card'))
-
-            Row() {
-              Text('浅色模式')
-                .fontSize(13)
-                .fontWeight(this.editorMode === 0 ? FontWeight.Bold : FontWeight.Normal)
-                .fontColor(this.editorMode === 0 ? appState.accentColor : $r('sys.color.font_tertiary'))
-                .height(26)
-                .layoutWeight(1)
-                .textAlign(TextAlign.Center)
-                .onClick((): void => {
-                  this.switchEditorMode(0);
-                })
-              Text('深色模式')
-                .fontSize(13)
-                .fontWeight(this.editorMode === 1 ? FontWeight.Bold : FontWeight.Normal)
-                .fontColor(this.editorMode === 1 ? appState.accentColor : $r('sys.color.font_tertiary'))
-                .height(26)
-                .layoutWeight(1)
-                .textAlign(TextAlign.Center)
-                .onClick((): void => {
-                  this.switchEditorMode(1);
-                })
-            }
-            .width('100%')
-          }
-          .width('100%')
-          .borderRadius(10)
-          .backgroundColor($r('app.color.reader_chip_bg'))
-          .padding(3)
-        }
-        .width('100%')
-        .justifyContent(FlexAlign.Center)
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut })
-          .combine(TransitionEffect.translate({ y: 10 })))
-      }
-
-      Row({ space: 10 }) {
-        Column({ space: 3 }) {
-          if (this.curBg().length > 0) {
-            Image(`file://${this.curBg()}`)
-              .objectFit(ImageFit.Cover)
-              .width(40)
-              .height(40)
-              .borderRadius(8)
-              .clip(true)
-              .draggable(false)
-          } else {
-            Column()
-              .width(40)
-              .height(40)
-              .borderRadius(8)
-              .backgroundColor($r('app.color.reader_chip_bg'))
-              .border({
-                width: 1,
-                color: themeUtils.terTextColor,
-                style: BorderStyle.Dashed,
-              })
-              .justifyContent(FlexAlign.Center)
-          }
-          Text(this.curBg().length > 0 ? '换图' : '选图')
-            .fontSize(9)
-            .fontColor(themeUtils.textColor)
-            .opacity(0.6)
-        }
-        .alignItems(HorizontalAlign.Center)
-        .onClick((): void => {
-          void this.pickImage();
-        })
-
-        Column({ space: 3 }) {
-          TextInput({ text: this.editorName, placeholder: '主题名称' })
-            .maxLength(12)
-            .height(40)
+    List({ space: 14 }) {
+      ListItem() {
+        Row({ space: 12 }) {
+          Text('深浅模式分别设置')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
-            .placeholderColor(themeUtils.terTextColor)
-            .backgroundColor($r('app.color.reader_chip_bg'))
-            .borderRadius(10)
-            .onChange((value: string): void => {
-              this.editorName = value;
-              DialogManager.readerThemeName = value;
-              DialogManager.LiveReaderThemeName(value);
+          Text(this.separateMode ? '浅色与深色参数分开保存' : '参数同时用于浅色与深色')
+            .fontSize(12)
+            .fontColor(themeUtils.terTextColor)
+            .layoutWeight(1)
+          Toggle({ type: ToggleType.Switch, isOn: this.separateMode })
+            .selectedColor(appState.accentColor)
+            .switchPointColor(Color.White)
+            .onChange((isOn: boolean): void => {
+              this.onSeparateModeToggle(isOn);
             })
-
-          Text('自定义名称')
-            .fontSize(9)
-            .fontColor(themeUtils.textColor)
-            .opacity(0.6)
-        }.alignItems(HorizontalAlign.Center).layoutWeight(1)
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Top)
 
-      Row({ space: 8 }) {
-        Text('背景色')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
-          .width(45)
-        Column({ space: 3 }) {
-          Column() {
-            SymbolGlyph($r('sys.symbol.plus'))
-              .fontSize(14)
-              .fontColor([themeUtils.terTextColor])
-          }
-          .width(24)
-          .height(24)
-          .borderRadius(12)
-          .backgroundColor($r('app.color.reader_chip_bg'))
-          .border({
-            width: 1,
-            color: themeUtils.terTextColor,
-            style: BorderStyle.Dashed,
-          })
-          .justifyContent(FlexAlign.Center)
-          Text('添加')
-            .fontSize(9)
-            .fontColor(themeUtils.textColor)
-            .opacity(0.6)
-        }
-        .alignItems(HorizontalAlign.Center)
-        .onClick((): void => {
-          DialogManager.ShowCustomColorPicker(
-            this.curBgColor().length > 0 ? this.curBgColor() : '#F5F0E6',
-            (hex: string): void => {
-              this.applyPickedBgColor(hex);
-            });
-        })
-        Column({ space: 3 }) {
-          Column()
-            .width(24)
-            .height(24)
-            .borderRadius(12)
+      if (this.separateMode) {
+        ListItem() {
+          Row() {
+            Stack({ alignContent: Alignment.Start }) {
+              Row()
+                .width('50%')
+                .height(34)
+                .borderRadius(8)
+                .layoutGravity(this.editorMode === 0 ? LocalizedAlignment.START : LocalizedAlignment.END)// stack组件中子组件对齐位置
+                .backgroundColor($r('sys.color.comp_background_list_card'))
+
+              Row() {
+                Text('浅色模式')
+                  .fontSize(13)
+                  .fontWeight(this.editorMode === 0 ? FontWeight.Bold : FontWeight.Normal)
+                  .fontColor(this.editorMode === 0 ? appState.accentColor : $r('sys.color.font_tertiary'))
+                  .height(26)
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.Center)
+                  .onClick((): void => {
+                    this.switchEditorMode(0);
+                  })
+                Text('深色模式')
+                  .fontSize(13)
+                  .fontWeight(this.editorMode === 1 ? FontWeight.Bold : FontWeight.Normal)
+                  .fontColor(this.editorMode === 1 ? appState.accentColor : $r('sys.color.font_tertiary'))
+                  .height(26)
+                  .layoutWeight(1)
+                  .textAlign(TextAlign.Center)
+                  .onClick((): void => {
+                    this.switchEditorMode(1);
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .borderRadius(10)
             .backgroundColor($r('app.color.reader_chip_bg'))
-            .border({
-              width: this.curBgColor().length === 0 ? 2 : 1,
-              color: this.curBgColor().length === 0 ? appState.accentColor : themeUtils.terTextColor,
-            })
-          Text('透明')
-            .fontSize(9)
-            .fontColor(themeUtils.textColor)
-            .opacity(this.curBgColor().length === 0 ? 1 : 0.6)
+            .padding(3)
+          }
+          .width('100%')
+          .justifyContent(FlexAlign.Center)
+          .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut })
+            .combine(TransitionEffect.translate({ y: 10 })))
         }
-        .alignItems(HorizontalAlign.Center)
-        .onClick((): void => {
-          this.applyCurBgColor('');
-        })
-        if (this.curBgColor().length > 0) {
+      }
+
+      ListItem() {
+        Column({ space: this.previewParaGap() }) {
+          Text('暮色四合，远处的山峦渐渐隐入云雾之中。')
+            .fontSize(this.previewFontSize())
+            .fontColor(this.previewFontColor())
+            .lineHeight(this.previewLineHeightFp())
+            .fontFamily(this.previewFontFamily)
+          Text('“你终于来了。”')
+            .fontSize(this.previewFontSize())
+            .fontColor(this.previewDialogueFontColor())
+            .lineHeight(this.previewLineHeightFp())
+            .fontFamily(this.previewFontFamily)
+            .backgroundColor(this.previewDialogueBgColor())
+            .decoration(this.previewDialogueDecoration())
+          Text('她合上书页，轻轻叹了口气。')
+            .fontSize(this.previewFontSize())
+            .fontColor(this.previewFontColor())
+            .lineHeight(this.previewLineHeightFp())
+            .fontFamily(this.previewFontFamily)
+        }
+        .width('100%')
+        .alignItems(HorizontalAlign.Start)
+        .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+        .backgroundColor(this.previewBgColor())
+        .backgroundImage(this.previewBgSource(), ImageRepeat.NoRepeat)
+        .backgroundImageSize(ImageSize.Cover)
+        .borderRadius(12)
+        .clip(true)
+      }
+
+      ListItem() {
+        Row({ space: 10 }) {
           Column({ space: 3 }) {
-            Column()
-              .width(24)
-              .height(24)
-              .borderRadius(12)
-              .backgroundColor(this.curBgColor())
-              .border({
-                width: 2,
-                color: appState.accentColor,
-              })
-            Text('自定义')
+            if (this.curBg().length > 0) {
+              Image(`file://${this.curBg()}`)
+                .objectFit(ImageFit.Cover)
+                .width(40)
+                .height(40)
+                .borderRadius(8)
+                .clip(true)
+                .draggable(false)
+            } else {
+              Column()
+                .width(40)
+                .height(40)
+                .borderRadius(8)
+                .backgroundColor($r('app.color.reader_chip_bg'))
+                .border({
+                  width: 1,
+                  color: themeUtils.terTextColor,
+                  style: BorderStyle.Dashed,
+                })
+                .justifyContent(FlexAlign.Center)
+            }
+            Text(this.curBg().length > 0 ? '换图' : '选图')
               .fontSize(9)
               .fontColor(themeUtils.textColor)
-              .opacity(1)
+              .opacity(0.6)
           }
           .alignItems(HorizontalAlign.Center)
           .onClick((): void => {
-            DialogManager.ShowCustomColorPicker(
-              this.curBgColor(),
-              (hex: string): void => {
-                this.applyPickedBgColor(hex);
-              });
+            void this.pickImage();
           })
-        }
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
 
-      Row({ space: 8 }) {
-        Text('字色')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
-          .width(FQ_EDITOR_TITLE_WIDTH)
-        Column({ space: 3 }) {
-          Column() {
-            SymbolGlyph($r('sys.symbol.plus'))
+          Column({ space: 3 }) {
+            TextInput({ text: this.editorName, placeholder: '主题名称' })
+              .maxLength(12)
+              .height(40)
               .fontSize(14)
-              .fontColor([themeUtils.terTextColor])
-          }
-          .width(24)
-          .height(24)
-          .borderRadius(12)
-          .backgroundColor($r('app.color.reader_chip_bg'))
-          .border({
-            width: 1,
-            color: themeUtils.terTextColor,
-            style: BorderStyle.Dashed,
-          })
-          .justifyContent(FlexAlign.Center)
-          Text('添加')
-            .fontSize(9)
-            .fontColor(themeUtils.textColor)
-            .opacity(0.6)
-        }
-        .alignItems(HorizontalAlign.Center)
-        .onClick((): void => {
-          DialogManager.ShowCustomColorPicker(
-            this.curFontColor().length > 0 ? this.curFontColor() : '#1F2329',
-            (hex: string): void => {
-              this.confirmPickedColor(hex);
-            });
-        })
-        List({ space: 8, scroller: this.colorScroller }) {
-          ListItem() {
-            Column({ space: 3 }) {
-              Column()
-                .width(24)
-                .height(24)
-                .borderRadius(12)
-                .backgroundColor($r('app.color.reader_chip_bg'))
-                .border({
-                  width: this.curFontColor().length === 0 ? 2 : 1,
-                  color: this.curFontColor().length === 0 ? appState.accentColor : themeUtils.terTextColor,
-                })
-              Text('默认')
-                .fontSize(9)
-                .fontColor(themeUtils.textColor)
-                .opacity(this.curFontColor().length === 0 ? 1 : 0.6)
-            }
-            .alignItems(HorizontalAlign.Center)
-            .onClick((): void => {
-              this.applyCurFontColor('');
-            })
-          }
-          ForEach(FQ_EDITOR_FONT_COLORS, (color: string, index: number) => {
-            ListItem() {
-              Column({ space: 3 }) {
-                Column()
-                  .width(24)
-                  .height(24)
-                  .borderRadius(12)
-                  .backgroundColor(color)
-                  .border({
-                    width: this.curFontColor() === color ? 2 : 1,
-                    color: this.curFontColor() === color ? appState.accentColor : themeUtils.terTextColor,
-                  })
-                Text(FQ_EDITOR_FONT_COLOR_LABELS[index])
-                  .fontSize(9)
-                  .fontColor(themeUtils.textColor)
-                  .opacity(this.curFontColor() === color ? 1 : 0.6)
-              }
-              .alignItems(HorizontalAlign.Center)
-              .onClick((): void => {
-                this.applyCurFontColor(color);
+              .fontColor(themeUtils.textColor)
+              .placeholderColor(themeUtils.terTextColor)
+              .backgroundColor($r('app.color.reader_chip_bg'))
+              .borderRadius(10)
+              .onChange((value: string): void => {
+                this.editorName = value;
+                DialogManager.readerThemeName = value;
+                DialogManager.LiveReaderThemeName(value);
               })
-            }
-          }, (color: string): string => `p_${color}`)
-          ForEach(this.customColors, (color: string) => {
-            ListItem() {
-              Column({ space: 3 }) {
-                Column()
-                  .width(24)
-                  .height(24)
-                  .borderRadius(12)
-                  .backgroundColor(color)
-                  .border({
-                    width: this.curFontColor() === color ? 2 : 1,
-                    color: this.curFontColor() === color ? appState.accentColor : themeUtils.terTextColor,
-                  })
-                Text('自定义')
-                  .fontSize(9)
-                  .fontColor(themeUtils.textColor)
-                  .opacity(this.curFontColor() === color ? 1 : 0.6)
-              }
-              .alignItems(HorizontalAlign.Center)
-              .onClick((): void => {
-                this.applyCurFontColor(color);
-              })
-              .gesture(LongPressGesture()
-                .onAction((): void => {
-                  this.confirmRemoveCustomColor(color);
-                }))
-            }
-          }, (color: string): string => `c_${color}`)
+
+            Text('自定义名称')
+              .fontSize(9)
+              .fontColor(themeUtils.textColor)
+              .opacity(0.6)
+          }.alignItems(HorizontalAlign.Center).layoutWeight(1)
         }
-        .listDirection(Axis.Horizontal)
-        .layoutWeight(1)
-        .height(44)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .alignListItem(ListItemAlign.Center)
-        .onAppear((): void => {
-          this.scrollToColorSelection();
-        })
+        .width('100%')
+        .alignItems(VerticalAlign.Top)
       }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
 
-      Row({ space: 8 }) {
-        Text('字号')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
-          .width(FQ_EDITOR_TITLE_WIDTH)
-        Text('跟随')
-          .fontSize(12)
-          .fontColor(this.curFontSize() <= 0 ? '#FFFFFF' : themeUtils.textColor)
-          .backgroundColor(this.curFontSize() <= 0 ? appState.accentColor : 'transparent')
-          .borderRadius(13)
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .onClick((): void => {
-            this.applyCurFontSize(0);
-          })
-        SettingChip($r('sys.symbol.minus'), (): void => {
-          this.stepCurFontSize(-1);
-        })
-        Text(this.curFontSize() > 0 ? `${this.curFontSize()}` : '跟随')
-          .fontSize(13)
-          .fontColor(themeUtils.textColor)
-          .width(FQ_EDITOR_TITLE_WIDTH)
-          .textAlign(TextAlign.Center)
-        SettingChip($r('sys.symbol.plus'), (): void => {
-          this.stepCurFontSize(1);
-        })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Row({ space: 8 }) {
-        Text('行距')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
-          .width(FQ_EDITOR_TITLE_WIDTH)
-        Text('跟随')
-          .fontSize(12)
-          .fontColor(this.curLineHeight() <= 0 ? '#FFFFFF' : themeUtils.textColor)
-          .backgroundColor(this.curLineHeight() <= 0 ? appState.accentColor : 'transparent')
-          .borderRadius(13)
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .onClick((): void => {
-            this.applyCurLineHeight(0);
-          })
-        SettingChip($r('sys.symbol.minus'), (): void => {
-          this.stepCurLineHeight(-0.1);
-        })
-        Text(this.curLineHeight() > 0 ? this.curLineHeight().toFixed(1) : '跟随')
-          .fontSize(13)
-          .fontColor(themeUtils.textColor)
-          .width(FQ_EDITOR_TITLE_WIDTH)
-          .textAlign(TextAlign.Center)
-        SettingChip($r('sys.symbol.plus'), (): void => {
-          this.stepCurLineHeight(0.1);
-        })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Row({ space: 8 }) {
-        Text('字体')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
-          .width(FQ_EDITOR_TITLE_WIDTH)
-        Text('跟随')
-          .fontSize(12)
-          .fontColor(this.curFontIndex() <= -1 ? '#FFFFFF' : themeUtils.textColor)
-          .backgroundColor(this.curFontIndex() <= -1 ? appState.accentColor : 'transparent')
-          .borderRadius(13)
-          .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-          .onClick((): void => {
-            this.applyCurFontIndex(-1);
-          })
-        Column() {
-          SymbolGlyph($r('sys.symbol.plus'))
-            .fontSize(18)
-            .fontColor([themeUtils.terTextColor])
-        }
-        .width(34)
-        .height(34)
-        .borderRadius(100)
-        .backgroundColor($r('app.color.reader_chip_bg'))
-        .border({
-          width: 1,
-          color: themeUtils.terTextColor,
-          style: BorderStyle.Dashed,
-        })
-        .justifyContent(FlexAlign.Center)
-        .margin({ right: 4 })
-        .onClick((): void => {
-          void this.pickCustomFont();
-        })
-        Select(this.systemFontSelectOptions())
-          .selected(this.systemFontSelectIndex())
-          .value(this.systemFontSelectValue())
-          .font({ size: 12 })
-          .fontColor(themeUtils.textColor)
-          .optionFont({ size: 14 })
-          .optionFontColor(themeUtils.textColor)
-          .selectedOptionFont({ size: 14 })
-          .selectedOptionFontColor(appState.accentColor)
-          .height(28)
-          .constraintSize({ maxWidth: 150 })
-          .backgroundColor($r('app.color.reader_chip_bg'))
-          .borderRadius(14)
-          .onSelect((index: number, _value: string): void => {
-            if (index <= 0) {
-              this.applyCurFontIndex(0);
-              return;
-            }
-            const entry: FqSystemFontEntry | undefined = this.systemFontEntries[index - 1];
-            if (entry !== undefined) {
-              this.applyCurSystemFont(entry.family);
-            }
-          })
-          .attributeModifier(selectImmersiveModifier)
-        List({ space: 8, scroller: this.fontScroller }) {
-          if (this.curFontIndex() === 1 || this.curFontIndex() === 2) {
-            ListItem() {
-              Text(this.systemFontSelectValue())
-                .fontSize(12)
-                .fontColor('#FFFFFF')
-                .backgroundColor(appState.accentColor)
-                .borderRadius(13)
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 120 })
-            }
-          }
-          ForEach(this.customFonts, (font: FqCustomReaderFont) => {
-            ListItem() {
-              Text(font.name)
-                .fontSize(12)
-                .fontColor(this.curFontIndex() === 3 && this.curCustomFontId() === font.id
-                  ? '#FFFFFF' : themeUtils.textColor)
-                .backgroundColor(this.curFontIndex() === 3 && this.curCustomFontId() === font.id
-                  ? appState.accentColor : 'transparent')
-                .borderRadius(13)
-                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-                .maxLines(1)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .constraintSize({ maxWidth: 120 })
-                .onClick((): void => {
-                  this.applyCurCustomFont(font.id);
-                })
-                .gesture(LongPressGesture()
-                  .onAction((): void => {
-                    this.confirmRemoveCustomFont(font);
-                  }))
-            }
-          }, (font: FqCustomReaderFont): string => `cf_${font.id}_${font.name}`)
-        }
-        .listDirection(Axis.Horizontal)
-        .layoutWeight(1)
-        .height(28)
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
-        .alignListItem(ListItemAlign.Center)
-        .onAppear((): void => {
-          this.scrollToFontSelection();
-        })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      Row({ space: 12 }) {
-        Text('高亮对话形式')
-          .fontSize(14)
-          .fontColor(themeUtils.textColor)
-        Text('对话引号内文本，可多选')
-          .fontSize(12)
-          .fontColor(themeUtils.terTextColor)
-          .layoutWeight(1)
-        Row({ space: 2 }) {
-          Text(this.editorDialogueFormsLabel())
-            .fontSize(12)
-            .fontColor(this.editorDialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(12)
-            .fontColor([this.editorDialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor])
-        }
-        .backgroundColor(this.editorDialogueFormsOn() ? appState.accentColor : $r('app.color.reader_chip_bg'))
-        .borderRadius(13)
-        .padding({ left: 10, right: 8, top: 5, bottom: 5 })
-        .constraintSize({ maxWidth: 150 })
-        .id(FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID)
-        .onClick((): void => {
-          this.openThemeDialogueFormsMenu();
-        })
-      }
-      .width('100%')
-      .alignItems(VerticalAlign.Center)
-
-      if (this.dialogueColorRowVisible) {
-        Row({ space: 12 }) {
-          Text('高亮对话颜色')
+      ListItem() {
+        Row({ space: 8 }) {
+          Text('背景色')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
+            .width(45)
           Column({ space: 3 }) {
             Column() {
               SymbolGlyph($r('sys.symbol.plus'))
@@ -724,10 +410,119 @@ export struct ReaderThemeEditorContent {
           }
           .alignItems(HorizontalAlign.Center)
           .onClick((): void => {
-            this.openThemeDialogueColorPicker();
+            DialogManager.ShowCustomColorPicker(
+              this.curBgColor().length > 0 ? this.curBgColor() : '#F5F0E6',
+              (hex: string): void => {
+                this.applyPickedBgColor(hex);
+              });
           })
-          List({ space: 8 }) {
-            ForEach(FQ_DIALOGUE_COLORS, (color: string, index: number) => {
+          Column({ space: 3 }) {
+            Column()
+              .width(24)
+              .height(24)
+              .borderRadius(12)
+              .backgroundColor($r('app.color.reader_chip_bg'))
+              .border({
+                width: this.curBgColor().length === 0 ? 2 : 1,
+                color: this.curBgColor().length === 0 ? appState.accentColor : themeUtils.terTextColor,
+              })
+            Text('透明')
+              .fontSize(9)
+              .fontColor(themeUtils.textColor)
+              .opacity(this.curBgColor().length === 0 ? 1 : 0.6)
+          }
+          .alignItems(HorizontalAlign.Center)
+          .onClick((): void => {
+            this.applyCurBgColor('');
+          })
+          if (this.curBgColor().length > 0) {
+            Column({ space: 3 }) {
+              Column()
+                .width(24)
+                .height(24)
+                .borderRadius(12)
+                .backgroundColor(this.curBgColor())
+                .border({
+                  width: 2,
+                  color: appState.accentColor,
+                })
+              Text('自定义')
+                .fontSize(9)
+                .fontColor(themeUtils.textColor)
+                .opacity(1)
+            }
+            .alignItems(HorizontalAlign.Center)
+            .onClick((): void => {
+              DialogManager.ShowCustomColorPicker(
+                this.curBgColor(),
+                (hex: string): void => {
+                  this.applyPickedBgColor(hex);
+                });
+            })
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      ListItem() {
+        Row({ space: 8 }) {
+          Text('字色')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+            .width(FQ_EDITOR_TITLE_WIDTH)
+          Column({ space: 3 }) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.plus'))
+                .fontSize(14)
+                .fontColor([themeUtils.terTextColor])
+            }
+            .width(24)
+            .height(24)
+            .borderRadius(12)
+            .backgroundColor($r('app.color.reader_chip_bg'))
+            .border({
+              width: 1,
+              color: themeUtils.terTextColor,
+              style: BorderStyle.Dashed,
+            })
+            .justifyContent(FlexAlign.Center)
+            Text('添加')
+              .fontSize(9)
+              .fontColor(themeUtils.textColor)
+              .opacity(0.6)
+          }
+          .alignItems(HorizontalAlign.Center)
+          .onClick((): void => {
+            DialogManager.ShowCustomColorPicker(
+              this.curFontColor().length > 0 ? this.curFontColor() : '#1F2329',
+              (hex: string): void => {
+                this.confirmPickedColor(hex);
+              });
+          })
+          List({ space: 8, scroller: this.colorScroller }) {
+            ListItem() {
+              Column({ space: 3 }) {
+                Column()
+                  .width(24)
+                  .height(24)
+                  .borderRadius(12)
+                  .backgroundColor($r('app.color.reader_chip_bg'))
+                  .border({
+                    width: this.curFontColor().length === 0 ? 2 : 1,
+                    color: this.curFontColor().length === 0 ? appState.accentColor : themeUtils.terTextColor,
+                  })
+                Text('默认')
+                  .fontSize(9)
+                  .fontColor(themeUtils.textColor)
+                  .opacity(this.curFontColor().length === 0 ? 1 : 0.6)
+              }
+              .alignItems(HorizontalAlign.Center)
+              .onClick((): void => {
+                this.applyCurFontColor('');
+              })
+            }
+            ForEach(FQ_EDITOR_FONT_COLORS, (color: string, index: number) => {
               ListItem() {
                 Column({ space: 3 }) {
                   Column()
@@ -736,21 +531,21 @@ export struct ReaderThemeEditorContent {
                     .borderRadius(12)
                     .backgroundColor(color)
                     .border({
-                      width: this.curDialogue().color === color ? 2 : 1,
-                      color: this.curDialogue().color === color ? appState.accentColor : themeUtils.terTextColor,
+                      width: this.curFontColor() === color ? 2 : 1,
+                      color: this.curFontColor() === color ? appState.accentColor : themeUtils.terTextColor,
                     })
-                  Text(FQ_DIALOGUE_COLOR_LABELS[index])
+                  Text(FQ_EDITOR_FONT_COLOR_LABELS[index])
                     .fontSize(9)
                     .fontColor(themeUtils.textColor)
-                    .opacity(this.curDialogue().color === color ? 1 : 0.6)
+                    .opacity(this.curFontColor() === color ? 1 : 0.6)
                 }
                 .alignItems(HorizontalAlign.Center)
                 .onClick((): void => {
-                  this.applyCurDialogueColor(color);
+                  this.applyCurFontColor(color);
                 })
               }
-            }, (color: string): string => color)
-            ForEach(this.customDialogueColors, (color: string) => {
+            }, (color: string): string => `p_${color}`)
+            ForEach(this.customColors, (color: string) => {
               ListItem() {
                 Column({ space: 3 }) {
                   Column()
@@ -759,24 +554,24 @@ export struct ReaderThemeEditorContent {
                     .borderRadius(12)
                     .backgroundColor(color)
                     .border({
-                      width: this.curDialogue().color === color ? 2 : 1,
-                      color: this.curDialogue().color === color ? appState.accentColor : themeUtils.terTextColor,
+                      width: this.curFontColor() === color ? 2 : 1,
+                      color: this.curFontColor() === color ? appState.accentColor : themeUtils.terTextColor,
                     })
                   Text('自定义')
                     .fontSize(9)
                     .fontColor(themeUtils.textColor)
-                    .opacity(this.curDialogue().color === color ? 1 : 0.6)
+                    .opacity(this.curFontColor() === color ? 1 : 0.6)
                 }
                 .alignItems(HorizontalAlign.Center)
                 .onClick((): void => {
-                  this.applyCurDialogueColor(color);
+                  this.applyCurFontColor(color);
                 })
                 .gesture(LongPressGesture()
                   .onAction((): void => {
-                    this.confirmRemoveDialogueColor(color);
+                    this.confirmRemoveCustomColor(color);
                   }))
               }
-            }, (color: string): string => `cd_${color}`)
+            }, (color: string): string => `c_${color}`)
           }
           .listDirection(Axis.Horizontal)
           .layoutWeight(1)
@@ -784,27 +579,570 @@ export struct ReaderThemeEditorContent {
           .scrollBar(BarState.Off)
           .edgeEffect(EdgeEffect.Spring)
           .alignListItem(ListItemAlign.Center)
+          .onAppear((): void => {
+            this.scrollToColorSelection();
+          })
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
-        .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut })
-          .combine(TransitionEffect.translate({ y: 10 })))
+      }
+
+      ListItem() {
+        Row({ space: 8 }) {
+          Text('字号')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+            .width(FQ_EDITOR_TITLE_WIDTH)
+          Text('跟随')
+            .fontSize(12)
+            .fontColor(this.curFontSize() <= 0 ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(this.curFontSize() <= 0 ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurFontSize(0);
+            })
+          SettingChip($r('sys.symbol.minus'), (): void => {
+            this.stepCurFontSize(-1);
+          })
+          Text(this.curFontSize() > 0 ? `${this.curFontSize()}` : '跟随')
+            .fontSize(13)
+            .fontColor(themeUtils.textColor)
+            .width(FQ_EDITOR_TITLE_WIDTH)
+            .textAlign(TextAlign.Center)
+          SettingChip($r('sys.symbol.plus'), (): void => {
+            this.stepCurFontSize(1);
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      ListItem() {
+        Row({ space: 8 }) {
+          Text('行距')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+            .width(FQ_EDITOR_TITLE_WIDTH)
+          Text('跟随')
+            .fontSize(12)
+            .fontColor(this.curLineHeight() <= 0 ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(this.curLineHeight() <= 0 ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurLineHeight(0);
+            })
+          SettingChip($r('sys.symbol.minus'), (): void => {
+            this.stepCurLineHeight(-0.1);
+          })
+          Text(this.curLineHeight() > 0 ? this.curLineHeight().toFixed(1) : '跟随')
+            .fontSize(13)
+            .fontColor(themeUtils.textColor)
+            .width(FQ_EDITOR_TITLE_WIDTH)
+            .textAlign(TextAlign.Center)
+          SettingChip($r('sys.symbol.plus'), (): void => {
+            this.stepCurLineHeight(0.1);
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      ListItem() {
+        Row({ space: 8 }) {
+          Text('字体')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+            .width(FQ_EDITOR_TITLE_WIDTH)
+          Text('跟随')
+            .fontSize(12)
+            .fontColor(this.curFontIndex() <= -1 ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(this.curFontIndex() <= -1 ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurFontIndex(-1);
+            })
+          Column() {
+            SymbolGlyph($r('sys.symbol.plus'))
+              .fontSize(18)
+              .fontColor([themeUtils.terTextColor])
+          }
+          .width(34)
+          .height(34)
+          .borderRadius(100)
+          .backgroundColor($r('app.color.reader_chip_bg'))
+          .border({
+            width: 1,
+            color: themeUtils.terTextColor,
+            style: BorderStyle.Dashed,
+          })
+          .justifyContent(FlexAlign.Center)
+          .margin({ right: 4 })
+          .onClick((): void => {
+            void this.pickCustomFont();
+          })
+          Select(this.systemFontSelectOptions())
+            .selected(this.systemFontSelectIndex())
+            .value(this.systemFontSelectValue())
+            .font({ size: 12 })
+            .fontColor(themeUtils.textColor)
+            .optionFont({ size: 14 })
+            .optionFontColor(themeUtils.textColor)
+            .selectedOptionFont({ size: 14 })
+            .selectedOptionFontColor(appState.accentColor)
+            .height(28)
+            .constraintSize({ maxWidth: 150 })
+            .backgroundColor($r('app.color.reader_chip_bg'))
+            .borderRadius(14)
+            .onSelect((index: number, _value: string): void => {
+              if (index <= 0) {
+                this.applyCurFontIndex(0);
+                return;
+              }
+              const entry: FqSystemFontEntry | undefined = this.systemFontEntries[index - 1];
+              if (entry !== undefined) {
+                this.applyCurSystemFont(entry.family);
+              }
+            })
+            .attributeModifier(selectImmersiveModifier)
+          List({ space: 8, scroller: this.fontScroller }) {
+            if (this.curFontIndex() === 1 || this.curFontIndex() === 2) {
+              ListItem() {
+                Text(this.systemFontSelectValue())
+                  .fontSize(12)
+                  .fontColor('#FFFFFF')
+                  .backgroundColor(appState.accentColor)
+                  .borderRadius(13)
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .constraintSize({ maxWidth: 120 })
+              }
+            }
+            ForEach(this.customFonts, (font: FqCustomReaderFont) => {
+              ListItem() {
+                Text(font.name)
+                  .fontSize(12)
+                  .fontColor(this.curFontIndex() === 3 && this.curCustomFontId() === font.id
+                    ? '#FFFFFF' : themeUtils.textColor)
+                  .backgroundColor(this.curFontIndex() === 3 && this.curCustomFontId() === font.id
+                    ? appState.accentColor : 'transparent')
+                  .borderRadius(13)
+                  .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .constraintSize({ maxWidth: 120 })
+                  .onClick((): void => {
+                    this.applyCurCustomFont(font.id);
+                  })
+                  .gesture(LongPressGesture()
+                    .onAction((): void => {
+                      this.confirmRemoveCustomFont(font);
+                    }))
+              }
+            }, (font: FqCustomReaderFont): string => `cf_${font.id}_${font.name}`)
+          }
+          .listDirection(Axis.Horizontal)
+          .layoutWeight(1)
+          .height(28)
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
+          .alignListItem(ListItemAlign.Center)
+          .onAppear((): void => {
+            this.scrollToFontSelection();
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      ListItem() {
+        Row({ space: 12 }) {
+          Text('高亮对话形式')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('对话引号内文本，可多选')
+            .fontSize(12)
+            .fontColor(themeUtils.terTextColor)
+            .layoutWeight(1)
+          Row({ space: 2 }) {
+            Text(this.editorDialogueFormsLabel())
+              .fontSize(12)
+              .fontColor(this.editorDialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor([this.editorDialogueFormsOn() ? '#FFFFFF' : themeUtils.textColor])
+          }
+          .backgroundColor(this.editorDialogueFormsOn() ? appState.accentColor : $r('app.color.reader_chip_bg'))
+          .borderRadius(13)
+          .padding({ left: 10, right: 8, top: 5, bottom: 5 })
+          .constraintSize({ maxWidth: 150 })
+          .id(FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID)
+          .onClick((): void => {
+            this.openThemeDialogueFormsMenu();
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      if (this.dialogueColorRowVisible) {
+        ListItem() {
+          Row({ space: 12 }) {
+            Text('高亮对话颜色')
+              .fontSize(14)
+              .fontColor(themeUtils.textColor)
+            Column({ space: 3 }) {
+              Column() {
+                SymbolGlyph($r('sys.symbol.plus'))
+                  .fontSize(14)
+                  .fontColor([themeUtils.terTextColor])
+              }
+              .width(24)
+              .height(24)
+              .borderRadius(12)
+              .backgroundColor($r('app.color.reader_chip_bg'))
+              .border({
+                width: 1,
+                color: themeUtils.terTextColor,
+                style: BorderStyle.Dashed,
+              })
+              .justifyContent(FlexAlign.Center)
+              Text('添加')
+                .fontSize(9)
+                .fontColor(themeUtils.textColor)
+                .opacity(0.6)
+            }
+            .alignItems(HorizontalAlign.Center)
+            .onClick((): void => {
+              this.openThemeDialogueColorPicker();
+            })
+            List({ space: 8 }) {
+              ForEach(FQ_DIALOGUE_COLORS, (color: string, index: number) => {
+                ListItem() {
+                  Column({ space: 3 }) {
+                    Column()
+                      .width(24)
+                      .height(24)
+                      .borderRadius(12)
+                      .backgroundColor(color)
+                      .border({
+                        width: this.curDialogue().color === color ? 2 : 1,
+                        color: this.curDialogue().color === color ? appState.accentColor : themeUtils.terTextColor,
+                      })
+                    Text(FQ_DIALOGUE_COLOR_LABELS[index])
+                      .fontSize(9)
+                      .fontColor(themeUtils.textColor)
+                      .opacity(this.curDialogue().color === color ? 1 : 0.6)
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.applyCurDialogueColor(color);
+                  })
+                }
+              }, (color: string): string => color)
+              ForEach(this.customDialogueColors, (color: string) => {
+                ListItem() {
+                  Column({ space: 3 }) {
+                    Column()
+                      .width(24)
+                      .height(24)
+                      .borderRadius(12)
+                      .backgroundColor(color)
+                      .border({
+                        width: this.curDialogue().color === color ? 2 : 1,
+                        color: this.curDialogue().color === color ? appState.accentColor : themeUtils.terTextColor,
+                      })
+                    Text('自定义')
+                      .fontSize(9)
+                      .fontColor(themeUtils.textColor)
+                      .opacity(this.curDialogue().color === color ? 1 : 0.6)
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  .onClick((): void => {
+                    this.applyCurDialogueColor(color);
+                  })
+                  .gesture(LongPressGesture()
+                    .onAction((): void => {
+                      this.confirmRemoveDialogueColor(color);
+                    }))
+                }
+              }, (color: string): string => `cd_${color}`)
+            }
+            .listDirection(Axis.Horizontal)
+            .layoutWeight(1)
+            .height(44)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .alignListItem(ListItemAlign.Center)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          .transition(TransitionEffect.OPACITY.animation({ duration: 200, curve: Curve.EaseInOut })
+            .combine(TransitionEffect.translate({ y: 10 })))
+        }
       }
 
       if (DialogManager.IsReaderThemeEditorEdit()) {
-        Text('删除该主题')
-          .fontSize(13)
-          .fontColor('#E5443C')
-          .width('100%')
-          .textAlign(TextAlign.Center)
-          .padding({ top: 2, bottom: 2 })
-          .onClick((): void => {
-            DialogManager.RequestReaderThemeEditorDelete();
-          })
+        ListItem() {
+          Text('删除该主题')
+            .fontSize(13)
+            .fontColor('#E5443C')
+            .width('100%')
+            .textAlign(TextAlign.Center)
+            .padding({ top: 2, bottom: 2 })
+            .onClick((): void => {
+              DialogManager.RequestReaderThemeEditorDelete();
+            })
+        }
       }
     }
     .width('100%')
-    .alignItems(HorizontalAlign.Start)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
+  /** 预览背景图路径（当前模式；文件不存在视为未设置，回退纯色）。 */
+  private previewBgPath(): string {
+    const path: string = this.curBg();
+    return path.length > 0 && fqEditorFileExists(path) ? path : '';
+  }
+
+  /** 预览背景图资源地址（未设置返回空串 = 不绘制背景图）。 */
+  private previewBgSource(): string {
+    const path: string = this.previewBgPath();
+    return path.length > 0 ? `file://${path}` : '';
+  }
+
+  /** 预览背景色：当前模式背景色优先，未设置回退模式默认底色（浅纸白/深夜间）。 */
+  private previewBgColor(): string {
+    if (this.curBgColor().length > 0) {
+      return this.curBgColor();
+    }
+    return this.editorMode === 0 ? '#F6F4EF' : '#151719';
+  }
+
+  /** 预览正文字色：当前模式字色优先，未设置回退模式预设（浅墨黑/深夜间灰）。 */
+  private previewFontColor(): string {
+    const color: string = this.curFontColor();
+    if (color.length > 0) {
+      return color;
+    }
+    return this.editorMode === 0 ? '#1F2329' : '#9AA0A6';
+  }
+
+  /** 预览字号：当前模式字号覆盖优先，0 = 跟随全局（19）。 */
+  private previewFontSize(): number {
+    return this.curFontSize() > 0 ? this.curFontSize() : 19;
+  }
+
+  /** 预览行距：当前模式行距覆盖优先，0 = 跟随全局（1.9）。 */
+  private previewLineHeight(): number {
+    return this.curLineHeight() > 0 ? this.curLineHeight() : 1.9;
+  }
+
+  /** 预览行高（fp）：字号 × 行距取一位小数（同阅读页 lineHeightFp）。 */
+  private previewLineHeightFp(): number {
+    return Math.round(this.previewFontSize() * this.previewLineHeight() * 10) / 10;
+  }
+
+  /** 预览段间距（vp）：同阅读页 max(6, 字号 × 0.5 取整)。 */
+  private previewParaGap(): number {
+    return Math.max(6, Math.round(this.previewFontSize() * 0.5));
+  }
+
+  /** 预览对话高亮配置：当前模式 override 时用主题配置，否则回退全局阅读设置。 */
+  private previewDialogue(): FqThemeDialogueConfig {
+    const cfg: FqThemeDialogueConfig = this.curDialogue();
+    if (cfg.override) {
+      return cfg;
+    }
+    const settings: FqReaderSettings = FqReaderStore.getSettings();
+    const global: FqThemeDialogueConfig = new FqThemeDialogueConfig();
+    global.override = true;
+    global.bgOn = settings.dialogueBgOn;
+    global.underlineOn = settings.dialogueUnderlineOn;
+    global.fontColorOn = settings.dialogueFontColorOn;
+    global.underlineStyle = settings.dialogueUnderlineStyle;
+    global.color = settings.dialogueHighlightColor;
+    return global;
+  }
+
+  /** 预览对话高亮生效中（配置了高亮色且任一形式开启，同阅读页渲染口径）。 */
+  private previewDialogueOn(): boolean {
+    const cfg: FqThemeDialogueConfig = this.previewDialogue();
+    return cfg.color.length > 0 && (cfg.bgOn || cfg.underlineOn || cfg.fontColorOn);
+  }
+
+  /** 预览对话行字色（字色形式开启且高亮生效时染高亮色，否则正文色）。 */
+  private previewDialogueFontColor(): string {
+    const cfg: FqThemeDialogueConfig = this.previewDialogue();
+    return this.previewDialogueOn() && cfg.fontColorOn ? cfg.color : this.previewFontColor();
+  }
+
+  /** 预览对话行底色（底色形式开启且高亮生效时半透明高亮色，否则透明）。 */
+  private previewDialogueBgColor(): string {
+    const cfg: FqThemeDialogueConfig = this.previewDialogue();
+    return this.previewDialogueOn() && cfg.bgOn ? fqSemiDialogueColor(cfg.color) : 'transparent';
+  }
+
+  /** 预览对话行下划线装饰（下划线形式开启且高亮生效时按线型画高亮色下划线）。 */
+  private previewDialogueDecoration(): DecorationStyleInterface {
+    const cfg: FqThemeDialogueConfig = this.previewDialogue();
+    if (this.previewDialogueOn() && cfg.underlineOn) {
+      const styleIndex: number = cfg.underlineStyle >= 0 && cfg.underlineStyle < FQ_DIALOGUE_DECORATION_STYLES.length
+        ? cfg.underlineStyle : 0;
+      return {
+        type: TextDecorationType.Underline,
+        color: cfg.color,
+        style: FQ_DIALOGUE_DECORATION_STYLES[styleIndex],
+      };
+    }
+    return { type: TextDecorationType.None };
+  }
+
+  /** 预览字体准备（对齐阅读页字体管线）：档 1/2 拷沙箱副本 + 注册（与阅读页共用副本），
+   *  档 3 注册 Download/包名/fonts/ 自定义字体，档 4 拷系统字体副本 + 注册 fqsys_<family>
+   *  （font_config 未收录的系统字体直引族名不渲染），其余回退系统字体。 */
+  private async preparePreviewFont(): Promise<void> {
+    const index: number = this.curFontIndex();
+    if (index === 3) {
+      await this.preparePreviewCustomFont(this.curCustomFontId());
+      return;
+    }
+    if (index === 4) {
+      await this.preparePreviewSystemFont();
+      return;
+    }
+    if (index !== 1 && index !== 2) {
+      this.previewFontFamily = '';
+      return;
+    }
+    const option: FqFontOption | undefined = FQ_FONT_OPTIONS[index];
+    if (option === undefined) {
+      this.previewFontFamily = '';
+      return;
+    }
+    const context: common.Context = getContext(this);
+    const target: string = `${context.filesDir}/fq_reader2_font_${index}.ttf`;
+    try {
+      if (!fqEditorFontCopyValid(target, option.candidates)) {
+        fqEditorDeleteFileQuietly(target);
+        let copied: boolean = false;
+        for (const src of option.candidates) {
+          if (!fqEditorFileExists(src)) {
+            continue;
+          }
+          await fileIo.copyFile(src, target);
+          if (fqEditorFontCopyValid(target, option.candidates)) {
+            copied = true;
+            break;
+          }
+          fqEditorDeleteFileQuietly(target);
+        }
+        if (!copied) {
+          this.previewFontFamily = '';
+          return;
+        }
+      }
+      this.getUIContext().getFont().registerFont({
+        familyName: option.name,
+        familySrc: `file://${target}`,
+      });
+      await this.waitPreviewFontUsable(option.name);
+      this.previewFontFamily = option.name;
+    } catch (error) {
+      this.previewFontFamily = '';
+    }
+  }
+
+  /** 预览系统字体准备（档 4，对齐阅读页 prepareSystemReaderFont）：字体服务定位字体文件，
+   *  拷沙箱副本后注册 fqsys_<family>（未收录 font_config 的系统字体直引族名不渲染，必须拷贝注册）；
+   *  无文件/拷贝失败回退直引族名；不清理旧副本（避免误删阅读页正在使用的字体文件）。 */
+  private async preparePreviewSystemFont(): Promise<void> {
+    const family: string = this.curSystemFontFamily();
+    if (family.length === 0) {
+      this.previewFontFamily = '';
+      return;
+    }
+    const src: string = await fqSystemFontPathOfAsync(family);
+    if (src.length === 0) {
+      this.previewFontFamily = family;
+      return;
+    }
+    const dot: number = src.lastIndexOf('.');
+    const ext: string = dot >= 0 ? src.substring(dot) : '.ttf';
+    const safeName: string = family.replace(/\//g, '_');
+    const context: common.Context = getContext(this);
+    const target: string = `${context.filesDir}/fq_sysfont_${safeName}${ext}`;
+    try {
+      if (!fqEditorFontCopyValid(target, [src])) {
+        fqEditorDeleteFileQuietly(target);
+        await fileIo.copyFile(src, target);
+        if (!fqEditorFontCopyValid(target, [src])) {
+          fqEditorDeleteFileQuietly(target);
+          this.previewFontFamily = family;
+          return;
+        }
+      }
+      const familyName: string = `fqsys_${family}`;
+      this.getUIContext().getFont().registerFont({
+        familyName: familyName,
+        familySrc: `file://${target}`,
+      });
+      await this.waitPreviewFontUsable(familyName);
+      this.previewFontFamily = familyName;
+    } catch (error) {
+      this.previewFontFamily = family;
+    }
+  }
+
+  /** 预览自定义字体准备（档 3）：注册 Download/包名/fonts/ 下选中字体；文件缺失回退系统字体。 */
+  private async preparePreviewCustomFont(fontId: string): Promise<void> {
+    const font: FqCustomReaderFont | null = FqReaderStore.fontById(fontId);
+    if (font === null) {
+      this.previewFontFamily = '';
+      return;
+    }
+    let path: string = '';
+    try {
+      const dir: string = await fqEnsureDownloadSubdir(getContext(this), 'fonts');
+      path = `${dir}/${font.fileName}`;
+    } catch (error) {
+      this.previewFontFamily = '';
+      return;
+    }
+    if (!fqEditorFileExists(path)) {
+      this.previewFontFamily = '';
+      return;
+    }
+    const familyName: string = `fqc_${font.id}`;
+    this.getUIContext().getFont().registerFont({
+      familyName: familyName,
+      familySrc: `file://${path}`,
+    });
+    await this.waitPreviewFontUsable(familyName);
+    this.previewFontFamily = familyName;
+  }
+
+  /** 预览字体注册异步生效轮询（同阅读页：注册后测宽与系统默认出现差异即就绪，上限 600ms）。 */
+  private async waitPreviewFontUsable(familyName: string): Promise<void> {
+    const utils = this.getUIContext().getMeasureUtils();
+    const base: number = utils.measureText({
+      textContent: FQ_EDITOR_FONT_READY_PROBE, fontSize: 18 });
+    const deadline: number = Date.now() + 600;
+    while (Date.now() < deadline) {
+      const withFam: number = utils.measureText({
+        textContent: FQ_EDITOR_FONT_READY_PROBE, fontSize: 18, fontFamily: familyName });
+      if (Math.abs(withFam - base) > 0.5) {
+        return;
+      }
+      await new Promise<void>((resolve: (value: void) => void) => setTimeout(resolve, 50));
+    }
   }
 
   /** 当前模式背景图路径。 */
