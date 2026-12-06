@@ -743,7 +743,10 @@ export class FqReaderStore {
     const entry: FqCustomReaderTheme = new FqCustomReaderTheme();
     entry.id = id.trim();
     entry.name = fqClampThemeName(fqStr(rec, 'name'));
-    if (lightBgPath.length === 0 && darkBgPath.length === 0) {
+    // 旧版单模式条目判定须同时排除背景色：新版纯背景色条目（无图有色）若误入旧版分支，
+    // 会按旧字段名（fontSize/fontIndex/lineHeight）读取而全部落空，参数与颜色丢失（与备份 decode 口径一致）。
+    if (lightBgPath.length === 0 && darkBgPath.length === 0
+      && lightBgColor.length === 0 && darkBgColor.length === 0) {
       const legacyDark: boolean = rec['dark'] === true;
       if (legacyDark) {
         entry.darkBgPath = legacyBgPath;
@@ -1178,8 +1181,9 @@ export class FqReaderStore {
     if (!found) {
       return false;
     }
+    const wasSelected: boolean = FqReaderStore.settings.customThemeId === id;
     FqReaderStore.settings.customThemes = next;
-    if (FqReaderStore.settings.customThemeId === id) {
+    if (wasSelected) {
       FqReaderStore.settings.customThemeId = '';
     }
     FqReaderStore.persistSettings();
@@ -1426,11 +1430,11 @@ export class FqReaderStore {
     rec['systemFontFamily'] = FqReaderStore.settings.systemFontFamily;
     try {
       pref.putSync(FQ_READER_KEY_SETTINGS, JSON.stringify(rec));
-      pref.flush().catch((_error: BusinessError): void => {
+      pref.flush().catch((): void => {
         // 落盘失败不阻断
       });
     } catch (error) {
-      // 忽略写入失败
+      // 序列化/写入失败不阻断
     }
   }
 

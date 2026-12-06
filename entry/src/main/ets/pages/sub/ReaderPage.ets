@@ -3522,6 +3522,8 @@ export struct ReaderPage {
     draft.darkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
     draft.darkSystemFontFamily = DialogManager.readerThemeDarkSystemFontFamily;
     draft.darkLineHeight = DialogManager.readerThemeDarkLineHeight;
+    draft.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
+    draft.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
     return draft;
   }
 
