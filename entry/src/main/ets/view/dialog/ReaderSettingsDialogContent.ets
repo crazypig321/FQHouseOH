@@ -718,7 +718,7 @@ export struct ReaderSettingsDialogContent {
   }
 
   /** 打开「屏幕区域点击翻页」菜单：右翻页（默认）/ 左翻页 / 智感握姿（设置开启智感握姿时可选，
-   *  未开启时置灰不可选）；选中项带尾勾。 */
+   *  未开启时置灰、点击气泡提示需先去设置开启）；选中项带尾勾。 */
   private openTapPagingMenu(): void {
     const items: FqMenuItem[] = [];
     for (let mode: number = 0; mode < FQ_TAP_PAGING_LABELS.length; mode++) {
@@ -726,6 +726,7 @@ export struct ReaderSettingsDialogContent {
       item.label = FQ_TAP_PAGING_LABELS[mode];
       if (mode === 2) {
         item.enabled = appState.smartReachEnabled;
+        item.disabledHint = '需在软件设置页开启智感握姿开关';
       }
       if (this.tapPagingMode === mode) {
         item.endIcon = $r('sys.symbol.checkmark');

@@ -12,7 +12,8 @@ import { appState } from '../entryability/AppState';
  *  经 SymbolGlyphModifier 渲染——MenuItem.endIcon 不支持 Symbol 图标，直接赋值不显示；
  *  swatch 非 null 时以自绘色板行渲染（主题色等颜色选择菜单）；
  *  selected 为 true 时高亮（MenuItem.selected，默认无对勾）；
- *  enabled 为 false 时置灰不可点（文字灰色、无点击响应）；
+ *  enabled 为 false 时置灰不可点（文字灰色、无点击响应），
+ *  disabledHint 非空时置灰态点击弹气泡提示（enabled=true 时不生效）；
  *  subItems 非空时为级联父项：点击侧滑展开子菜单（SIDE_EXPAND），此时
  *  onAction/icon/swatch 不生效，仅 label、endIcon 与 subItems 参与（endIcon 以尾图标渲染）。 */
 export class FqMenuItem {
@@ -22,6 +23,7 @@ export class FqMenuItem {
   swatch: ResourceColor | null = null;
   selected: boolean = false;
   enabled: boolean = true;
+  disabledHint: string = '';
   onAction: () => void = (): void => {};
   subItems: FqMenuItem[] = [];
 }
@@ -58,6 +60,12 @@ struct FqMenuContent {
       })
         .selected(item.selected)
         .contentFontColor($r('sys.color.font_tertiary'))
+        .onClick(() => {
+          if (item.disabledHint.length > 0) {
+            this.getUIContext().getPromptAction()
+              .showToast({ message: item.disabledHint, duration: 1500 });
+          }
+        })
     } else if (item.swatch !== null) {
       MenuItem({
         content: item.label,
