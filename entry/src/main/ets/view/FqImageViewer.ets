@@ -5,6 +5,8 @@
  * - FqCommentImages：配图九宫行（76x76 缩略，最多 3 张），点击缩略图
  *   geometryTransition 一镜到底展开 FqImageViewer（缩略图与全屏图同 id 配对，
  *   ModalTransition.NONE 由共享元素转场接管动画），关闭时反向飞回。
+ *   全屏图节点按图片真实宽高比 contain-fit 定尺寸（缩略图 onComplete 测得），
+ *   节点比例与内容一致，转场全程贴合、消除「铺满全屏→跳回正常比例」闪变。
  *   官方模态范式约束：cover builder 内容不做显隐 if 守卫（显隐完全由
  *   bindContentCover 显示态驱动），否则关闭时内容先于模态层摘除，
  *   模态层残留不可见遮罩吞掉全部触摸。
@@ -20,6 +22,8 @@ export struct FqImageViewer {
   @Param imageUrl: string = '';
   /** 共享元素转场 id（与缩略图配对，一镜到底）。 */
   @Param geometryId: string = '';
+  /** 图片真实宽高比（w/h，0 = 未知回退全屏 Contain）。缩略图 onComplete 测得。 */
+  @Param imageRatio: number = 0;
   /** 关闭请求（宿主翻转 bindContentCover 显示态）。 */
   @Event requestClose: () => void = (): void => {};
   @Local zoomScale: number = 1;
@@ -31,6 +35,10 @@ export struct FqImageViewer {
   private panBaseY: number = 0;
   private halfScreenW: number = 0;
   private halfScreenH: number = 0;
+  /** contain-fit 后的节点宽高（vp，0 = 未知走全屏回退）。节点比例与图片一致，
+   *  geometryTransition 转场内容全程贴合节点，消除「铺满全屏→跳回正常比例」闪变。 */
+  private fitW: number = 0;
+  private fitH: number = 0;
 
   aboutToAppear(): void {
     const displayData: display.Display = display.getDefaultDisplaySync();
@@ -39,6 +47,16 @@ export struct FqImageViewer {
     const h: number = appState.screenHeight > 0 ? appState.screenHeight : displayData.height;
     this.halfScreenW = w / density / 2;
     this.halfScreenH = h / density / 2;
+    if (this.imageRatio > 0 && this.halfScreenW > 0 && this.halfScreenH > 0) {
+      const screenRatio: number = this.halfScreenW / this.halfScreenH;
+      if (this.imageRatio >= screenRatio) {
+        this.fitW = this.halfScreenW * 2;
+        this.fitH = this.fitW / this.imageRatio;
+      } else {
+        this.fitH = this.halfScreenH * 2;
+        this.fitW = this.fitH * this.imageRatio;
+      }
+    }
   }
 
   private resetTransform(): void {
@@ -67,8 +85,8 @@ export struct FqImageViewer {
     Stack() {
       Image(this.imageUrl)
         .objectFit(ImageFit.Contain)
-        .width('100%')
-        .height('100%')
+        .width(this.fitW > 0 ? this.fitW : '100%')
+        .height(this.fitH > 0 ? this.fitH : '100%')
         .draggable(false)
         .geometryTransition(this.geometryId)
         .transition(TransitionEffect.opacity(0.99))
@@ -149,6 +167,14 @@ export struct FqCommentImages {
   @Local coverVisible: boolean = false;
   /** 当前放大配图下标（onDisappear 归 -1，过渡期间保持有效供飞回配对）。 */
   @Local zoomIndex: number = -1;
+  /** 各配图真实宽高比（缩略图 onComplete 测得，供全屏节点贴合图片比例消除转场闪变）。 */
+  @Local imageRatios: number[] = [];
+
+  /** 指定下标配图宽高比（未测得回退 0 → 查看器走全屏 Contain）。 */
+  private ratioAt(index: number): number {
+    const value: number = this.imageRatios[index];
+    return value > 0 ? value : 0;
+  }
 
   private openZoom(index: number): void {
     this.getUIContext().animateTo({ duration: 350, curve: Curve.Friction }, (): void => {
@@ -179,6 +205,11 @@ export struct FqCommentImages {
           .draggable(false)
           .geometryTransition(`${this.geometryPrefix}_${index}`, { follow: true })
           .transition(TransitionEffect.opacity(0.99))
+          .onComplete((result: ImageLoadResult): void => {
+            if (result.width > 0 && result.height > 0) {
+              this.imageRatios[index] = result.width / result.height;
+            }
+          })
           .onClick((): void => {
             this.openZoom(index);
           })
@@ -210,6 +241,7 @@ export struct FqCommentImages {
     FqImageViewer({
       imageUrl: this.imageUrls.length > 0 ? this.imageUrls[this.zoomedIndex()] : '',
       geometryId: `${this.geometryPrefix}_${this.zoomedIndex()}`,
+      imageRatio: this.ratioAt(this.zoomedIndex()),
       requestClose: (): void => {
         this.closeZoom();
       },
