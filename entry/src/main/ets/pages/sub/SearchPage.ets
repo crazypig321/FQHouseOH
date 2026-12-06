@@ -14,7 +14,8 @@ import { fqMediaIdFromSearch } from '../../core/FqParser';
 import { FqMediaDataSource } from '../../core/FqMediaDataSource';
 import { FqItemCard } from '../../view/FqItemCard';
 import { DetailNavParams, fqPushBookOrDetail, ROUTE_DETAIL, SearchNavParams } from '../../model/FqNavModels';
-import { FqShuqiBook, fqIsShuqiItem, fqShuqiIdFromSearch } from '../../model/FqShuqiModels';
+import { FqShuqiBook, fqIsShuqiItem, fqShuqiIdFromSearch, FQ_SHUQI_BOOK_ID_PREFIX } from '../../model/FqShuqiModels';
+import { FQ_DIRECT_READ_GLOBAL } from '../../core/FqAppSettingsStore';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonSearch, CommonLoading } from '../../view/CommonCom';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
@@ -990,8 +991,13 @@ export struct SearchPage {
   }
 
   private openDetail(item: FqMediaItem): void {
-    // 书旗条目复用详情页（shuqi 标记走只读加载链路）；番茄条目照旧分流
+    // 书旗条目复用详情页（shuqi 标记走只读加载链路）；「点击书籍直接进入阅读」
+    // 全局生效时直达阅读页（shuqi: 统一键，阅读页自拉目录）；番茄条目照旧分流
     if (fqIsShuqiItem(item)) {
+      if (appState.directReadMode === FQ_DIRECT_READ_GLOBAL) {
+        fqPushBookOrDetail(`${FQ_SHUQI_BOOK_ID_PREFIX}${item.id}`, 'book', item.title, item.cover);
+        return;
+      }
       DetailNavParams.id = item.id;
       DetailNavParams.kind = 'book';
       DetailNavParams.title = item.title;

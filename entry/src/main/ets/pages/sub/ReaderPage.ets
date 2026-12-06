@@ -39,7 +39,7 @@ import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqChapterCacheStore, FqCachedCatalog } from '../../core/FqChapterCacheStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
-import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
+import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
@@ -405,6 +405,18 @@ export struct ReaderPage {
     ReaderNavParams.presetChapters = [];
     this.chapterLoader = ReaderNavParams.chapterLoader;
     ReaderNavParams.chapterLoader = null;
+    // 书旗统一键（shuqi: 前缀）：无论来源一律走只读链路（旁路番茄请求/段评/统计）；
+    // 未注入正文加载器的入口（书架/历史/搜索「点击书籍直接进入阅读」）补默认书旗加载器，
+    // 目录由 load() 自拉（成功写章节缓存，离线回退缓存目录/正文续读）
+    if (fqIsShuqiBookId(this.bookId)) {
+      this.readOnly = true;
+      if (this.chapterLoader === null) {
+        const rawShuqiBookId: string = fqShuqiRawBookId(this.bookId);
+        this.chapterLoader = (chapter: FqChapter): Promise<string> => {
+          return FqBackend.get().shuqiChapterText(rawShuqiBookId, chapter.itemId);
+        };
+      }
+    }
     // 预载本书书签：右上角色带标识（已收藏页）渲染依赖 bookmarkItems
     this.reloadBookmarkItems();
     // PC 布局：进入阅读页隐藏左侧主导航，内容区铺满（PlayerPage 同款）
@@ -3809,6 +3821,16 @@ export struct ReaderPage {
       // 只读来源（书旗）：目录由来源页预载注入，不请求番茄后端；
       // 目录写入章节缓存（章节缓存页展示/离线续读兜底，shuqi: 前缀键隔离）
       if (this.readOnly) {
+        if (this.chapters.length === 0 && fqIsShuqiBookId(this.bookId)) {
+          // 书旗直达（「点击书籍直接进入阅读」等未预载目录的入口）：自拉目录后照常续读
+          await FqBackend.get().start(getContext(this));
+          const toc: FqShuqiToc =
+            await FqBackend.get().shuqiToc(fqShuqiRawBookId(this.bookId));
+          if (token !== this.loadToken) {
+            return;
+          }
+          this.chapters = toc.toReaderChapters();
+        }
         if (this.chapters.length === 0) {
           this.errorMsg = '未获取到目录章节';
           this.loadingState = false;

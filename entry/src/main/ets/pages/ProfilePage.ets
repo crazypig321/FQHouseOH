@@ -37,6 +37,7 @@ import { appState } from '../entryability/AppState';
 import {
   FQ_MINE_STYLE_MINE_WITH_SETTINGS,
   FQ_MINE_STYLE_SETTINGS_WITH_MINE,
+  FQ_DIRECT_READ_GLOBAL,
 } from '../core/FqAppSettingsStore';
 
 const FQ_DAY_MS: number = 86400000;
@@ -435,8 +436,13 @@ export struct ProfilePage {
       NavPathUtils.push(ROUTE_READER2);
       return;
     }
-    // 书旗来源（shuqi: 前缀 id）：进书旗只读详情
+    // 书旗来源（shuqi: 前缀 id）：「点击书籍直接进入阅读」全局生效时直达阅读页
+    // （阅读页自拉目录）；否则进书旗只读详情
     if (entry.id.startsWith('shuqi:')) {
+      if (appState.directReadMode === FQ_DIRECT_READ_GLOBAL) {
+        fqPushBookOrDetail(entry.id, 'book', entry.title, entry.cover);
+        return;
+      }
       DetailNavParams.id = entry.id.substring('shuqi:'.length);
       DetailNavParams.kind = 'book';
       DetailNavParams.title = entry.title;

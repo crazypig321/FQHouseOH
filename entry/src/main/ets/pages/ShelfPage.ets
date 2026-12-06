@@ -27,6 +27,7 @@ import { FqShareKit } from '../utils/share/FqShareKit';
 import { FqBackend } from '../core/FqBackend';
 import { FqMediaItem, FqSearchTab, fqKindLabel, fqKindToTab, FqBookDetail } from '../model/FqModels';
 import { FqShuqiBook, fqShuqiBookToDetail } from '../model/FqShuqiModels';
+import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
 import { FqDetailCacheEntry, fqDetailCacheGet } from '../core/FqDetailCache';
 import { FqSerialStatusStore } from '../core/FqSerialStatusStore';
 import { FqMediaCard, fqSerialStatusLabel, fqSerialStatusColor } from '../view/FqMediaCard';
@@ -1925,8 +1926,14 @@ export struct ShelfPage {
       NavPathUtils.push(ROUTE_READER2);
       return;
     }
-    // 书旗来源（shuqi: 前缀 id）：进书旗只读详情
+    // 书旗来源（shuqi: 前缀 id）：「点击书籍直接进入阅读」生效时直达阅读页
+    // （阅读页自拉目录 + 注入书旗正文加载器）；否则进书旗只读详情
     if (row.id.startsWith('shuqi:')) {
+      if (appState.directReadMode === FQ_DIRECT_READ_GLOBAL
+        || appState.directReadMode === FQ_DIRECT_READ_SHELF) {
+        fqPushBookOrDetail(row.id, 'book', row.title, row.cover, true);
+        return;
+      }
       DetailNavParams.id = row.id.substring('shuqi:'.length);
       DetailNavParams.kind = 'book';
       DetailNavParams.title = row.title;
