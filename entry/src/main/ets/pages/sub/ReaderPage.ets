@@ -41,6 +41,7 @@ import { FqChapterCacheStore, FqCachedCatalog } from '../../core/FqChapterCacheS
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
+import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
@@ -431,6 +432,16 @@ export struct ReaderPage {
         };
       }
     }
+    // 七猫统一键（qimao: 前缀）：同书旗只读链路，未注入加载器的入口补默认七猫加载器
+    if (fqIsQimaoBookId(this.bookId)) {
+      this.readOnly = true;
+      if (this.chapterLoader === null) {
+        const rawQimaoBookId: string = fqQimaoRawBookId(this.bookId);
+        this.chapterLoader = (chapter: FqChapter): Promise<string> => {
+          return FqBackend.get().qimaoChapterText(rawQimaoBookId, chapter.itemId);
+        };
+      }
+    }
     // 预载本书书签：右上角色带标识（已收藏页）渲染依赖 bookmarkItems
     this.reloadBookmarkItems();
     // PC 布局：进入阅读页隐藏左侧主导航，内容区铺满（PlayerPage 同款）
@@ -509,6 +520,10 @@ export struct ReaderPage {
     // 离页退出 PC 沉浸全屏并恢复左侧主导航可见
     this.exitPcFullscreenOnLeave();
     appState.hidePcSideNav = false;
+    // 跟读页销毁清全局标记（仅跟读页清，避免普通阅读页销毁误清并存跟读页的标记）
+    if (this.listenAlong) {
+      appState.listenAlongReading = false;
+    }
   }
 
   /** 重建标题栏菜单（aboutToAppear 初建 + PC 全屏切换后刷新右上角全屏按钮图标）。 */
@@ -746,6 +761,8 @@ export struct ReaderPage {
         this.syncVolumeKeyConsumer();
         // PC 布局：页面可见时隐藏左侧主导航（onHidden 时被压栈页面可能已改值）
         appState.hidePcSideNav = true;
+        // 上层普通阅读页 pop 回跟读页时恢复全局跟读标记（上层页 aboutToAppear 曾覆盖为 false）
+        appState.listenAlongReading = this.listenAlong;
       },
       onHidden: (): void => {
         this.pageShown = false;
@@ -3880,6 +3897,16 @@ export struct ReaderPage {
           }
           this.chapters = toc.toReaderChapters();
         }
+        if (this.chapters.length === 0 && fqIsQimaoBookId(this.bookId)) {
+          // 七猫直达（未预载目录的入口）：自拉目录后照常续读
+          await FqBackend.get().start(getContext(this));
+          const toc: FqQimaoToc =
+            await FqBackend.get().qimaoToc(fqQimaoRawBookId(this.bookId));
+          if (token !== this.loadToken) {
+            return;
+          }
+          this.chapters = toc.toReaderChapters();
+        }
         if (this.chapters.length === 0) {
           this.errorMsg = '未获取到目录章节';
           this.loadingState = false;
@@ -4188,24 +4215,27 @@ export struct ReaderPage {
       });
   }
 
-  /** 标题栏单击：进本书详情页（本地导入书无详情不响应；书旗剥前缀走书旗详情链路；
+  /** 标题栏单击：进本书详情页（本地导入书无详情不响应；书旗/七猫剥前缀走对应详情链路；
    *  栈顶下一层已是同书详情页时直接返回，避免重复压栈——PlayerPage 作品详情同款）。 */
   private openDetailFromTitle(): void {
     if (FqLocalBookStore.isLocalBookId(this.bookId)) {
       return;
     }
     const shuqi: boolean = fqIsShuqiBookId(this.bookId);
-    const detailId: string = shuqi ? fqShuqiRawBookId(this.bookId) : this.bookId;
+    const qimao: boolean = fqIsQimaoBookId(this.bookId);
+    const detailId: string = shuqi ? fqShuqiRawBookId(this.bookId)
+      : qimao ? fqQimaoRawBookId(this.bookId) : this.bookId;
     const names: string[] = appState.pageInfos.getAllPathName();
     if (names.length >= 2 && names[names.length - 2] === ROUTE_DETAIL && DetailNavParams.id === detailId) {
       NavPathUtils.pop();
       return;
     }
     DetailNavParams.id = detailId;
-    DetailNavParams.kind = shuqi ? 'book' : this.kind;
+    DetailNavParams.kind = shuqi || qimao ? 'book' : this.kind;
     DetailNavParams.title = this.bookTitle;
     DetailNavParams.cover = this.readerCover;
     DetailNavParams.shuqi = shuqi;
+    DetailNavParams.qimao = qimao;
     NavPathUtils.push(ROUTE_DETAIL);
   }
 
