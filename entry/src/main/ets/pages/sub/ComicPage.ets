@@ -53,7 +53,7 @@ import { FqFlipTurnController } from '../../reader/FqFlipTurn';
 import { FqComicCanvas } from '../../reader/FqComicCanvas';
 import { fqComicSettingsBus } from '../../core/FqComicSettingsBus';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
-import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy } from '../../utils/FqImmersiveBar';
+import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy, fqNoteImmersiveExit, fqSchedulePendingShelfRefresh } from '../../utils/FqImmersiveBar';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { FqContinueKit } from '../../utils/continue/FqContinueKit';
 
@@ -277,6 +277,8 @@ export struct ComicPage {
     this.disposed = true;
     this.releasePixelCache();
     this.cancelSystemBarHide();
+    // 记录退出时刻（≈pop 转场起点，backpress 未走到的退出路径在此兜底记录）
+    fqNoteImmersiveExit();
     // 已被新沉浸实例接管（快速退出→再进入）则不恢复，避免状态栏落进新转场中途
     if (fqImmersiveBarHeldBy(this.immersiveToken)) {
       this.applySystemBar(true);
@@ -286,8 +288,14 @@ export struct ComicPage {
     this.loadToken += 1;
     this.saveProgressNow();
     // 内嵌书架页无 onShown，短读（整书百分比未变）不会触发总线：
-    // 离页强制 +1，保证「最近观看」排序即时刷新
-    fqStoreBus.readerProgressVersion++;
+    // 离页强制 +1，保证「最近观看」排序即时刷新。集中调度 + 令牌守卫
+    // （阅读页同款）：延迟到 pop 转场后，快速退出→再进入时由进书点击取消，
+    // 避免书架全量重建落进退出/进入转场中途。
+    fqSchedulePendingShelfRefresh(400, (): void => {
+      if (fqImmersiveBarHeldBy(this.immersiveToken)) {
+        fqStoreBus.readerProgressVersion++;
+      }
+    });
     fqComicSettingsBus.handler = null;
     DialogManager.CloseDialog();
     if (this.clockTimer >= 0) {
@@ -1400,6 +1408,9 @@ export struct ComicPage {
     // 返回放行前先恢复系统状态栏（aboutToDisappear 里仍兜底恢复一次）
     this.cancelSystemBarHide();
     this.applySystemBar(true);
+    // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
+    // 避免新进动画与仍在进行的退出动画重叠。
+    fqNoteImmersiveExit();
     return false;
   }
 

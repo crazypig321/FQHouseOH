@@ -82,7 +82,7 @@ import { drawing } from '@kit.ArkGraphics2D';
 import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition, FqLayoutYieldOptions } from '../../reader/FqPagination';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
-import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy } from '../../utils/FqImmersiveBar';
+import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy, fqNoteImmersiveExit, fqSchedulePendingShelfRefresh } from '../../utils/FqImmersiveBar';
 import { fqBubbleIcon } from '../../utils/FqBubbleIcon';
 
 /** 眉页「第N章」前缀匹配（N 支持数字与中文数字，量词：章节回卷集话篇）。 */
@@ -511,6 +511,8 @@ export struct ReaderPage {
   aboutToDisappear(): void {
     this.restoreSystemColorMode();
     this.cancelSystemBarHide();
+    // 记录退出时刻（≈pop 转场起点，backpress 未走到的退出路径在此兜底记录）
+    fqNoteImmersiveExit();
     // 已被新沉浸实例接管（快速退出→再进入）则不恢复，避免状态栏落进新转场中途
     if (fqImmersiveBarHeldBy(this.immersiveToken)) {
       this.applySystemBar(true);
@@ -522,13 +524,15 @@ export struct ReaderPage {
     // 内嵌书架页无 onShown，短读（整书百分比未变）不会触发总线：
     // 离页强制 +1，保证「最近观看」排序即时刷新；延迟到 pop 转场（~400ms）
     // 后触发，避免书架全量重建与退出动画同帧竞争掉帧。
-    // 快速退出→再进入阅读时凭令牌跳过：否则这次全量重建正好落在新 push
-    // 转场中途，书架在白色加载页下整表跳动（观感「白页怼一下/左划」的元凶）。
-    setTimeout((): void => {
+    // 定时器集中调度 + 令牌守卫：快速退出→再进入阅读时，进书点击（fqPushBookOrDetail）
+    // 会在 push 前取消本刷新（否则全量重建落进新转场中途，书架在白色加载页下
+    // 整表跳动，即观感「白页怼一下/左划」的元凶）；未被取消但已被新沉浸实例
+    // 接管时同样跳过。
+    fqSchedulePendingShelfRefresh(400, (): void => {
       if (fqImmersiveBarHeldBy(this.immersiveToken)) {
         fqStoreBus.readerProgressVersion++;
       }
-    }, 400);
+    });
     fqReaderSettingsBus.handler = null;
     DialogManager.CloseDialog();
     if (this.clockTimer >= 0) {
@@ -2389,6 +2393,9 @@ export struct ReaderPage {
     // 而非转场结束后突兀弹出（aboutToDisappear 里仍兜底恢复一次）。
     this.cancelSystemBarHide();
     this.applySystemBar(true);
+    // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
+    // 避免新进动画与仍在进行的退出动画重叠。
+    fqNoteImmersiveExit();
     return false;
   }
 

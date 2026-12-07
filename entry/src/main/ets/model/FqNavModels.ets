@@ -5,7 +5,9 @@
 
 import { BottomBuilderParams, HdsNavigationMenuItemOptions, HdsNavigationTitle, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { SymbolGlyphModifier } from '@kit.ArkUI';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { NavPathUtils } from '../utils/NavPathUtils';
+import { fqCancelPendingShelfRefresh, fqImmersiveExitDelayMs } from '../utils/FqImmersiveBar';
 import { FqChapter } from './FqModels';
 import { appState } from '../entryability/AppState';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
@@ -229,6 +231,12 @@ export class ComicNavParams {
   static previewNoSave: boolean = false;
 }
 
+/** 沉浸页（阅读/漫画）pop 转场避让窗口（ms）：窗口内的进书点击延迟到窗口结束再 push。 */
+const FQ_IMMERSIVE_EXIT_WINDOW_MS: number = 480;
+
+/** 排队中的延迟进书 push 定时器（连点去重；有效句柄期间新点击直接忽略）。 */
+let pendingGuardedPushTimer: number = -1;
+
 /**
  * 书籍详情跳转分流：「点击书籍直接进入阅读」生效时（全局档，或仅书架档且来源为书架），
  * 小说（book，含书旗 shuqi: / 七猫 qimao: 前缀统一键——阅读页自拉目录 + 注入对应正文加载器）、
@@ -237,6 +245,28 @@ export class ComicNavParams {
  */
 export function fqPushBookOrDetail(id: string, kind: string, title: string, cover: string,
   fromShelf: boolean = false): void {
+  // 连点去重：已有排队中的延迟 push 时忽略后续点击
+  if (pendingGuardedPushTimer >= 0) {
+    hilog.info(0x0000, 'fqNavDebug', 'dup push click ignored: id=%{public}s', id);
+    return;
+  }
+  // 刚退出阅读/漫画页（pop 转场 ~400ms 可能仍在进行）时延迟到转场结束再 push：
+  // 否则新进动画与退出动画重叠（旧白页右出未完 + 新白页右入同时进行，书架自左侧
+  // 渐露），观感「白页从右侧怼一下/像从左划入」。慢速点击零影响（窗口外直接放行）。
+  const exitDelayMs: number = fqImmersiveExitDelayMs(FQ_IMMERSIVE_EXIT_WINDOW_MS);
+  if (exitDelayMs > 0) {
+    hilog.info(0x0000, 'fqNavDebug',
+      'guard push id=%{public}s kind=%{public}s delay=%{public}d', id, kind, exitDelayMs);
+    pendingGuardedPushTimer = setTimeout((): void => {
+      pendingGuardedPushTimer = -1;
+      fqPushBookOrDetail(id, kind, title, cover, fromShelf);
+    }, exitDelayMs);
+    return;
+  }
+  // 进书/详情点击 push 前取消上一阅读实例退出时挂起的延迟书架刷新：
+  // 快速「退出阅读→再进书」时该刷新恰与本次 push 同时启动，书架整表重建
+  // 落进转场中途即观感「白页从右侧怼一下/左划」（刷新由下次阅读退出补上）。
+  fqCancelPendingShelfRefresh();
   const directRead: boolean = appState.directReadMode === FQ_DIRECT_READ_GLOBAL
     || (appState.directReadMode === FQ_DIRECT_READ_SHELF && fromShelf);
   if (directRead && kind === 'book') {
