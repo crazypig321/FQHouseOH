@@ -15,6 +15,7 @@ import { FqMediaDataSource } from '../../core/FqMediaDataSource';
 import { FqItemCard } from '../../view/FqItemCard';
 import { DetailNavParams, fqPushBookOrDetail, ROUTE_DETAIL, SearchNavParams } from '../../model/FqNavModels';
 import { FqShuqiBook, fqIsShuqiItem, fqShuqiIdFromSearch, FQ_SHUQI_BOOK_ID_PREFIX } from '../../model/FqShuqiModels';
+import { FqQimaoBook, fqIsQimaoItem, fqQimaoIdFromSearch, FQ_QIMAO_BOOK_ID_PREFIX } from '../../model/FqQimaoModels';
 import { FQ_DIRECT_READ_GLOBAL } from '../../core/FqAppSettingsStore';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonSearch, CommonLoading } from '../../view/CommonCom';
@@ -62,6 +63,11 @@ const FQ_SCORE_SORT_MAX_ITEMS: number = 300;
 /** 「来源」菜单锚点 id（对齐书架页更多菜单模式）。 */
 const FQ_SEARCH_SOURCE_ANCHOR_ID: string = 'search_source_anchor';
 
+/** 搜索来源常量（sourceKind 取值）：番茄 / 书旗 / 七猫。 */
+const FQ_SOURCE_FANQIE: string = 'fanqie';
+const FQ_SOURCE_SHUQI: string = 'shuqi';
+const FQ_SOURCE_QIMAO: string = 'qimao';
+
 @ComponentV2
 export struct SearchPage {
   @Local keyword: string = '';
@@ -76,8 +82,8 @@ export struct SearchPage {
   @Local hotEntries: FqHotSearchEntry[] = [];
   /** ID 精确查找模式（fqapp _idQuery）：非空表示按作品 ID 查找。 */
   @Local idQuery: string = '';
-  /** 搜索来源：false 番茄 / true 书旗（fqapp _shuqiSource；只读第三方源）。 */
-  @Local shuqiSource: boolean = false;
+  /** 搜索来源：fanqie 番茄 / shuqi 书旗 / qimao 七猫（只读第三方源）。 */
+  @Local sourceKind: string = FQ_SOURCE_FANQIE;
   /** 完结状态筛选下标（FQ_STATUS_FILTER_LABELS；fqapp 评分筛选的新增姊妹筛选项）。 */
   @Local statusFilterIndex: number = 0;
   /** 高分选项下标（FQ_SCORE_FILTER_LABELS；fqapp SearchScoreFilter 阈值 0/8/9 + 高分排序）。 */
@@ -384,12 +390,12 @@ export struct SearchPage {
   }
 
   /** 筛选/类目行：状态 + 评分两个 Select 在前，类目 List 其后（放不下时横向滚动）。
-   *  高分 Select 书旗源隐藏（书旗无评分，fqapp「不提供评分」）；书旗下类目置灰不可点。 */
+   *  高分 Select 第三方源（书旗/七猫）隐藏（无评分，fqapp「不提供评分」）；第三方源下类目置灰不可点。 */
   @Builder
   private CategoryStrip() {
     Row({ space: 6 }) {
       this.StatusFilterSelect()
-      if (!this.shuqiSource) {
+      if (this.sourceKind === FQ_SOURCE_FANQIE) {
         this.ScoreFilterSelect()
       }
       List({ space: 22 }) {
@@ -424,7 +430,7 @@ export struct SearchPage {
       .height(36)
       .alignListItem(ListItemAlign.Center)
       .padding({ left: 8, right: 8 })
-      .opacity(this.shuqiSource ? 0.4 : 1)
+      .opacity(this.sourceKind === FQ_SOURCE_FANQIE ? 1 : 0.4)
       .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(30) })
     }
     .width('100%')
@@ -445,27 +451,36 @@ export struct SearchPage {
     return [menu];
   }
 
-  /** 搜索来源菜单（书架页 FqMenu 模式）：番茄/书旗两档，当前档尾勾标识。 */
+  /** 搜索来源菜单（书架页 FqMenu 模式）：番茄/书旗/七猫三档，当前档尾勾标识。 */
   private openSourceMenu(): void {
     const items: Array<FqMenuItem> = [];
 
     const fanqieItem = new FqMenuItem();
     fanqieItem.label = '番茄小说';
-    fanqieItem.endIcon = !this.shuqiSource ? $r('sys.symbol.checkmark') : '';
+    fanqieItem.endIcon = this.sourceKind === FQ_SOURCE_FANQIE ? $r('sys.symbol.checkmark') : '';
     fanqieItem.onAction = (): void => {
       FqMenu.dismiss();
-      this.selectSource(false);
+      this.selectSource(FQ_SOURCE_FANQIE);
     };
     items.push(fanqieItem);
 
     const shuqiItem = new FqMenuItem();
     shuqiItem.label = '书旗小说';
-    shuqiItem.endIcon = this.shuqiSource ? $r('sys.symbol.checkmark') : '';
+    shuqiItem.endIcon = this.sourceKind === FQ_SOURCE_SHUQI ? $r('sys.symbol.checkmark') : '';
     shuqiItem.onAction = (): void => {
       FqMenu.dismiss();
-      this.selectSource(true);
+      this.selectSource(FQ_SOURCE_SHUQI);
     };
     items.push(shuqiItem);
+
+    const qimaoItem = new FqMenuItem();
+    qimaoItem.label = '七猫小说';
+    qimaoItem.endIcon = this.sourceKind === FQ_SOURCE_QIMAO ? $r('sys.symbol.checkmark') : '';
+    qimaoItem.onAction = (): void => {
+      FqMenu.dismiss();
+      this.selectSource(FQ_SOURCE_QIMAO);
+    };
+    items.push(qimaoItem);
 
     FqMenu.open(this.getUIContext(), FQ_SEARCH_SOURCE_ANCHOR_ID, items);
   }
@@ -509,10 +524,10 @@ export struct SearchPage {
     }
   }
 
-  /** 热搜榜（fqapp SearchDiscoveryView）：历史记录下方，行高 44，前三名强调色，点击即搜；书旗来源无番茄热搜，隐藏。 */
+  /** 热搜榜（fqapp SearchDiscoveryView）：历史记录下方，行高 44，前三名强调色，点击即搜；第三方源无番茄热搜，隐藏。 */
   @Builder
   private HotSearchView() {
-    if (this.hotEntries.length > 0 && !this.shuqiSource) {
+    if (this.hotEntries.length > 0 && this.sourceKind === FQ_SOURCE_FANQIE) {
       Column() {
         Row() {
           Text('热搜榜')
@@ -586,8 +601,8 @@ export struct SearchPage {
   }
 
   private selectCategory(index: number): void {
-    // 书旗来源下分类条置灰不可点，退出书旗只能点「番茄」（fqapp _selectTab）
-    if (this.shuqiSource) {
+    // 第三方来源（书旗/七猫）下分类条置灰不可点，退出只能点「番茄」（fqapp _selectTab）
+    if (this.sourceKind !== FQ_SOURCE_FANQIE) {
       return;
     }
     if (this.categoryIndex === index) {
@@ -603,29 +618,31 @@ export struct SearchPage {
   }
 
   /**
-   * 切换搜索来源（fqapp _selectSource）。进入书旗时记住当前番茄分类并清掉
-   * 作品 ID 状态；点回「番茄」恢复那个分类，避免用户被悄悄重置到综合。
+   * 切换搜索来源（fqapp _selectSource）。进入第三方源（书旗/七猫）时记住当前
+   * 番茄分类并清掉作品 ID 状态；点回「番茄」恢复那个分类，避免用户被悄悄重置到综合。
    */
-  private selectSource(shuqi: boolean): void {
-    if (shuqi === this.shuqiSource) {
+  private selectSource(source: string): void {
+    if (source === this.sourceKind) {
       return;
     }
-    if (shuqi) {
+    if (source !== FQ_SOURCE_FANQIE) {
       this.fanqieCategoryIndex = this.categoryIndex;
-      // 书旗源无评分：高分 Select 隐藏，选项同步回「评分」，避免隐形过滤清空结果
+      // 第三方源无评分：高分 Select 隐藏，选项同步回「评分」，避免隐形过滤清空结果
       this.scoreFilterIndex = 0;
     }
-    this.shuqiSource = shuqi;
-    this.categoryIndex = shuqi ? 0 : this.fanqieCategoryIndex;
-    // 书旗 id 是另一套命名空间，切来源后 ID 提示与 ID 结果都失效
+    this.sourceKind = source;
+    this.categoryIndex = source === FQ_SOURCE_FANQIE ? this.fanqieCategoryIndex : 0;
+    // 第三方 id 是另一套命名空间，切来源后 ID 提示与 ID 结果都失效
     this.idQuery = '';
     this.idItem = null;
     this.resetFeed();
     if (this.submittedQuery.length === 0) {
       return;
     }
-    if (shuqi) {
+    if (source === FQ_SOURCE_SHUQI) {
       this.loadShuqi();
+    } else if (source === FQ_SOURCE_QIMAO) {
+      this.loadQimao();
     } else {
       this.load();
     }
@@ -646,7 +663,7 @@ export struct SearchPage {
 
   /** 完结状态筛选是否生效。 */
   private filtersActive(): boolean {
-    return this.statusFilterIndex > 0 || (this.scoreFilterIndex > 0 && !this.shuqiSource);
+    return this.statusFilterIndex > 0 || (this.scoreFilterIndex > 0 && this.sourceKind === FQ_SOURCE_FANQIE);
   }
 
   /** 完结状态筛选：未完结/已完结均要求已知状态，未知（-1）不计入。 */
@@ -688,7 +705,7 @@ export struct SearchPage {
         }
         view.push(item);
       }
-      if (this.scoreFilterIndex === 1 && !this.shuqiSource) {
+      if (this.scoreFilterIndex === 1 && this.sourceKind === FQ_SOURCE_FANQIE) {
         // 高分排序：分数降序，同分保持原顺序（稳定排序）
         view.sort((left: FqMediaItem, right: FqMediaItem): number => right.score - left.score);
       }
@@ -732,15 +749,21 @@ export struct SearchPage {
     }
     this.submittedQuery = query;
     // ID 识别（fqapp mediaIdFromSearch）：番茄 `id:` 前缀显式或 15~20 位纯数字；
-    // 书旗仅认 `id:` 前缀（bookId 短、无长度特征，纯数字由 loadShuqi 做「直查置顶+关键词」合并）
-    const mediaId: string | null = this.shuqiSource ? fqShuqiIdFromSearch(query) : fqMediaIdFromSearch(query);
+    // 书旗/七猫仅认 `id:` 前缀（bookId 短、无长度特征，纯数字由对应 load 做「直查置顶+关键词」合并）
+    const mediaId: string | null = this.sourceKind === FQ_SOURCE_SHUQI
+      ? fqShuqiIdFromSearch(query)
+      : this.sourceKind === FQ_SOURCE_QIMAO
+        ? fqQimaoIdFromSearch(query)
+        : fqMediaIdFromSearch(query);
     this.idQuery = mediaId !== null ? mediaId : '';
     this.idItem = null;
     this.resetFeed();
     if (this.idQuery.length > 0) {
       this.loadId();
-    } else if (this.shuqiSource) {
+    } else if (this.sourceKind === FQ_SOURCE_SHUQI) {
       this.loadShuqi();
+    } else if (this.sourceKind === FQ_SOURCE_QIMAO) {
+      this.loadQimao();
     } else {
       this.load();
     }
@@ -752,8 +775,10 @@ export struct SearchPage {
     this.idQuery = '';
     this.idItem = null;
     this.resetFeed();
-    if (this.shuqiSource) {
+    if (this.sourceKind === FQ_SOURCE_SHUQI) {
       this.loadShuqi();
+    } else if (this.sourceKind === FQ_SOURCE_QIMAO) {
+      this.loadQimao();
     } else {
       this.load();
     }
@@ -780,9 +805,11 @@ export struct SearchPage {
     this.errorMsg = '';
     try {
       await FqBackend.get().start(getContext(this));
-      const item: FqMediaItem | null = this.shuqiSource
+      const item: FqMediaItem | null = this.sourceKind === FQ_SOURCE_SHUQI
         ? await this.lookupShuqiById(id)
-        : await FqBackend.get().lookupMediaById(id);
+        : this.sourceKind === FQ_SOURCE_QIMAO
+          ? await this.lookupQimaoById(id)
+          : await FqBackend.get().lookupMediaById(id);
       if (token !== this.loadToken) {
         return;
       }
@@ -884,6 +911,70 @@ export struct SearchPage {
     return book.bookId.length > 0 ? book.toMediaItem() : null;
   }
 
+  /** 七猫搜索（单次返回全量、无分页）：纯数字查询并行做 ID 直查命中置顶
+   *  （七猫 bookId 短、无长度特征，数字书名仍可关键词搜到）。 */
+  private async loadQimao(): Promise<void> {
+    const query: string = this.submittedQuery;
+    if (query.length === 0) {
+      return;
+    }
+    const token: number = ++this.loadToken;
+    this.loadingState = true;
+    this.loadingMore = false;
+    this.errorMsg = '';
+    try {
+      await FqBackend.get().start(getContext(this));
+      const searchTask: Promise<FqMediaItem[]> = FqBackend.get().qimaoSearch(query);
+      const directTask: Promise<FqMediaItem | null> = /^[0-9]+$/.test(query) && /[1-9]/.test(query)
+        ? this.lookupQimaoById(query).catch((): FqMediaItem | null => null)
+        : Promise.resolve<FqMediaItem | null>(null);
+      const direct: FqMediaItem | null = await directTask;
+      const items: FqMediaItem[] = await searchTask;
+      if (token !== this.loadToken) {
+        return;
+      }
+      const fresh: FqMediaItem[] = [];
+      if (direct !== null && direct.id.length > 0) {
+        this.seen.add(`${direct.kind}:${direct.id}`);
+        fresh.push(direct);
+      }
+      for (const item of items) {
+        if (item.id.length === 0) {
+          continue;
+        }
+        const key: string = `${item.kind}:${item.id}`;
+        if (this.seen.has(key)) {
+          continue;
+        }
+        this.seen.add(key);
+        fresh.push(item);
+      }
+      this.allItems = this.allItems.concat(fresh);
+      this.applyFilters();
+      this.hasMore = false;
+    } catch (error) {
+      if (token !== this.loadToken) {
+        return;
+      }
+      FqLog.w('search', `七猫搜索「${query}」加载失败: ${fqErrorMessage(error)}`);
+      this.errorMsg = fqErrorMessage(error);
+    } finally {
+      if (token === this.loadToken) {
+        this.loadingState = false;
+        this.loadingMore = false;
+      }
+    }
+  }
+
+  /** 七猫 ID 直查：纯数字 bookId 走详情端点转搜索卡片；格式无效或不命中返回 null，网络错误照抛。 */
+  private async lookupQimaoById(id: string): Promise<FqMediaItem | null> {
+    if (!/^[0-9]+$/.test(id) || !/[1-9]/.test(id)) {
+      return null;
+    }
+    const book: FqQimaoBook = await FqBackend.get().qimaoBook(id);
+    return book.bookId.length > 0 ? book.toMediaItem() : null;
+  }
+
   private loadMore(): void {
     if (this.idQuery.length > 0 || !this.hasMore || this.loadingMore || this.loadingState) {
       return;
@@ -961,7 +1052,7 @@ export struct SearchPage {
       }
     }
     // 高分排序激活且还有下一页：自动链式拉完全部分页再全局排序（首搜/加载更多后兜底触发）
-    if (token === this.loadToken && this.scoreFilterIndex === 1 && !this.shuqiSource
+    if (token === this.loadToken && this.scoreFilterIndex === 1 && this.sourceKind === FQ_SOURCE_FANQIE
       && this.idQuery.length === 0 && this.hasMore && this.errorMsg.length === 0
       && this.allItems.length < FQ_SCORE_SORT_MAX_ITEMS) {
       this.loadAllForScoreSort();
@@ -971,7 +1062,8 @@ export struct SearchPage {
   /** 高分排序链式拉取：逐页 load() 直到拉完（或达上限/出错/被切换中断），每轮重校验状态；
    *  复用 load() 的 loadingMore 指示与 loadToken 并发保护。 */
   private async loadAllForScoreSort(): Promise<void> {
-    if (this.scoreChainRunning || this.idQuery.length > 0 || this.shuqiSource
+    if (this.scoreChainRunning || this.idQuery.length > 0
+      || this.sourceKind !== FQ_SOURCE_FANQIE
       || this.scoreFilterIndex !== 1) {
       return;
     }
@@ -991,18 +1083,20 @@ export struct SearchPage {
   }
 
   private openDetail(item: FqMediaItem): void {
-    // 书旗条目复用详情页（shuqi 标记走只读加载链路）；「点击书籍直接进入阅读」
-    // 全局生效时直达阅读页（shuqi: 统一键，阅读页自拉目录）；番茄条目照旧分流
-    if (fqIsShuqiItem(item)) {
+    // 书旗/七猫条目复用详情页（来源标记走只读加载链路）；「点击书籍直接进入阅读」
+    // 全局生效时直达阅读页（前缀统一键，阅读页自拉目录）；番茄条目照旧分流
+    if (fqIsShuqiItem(item) || fqIsQimaoItem(item)) {
+      const prefix: string = fqIsShuqiItem(item) ? FQ_SHUQI_BOOK_ID_PREFIX : FQ_QIMAO_BOOK_ID_PREFIX;
       if (appState.directReadMode === FQ_DIRECT_READ_GLOBAL) {
-        fqPushBookOrDetail(`${FQ_SHUQI_BOOK_ID_PREFIX}${item.id}`, 'book', item.title, item.cover);
+        fqPushBookOrDetail(`${prefix}${item.id}`, 'book', item.title, item.cover);
         return;
       }
       DetailNavParams.id = item.id;
       DetailNavParams.kind = 'book';
       DetailNavParams.title = item.title;
       DetailNavParams.cover = item.cover;
-      DetailNavParams.shuqi = true;
+      DetailNavParams.shuqi = fqIsShuqiItem(item);
+      DetailNavParams.qimao = fqIsQimaoItem(item);
       NavPathUtils.push(ROUTE_DETAIL);
       return;
     }

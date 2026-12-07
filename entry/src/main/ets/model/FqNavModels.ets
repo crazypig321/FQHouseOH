@@ -107,6 +107,8 @@ export class DetailNavParams {
   static cover: string = '';
   /** 书旗来源（只读第三方源）：详情页走书旗加载链路（消费后由详情页复位）。 */
   static shuqi: boolean = false;
+  /** 七猫来源（只读第三方源）：详情页走七猫加载链路（消费后由详情页复位）。 */
+  static qimao: boolean = false;
 }
 
 /** 阅读页跳转参数。 */
@@ -140,6 +142,8 @@ export class AuthorNavParams {
   static avatar: string = '';
   /** 书旗来源（无作者端点）：作者页走 shuqiSearch(作者名) 聚合，仅笔名 + 作品列表。 */
   static shuqi: boolean = false;
+  /** 七猫来源（无作者端点）：作者页走 qimaoSearch(作者名) 聚合，仅笔名 + 作品列表。 */
+  static qimao: boolean = false;
 }
 
 /** 听书页跳转参数。 */
@@ -227,7 +231,7 @@ export class ComicNavParams {
 
 /**
  * 书籍详情跳转分流：「点击书籍直接进入阅读」生效时（全局档，或仅书架档且来源为书架），
- * 小说（book，含书旗 shuqi: 前缀统一键——阅读页自拉目录 + 注入书旗正文加载器）、
+ * 小说（book，含书旗 shuqi: / 七猫 qimao: 前缀统一键——阅读页自拉目录 + 注入对应正文加载器）、
  * 漫画（manga）跳过详情页直接进对应阅读页（chapterIndex=-1 跟随上次进度续读），
  * 其余类型（听书/短剧/漫剧等）照旧进详情页。
  */

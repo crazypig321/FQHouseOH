@@ -28,6 +28,7 @@ import { FqShareKit } from '../utils/share/FqShareKit';
 import { FqBackend } from '../core/FqBackend';
 import { FqMediaItem, FqSearchTab, fqKindLabel, fqKindToTab, FqBookDetail } from '../model/FqModels';
 import { FqShuqiBook, fqShuqiBookToDetail } from '../model/FqShuqiModels';
+import { FqQimaoBook, fqQimaoBookToDetail } from '../model/FqQimaoModels';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
 import { FqDetailCacheEntry, fqDetailCacheGet } from '../core/FqDetailCache';
 import { FqSerialStatusStore } from '../core/FqSerialStatusStore';
@@ -58,6 +59,8 @@ const SHELF_PREF_FILTER_SERIAL: string = 'filter_serial';
 const SHELF_FILTER_SERIAL_LABELS: string[] = ['全部', '连载中', '已完结', '停更'];
 /** 书旗详情缓存虚拟 kind（对齐 DetailPage FQ_SHUQI_CACHE_KIND：raw id 防与番茄纯数字 bookId 撞号）。 */
 const SHELF_SHUQI_CACHE_KIND: string = 'shuqi_book';
+/** 七猫详情缓存虚拟 kind（对齐 DetailPage FQ_QIMAO_CACHE_KIND：raw id 防与番茄纯数字 bookId 撞号）。 */
+const SHELF_QIMAO_CACHE_KIND: string = 'qimao_book';
 /** 书架筛选偏好：来源（0=全部 1=本地 2=在线）。 */
 const SHELF_PREF_FILTER_SOURCE: string = 'filter_source';
 /** 书架筛选偏好：类目（0=全部 1=小说 2=短剧 3=漫剧 4=漫画 5=听书）。 */
@@ -658,13 +661,16 @@ export struct ShelfPage {
     return new FqMediaItem(row.id, row.title, row.cover, '', '', '', row.kind, 0, '', '', '', 0);
   }
 
-  /** 封面角标文案：本地导入书 / 书旗来源；其余空。 */
+  /** 封面角标文案：本地导入书 / 书旗 / 七猫来源；其余空。 */
   private rowChip(row: ShelfRow): string {
     if (FqLocalBookStore.isLocalBookId(row.id)) {
       return '本地书籍';
     }
     if (row.id.startsWith('shuqi:')) {
       return '书旗';
+    }
+    if (row.id.startsWith('qimao:')) {
+      return '七猫';
     }
     return '';
   }
@@ -931,17 +937,21 @@ export struct ShelfPage {
       });
   }
 
-  /** 逐条补连载状态：先查详情缓存（曾打开过详情页的免请求；书旗走 shuqi_book 虚拟 kind + raw id），
-   *  无缓存再联网拉详情（书旗走 shuqiBook，番茄走 bookDetail）。 */
+  /** 逐条补连载状态：先查详情缓存（曾打开过详情页的免请求；书旗/七猫走各自虚拟 kind + raw id），
+   *  无缓存再联网拉详情（书旗走 shuqiBook，七猫走 qimaoBook，番茄走 bookDetail）。 */
   private async fetchSerialStatuses(queue: ShelfRow[]): Promise<void> {
     for (const row of queue) {
       if (this.currentTab !== 0) {
         return;
       }
       const shuqi: boolean = row.id.startsWith('shuqi:');
-      const rawId: string = shuqi ? row.id.substring('shuqi:'.length) : row.id;
-      const cached: FqDetailCacheEntry | null =
-        fqDetailCacheGet(shuqi ? SHELF_SHUQI_CACHE_KIND : row.kind, rawId);
+      const qimao: boolean = row.id.startsWith('qimao:');
+      const rawId: string = shuqi
+        ? row.id.substring('shuqi:'.length)
+        : qimao ? row.id.substring('qimao:'.length) : row.id;
+      const cacheKind: string = shuqi ? SHELF_SHUQI_CACHE_KIND
+        : qimao ? SHELF_QIMAO_CACHE_KIND : row.kind;
+      const cached: FqDetailCacheEntry | null = fqDetailCacheGet(cacheKind, rawId);
       if (cached !== null
         && (cached.detail.creationStatus === 0
           || cached.detail.creationStatus === 1
@@ -956,6 +966,12 @@ export struct ShelfPage {
           const shuqiStatus: number = fqShuqiBookToDetail(book).creationStatus;
           if (shuqiStatus >= 0) {
             this.applySerialStatus(row.kind, row.id, shuqiStatus);
+          }
+        } else if (qimao) {
+          const book: FqQimaoBook = await FqBackend.get().qimaoBook(rawId);
+          const qimaoStatus: number = fqQimaoBookToDetail(book).creationStatus;
+          if (qimaoStatus >= 0) {
+            this.applySerialStatus(row.kind, row.id, qimaoStatus);
           }
         } else {
           const detail: FqBookDetail = await FqBackend.get().bookDetail(row.id, fqKindToTab(row.kind));
@@ -2277,6 +2293,21 @@ export struct ShelfPage {
       DetailNavParams.title = row.title;
       DetailNavParams.cover = row.cover;
       DetailNavParams.shuqi = true;
+      NavPathUtils.push(ROUTE_DETAIL);
+      return;
+    }
+    // 七猫来源（qimao: 前缀 id）：同书旗——直读生效时直达阅读页，否则进七猫只读详情
+    if (row.id.startsWith('qimao:')) {
+      if (appState.directReadMode === FQ_DIRECT_READ_GLOBAL
+        || appState.directReadMode === FQ_DIRECT_READ_SHELF) {
+        fqPushBookOrDetail(row.id, 'book', row.title, row.cover, true);
+        return;
+      }
+      DetailNavParams.id = row.id.substring('qimao:'.length);
+      DetailNavParams.kind = 'book';
+      DetailNavParams.title = row.title;
+      DetailNavParams.cover = row.cover;
+      DetailNavParams.qimao = true;
       NavPathUtils.push(ROUTE_DETAIL);
       return;
     }

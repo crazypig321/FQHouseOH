@@ -16,7 +16,7 @@
  *   applyPending() 五场景直达对应页面：链接带分享进度且本机同场景也有进度
  *   时弹窗二选一——从分享处观看（更新进度）/ 保持我的进度（本次不写，退出
  *   后仍本机进度）；仅分享进度时直达分享位置正常记录，无分享进度跟随本机；
- *   书旗走 openShuqiReader 只读链路（链接带进度按 ci/dp 定位），书架载荷
+ *   书旗/七猫走 openShuqiReader/openQimaoReader 只读链路（链接带进度按 ci/dp 定位），书架载荷
  *   幂等导入书架（fqStoreBus 自动通知刷新），本地书文件导入书架并直达阅读页；
  * - module.json5 skills 注册 scheme fqhouse + host open（action viewData）
  *   与 file 打开（general.plain-text / general.epub，linkFeature FileOpen）。
@@ -46,6 +46,7 @@ import { fqParseObject, fqStr, fqAsArray, fqAsRecord, fqEmptyRecord,
   fqShallowMergeInto } from '../../core/FqJson';
 import { FqChapter, fqKindToTab } from '../../model/FqModels';
 import { FqShuqiToc } from '../../model/FqShuqiModels';
+import { FqQimaoToc } from '../../model/FqQimaoModels';
 import {
   ReaderNavParams,
   ListenNavParams,
@@ -79,6 +80,8 @@ const FQ_SHARE_SCENE_LISTEN_VIDEO: string = 'listenVideo';
 const FQ_SHARE_SCENE_SHELF: string = 'shelf';
 /** 书旗只读来源 id 前缀（目标端按 raw id 拉目录正文）。 */
 const FQ_SHUQI_ID_PREFIX: string = 'shuqi:';
+/** 七猫只读来源 id 前缀（目标端按 raw id 拉目录正文）。 */
+const FQ_QIMAO_ID_PREFIX: string = 'qimao:';
 /** 分享进度短键：章下标（阅读/漫画/听书目录序，0 起）。 */
 const FQ_SHARE_KEY_CHAPTER: string = 'ci';
 /** 分享进度短键：段定位（阅读 p段:字符 / 漫画 img:N；缺省章首）。 */
@@ -702,6 +705,16 @@ export class FqShareKit {
           });
         return;
       }
+      if (id.startsWith(FQ_QIMAO_ID_PREFIX)) {
+        // 七猫来源：目标端后端按 raw id 拉目录 + 只读阅读器（只读永不写进度，不弹窗）
+        FqShareKit.openQimaoReader(id.substring(FQ_QIMAO_ID_PREFIX.length), title, cover,
+          shared.chapterIndex, shared.domPos)
+          .catch((error: BusinessError): void => {
+            hilog.error(DOMAIN, 'FqShare', 'qimao read apply failed: %{public}s',
+              `${error.code} ${error.message}`);
+          });
+        return;
+      }
       const hasShared: boolean = shared.chapterIndex >= 0;
       const hasLocal: boolean = FqReaderStore.getProgress(id).chapterIndex >= 0;
       if (hasShared && hasLocal) {
@@ -798,6 +811,39 @@ export class FqShareKit {
     ReaderNavParams.presetChapters = chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
       return FqBackend.get().shuqiChapterText(rawId, chapter.itemId);
+    };
+    ReaderNavParams.initialDomPos = initialDomPos;
+    NavPathUtils.push(ROUTE_READER2);
+  }
+
+  /**
+   * 七猫阅读直达（分享目标端 / 流转恢复复用）：拉目录 + 只读阅读器，
+   * 对齐 DetailPage.openQimaoReader 链路（chapterIndex -1 按本机进度续读）；
+   * 分享链接带进度时按 startChapterIndex/initialDomPos 定位分享位置。
+   */
+  public static async openQimaoReader(rawId: string, title: string, cover: string,
+    startChapterIndex: number = -1, initialDomPos: string = ''): Promise<void> {
+    const context: common.UIAbilityContext | null = appState.abilityContext;
+    if (context === null || rawId.length === 0) {
+      return;
+    }
+    await FqBackend.get().start(context);
+    const toc: FqQimaoToc = await FqBackend.get().qimaoToc(rawId);
+    const chapters: FqChapter[] = toc.toReaderChapters();
+    if (chapters.length === 0) {
+      hilog.warn(DOMAIN, 'FqShare', '%{public}s', 'qimao toc empty, skip');
+      return;
+    }
+    ReaderNavParams.id = `${FQ_QIMAO_ID_PREFIX}${rawId}`;
+    ReaderNavParams.kind = 'book';
+    ReaderNavParams.title = title;
+    ReaderNavParams.cover = cover;
+    ReaderNavParams.chapterIndex = startChapterIndex;
+    ReaderNavParams.listenAlong = false;
+    ReaderNavParams.readOnly = true;
+    ReaderNavParams.presetChapters = chapters;
+    ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
+      return FqBackend.get().qimaoChapterText(rawId, chapter.itemId);
     };
     ReaderNavParams.initialDomPos = initialDomPos;
     NavPathUtils.push(ROUTE_READER2);

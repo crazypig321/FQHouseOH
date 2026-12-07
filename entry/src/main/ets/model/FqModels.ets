@@ -63,7 +63,7 @@ export class FqMediaItem {
   readonly followerCount: number;
   /** 封面角标（tag_info：上新/爆款等带渐变的促销标签）；null 无。 */
   readonly tag: FqMediaTag | null;
-  /** 数据来源：'fanqie' 番茄（默认）| 'shuqi' 书旗（只读第三方源，fqapp MediaItem.source）。 */
+  /** 数据来源：'fanqie' 番茄（默认）| 'shuqi' 书旗（只读第三方源，fqapp MediaItem.source）| 'qimao' 七猫（只读第三方源）。 */
   readonly source: string;
   /** 连载状态：0 完结 / 1 连载 / -1 未知（fqapp MediaItem.creationStatus，搜索筛选用）。 */
   readonly creationStatus: number;

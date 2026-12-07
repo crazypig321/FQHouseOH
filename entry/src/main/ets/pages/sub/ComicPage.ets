@@ -1979,6 +1979,7 @@ export struct ComicPage {
     DetailNavParams.title = this.bookTitle;
     DetailNavParams.cover = this.bookCover;
     DetailNavParams.shuqi = false;
+    DetailNavParams.qimao = false;
     NavPathUtils.push(ROUTE_DETAIL);
   }
 

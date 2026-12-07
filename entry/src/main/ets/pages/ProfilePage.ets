@@ -451,6 +451,20 @@ export struct ProfilePage {
       NavPathUtils.push(ROUTE_DETAIL);
       return;
     }
+    // 七猫来源（qimao: 前缀 id）：同书旗——直读生效时直达阅读页，否则进七猫只读详情
+    if (entry.id.startsWith('qimao:')) {
+      if (appState.directReadMode === FQ_DIRECT_READ_GLOBAL) {
+        fqPushBookOrDetail(entry.id, 'book', entry.title, entry.cover);
+        return;
+      }
+      DetailNavParams.id = entry.id.substring('qimao:'.length);
+      DetailNavParams.kind = 'book';
+      DetailNavParams.title = entry.title;
+      DetailNavParams.cover = entry.cover;
+      DetailNavParams.qimao = true;
+      NavPathUtils.push(ROUTE_DETAIL);
+      return;
+    }
     fqPushBookOrDetail(entry.id, entry.kind, entry.title, entry.cover);
   }
 
@@ -463,7 +477,7 @@ export struct ProfilePage {
     let cover: string = '';
     if (FqLocalBookStore.isLocalBookId(bookId)) {
       title = FqLocalBookStore.bookTitle(bookId);
-    } else if (!bookId.startsWith('shuqi:')) {
+    } else if (!bookId.startsWith('shuqi:') && !bookId.startsWith('qimao:')) {
       kind = '';
     }
     for (const shelfItem of FqShelfStore.all()) {

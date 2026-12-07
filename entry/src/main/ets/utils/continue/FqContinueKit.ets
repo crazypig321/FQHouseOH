@@ -51,6 +51,8 @@ const FQ_CONTINUE_SCENE_VIDEO = 'video';
 const FQ_CONTINUE_SCENE_LISTEN_VIDEO = 'listenVideo';
 /** 书旗只读来源 id 前缀（目标端按 raw id 拉目录正文，正常接续）。 */
 const FQ_SHUQI_ID_PREFIX = 'shuqi:';
+/** 七猫只读来源 id 前缀（目标端按 raw id 拉目录正文，正常接续）。 */
+const FQ_QIMAO_ID_PREFIX = 'qimao:';
 
 /** 接续载荷（源端采集 → wantParam 序列化 → 目标端解析恢复）。 */
 export class FqContinuePayload {
@@ -384,6 +386,12 @@ export class FqContinueKit {
       // 书旗来源：目标端后端按 raw id 拉目录 + 只读阅读器（进度已落本机，续读生效）
       if (payload.id.startsWith(FQ_SHUQI_ID_PREFIX)) {
         await FqShareKit.openShuqiReader(payload.id.substring(FQ_SHUQI_ID_PREFIX.length),
+          payload.title, payload.cover);
+        return;
+      }
+      // 七猫来源：目标端后端按 raw id 拉目录 + 只读阅读器（进度已落本机，续读生效）
+      if (payload.id.startsWith(FQ_QIMAO_ID_PREFIX)) {
+        await FqShareKit.openQimaoReader(payload.id.substring(FQ_QIMAO_ID_PREFIX.length),
           payload.title, payload.cover);
         return;
       }

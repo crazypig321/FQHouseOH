@@ -79,6 +79,14 @@ import {
   fqParseShuqiSearch,
   fqParseShuqiToc,
 } from '../model/FqShuqiModels';
+import {
+  FqQimaoBook,
+  FqQimaoToc,
+  fqParseQimaoBook,
+  fqParseQimaoChapterText,
+  fqParseQimaoSearch,
+  fqParseQimaoToc,
+} from '../model/FqQimaoModels';
 
 const PORT: number = 52166;
 const REQUEST_TIMEOUT_MS: number = 20000;
@@ -530,6 +538,38 @@ export class FqBackend {
     const query: string = `book_id=${encodeURIComponent(bookId)}&chapter_id=${encodeURIComponent(chapterId)}`;
     const payload: Record<string, Object> = await this.getJson('/api/v1/shuqi/chapter', query);
     return fqParseShuqiChapterText(payload);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 七猫数据源（/api/v1/qimao/*，只读第三方源；rust 原生实现，无上游 fqapp 对应）
+  // ---------------------------------------------------------------------------
+
+  /** 七猫搜索（/api/v1/qimao/search；单次返回全量，服务端不支持分页）。 */
+  public async qimaoSearch(key: string): Promise<FqMediaItem[]> {
+    const query: string = `key=${encodeURIComponent(key)}`;
+    const payload: Record<string, Object> = await this.getJson('/api/v1/qimao/search', query);
+    return fqParseQimaoSearch(payload);
+  }
+
+  /** 七猫书籍详情（/api/v1/qimao/book）。 */
+  public async qimaoBook(bookId: string): Promise<FqQimaoBook> {
+    const query: string = `book_id=${encodeURIComponent(bookId)}`;
+    const payload: Record<string, Object> = await this.getJson('/api/v1/qimao/book', query);
+    return fqParseQimaoBook(payload);
+  }
+
+  /** 七猫目录（/api/v1/qimao/toc；章名始终为真实章名）。 */
+  public async qimaoToc(bookId: string): Promise<FqQimaoToc> {
+    const query: string = `book_id=${encodeURIComponent(bookId)}`;
+    const payload: Record<string, Object> = await this.getJson('/api/v1/qimao/toc', query);
+    return fqParseQimaoToc(payload);
+  }
+
+  /** 七猫章节正文（/api/v1/qimao/chapter；失败抛错，无本地缓存回退）。 */
+  public async qimaoChapterText(bookId: string, chapterId: string): Promise<string> {
+    const query: string = `book_id=${encodeURIComponent(bookId)}&chapter_id=${encodeURIComponent(chapterId)}`;
+    const payload: Record<string, Object> = await this.getJson('/api/v1/qimao/chapter', query);
+    return fqParseQimaoChapterText(payload);
   }
 
   /** 旧版搜索（/api/search，页码分页：offset=(page-1)*9）。 */

@@ -283,11 +283,16 @@ export struct CachedBooksPage {
     }
   }
 
-  /** 点击离线续读：书旗缓存书（shuqi: 前缀）走只读阅读器（缓存目录预载 + 加载器，离线回退缓存正文）；
+  /** 点击离线续读：书旗/七猫缓存书（shuqi: / qimao: 前缀）走只读阅读器
+   *  （缓存目录预载 + 加载器，离线回退缓存正文）；
    *  其余走阅读页目录/正文优先命中章节缓存。 */
   private openBook(row: CachedBookRow): void {
     if (row.summary.bookId.startsWith('shuqi:')) {
       this.openShuqiBook(row);
+      return;
+    }
+    if (row.summary.bookId.startsWith('qimao:')) {
+      this.openQimaoBook(row);
       return;
     }
     ReaderNavParams.id = row.summary.bookId;
@@ -318,6 +323,29 @@ export struct CachedBooksPage {
     ReaderNavParams.presetChapters = catalog.chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
       return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
+    };
+    NavPathUtils.push(ROUTE_READER2);
+  }
+
+  /** 七猫缓存书离线续读：缓存目录预载 + 注入正文加载器（在线拉最新并补缓存，离线回退缓存正文续读）。 */
+  private openQimaoBook(row: CachedBookRow): void {
+    const bookId: string = row.summary.bookId;
+    const catalog: FqCachedCatalog | null = FqChapterCacheStore.catalog(bookId);
+    if (catalog === null || catalog.chapters.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '缓存目录不可用，无法续读', duration: 1500 });
+      return;
+    }
+    const rawBookId: string = bookId.substring('qimao:'.length);
+    ReaderNavParams.id = bookId;
+    ReaderNavParams.kind = 'book';
+    ReaderNavParams.title = row.summary.title;
+    ReaderNavParams.cover = row.summary.cover;
+    ReaderNavParams.chapterIndex = -1;
+    ReaderNavParams.listenAlong = false;
+    ReaderNavParams.readOnly = true;
+    ReaderNavParams.presetChapters = catalog.chapters;
+    ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
+      return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
     };
     NavPathUtils.push(ROUTE_READER2);
   }

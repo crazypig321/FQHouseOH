@@ -35,6 +35,7 @@ import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
 import { DialogManager } from '../../utils/DialogUtils';
 import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_READER2 } from '../../model/FqNavModels';
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
+import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav } from '../../view/CommonNav';
 import { CommonLoading } from '../../view/CommonCom';
@@ -61,6 +62,9 @@ const FQ_DETAIL_BOTTOM_INSET: number = 96;
 
 /** 书旗详情缓存虚拟 kind：与番茄 book 缓存隔离（书旗 bookId 纯数字，可能与番茄撞号）。 */
 const FQ_SHUQI_CACHE_KIND: string = 'shuqi_book';
+
+/** 七猫详情缓存虚拟 kind：与番茄 book 缓存隔离（七猫 bookId 纯数字，可能与番茄撞号）。 */
+const FQ_QIMAO_CACHE_KIND: string = 'qimao_book';
 
 @ComponentV2
 export struct DetailPage {
@@ -90,6 +94,10 @@ export struct DetailPage {
    *  详情缓存以虚拟 kind shuqi_book 持久化（防纯数字 bookId 与番茄撞号），
    *  书架/浏览历史用 shuqi: 前缀 id 照常写入。 */
   private shuqiMode: boolean = false;
+  /** 七猫来源（只读第三方源）：详情/目录/正文走七猫端点，旁路书评；
+   *  详情缓存以虚拟 kind qimao_book 持久化（防纯数字 bookId 与番茄撞号），
+   *  书架/浏览历史用 qimao: 前缀 id 照常写入。 */
+  private qimaoMode: boolean = false;
   private loadToken: number = 0;
   private scroller: Scroller = new Scroller();
   /** 剧评游标（/api/v1/series/{id}/comments 不透明续拉串；重开由加载器重置）。 */
@@ -104,11 +112,25 @@ export struct DetailPage {
     this.itemCover = DetailNavParams.cover;
     this.shuqiMode = DetailNavParams.shuqi;
     DetailNavParams.shuqi = false;
-    this.headerTitle = this.shuqiMode ? '书旗小说详情' : `${fqKindLabel(this.itemKind)}详情`;
+    this.qimaoMode = DetailNavParams.qimao;
+    DetailNavParams.qimao = false;
+    this.headerTitle = this.shuqiMode ? '书旗小说详情'
+      : this.qimaoMode ? '七猫小说详情' : `${fqKindLabel(this.itemKind)}详情`;
     this.stableTopInset = appState.topRect;
     if (this.shuqiMode) {
       // 书旗只读链路：书架/浏览历史照常（shuqi: 前缀 id 隔离命名空间）；
       // 详情缓存用虚拟 kind shuqi_book 持久化（防与番茄纯数字 bookId 撞号）
+      FqShelfStore.init(getContext(this));
+      FqBrowseStore.init(getContext(this));
+      fqDetailCacheInit(getContext(this));
+      this.initProgressStores();
+      this.refreshShelfState();
+      this.load();
+      return;
+    }
+    if (this.qimaoMode) {
+      // 七猫只读链路：书架/浏览历史照常（qimao: 前缀 id 隔离命名空间）；
+      // 详情缓存用虚拟 kind qimao_book 持久化（防与番茄纯数字 bookId 撞号）
       FqShelfStore.init(getContext(this));
       FqBrowseStore.init(getContext(this));
       fqDetailCacheInit(getContext(this));
@@ -350,7 +372,7 @@ export struct DetailPage {
           .fontColor($r('sys.color.font_tertiary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .visibility(this.shuqiMode || this.detail.authorId.length > 0 ? Visibility.Visible : Visibility.None)
+          .visibility(this.shuqiMode || this.qimaoMode || this.detail.authorId.length > 0 ? Visibility.Visible : Visibility.None)
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -363,7 +385,7 @@ export struct DetailPage {
     .onClick(() => this.openAuthor())
   }
 
-  /** 打开作者主页；书旗来源走作者名搜索聚合主页；无作者 ID（漫画/漫剧 1_ 前缀等）时不响应。 */
+  /** 打开作者主页；书旗/七猫来源走作者名搜索聚合主页；无作者 ID（漫画/漫剧 1_ 前缀等）时不响应。 */
   private openAuthor(): void {
     if (this.shuqiMode) {
       if (this.detail.author.length === 0) {
@@ -376,6 +398,17 @@ export struct DetailPage {
       NavPathUtils.push(ROUTE_AUTHOR);
       return;
     }
+    if (this.qimaoMode) {
+      if (this.detail.author.length === 0) {
+        return;
+      }
+      AuthorNavParams.authorId = '';
+      AuthorNavParams.fallbackName = this.detail.author;
+      AuthorNavParams.avatar = '';
+      AuthorNavParams.qimao = true;
+      NavPathUtils.push(ROUTE_AUTHOR);
+      return;
+    }
     if (this.detail.authorId.length === 0) {
       return;
     }
@@ -383,6 +416,7 @@ export struct DetailPage {
     AuthorNavParams.fallbackName = this.detail.author;
     AuthorNavParams.avatar = this.detail.authorAvatar;
     AuthorNavParams.shuqi = false;
+    AuthorNavParams.qimao = false;
     NavPathUtils.push(ROUTE_AUTHOR);
   }
 
@@ -975,10 +1009,13 @@ export struct DetailPage {
   }
 
   /** 书架判定/切换统一使用的内容 ID（与听书页 fqAudioSession.bookId 一致）；
-   *  书旗来源加 shuqi: 前缀隔离命名空间（bookId 纯数字，与番茄 id 可能撞号）。 */
+   *  书旗/七猫来源分别加 shuqi: / qimao: 前缀隔离命名空间（bookId 纯数字，与番茄 id 可能撞号）。 */
   private shelfId(): string {
     if (this.shuqiMode) {
       return `shuqi:${this.itemId}`;
+    }
+    if (this.qimaoMode) {
+      return `qimao:${this.itemId}`;
     }
     return this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId;
   }
@@ -1129,6 +1166,23 @@ export struct DetailPage {
       promptAction.showToast({ message: '书旗来源暂不支持该功能', duration: 1500 });
       return;
     }
+    // 七猫只读来源：同书旗（阅读/听书/下载），其余功能toast提示
+    if (this.qimaoMode) {
+      if (key === '阅读') {
+        this.openReader(-1);
+        return;
+      }
+      if (key === '听书') {
+        this.openQimaoListen();
+        return;
+      }
+      if (key === '下载') {
+        this.confirmDownloadWholeBook();
+        return;
+      }
+      promptAction.showToast({ message: '七猫来源暂不支持该功能', duration: 1500 });
+      return;
+    }
     if (key === '阅读' && (this.itemKind === 'book' || this.itemKind === 'manga')) {
       this.openReader(-1);
       return;
@@ -1168,8 +1222,8 @@ export struct DetailPage {
       promptAction.showToast({ message: '正在缓存中，请稍候', duration: 1500 });
       return;
     }
-    // 书旗：目录未就绪不启动（整本缓存依赖预载目录 + 书旗正文加载器）
-    if (this.shuqiMode && this.chapters.length === 0) {
+    // 书旗/七猫：目录未就绪不启动（整本缓存依赖预载目录 + 来源正文加载器）
+    if ((this.shuqiMode || this.qimaoMode) && this.chapters.length === 0) {
       promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
       return;
     }
@@ -1181,9 +1235,16 @@ export struct DetailPage {
         return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
       }
       : undefined;
+    const qimaoLoader: ((chapter: FqChapter) => Promise<string>) | undefined = this.qimaoMode
+      ? (chapter: FqChapter): Promise<string> => {
+        return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
+      }
+      : undefined;
     const bookId: string = this.shuqiMode
       ? `shuqi:${this.itemId}`
-      : (this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId);
+      : this.qimaoMode
+        ? `qimao:${this.itemId}`
+        : (this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId);
     let lastReport: number = 0;
     try {
       await FqChapterCacheStore.downloadBook(getContext(this), bookId, this.detail.title,
@@ -1195,7 +1256,8 @@ export struct DetailPage {
             promptAction.showToast({ message: `整本缓存中… ${done}/${total}`, duration: 1500 });
           }
         },
-        this.shuqiMode ? this.chapters : undefined, shuqiLoader);
+        this.shuqiMode || this.qimaoMode ? this.chapters : undefined,
+        shuqiLoader !== undefined ? shuqiLoader : qimaoLoader);
       promptAction.showToast({ message: '整本缓存完成', duration: 1500 });
     } catch (error) {
       promptAction.showToast({ message: fqErrorMessage(error), duration: 2000 });
@@ -1234,10 +1296,14 @@ export struct DetailPage {
     NavPathUtils.push(ROUTE_LISTEN);
   }
 
-  /** 进阅读页：小说 → ReaderPage；漫画 → ComicPage；书旗 → 只读 ReaderPage。 */
+  /** 进阅读页：小说 → ReaderPage；漫画 → ComicPage；书旗/七猫 → 只读 ReaderPage。 */
   private openReader(chapterIndex: number): void {
     if (this.shuqiMode) {
       this.openShuqiReader(chapterIndex);
+      return;
+    }
+    if (this.qimaoMode) {
+      this.openQimaoReader(chapterIndex);
       return;
     }
     if (this.itemKind === 'manga') {
@@ -1295,6 +1361,110 @@ export struct DetailPage {
     ListenNavParams.chapterIndex = -1;
     ListenNavParams.startCueText = '';
     NavPathUtils.push(ROUTE_LISTEN);
+  }
+
+  /** 七猫进阅读器（只读模式）：qimao 前缀 id + 预载目录 + 注入正文加载器，
+   *  阅读器旁路番茄网络请求/段评/听书/统计；进度与章节缓存照常落本机（qimao: 前缀键隔离），
+   *  chapterIndex -1 未指定时阅读页按本机进度续读。 */
+  private openQimaoReader(chapterIndex: number): void {
+    const chapters: FqChapter[] = this.chapters;
+    if (chapters.length === 0) {
+      return;
+    }
+    const rawBookId: string = this.itemId;
+    ReaderNavParams.id = `qimao:${rawBookId}`;
+    ReaderNavParams.kind = 'book';
+    ReaderNavParams.title = this.detail.title;
+    ReaderNavParams.cover = this.detail.cover;
+    ReaderNavParams.chapterIndex = chapterIndex;
+    ReaderNavParams.listenAlong = false;
+    ReaderNavParams.readOnly = true;
+    ReaderNavParams.presetChapters = chapters;
+    ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
+      return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
+    };
+    NavPathUtils.push(ROUTE_READER2);
+  }
+
+  /** 七猫进听书页（离线朗读）：qimao 前缀 id + 预载目录，听书页强制 TTS，
+   *  正文 qimaoChapterText + 章节缓存回退（'qimao:' 键与阅读页共享）。 */
+  private openQimaoListen(): void {
+    const chapters: FqChapter[] = this.chapters;
+    if (chapters.length === 0) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
+    ListenNavParams.bookId = `qimao:${this.itemId}`;
+    ListenNavParams.tab = fqKindToTab(this.itemKind);
+    ListenNavParams.title = this.detail.title;
+    ListenNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    ListenNavParams.chapters = chapters;
+    ListenNavParams.chapterIndex = -1;
+    ListenNavParams.startCueText = '';
+    NavPathUtils.push(ROUTE_LISTEN);
+  }
+
+  /** 七猫详情加载（只读来源）：详情 + 目录顺序拉取，目录失败不阻断详情（章节区为空，
+   *  可点标题栏刷新重试）；无书评/试读预览；成功回写详情缓存（qimao_book 虚拟 kind），
+   *  浏览历史照常记录（qimao: 前缀 id）；silent：静默刷新，不展示 loading/错误，
+   *  失败保持缓存画面。 */
+  private async loadQimao(silent: boolean): Promise<void> {
+    if (this.itemId.length === 0) {
+      this.errorMsg = '无效的作品';
+      this.loadingState = false;
+      return;
+    }
+    const token: number = ++this.loadToken;
+    if (!silent) {
+      this.loadingState = true;
+      this.errorMsg = '';
+    }
+    try {
+      await FqBackend.get().start(getContext(this));
+      const book: FqQimaoBook = await FqBackend.get().qimaoBook(this.itemId);
+      if (token !== this.loadToken) {
+        return;
+      }
+      if (book.name.length === 0) {
+        if (!silent) {
+          this.errorMsg = '没有取到书籍详情';
+        }
+        return;
+      }
+      this.detail = fqQimaoBookToDetail(book);
+      this.refreshShelfState();
+      FqBrowseStore.record(new FqBrowseItem(this.shelfId(), this.itemKind,
+        book.name, book.coverUrl, Date.now()));
+      let chapters: FqChapter[] = [];
+      try {
+        const toc: FqQimaoToc = await FqBackend.get().qimaoToc(this.itemId);
+        if (token !== this.loadToken) {
+          return;
+        }
+        chapters = toc.toReaderChapters();
+      } catch (error) {
+        // 目录失败不阻断详情展示
+        chapters = [];
+      }
+      this.chapters = chapters;
+      this.previews = new Map<string, string>();
+      this.previewComments = [];
+      this.commentTotal = 0;
+      // 回写详情缓存：下次复进秒开
+      fqDetailCachePut(FQ_QIMAO_CACHE_KIND, this.itemId, new FqDetailCacheEntry(
+        this.detail, this.chapters, this.previews, [], 0));
+    } catch (error) {
+      if (token !== this.loadToken) {
+        return;
+      }
+      if (!silent) {
+        this.errorMsg = fqErrorMessage(error);
+      }
+    } finally {
+      if (token === this.loadToken && !silent) {
+        this.loadingState = false;
+      }
+    }
   }
 
   /** 书旗详情加载（只读来源）：详情 + 目录顺序拉取，目录失败不阻断详情（章节区为空，
@@ -1361,7 +1531,7 @@ export struct DetailPage {
   }
 
   /** force：绕过缓存重新拉取；silent：静默刷新（秒显缓存后后台拉新，
-   * 不展示 loading/错误，失败保持缓存画面）。书旗来源同款缓存秒开 + 静默刷新。 */
+   * 不展示 loading/错误，失败保持缓存画面）。书旗/七猫来源同款缓存秒开 + 静默刷新。 */
   private async load(force: boolean = false, silent: boolean = false): Promise<void> {
     if (this.shuqiMode) {
       // 书旗详情缓存命中：五块状态回填秒开 + 后台静默刷新
@@ -1384,6 +1554,29 @@ export struct DetailPage {
         }
       }
       await this.loadShuqi(silent);
+      return;
+    }
+    if (this.qimaoMode) {
+      // 七猫详情缓存命中：五块状态回填秒开 + 后台静默刷新
+      // （qimao_book 虚拟 kind 隔离，防纯数字 bookId 与番茄撞号）
+      if (!force && !silent) {
+        const cached: FqDetailCacheEntry | null = fqDetailCacheGet(FQ_QIMAO_CACHE_KIND, this.itemId);
+        if (cached !== null) {
+          this.detail = cached.detail;
+          this.chapters = cached.chapters;
+          this.previews = cached.previews;
+          this.previewComments = cached.previewComments;
+          this.commentTotal = cached.commentTotal;
+          this.errorMsg = '';
+          this.loadingState = false;
+          this.refreshShelfState();
+          FqBrowseStore.record(new FqBrowseItem(this.shelfId(), this.itemKind,
+            cached.detail.title, cached.detail.cover, Date.now()));
+          this.load(true, true);
+          return;
+        }
+      }
+      await this.loadQimao(silent);
       return;
     }
     if (this.itemId.length === 0) {

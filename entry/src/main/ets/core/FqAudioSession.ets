@@ -49,6 +49,7 @@ import {
 } from '../model/FqAudioModels';
 import { fqMergeToneVoices, fqUniqueTones } from './FqAudioParser';
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../model/FqShuqiModels';
+import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../model/FqQimaoModels';
 
 const TAG: string = 'FqAudioSession';
 
@@ -313,6 +314,8 @@ export class FqAudioSession {
     const isLocalBook: boolean = FqLocalBookStore.isLocalBookId(bookId);
     // 书旗只读来源：无在线音源/装饰数据，强制走离线朗读（正文 shuqiChapterText + 章节缓存回退）
     const isShuqiBook: boolean = fqIsShuqiBookId(bookId);
+    // 七猫只读来源：无在线音源/装饰数据，强制走离线朗读（正文 qimaoChapterText + 章节缓存回退）
+    const isQimaoBook: boolean = fqIsQimaoBookId(bookId);
     this.hasSession = true;
     this.bookId = bookId;
     this.tab = tab;
@@ -360,6 +363,10 @@ export class FqAudioSession {
         // 书旗分享/流转目标端直达：无预载目录时拉书旗目录兜底
         const toc: FqShuqiToc = await FqBackend.get().shuqiToc(fqShuqiRawBookId(bookId));
         chapters = toc.toReaderChapters();
+      } else if (isQimaoBook) {
+        // 七猫分享/流转目标端直达：无预载目录时拉七猫目录兜底
+        const toc: FqQimaoToc = await FqBackend.get().qimaoToc(fqQimaoRawBookId(bookId));
+        chapters = toc.toReaderChapters();
       } else {
         chapters = await FqBackend.get().directoryChapters(bookId, tab);
       }
@@ -402,8 +409,8 @@ export class FqAudioSession {
       }
       autoplay = !completed;
     }
-    if (isLocalBook || isShuqiBook) {
-      // 本地书/书旗：跳过在线装饰（音色/相关作品），只装封面像素；强制离线朗读续读
+    if (isLocalBook || isShuqiBook || isQimaoBook) {
+      // 本地书/书旗/七猫：跳过在线装饰（音色/相关作品），只装封面像素；强制离线朗读续读
       this.ttsMode = true;
       this.ttsVoicePerson = FqAppSettingsStore.getTtsPerson();
       this.rate = FqAppSettingsStore.getTtsRate();
@@ -855,8 +862,9 @@ export class FqAudioSession {
     if (!this.hasSession || !this.ttsMode) {
       return;
     }
-    // 本地书/书旗无在线音源：不切回在线
-    if (FqLocalBookStore.isLocalBookId(this.bookId) || fqIsShuqiBookId(this.bookId)) {
+    // 本地书/书旗/七猫无在线音源：不切回在线
+    if (FqLocalBookStore.isLocalBookId(this.bookId) || fqIsShuqiBookId(this.bookId)
+      || fqIsQimaoBookId(this.bookId)) {
       return;
     }
     this.stopTtsSpeak();
@@ -1059,6 +1067,24 @@ export class FqAudioSession {
       try {
         const text: string = await FqBackend.get().shuqiChapterText(
           fqShuqiRawBookId(this.bookId), chapter.itemId);
+        if (text.trim().length === 0) {
+          throw new Error('本章暂无正文，无法离线朗读');
+        }
+        FqChapterCacheStore.write(this.bookId, chapter.itemId, chapter.title, text);
+        return text;
+      } catch (error) {
+        const cached: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
+        if (cached.trim().length > 0) {
+          return cached;
+        }
+        throw new Error(fqErrorMessage(error));
+      }
+    }
+    if (fqIsQimaoBookId(this.bookId)) {
+      // 七猫：正文 qimaoChapterText，成功写章节缓存（'qimao:' 键与阅读页共享），失败回退缓存
+      try {
+        const text: string = await FqBackend.get().qimaoChapterText(
+          fqQimaoRawBookId(this.bookId), chapter.itemId);
         if (text.trim().length === 0) {
           throw new Error('本章暂无正文，无法离线朗读');
         }

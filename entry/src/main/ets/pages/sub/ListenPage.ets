@@ -25,6 +25,7 @@ import { fqAudioSession, FqChapterOpenOptions, FqTtsVoice } from '../../core/FqA
 import { FqAudioTone, FqRelatedWork, FqSubtitleTrack, fqSubtitleStartSec } from '../../model/FqAudioModels';
 import { FqChapter, FqCacheTaskView } from '../../model/FqModels';
 import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
+import { fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
@@ -180,11 +181,12 @@ export struct ListenPage {
     return tick >= 0 && FqShelfStore.contains(fqAudioSession.bookId);
   }
 
-  /** 仅离线朗读来源（本地导入书 / 书旗）：无在线音源/书架/下载/章评，不可切回在线。 */
+  /** 仅离线朗读来源（本地导入书 / 书旗 / 七猫）：无在线音源/书架/下载/章评，不可切回在线。 */
   @Computed
   get ttsOnly(): boolean {
     return FqLocalBookStore.isLocalBookId(fqAudioSession.bookId)
-      || fqIsShuqiBookId(fqAudioSession.bookId);
+      || fqIsShuqiBookId(fqAudioSession.bookId)
+      || fqIsQimaoBookId(fqAudioSession.bookId);
   }
 
   /** 播放中（控制排图标）。 */
@@ -1597,6 +1599,23 @@ export struct ListenPage {
       ReaderNavParams.presetChapters = fqAudioSession.chapters;
       ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
         return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
+      };
+      NavPathUtils.replace(ROUTE_READER2);
+      return;
+    }
+    if (fqIsQimaoBookId(fqAudioSession.bookId)) {
+      // 七猫：只读阅读页跟读（qimao 前缀 id + 预载目录 + 注入正文加载器）
+      const rawBookId: string = fqQimaoRawBookId(fqAudioSession.bookId);
+      ReaderNavParams.id = fqAudioSession.bookId;
+      ReaderNavParams.kind = 'book';
+      ReaderNavParams.title = fqAudioSession.title;
+      ReaderNavParams.cover = fqAudioSession.cover;
+      ReaderNavParams.chapterIndex = fqAudioSession.index;
+      ReaderNavParams.listenAlong = true;
+      ReaderNavParams.readOnly = true;
+      ReaderNavParams.presetChapters = fqAudioSession.chapters;
+      ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
+        return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
       };
       NavPathUtils.replace(ROUTE_READER2);
       return;

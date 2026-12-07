@@ -31,6 +31,8 @@ export struct AuthorPage {
   @Local headerTitle: string = '作者';
   /** 书旗来源：无作者端点，shuqiSearch(作者名) 聚合作品，复用本页 UI。 */
   private shuqiMode: boolean = false;
+  /** 七猫来源：无作者端点，qimaoSearch(作者名) 聚合作品，复用本页 UI。 */
+  private qimaoMode: boolean = false;
   private authorId: string = '';
   private fallbackName: string = '';
   private avatarUrl: string = '';
@@ -42,6 +44,8 @@ export struct AuthorPage {
   aboutToAppear(): void {
     this.shuqiMode = AuthorNavParams.shuqi;
     AuthorNavParams.shuqi = false;
+    this.qimaoMode = AuthorNavParams.qimao;
+    AuthorNavParams.qimao = false;
     this.authorId = AuthorNavParams.authorId;
     this.fallbackName = AuthorNavParams.fallbackName;
     this.avatarUrl = AuthorNavParams.avatar;
@@ -219,6 +223,10 @@ export struct AuthorPage {
       this.loadShuqiAuthor();
       return;
     }
+    if (this.qimaoMode) {
+      this.loadQimaoAuthor();
+      return;
+    }
     if (this.authorId.length === 0) {
       this.loadingState = false;
       this.errorMsg = '作者信息不可用';
@@ -267,6 +275,43 @@ export struct AuthorPage {
     this.loadingState = true;
     this.errorMsg = '';
     FqBackend.get().shuqiSearch(author).then((items: FqMediaItem[]): void => {
+      if (token !== this.loadToken) {
+        return;
+      }
+      const works: FqAuthorWork[] = [];
+      for (const item of items) {
+        if (item.id.length === 0 || item.author.trim() !== author) {
+          continue;
+        }
+        works.push(new FqAuthorWork(item.id, item.title, item.cover, item.intro, '', -1, 0, ''));
+      }
+      this.profile = new FqAuthorProfile('', author, '', '', '', 0, works.length, works);
+      this.loadingState = false;
+    }).catch((error: BusinessError): void => {
+      if (token !== this.loadToken) {
+        return;
+      }
+      this.loadingState = false;
+      this.errorMsg = fqErrorMessage(error);
+    });
+  }
+
+  /**
+   * 七猫作者主页：七猫无作者端点，qimaoSearch(作者名) 结果按作者精确过滤聚合
+   * （无头像/等级/粉丝数据，仅笔名 + N 部作品 + 3 列封面网格，UI 与番茄作者主页一致）。
+   */
+  private loadQimaoAuthor(): void {
+    const author: string = this.fallbackName.trim();
+    if (author.length === 0) {
+      this.loadingState = false;
+      this.errorMsg = '作者信息不可用';
+      return;
+    }
+    this.loadToken += 1;
+    const token: number = this.loadToken;
+    this.loadingState = true;
+    this.errorMsg = '';
+    FqBackend.get().qimaoSearch(author).then((items: FqMediaItem[]): void => {
       if (token !== this.loadToken) {
         return;
       }
@@ -347,6 +392,15 @@ export struct AuthorPage {
       DetailNavParams.title = item.title;
       DetailNavParams.cover = item.cover;
       DetailNavParams.shuqi = true;
+      NavPathUtils.push(ROUTE_DETAIL);
+      return;
+    }
+    if (this.qimaoMode) {
+      DetailNavParams.id = item.id;
+      DetailNavParams.kind = 'book';
+      DetailNavParams.title = item.title;
+      DetailNavParams.cover = item.cover;
+      DetailNavParams.qimao = true;
       NavPathUtils.push(ROUTE_DETAIL);
       return;
     }
