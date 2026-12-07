@@ -50,7 +50,7 @@
  * - videoDanmakuOn：弹幕开关（默认开 = fqapp DanmakuPreference key_enable_danmaku_by_user；
  *   播放设置弹幕开关切换即写入，下次进页沿用）；
  * - videoPlaybackRate：视频倍速（默认 1.0；fqapp PlayerPreferences player_playback_rate，
- *   0.5-2.0 与倍速滑杆范围一致，播放页/听剧页共用一份）。
+ *   0.5-3.0 与倍速滑杆范围一致，播放页/听剧页共用一份）。
  * - videoFillScreen：画面铺满（默认关 = 原始比例留黑边；开 = 全屏画面矩形 cover 撑满裁溢出，
  *   无黑边不变形；全屏底部「铺满」菜单切换）。
  * - addShelfPickGroup：加入书架时可选分组（默认关）：开 = 各「加入书架」入口先弹分组选择
@@ -135,7 +135,7 @@ export const FQ_DANMAKU_ALPHA_MAX_PERCENT: number = 100;
 /** 视频倍速下限（与播放设置倍速滑杆最小档一致）。 */
 export const FQ_VIDEO_PLAYBACK_RATE_MIN: number = 0.5;
 /** 视频倍速上限（与播放设置倍速滑杆最大档一致）。 */
-export const FQ_VIDEO_PLAYBACK_RATE_MAX: number = 2.0;
+export const FQ_VIDEO_PLAYBACK_RATE_MAX: number = 3.0;
 /**
  * 视频清晰度偏好档名白名单（'' = 跟随默认最高可用档）。
  * 与后端档名映射一致（短边像素映射 360P~4K）；decode 校验与 store 钳制共用。

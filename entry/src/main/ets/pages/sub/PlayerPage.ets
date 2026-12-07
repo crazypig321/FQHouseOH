@@ -129,14 +129,14 @@ import { appState } from '../../entryability/AppState';
 const FQ_STORY_BOTTOM_INSET: number = 163;
 /** 全屏控件自动隐藏延时（官方横屏 3s，_scheduleHide）。 */
 const FQ_FS_HIDE_MS: number = 3000;
-/** 播放设置倍速滑杆范围与步进（0.5-2.0、步进 0.25）。 */
+/** 播放设置倍速滑杆范围与步进（0.5-3.0、步进 0.25）。 */
 const FQ_SPEED_MIN: number = 0.5;
-const FQ_SPEED_MAX: number = 2.0;
+const FQ_SPEED_MAX: number = 3.0;
 const FQ_SPEED_STEP: number = 0.25;
-/** 倍速滑杆断点档数（0.5-2.0 步进 0.25，共 7 档）。 */
-const FQ_SPEED_STEP_COUNT: number = 7;
+/** 倍速滑杆断点档数（0.5-3.0 步进 0.25，共 11 档）。 */
+const FQ_SPEED_STEP_COUNT: number = 11;
 
-/** 倍速滑杆断点值（0.5 → 2.0 步进 0.25）。 */
+/** 倍速滑杆断点值（0.5 → 3.0 步进 0.25）。 */
 function fqSpeedSteps(): number[] {
   const steps: number[] = [];
   for (let i: number = 0; i < FQ_SPEED_STEP_COUNT; i++) {
@@ -4151,7 +4151,7 @@ export struct PlayerPage {
     }, 0);
   }
 
-  /** 全屏底部倍速按钮：公共 FqMenu 档位直选（0.5-2.0 步进 0.25，
+  /** 全屏底部倍速按钮：公共 FqMenu 档位直选（0.5-3.0 步进 0.25，
    *  当前档尾勾标识；选中即提交 mpv，无需打开播放设置半模态）。
    *  菜单打开期间暂停控件自动隐藏（关闭后恢复空闲计时）。 */
   private openSpeedMenu(): void {

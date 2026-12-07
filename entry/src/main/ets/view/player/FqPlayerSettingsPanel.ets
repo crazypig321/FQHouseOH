@@ -13,19 +13,19 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 const FQ_SETTINGS_HWDEC_ANCHOR_ID: string = 'player_settings_hwdec_anchor';
 /** 铺满屏幕菜单锚点（右侧当前值 + 箭头）。 */
 const FQ_SETTINGS_FILL_ANCHOR_ID: string = 'player_settings_fill_anchor';
-/** 播放设置倍速滑杆范围与步进（0.5-2.0、步进 0.25）。 */
+/** 播放设置倍速滑杆范围与步进（0.5-3.0、步进 0.25）。 */
 const FQ_SPEED_MIN: number = 0.5;
-const FQ_SPEED_MAX: number = 2.0;
+const FQ_SPEED_MAX: number = 3.0;
 const FQ_SPEED_STEP: number = 0.25;
-/** 倍速滑杆断点档数（0.5-2.0 步进 0.25，共 7 档）。 */
-const FQ_SPEED_STEP_COUNT: number = 7;
+/** 倍速滑杆断点档数（0.5-3.0 步进 0.25，共 11 档）。 */
+const FQ_SPEED_STEP_COUNT: number = 11;
 /** 深色宿主卡片底/分隔线/滑杆轨道/次级文本。 */
 const FQ_DARK_CARD_BG: string = '#26FFFFFF';
 const FQ_DARK_DIVIDER: string = '#1FFFFFFF';
 const FQ_DARK_TRACK: string = '#33FFFFFF';
 const FQ_DARK_TERTIARY_TEXT: string = '#99FFFFFF';
 
-/** 倍速滑杆断点值（0.5 → 2.0 步进 0.25）。 */
+/** 倍速滑杆断点值（0.5 → 3.0 步进 0.25）。 */
 function fqSpeedSteps(): number[] {
   const steps: number[] = [];
   for (let i: number = 0; i < FQ_SPEED_STEP_COUNT; i++) {
