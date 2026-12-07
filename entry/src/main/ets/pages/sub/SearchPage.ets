@@ -15,7 +15,7 @@ import { FqMediaDataSource } from '../../core/FqMediaDataSource';
 import { FqItemCard } from '../../view/FqItemCard';
 import { DetailNavParams, fqPushBookOrDetail, ROUTE_DETAIL, SearchNavParams } from '../../model/FqNavModels';
 import { FqShuqiBook, fqIsShuqiItem, fqShuqiIdFromSearch, FQ_SHUQI_BOOK_ID_PREFIX } from '../../model/FqShuqiModels';
-import { FqQimaoBook, fqIsQimaoItem, fqQimaoIdFromSearch, FQ_QIMAO_BOOK_ID_PREFIX } from '../../model/FqQimaoModels';
+import { FqQimaoBook, FqQimaoSearchPage, fqIsQimaoItem, fqQimaoIdFromSearch, FQ_QIMAO_BOOK_ID_PREFIX } from '../../model/FqQimaoModels';
 import { FQ_DIRECT_READ_GLOBAL } from '../../core/FqAppSettingsStore';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonSearch, CommonLoading } from '../../view/CommonCom';
@@ -97,6 +97,8 @@ export struct SearchPage {
   private idItem: FqMediaItem | null = null;
   private hasMore: boolean = false;
   private nextOffset: number = 0;
+  /** 七猫下一页游标（上游 meta.next_page；0 = 没有下一页）。 */
+  private qimaoNextPage: number = 0;
   private seen: Set<string> = new Set<string>();
   private loadToken: number = 0;
   /** 高分排序链式拉取进行中（防重入；切筛选/分类/来源时每轮重校验自然中断）。 */
@@ -128,6 +130,7 @@ export struct SearchPage {
       titleBarOp: this.titleBarOp,
       scroller: this.scroller,
       doubleTapToTop: true,
+      scrollToTopYOffset: - appState.topRect - FQ_SEARCH_TOP_INSET,
       isSearchBarScroller: false,
     }) {
       Stack({ alignContent: Alignment.Top }) {
@@ -642,7 +645,7 @@ export struct SearchPage {
     if (source === FQ_SOURCE_SHUQI) {
       this.loadShuqi();
     } else if (source === FQ_SOURCE_QIMAO) {
-      this.loadQimao();
+      this.loadQimao(true);
     } else {
       this.load();
     }
@@ -655,6 +658,7 @@ export struct SearchPage {
     this.errorMsg = '';
     this.seen.clear();
     this.nextOffset = 0;
+    this.qimaoNextPage = 0;
     this.hasMore = false;
     this.loadToken += 1;
   }
@@ -763,7 +767,7 @@ export struct SearchPage {
     } else if (this.sourceKind === FQ_SOURCE_SHUQI) {
       this.loadShuqi();
     } else if (this.sourceKind === FQ_SOURCE_QIMAO) {
-      this.loadQimao();
+      this.loadQimao(true);
     } else {
       this.load();
     }
@@ -778,7 +782,7 @@ export struct SearchPage {
     if (this.sourceKind === FQ_SOURCE_SHUQI) {
       this.loadShuqi();
     } else if (this.sourceKind === FQ_SOURCE_QIMAO) {
-      this.loadQimao();
+      this.loadQimao(true);
     } else {
       this.load();
     }
@@ -911,34 +915,39 @@ export struct SearchPage {
     return book.bookId.length > 0 ? book.toMediaItem() : null;
   }
 
-  /** 七猫搜索（单次返回全量、无分页）：纯数字查询并行做 ID 直查命中置顶
-   *  （七猫 bookId 短、无长度特征，数字书名仍可关键词搜到）。 */
-  private async loadQimao(): Promise<void> {
+  /** 七猫搜索（上游按页返回 ~10 条/页，meta.next_page 游标驱动「加载更多」）：
+   *  reset=true 首搜拉第 1 页（纯数字查询并行做 ID 直查命中置顶——七猫 bookId 短、
+   *  无长度特征，数字书名仍可关键词搜到）；reset=false 翻下一页（游标失效即停）。 */
+  private async loadQimao(reset: boolean): Promise<void> {
     const query: string = this.submittedQuery;
     if (query.length === 0) {
       return;
     }
+    const page: number = reset ? 1 : this.qimaoNextPage;
+    if (!reset && page <= 1) {
+      return;
+    }
     const token: number = ++this.loadToken;
     this.loadingState = true;
-    this.loadingMore = false;
+    this.loadingMore = !reset;
     this.errorMsg = '';
     try {
       await FqBackend.get().start(getContext(this));
-      const searchTask: Promise<FqMediaItem[]> = FqBackend.get().qimaoSearch(query);
-      const directTask: Promise<FqMediaItem | null> = /^[0-9]+$/.test(query) && /[1-9]/.test(query)
+      const searchTask: Promise<FqQimaoSearchPage> = FqBackend.get().qimaoSearch(query, page);
+      const directTask: Promise<FqMediaItem | null> = reset && /^[0-9]+$/.test(query) && /[1-9]/.test(query)
         ? this.lookupQimaoById(query).catch((): FqMediaItem | null => null)
         : Promise.resolve<FqMediaItem | null>(null);
       const direct: FqMediaItem | null = await directTask;
-      const items: FqMediaItem[] = await searchTask;
+      const result: FqQimaoSearchPage = await searchTask;
       if (token !== this.loadToken) {
         return;
       }
       const fresh: FqMediaItem[] = [];
-      if (direct !== null && direct.id.length > 0) {
+      if (reset && direct !== null && direct.id.length > 0) {
         this.seen.add(`${direct.kind}:${direct.id}`);
         fresh.push(direct);
       }
-      for (const item of items) {
+      for (const item of result.items) {
         if (item.id.length === 0) {
           continue;
         }
@@ -951,12 +960,14 @@ export struct SearchPage {
       }
       this.allItems = this.allItems.concat(fresh);
       this.applyFilters();
-      this.hasMore = false;
+      // 游标严格前进才继续翻页（末页上游可能不再回填 next_page）
+      this.qimaoNextPage = result.nextPage > page ? result.nextPage : 0;
+      this.hasMore = this.qimaoNextPage > 0;
     } catch (error) {
       if (token !== this.loadToken) {
         return;
       }
-      FqLog.w('search', `七猫搜索「${query}」加载失败: ${fqErrorMessage(error)}`);
+      FqLog.w('search', `七猫搜索「${query}」(第${page}页)加载失败: ${fqErrorMessage(error)}`);
       this.errorMsg = fqErrorMessage(error);
     } finally {
       if (token === this.loadToken) {
@@ -977,6 +988,10 @@ export struct SearchPage {
 
   private loadMore(): void {
     if (this.idQuery.length > 0 || !this.hasMore || this.loadingMore || this.loadingState) {
+      return;
+    }
+    if (this.sourceKind === FQ_SOURCE_QIMAO) {
+      this.loadQimao(false);
       return;
     }
     this.load();

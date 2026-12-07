@@ -81,10 +81,11 @@ import {
 } from '../model/FqShuqiModels';
 import {
   FqQimaoBook,
+  FqQimaoSearchPage,
   FqQimaoToc,
   fqParseQimaoBook,
   fqParseQimaoChapterText,
-  fqParseQimaoSearch,
+  fqParseQimaoSearchPage,
   fqParseQimaoToc,
 } from '../model/FqQimaoModels';
 
@@ -544,11 +545,11 @@ export class FqBackend {
   // 七猫数据源（/api/v1/qimao/*，只读第三方源；rust 原生实现，无上游 fqapp 对应）
   // ---------------------------------------------------------------------------
 
-  /** 七猫搜索（/api/v1/qimao/search；单次返回全量，服务端不支持分页）。 */
-  public async qimaoSearch(key: string): Promise<FqMediaItem[]> {
-    const query: string = `key=${encodeURIComponent(key)}`;
+  /** 七猫搜索（/api/v1/qimao/search；上游按页返回 ~10 条/页，nextPage 游标 > 0 表示可加载更多）。 */
+  public async qimaoSearch(key: string, page: number): Promise<FqQimaoSearchPage> {
+    const query: string = `key=${encodeURIComponent(key)}&page=${page > 0 ? page : 1}`;
     const payload: Record<string, Object> = await this.getJson('/api/v1/qimao/search', query);
-    return fqParseQimaoSearch(payload);
+    return fqParseQimaoSearchPage(payload);
   }
 
   /** 七猫书籍详情（/api/v1/qimao/book）。 */

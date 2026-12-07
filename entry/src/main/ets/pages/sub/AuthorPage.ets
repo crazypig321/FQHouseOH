@@ -9,6 +9,7 @@
 
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqAuthorProfile, FqAuthorWork, FqMediaItem } from '../../model/FqModels';
+import { FqQimaoSearchPage } from '../../model/FqQimaoModels';
 import { FqMediaCard } from '../../view/FqMediaCard';
 import { AuthorNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { CommonNav } from '../../view/CommonNav';
@@ -311,12 +312,12 @@ export struct AuthorPage {
     const token: number = this.loadToken;
     this.loadingState = true;
     this.errorMsg = '';
-    FqBackend.get().qimaoSearch(author).then((items: FqMediaItem[]): void => {
+    FqBackend.get().qimaoSearch(author, 1).then((result: FqQimaoSearchPage): void => {
       if (token !== this.loadToken) {
         return;
       }
       const works: FqAuthorWork[] = [];
-      for (const item of items) {
+      for (const item of result.items) {
         if (item.id.length === 0 || item.author.trim() !== author) {
           continue;
         }
