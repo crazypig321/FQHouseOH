@@ -5,7 +5,7 @@
  * 封面卡（集名/剧名，整卡开目录）/ 状态行 / 进度排（-15s/拖动条/+15s）/
  * 控制排（目录/上一集/播放/下一集/定时）。
  * 语速调节移至标题栏右上角菜单（speed_multiple 图标），sheet 样式对齐
- * 视频页播放设置（FqSettingRow + 滑杆 0.5-2.0 步进 0.25 + 档位标签）。
+ * 视频页播放设置（FqSettingRow + 滑杆 0.5-3.0 步进 0.25 + 档位标签）。
  * 定时关闭（分钟档/播完本集）页面级实现，复用 1s tick 倒计时，
  * 「播完本集」在 onEpisodeEnd 拦截自动连播。
  * 已看与续播直接写 FqWatchedStore（与播放页同键，退出后播放页按听到的
@@ -40,12 +40,12 @@ import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDes
 /** 定时分钟档（对齐听书页 -1/15/30/60）。 */
 const FQ_SLEEP_MINUTES: number[] = [15, 30, 60];
 
-/** 语速滑杆范围与步进（对齐视频页设置 sheet：0.5-2.0、步进 0.25）。 */
+/** 语速滑杆范围与步进（对齐视频页设置 sheet：0.5-3.0、步进 0.25）。 */
 const FQ_SPEED_MIN: number = 0.5;
-const FQ_SPEED_MAX: number = 2.0;
+const FQ_SPEED_MAX: number = 3.0;
 const FQ_SPEED_STEP: number = 0.25;
-/** 语速滑杆断点档数（0.5-2.0 步进 0.25，共 7 档）。 */
-const FQ_SPEED_STEP_COUNT: number = 7;
+/** 语速滑杆断点档数（0.5-3.0 步进 0.25，共 11 档）。 */
+const FQ_SPEED_STEP_COUNT: number = 11;
 
 /** 标题栏高度（对齐听书页避让）。 */
 const FQ_LISTEN_TOP_INSET: number = 56;
@@ -70,7 +70,7 @@ function fqFormatClock(seconds: number): string {
   return `${minutes}:${rest < 10 ? '0' : ''}${rest}`;
 }
 
-/** 语速滑杆断点值（0.5 → 2.0 步进 0.25）。 */
+/** 语速滑杆断点值（0.5 → 3.0 步进 0.25）。 */
 function fqSpeedSteps(): number[] {
   const steps: number[] = [];
   for (let i: number = 0; i < FQ_SPEED_STEP_COUNT; i++) {
@@ -634,7 +634,7 @@ export struct ListenVideoPage {
 
   /**
    * 语速调节（样式对齐视频页播放设置 sheet：公共 FqSettingRow +
-   * 滑杆 0.5-2.0 步进 0.25 + 断点档位标签；拖动实时预览，松手提交 mpv）。
+    * 滑杆 0.5-3.0 步进 0.25 + 断点档位标签；拖动实时预览，松手提交 mpv）。
    */
   @Builder
   private RatesSheetBuilder() {

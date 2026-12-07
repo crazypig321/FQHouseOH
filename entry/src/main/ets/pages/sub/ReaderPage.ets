@@ -436,7 +436,7 @@ export struct ReaderPage {
       if (this.chapterLoader === null) {
         const rawShuqiBookId: string = fqShuqiRawBookId(this.bookId);
         this.chapterLoader = (chapter: FqChapter): Promise<string> => {
-          return FqBackend.get().shuqiChapterText(rawShuqiBookId, chapter.itemId);
+          return FqBackend.get().shuqiChapterText(rawShuqiBookId, chapter.itemId, chapter.title);
         };
       }
     }
@@ -446,7 +446,7 @@ export struct ReaderPage {
       if (this.chapterLoader === null) {
         const rawQimaoBookId: string = fqQimaoRawBookId(this.bookId);
         this.chapterLoader = (chapter: FqChapter): Promise<string> => {
-          return FqBackend.get().qimaoChapterText(rawQimaoBookId, chapter.itemId);
+          return FqBackend.get().qimaoChapterText(rawQimaoBookId, chapter.itemId, chapter.title);
         };
       }
     }

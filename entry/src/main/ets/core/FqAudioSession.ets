@@ -1066,7 +1066,7 @@ export class FqAudioSession {
       // 书旗：正文 shuqiChapterText，成功写章节缓存（'shuqi:' 键与阅读页共享），失败回退缓存
       try {
         const text: string = await FqBackend.get().shuqiChapterText(
-          fqShuqiRawBookId(this.bookId), chapter.itemId);
+          fqShuqiRawBookId(this.bookId), chapter.itemId, chapter.title);
         if (text.trim().length === 0) {
           throw new Error('本章暂无正文，无法离线朗读');
         }
@@ -1084,7 +1084,7 @@ export class FqAudioSession {
       // 七猫：正文 qimaoChapterText，成功写章节缓存（'qimao:' 键与阅读页共享），失败回退缓存
       try {
         const text: string = await FqBackend.get().qimaoChapterText(
-          fqQimaoRawBookId(this.bookId), chapter.itemId);
+          fqQimaoRawBookId(this.bookId), chapter.itemId, chapter.title);
         if (text.trim().length === 0) {
           throw new Error('本章暂无正文，无法离线朗读');
         }

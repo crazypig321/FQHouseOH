@@ -1598,7 +1598,7 @@ export struct ListenPage {
       ReaderNavParams.readOnly = true;
       ReaderNavParams.presetChapters = fqAudioSession.chapters;
       ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-        return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
+        return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId, chapter.title);
       };
       NavPathUtils.replace(ROUTE_READER2);
       return;
@@ -1615,7 +1615,7 @@ export struct ListenPage {
       ReaderNavParams.readOnly = true;
       ReaderNavParams.presetChapters = fqAudioSession.chapters;
       ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-        return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
+        return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId, chapter.title);
       };
       NavPathUtils.replace(ROUTE_READER2);
       return;

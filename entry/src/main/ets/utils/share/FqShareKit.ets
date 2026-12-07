@@ -810,7 +810,7 @@ export class FqShareKit {
     ReaderNavParams.readOnly = true;
     ReaderNavParams.presetChapters = chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-      return FqBackend.get().shuqiChapterText(rawId, chapter.itemId);
+      return FqBackend.get().shuqiChapterText(rawId, chapter.itemId, chapter.title);
     };
     ReaderNavParams.initialDomPos = initialDomPos;
     NavPathUtils.push(ROUTE_READER2);
@@ -843,7 +843,7 @@ export class FqShareKit {
     ReaderNavParams.readOnly = true;
     ReaderNavParams.presetChapters = chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-      return FqBackend.get().qimaoChapterText(rawId, chapter.itemId);
+      return FqBackend.get().qimaoChapterText(rawId, chapter.itemId, chapter.title);
     };
     ReaderNavParams.initialDomPos = initialDomPos;
     NavPathUtils.push(ROUTE_READER2);

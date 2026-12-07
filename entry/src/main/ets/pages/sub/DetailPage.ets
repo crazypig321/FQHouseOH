@@ -1232,12 +1232,12 @@ export struct DetailPage {
     const rawBookId: string = this.itemId;
     const shuqiLoader: ((chapter: FqChapter) => Promise<string>) | undefined = this.shuqiMode
       ? (chapter: FqChapter): Promise<string> => {
-        return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
+        return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId, chapter.title);
       }
       : undefined;
     const qimaoLoader: ((chapter: FqChapter) => Promise<string>) | undefined = this.qimaoMode
       ? (chapter: FqChapter): Promise<string> => {
-        return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
+        return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId, chapter.title);
       }
       : undefined;
     const bookId: string = this.shuqiMode
@@ -1340,7 +1340,7 @@ export struct DetailPage {
     ReaderNavParams.readOnly = true;
     ReaderNavParams.presetChapters = chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-      return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
+      return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId, chapter.title);
     };
     NavPathUtils.push(ROUTE_READER2);
   }
@@ -1381,7 +1381,7 @@ export struct DetailPage {
     ReaderNavParams.readOnly = true;
     ReaderNavParams.presetChapters = chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-      return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
+      return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId, chapter.title);
     };
     NavPathUtils.push(ROUTE_READER2);
   }

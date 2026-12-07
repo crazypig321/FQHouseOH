@@ -20,7 +20,7 @@ import {   fqParseAuthorProfile, fqParseBookComments, fqParseBookDetail, fqParse
   fqParseDanmaku, fqParseDirectory, fqParseEpisodeComments, fqParseEpisodeSource, fqParseHomepage,
   fqParseHongguoChapters, fqParseHongguoDiscovery, fqParseHongguoItems, fqParseHongguoMedia, fqHongguoQualityHeight,
   fqParseHongguoMap, fqParseParagraphCommentPage, fqParseRankBoard, fqParseRankCatalog,
-  fqParseSearchTabs, fqParseSeriesFeed, fqParseSeriesRelateBook, fqParseRelatedSeries, fqLegacyChapterText, fqNormalizeChapterWithIdx, fqParseNovelChapter,
+  fqParseSearchTabs, fqParseSeriesFeed, fqParseSeriesRelateBook, fqParseRelatedSeries, fqLegacyChapterText, fqNormalizeChapterWithIdx, fqNormalizeChapterText, fqParseNovelChapter,
   fqParseHotSearch,
   fqIsValidMediaId, fqParseMediaIdResult,
   fqParseChapterImages } from './FqParser';
@@ -534,11 +534,14 @@ export class FqBackend {
     return fqParseShuqiToc(payload);
   }
 
-  /** 书旗章节正文（/api/v1/shuqi/chapter；失败抛错，无本地缓存回退）。 */
-  public async shuqiChapterText(bookId: string, chapterId: string): Promise<string> {
+  /** 书旗章节正文（/api/v1/shuqi/chapter；失败抛错，无本地缓存回退）。
+   *  传 chapterTitle 时归一化并把章名插为首行（对齐番茄 chapterTextWithIdx 契约：
+   *  排版引擎把首行渲染为加大加粗章题，正文首段才不会被套标题样式）。 */
+  public async shuqiChapterText(bookId: string, chapterId: string, chapterTitle: string = ''): Promise<string> {
     const query: string = `book_id=${encodeURIComponent(bookId)}&chapter_id=${encodeURIComponent(chapterId)}`;
     const payload: Record<string, Object> = await this.getJson('/api/v1/shuqi/chapter', query);
-    return fqParseShuqiChapterText(payload);
+    const text: string = fqParseShuqiChapterText(payload);
+    return chapterTitle.length > 0 ? fqNormalizeChapterText(text, chapterTitle) : text;
   }
 
   // ---------------------------------------------------------------------------
@@ -566,11 +569,14 @@ export class FqBackend {
     return fqParseQimaoToc(payload);
   }
 
-  /** 七猫章节正文（/api/v1/qimao/chapter；失败抛错，无本地缓存回退）。 */
-  public async qimaoChapterText(bookId: string, chapterId: string): Promise<string> {
+  /** 七猫章节正文（/api/v1/qimao/chapter；失败抛错，无本地缓存回退）。
+   *  传 chapterTitle 时归一化并把章名插为首行（对齐番茄 chapterTextWithIdx 契约：
+   *  排版引擎把首行渲染为加大加粗章题，正文首段才不会被套标题样式）。 */
+  public async qimaoChapterText(bookId: string, chapterId: string, chapterTitle: string = ''): Promise<string> {
     const query: string = `book_id=${encodeURIComponent(bookId)}&chapter_id=${encodeURIComponent(chapterId)}`;
     const payload: Record<string, Object> = await this.getJson('/api/v1/qimao/chapter', query);
-    return fqParseQimaoChapterText(payload);
+    const text: string = fqParseQimaoChapterText(payload);
+    return chapterTitle.length > 0 ? fqNormalizeChapterText(text, chapterTitle) : text;
   }
 
   /** 旧版搜索（/api/search，页码分页：offset=(page-1)*9）。 */

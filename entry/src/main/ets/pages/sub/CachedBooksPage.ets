@@ -322,7 +322,7 @@ export struct CachedBooksPage {
     ReaderNavParams.readOnly = true;
     ReaderNavParams.presetChapters = catalog.chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-      return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
+      return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId, chapter.title);
     };
     NavPathUtils.push(ROUTE_READER2);
   }
@@ -345,7 +345,7 @@ export struct CachedBooksPage {
     ReaderNavParams.readOnly = true;
     ReaderNavParams.presetChapters = catalog.chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
-      return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId);
+      return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId, chapter.title);
     };
     NavPathUtils.push(ROUTE_READER2);
   }
