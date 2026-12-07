@@ -78,7 +78,7 @@ import { FqDialogueSegment, fqDialogueRanges, fqDialogueSegments } from '../../r
 import { FqReaderFlip } from '../../reader/FqReaderFlip';
 import { FqFlipTurnController } from '../../reader/FqFlipTurn';
 import { drawing } from '@kit.ArkGraphics2D';
-import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition } from '../../reader/FqPagination';
+import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition, FqLayoutYieldOptions } from '../../reader/FqPagination';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
 import { fqBubbleIcon } from '../../utils/FqBubbleIcon';
@@ -89,6 +89,19 @@ const FQ_HEADER_PREFIX_RE: RegExp = new RegExp('^第[0-9零一二三四五六七
 /** 眉页前缀剥离（含其后空白），用于提取纯章节名。 */
 const FQ_HEADER_PREFIX_STRIP_RE: RegExp =
   new RegExp('^第[0-9零一二三四五六七八九十百千万]+[章节回卷集话篇]\\s*');
+
+/** 排版节流：每个分片的字符预算（逐段累计，耗尽让出 UI 线程一帧）。
+ *  一章约 2000-6000 字 → 3-8 次让出，墙钟多 ~30ms 换转场/动画期间满帧。 */
+const FQ_LAYOUT_YIELD_CHARS: number = 800;
+
+/** 排版节流让出（setTimeout 0 = 下一个事件循环，UI 线程可渲染一帧）。 */
+function fqYieldToUiFrame(): Promise<void> {
+  return new Promise<void>((resolve: () => void): void => {
+    setTimeout((): void => {
+      resolve();
+    }, 0);
+  });
+}
 
 /** 目录懒加载数据源与目录 Sheet UI 已抽至 view/FqCatalogSheet.ets（与详情页共用）。 */
 
@@ -480,8 +493,11 @@ export struct ReaderPage {
     this.loadToken += 1;
     this.saveProgressNow();
     // 内嵌书架页无 onShown，短读（整书百分比未变）不会触发总线：
-    // 离页强制 +1，保证「最近观看」排序即时刷新
-    fqStoreBus.readerProgressVersion++;
+    // 离页强制 +1，保证「最近观看」排序即时刷新；延迟到 pop 转场（~400ms）后
+    // 触发，避免书架全量重建与退出动画同帧竞争掉帧
+    setTimeout((): void => {
+      fqStoreBus.readerProgressVersion++;
+    }, 400);
     fqReaderSettingsBus.handler = null;
     DialogManager.CloseDialog();
     if (this.clockTimer >= 0) {
@@ -1420,7 +1436,10 @@ export struct ReaderPage {
       if (token !== this.loadToken) {
         return;
       }
-      const layout: FqChapterLayout = this.layoutChapter(index, paragraphs, counts, paraIdx);
+      const layout: FqChapterLayout | null = await this.layoutChapter(index, paragraphs, counts, paraIdx, token);
+      if (layout === null) {
+        return;
+      }
       for (let i: number = 0; i < layout.paragraphs.length; i++) {
         this.verticalSource.append(new FqVerticalTextItem(index, i, layout));
       }
@@ -1599,12 +1618,24 @@ export struct ReaderPage {
     return aligned;
   }
 
-  private layoutChapter(index: number, paragraphs: string[], counts: number[], paraIdx: number[]): FqChapterLayout {
+  /** 章节排版（节流版）：逐段累计字符预算让出 UI 线程，token 失配（换章/重排/离页）
+   *  中止返回 null；分页结果与同步排版逐位一致。 */
+  private async layoutChapter(index: number, paragraphs: string[], counts: number[], paraIdx: number[],
+    token: number): Promise<FqChapterLayout | null> {
     const metrics: FqReaderLayoutMetrics = this.cachedMetrics;
     const engine: FqPaginationEngine = new FqPaginationEngine(this.measureFn());
     // 段评关闭：分页引擎喂全零计数（气泡不参与装页），布局仍保留真实计数供开关回开复用
     const engineCounts: number[] = this.showParagraphComment ? counts : this.zeroCounts(counts.length);
-    const layout: FqChapterLayout = engine.layout(index, paragraphs, metrics, engineCounts);
+    const yieldOptions: FqLayoutYieldOptions = {
+      budgetChars: FQ_LAYOUT_YIELD_CHARS,
+      shouldContinue: (): boolean => token === this.loadToken,
+      yieldFn: fqYieldToUiFrame,
+    };
+    const layout: FqChapterLayout | null =
+      await engine.layout(index, paragraphs, metrics, engineCounts, yieldOptions);
+    if (layout === null) {
+      return null;
+    }
     layout.commentCounts = counts.slice();
     layout.paraIdx = paraIdx.slice();
     return layout;
@@ -1662,7 +1693,7 @@ export struct ReaderPage {
           if (token !== this.loadToken) {
             return;
           }
-          this.nextLayout = this.layoutChapter(nextIndex, paragraphs, counts, paraIdx);
+          this.nextLayout = await this.layoutChapter(nextIndex, paragraphs, counts, paraIdx, token);
         }
       } catch (error) {
         // 邻章预载失败不阻断（跨章时回退整章加载路径）
@@ -1680,7 +1711,7 @@ export struct ReaderPage {
           const paraIdx: number[] = this.alignParaIdx(normalizedPrev.paraIdx, paragraphs.length);
           const counts: number[] = await this.fetchIdeaCounts(prevIndex, paraIdx);
           if (token === this.loadToken) {
-            this.prevLayout = this.layoutChapter(prevIndex, paragraphs, counts, paraIdx);
+            this.prevLayout = await this.layoutChapter(prevIndex, paragraphs, counts, paraIdx, token);
           }
         }
       } catch (error) {
@@ -1689,8 +1720,11 @@ export struct ReaderPage {
     }
   }
 
+  /** 重排串行守卫：排版节流让出后并发重排只有最新一次生效（旧次让出后即作废）。 */
+  private relayoutSerial: number = 0;
+
   /** 配置变化重排：保持当前页首位置（字号/行距/字体/窗口尺寸变化）。 */
-  private relayoutKeepPosition(): void {
+  private async relayoutKeepPosition(): Promise<void> {
     const layout: FqChapterLayout | null = this.curLayout;
     hilog.info(0x0001, 'FqM', `relayout triggered family=${this.readerFontFamily} font=${this.effFontSize()} lh=${this.effLineHeight()} curLayout!=null=${layout !== null}`);
     if (layout === null || layout.pages.length === 0) {
@@ -1699,9 +1733,15 @@ export struct ReaderPage {
     const currentPage: FqReaderPageData | undefined = layout.pages[this.pageIndex];
     const para: number = currentPage !== undefined && currentPage.startPara >= 0 ? currentPage.startPara : 0;
     const char: number = currentPage !== undefined && currentPage.startPara >= 0 ? currentPage.startChar : 0;
+    const serial: number = ++this.relayoutSerial;
+    const token: number = this.loadToken;
     this.cachedMetrics = this.buildMetrics();
-    const relaid: FqChapterLayout = this.layoutChapter(this.chapterIndex, layout.paragraphs,
-      layout.commentCounts, layout.paraIdx);
+    const relaid: FqChapterLayout | null = await this.layoutChapter(this.chapterIndex, layout.paragraphs,
+      layout.commentCounts, layout.paraIdx, token);
+    // 让出期间有更新的一次重排/换章接手：本次作废
+    if (serial !== this.relayoutSerial || relaid === null) {
+      return;
+    }
     this.curLayout = relaid;
     this.pageIndex = fqPageIndexForPosition(relaid.pages, para, char);
     this.shownPageOffset = this.pageIndex;
@@ -3987,8 +4027,8 @@ export struct ReaderPage {
       if (token !== this.loadToken) {
         return;
       }
-      const layout: FqChapterLayout = this.layoutChapter(index, paragraphs, ideaCounts, paraIdx);
-      if (token !== this.loadToken) {
+      const layout: FqChapterLayout | null = await this.layoutChapter(index, paragraphs, ideaCounts, paraIdx, token);
+      if (layout === null || token !== this.loadToken) {
         return;
       }
       this.curLayout = layout;
@@ -4008,7 +4048,13 @@ export struct ReaderPage {
       if (this.flipIndex === 2) {
         this.buildVertical(this.verticalStartPara(domPos));
       }
-      this.preloadNeighbors(token);
+      // 邻章预载延迟：进入阅读页的首章排版紧贴 push 转场，预载排版再叠上去会掉帧；
+      // 延到转场窗口（~400ms）后再启动，转场结束即无缝衔接（预载期间翻章回退整章加载）
+      setTimeout((): void => {
+        if (token === this.loadToken) {
+          this.preloadNeighbors(token);
+        }
+      }, 400);
     } catch (error) {
       if (token === this.loadToken) {
         this.errorMsg = fqErrorMessage(error);

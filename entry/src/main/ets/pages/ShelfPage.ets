@@ -213,6 +213,8 @@ export struct ShelfPage {
   private layoutPref: preferences.Preferences | null = null;
   /** 上一帧分组标签行是否可见（出现/消失翻转检测，驱动滚动补偿）。 */
   private tagsVisibleBefore: boolean = false;
+  /** 去抖刷新排程句柄（-1 = 无排程）。 */
+  private refreshTimer: number = -1;
   /** 已尝试封面匹配的本地书（会话内去重，避免重复搜索）。 */
   private coverMatchTried: Set<string> = new Set<string>();
 
@@ -220,10 +222,23 @@ export struct ShelfPage {
   @Monitor('storeBus.shelfVersion', 'storeBus.browseVersion', 'storeBus.watchedVersion',
     'storeBus.readerProgressVersion', 'storeBus.listenVersion', 'storeBus.shelfGroupVersion')
   onStoreDataChange(): void {
-    this.refreshData();
-    // 分组快照常驻刷新：标签行与管理/归组 sheet 共用
-    this.sheetGroups = FqShelfGroupStore.all().slice();
-    this.compensateTagRowChange();
+    this.scheduleRefresh();
+  }
+
+  /** 总线/onShown 触发刷新的去抖合并：连发事件（退出阅读页时 onShown 与延迟进度总线
+   *  撞车、转场期间的进度连发）重置排程合并为动画结束后的一次重建，避免全量重排
+   *  与 pop 转场同帧竞争掉帧；本页内用户操作仍走 rebuildRows 即时刷新。 */
+  private scheduleRefresh(): void {
+    if (this.refreshTimer >= 0) {
+      clearTimeout(this.refreshTimer);
+    }
+    this.refreshTimer = setTimeout((): void => {
+      this.refreshTimer = -1;
+      this.refreshData();
+      // 分组快照常驻刷新：标签行与管理/归组 sheet 共用
+      this.sheetGroups = FqShelfGroupStore.all().slice();
+      this.compensateTagRowChange();
+    }, 120);
   }
 
   /** 分组标签行从无到有（首个分组创建）时顶部避让突增，滚动补偿避免标签行压住列表内容；
@@ -299,6 +314,10 @@ export struct ShelfPage {
     if (appState.isBatchMode) {
       appState.isBatchMode = false;
     }
+    if (this.refreshTimer >= 0) {
+      clearTimeout(this.refreshTimer);
+      this.refreshTimer = -1;
+    }
   }
 
   build() {
@@ -318,7 +337,9 @@ export struct ShelfPage {
       doubleTapToTop: true,
       scrollToTopYOffset: -this.listTopInset(),
       onShown: (): void => {
-        this.refreshData();
+        // 去抖合并：退出阅读页时 onShown 与延迟进度总线（ReaderPage 离页 +1）撞车，
+        // 直接重建会连续全量重排两次；排程合并为动画结束后一次
+        this.scheduleRefresh();
       },
     }) {
       Stack({ alignContent: Alignment.Top }) {

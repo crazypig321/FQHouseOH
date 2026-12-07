@@ -21,6 +21,18 @@ import { FqChapterLayout, FqPageBubble, FqPageFragment, FqReaderLayoutMetrics,
 /** 文本宽度测量回调：(文本, 字号fp, 字重) → 宽度 px（UIContext.getMeasureUtils().measureText 包装）。 */
 export type FqMeasureFn = (text: string, fontSizeFp: number, fontWeight: string) => number;
 
+/** 节流排版选项：逐段累计字符预算，耗尽让出 UI 线程一帧（进出阅读页转场/翻页满帧）；
+ *  让出后 shouldContinue 为假（换章/重排/离页等 token 失配）时中止排版返回 null。
+ *  分页算法与结果和同步排版逐位一致，纯调度改动。 */
+export interface FqLayoutYieldOptions {
+  /** 每个排版分片的字符预算（累计处理字符数超过即让出一次）。 */
+  budgetChars: number;
+  /** 让出后的继续校验：false = 排版已过期，中止。 */
+  shouldContinue: () => boolean;
+  /** 让出实现（ReaderPage 注入 setTimeout 0）。 */
+  yieldFn: () => Promise<void>;
+}
+
 /** 行首禁则字符（收尾标点不可居行首）。 */
 const FQ_LINE_HEAD_BAN: string = '，。！？；：、…—～·”’』」）］｝》〉';
 
@@ -156,9 +168,11 @@ export class FqPaginationEngine {
   }
 
   /** 章节装页：返回带片段/行/页首位置的完整分页结果（双页模式按栏装页：
-   *  一栏装满切同页下一栏，末栏装满才收页；跨栏段落拆多片段，片段记所属栏）。 */
-  public layout(chapterIndex: number, paragraphs: string[], metrics: FqReaderLayoutMetrics,
-    commentCounts: number[]): FqChapterLayout {
+   *  一栏装满切同页下一栏，末栏装满才收页；跨栏段落拆多片段，片段记所属栏）。
+   *  传 yieldOptions 时逐段节流让出 UI 线程，排版过期（shouldContinue 为假）返回 null；
+   *  不传时行为与同步排版完全一致（仅包一层 Promise）。 */
+  public async layout(chapterIndex: number, paragraphs: string[], metrics: FqReaderLayoutMetrics,
+    commentCounts: number[], yieldOptions?: FqLayoutYieldOptions): Promise<FqChapterLayout | null> {
     const result: FqChapterLayout = new FqChapterLayout(chapterIndex);
     result.paragraphs = paragraphs.slice();
     result.commentCounts = commentCounts.slice();
@@ -170,6 +184,8 @@ export class FqPaginationEngine {
     const contentH: number = metrics.contentHeightPx;
     const lineWidth: number = metrics.columnWidthPx > 0
       ? metrics.columnWidthPx : metrics.contentWidthPx;
+    // 节流记账：剩余字符预算（无 yieldOptions 时恒为 0 跳过让出分支）
+    let budget: number = yieldOptions !== undefined ? yieldOptions.budgetChars : 0;
     for (let para: number = 0; para < paragraphs.length; para++) {
       const text: string = paragraphs[para];
       if (text.length === 0) {
@@ -296,6 +312,17 @@ export class FqPaginationEngine {
             this.bubbleXVp(metrics, column),
             bubbleW / metrics.density));
           used += charge;
+        }
+      }
+      // 节流让出：字符预算耗尽时让出 UI 线程一帧；排版过期（token 失配）中止
+      if (yieldOptions !== undefined) {
+        budget -= text.length;
+        if (budget <= 0) {
+          await yieldOptions.yieldFn();
+          if (!yieldOptions.shouldContinue()) {
+            return null;
+          }
+          budget = yieldOptions.budgetChars;
         }
       }
     }

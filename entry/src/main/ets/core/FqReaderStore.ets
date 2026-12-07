@@ -284,6 +284,9 @@ export class FqReaderStore {
   private static pref: preferences.Preferences | null = null;
   private static settings: FqReaderSettings = new FqReaderSettings();
   private static filesDir: string = '';
+  /** 进度内存缓存（bookId → 进度实例；字段全 readonly 安全共享，写入点同步更新，
+   *  消灭书架重建/阅读页高频读取的重复 getSync + JSON.parse）。 */
+  private static progressCache: Map<string, FqReaderProgress> = new Map<string, FqReaderProgress>();
 
   public static init(context: common.Context): void {
     FqReaderStore.filesDir = context.filesDir;
@@ -1459,6 +1462,10 @@ export class FqReaderStore {
 
   /** 读取单书进度；无记录时 chapterIndex 为 -1。 */
   public static getProgress(bookId: string): FqReaderProgress {
+    const cached: FqReaderProgress | undefined = FqReaderStore.progressCache.get(bookId);
+    if (cached !== undefined) {
+      return cached;
+    }
     const pref: preferences.Preferences | null = FqReaderStore.pref;
     if (pref === null || bookId.length === 0) {
       return new FqReaderProgress(-1, '');
@@ -1496,7 +1503,10 @@ export class FqReaderStore {
       if (typeof updatedAtRaw === 'number' && updatedAtRaw > 0) {
         updatedAt = Math.trunc(updatedAtRaw);
       }
-      return new FqReaderProgress(Math.trunc(chapterIndex), domPos, percent, updatedAt);
+      const progress: FqReaderProgress =
+        new FqReaderProgress(Math.trunc(chapterIndex), domPos, percent, updatedAt);
+      FqReaderStore.progressCache.set(bookId, progress);
+      return progress;
     } catch (error) {
       return new FqReaderProgress(-1, '');
     }
@@ -1516,7 +1526,8 @@ export class FqReaderStore {
     const rec: Record<string, Object> = {};
     rec['chapterIndex'] = chapterIndex;
     rec['domPos'] = domPos;
-    rec['updatedAt'] = updatedAt >= 0 ? Math.trunc(updatedAt) : Date.now();
+    const effUpdatedAt: number = updatedAt >= 0 ? Math.trunc(updatedAt) : Date.now();
+    rec['updatedAt'] = effUpdatedAt;
     if (eff >= 0) {
       rec['percent'] = eff;
     }
@@ -1525,6 +1536,9 @@ export class FqReaderStore {
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });
+      // 内存缓存同步更新（含 updatedAt 语义：0 = 未记录）
+      FqReaderStore.progressCache.set(bookId,
+        new FqReaderProgress(chapterIndex, domPos, eff, effUpdatedAt));
     } catch (error) {
       // 忽略写入失败
     }
