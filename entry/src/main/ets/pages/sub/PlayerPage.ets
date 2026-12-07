@@ -129,20 +129,14 @@ import { appState } from '../../entryability/AppState';
 const FQ_STORY_BOTTOM_INSET: number = 163;
 /** 全屏控件自动隐藏延时（官方横屏 3s，_scheduleHide）。 */
 const FQ_FS_HIDE_MS: number = 3000;
-/** 播放设置倍速滑杆范围与步进（0.5-3.0、步进 0.25）。 */
-const FQ_SPEED_MIN: number = 0.5;
-const FQ_SPEED_MAX: number = 3.0;
-const FQ_SPEED_STEP: number = 0.25;
-/** 倍速滑杆断点档数（0.5-3.0 步进 0.25，共 11 档）。 */
-const FQ_SPEED_STEP_COUNT: number = 11;
+/** 播放设置倍速档位（0.5-2.0 步进 0.25 + 3× 直跳；2×-3× 之间不设中间档）。 */
+const FQ_SPEED_STEPS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
+/** 档位命中容差（±；档位标识高亮判定）。 */
+const FQ_SPEED_MATCH_TOLERANCE: number = 0.125;
 
-/** 倍速滑杆断点值（0.5 → 3.0 步进 0.25）。 */
+/** 倍速滑杆断点值（0.5 → 2.0 步进 0.25 + 3× 直跳档）。 */
 function fqSpeedSteps(): number[] {
-  const steps: number[] = [];
-  for (let i: number = 0; i < FQ_SPEED_STEP_COUNT; i++) {
-    steps.push(FQ_SPEED_MIN + i * FQ_SPEED_STEP);
-  }
-  return steps;
+  return FQ_SPEED_STEPS;
 }
 
 /** 倍速断点显示文案（去尾零，如 0.75× / 1× / 1.5×）。 */
@@ -3021,10 +3015,10 @@ export struct PlayerPage {
     return `${rounded}×`;
   }
 
-  /** 断点倍速高亮判定（当前值取拖动预览优先；半步容差内视为命中该断点）。 */
+  /** 断点倍速高亮判定（当前值取拖动预览优先；容差内视为命中该断点）。 */
   private isCurrentSpeedStep(step: number): boolean {
     const value: number = this.speedPreview >= 0 ? this.speedPreview : this.player.state.speed;
-    return Math.abs(value - step) < FQ_SPEED_STEP / 2;
+    return Math.abs(value - step) < FQ_SPEED_MATCH_TOLERANCE;
   }
 
   // ---------------------------------------------------------------------------
@@ -4151,7 +4145,7 @@ export struct PlayerPage {
     }, 0);
   }
 
-  /** 全屏底部倍速按钮：公共 FqMenu 档位直选（0.5-3.0 步进 0.25，
+  /** 全屏底部倍速按钮：公共 FqMenu 档位直选（0.5-2.0 步进 0.25 + 3× 直跳，
    *  当前档尾勾标识；选中即提交 mpv，无需打开播放设置半模态）。
    *  菜单打开期间暂停控件自动隐藏（关闭后恢复空闲计时）。 */
   private openSpeedMenu(): void {

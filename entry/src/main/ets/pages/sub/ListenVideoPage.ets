@@ -5,7 +5,7 @@
  * 封面卡（集名/剧名，整卡开目录）/ 状态行 / 进度排（-15s/拖动条/+15s）/
  * 控制排（目录/上一集/播放/下一集/定时）。
  * 语速调节移至标题栏右上角菜单（speed_multiple 图标），sheet 样式对齐
- * 视频页播放设置（FqSettingRow + 滑杆 0.5-3.0 步进 0.25 + 档位标签）。
+ * 视频页播放设置（FqSettingRow + 滑杆档位 0.5-2.0 步进 0.25 + 3× 直跳 + 档位标签）。
  * 定时关闭（分钟档/播完本集）页面级实现，复用 1s tick 倒计时，
  * 「播完本集」在 onEpisodeEnd 拦截自动连播。
  * 已看与续播直接写 FqWatchedStore（与播放页同键，退出后播放页按听到的
@@ -40,12 +40,12 @@ import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDes
 /** 定时分钟档（对齐听书页 -1/15/30/60）。 */
 const FQ_SLEEP_MINUTES: number[] = [15, 30, 60];
 
-/** 语速滑杆范围与步进（对齐视频页设置 sheet：0.5-3.0、步进 0.25）。 */
-const FQ_SPEED_MIN: number = 0.5;
-const FQ_SPEED_MAX: number = 3.0;
-const FQ_SPEED_STEP: number = 0.25;
-/** 语速滑杆断点档数（0.5-3.0 步进 0.25，共 11 档）。 */
-const FQ_SPEED_STEP_COUNT: number = 11;
+/** 语速档位（对齐视频页设置 sheet：0.5-2.0 步进 0.25 + 3× 直跳；2×-3× 之间不设中间档）。 */
+const FQ_SPEED_STEPS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
+/** 语速滑杆值 = 档位下标（0..N-1 步进 1；非均匀倍速经下标映射，2× → 3× 直跳）。 */
+const FQ_SPEED_SLIDER_MAX: number = FQ_SPEED_STEPS.length - 1;
+/** 档位命中容差（±；档位标识高亮判定）。 */
+const FQ_SPEED_MATCH_TOLERANCE: number = 0.125;
 
 /** 标题栏高度（对齐听书页避让）。 */
 const FQ_LISTEN_TOP_INSET: number = 56;
@@ -70,13 +70,23 @@ function fqFormatClock(seconds: number): string {
   return `${minutes}:${rest < 10 ? '0' : ''}${rest}`;
 }
 
-/** 语速滑杆断点值（0.5 → 3.0 步进 0.25）。 */
+/** 语速滑杆断点值（0.5 → 2.0 步进 0.25 + 3× 直跳档）。 */
 function fqSpeedSteps(): number[] {
-  const steps: number[] = [];
-  for (let i: number = 0; i < FQ_SPEED_STEP_COUNT; i++) {
-    steps.push(FQ_SPEED_MIN + i * FQ_SPEED_STEP);
+  return FQ_SPEED_STEPS;
+}
+
+/** 语速值最近档位下标（档外值钳到最近档；滑杆取值用）。 */
+function fqSpeedIndexOf(value: number): number {
+  let best: number = 0;
+  let bestDiff: number = Number.MAX_VALUE;
+  for (let i: number = 0; i < FQ_SPEED_STEPS.length; i++) {
+    const diff: number = Math.abs(FQ_SPEED_STEPS[i] - value);
+    if (diff < bestDiff) {
+      bestDiff = diff;
+      best = i;
+    }
   }
-  return steps;
+  return best;
 }
 
 /** 语速断点显示文案（去尾零，如 0.75× / 1× / 1.5×）。 */
@@ -634,7 +644,7 @@ export struct ListenVideoPage {
 
   /**
    * 语速调节（样式对齐视频页播放设置 sheet：公共 FqSettingRow +
-    * 滑杆 0.5-3.0 步进 0.25 + 断点档位标签；拖动实时预览，松手提交 mpv）。
+    * 滑杆档位 0.5-2.0 步进 0.25 + 3× 直跳 + 断点档位标签；拖动实时预览，松手提交 mpv）。
    */
   @Builder
   private RatesSheetBuilder() {
@@ -658,10 +668,10 @@ export struct ListenVideoPage {
               }) {
                 Column({ space: 2 }) {
                   Slider({
-                    value: this.player.state.speed,
-                    min: FQ_SPEED_MIN,
-                    max: FQ_SPEED_MAX,
-                    step: FQ_SPEED_STEP,
+                    value: fqSpeedIndexOf(this.speedPreview >= 0 ? this.speedPreview : this.player.state.speed),
+                    min: 0,
+                    max: FQ_SPEED_SLIDER_MAX,
+                    step: 1,
                     style: SliderStyle.InSet,
                   })
                     .width('100%')
@@ -672,13 +682,14 @@ export struct ListenVideoPage {
                     .selectedColor(FqColorUtils.withOpacity(appState.accentColor, 0.2))
                     .trackColor($r('sys.color.comp_background_tertiary'))
                     .onChange((value: number, mode: SliderChangeMode): void => {
+                      const step: number = FQ_SPEED_STEPS[Math.round(value)];
                       if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-                        this.player.setSpeed(value);
-                        FqAppSettingsStore.setVideoPlaybackRate(value);
+                        this.player.setSpeed(step);
+                        FqAppSettingsStore.setVideoPlaybackRate(step);
                         this.speedPreview = -1;
                         this.syncMediaState(this.player.state.playing);
                       } else {
-                        this.speedPreview = value;
+                        this.speedPreview = step;
                       }
                     })
 
@@ -857,10 +868,10 @@ export struct ListenVideoPage {
     }
   }
 
-  /** 断点倍速高亮判定（当前值取拖动预览优先；半步容差内视为命中该断点）。 */
+  /** 断点倍速高亮判定（当前值取拖动预览优先；容差内视为命中该断点）。 */
   private isCurrentSpeedStep(step: number): boolean {
     const value: number = this.speedPreview >= 0 ? this.speedPreview : this.player.state.speed;
-    return Math.abs(value - step) < FQ_SPEED_STEP / 2;
+    return Math.abs(value - step) < FQ_SPEED_MATCH_TOLERANCE;
   }
 
   /** 加载并起播一集（episodeSourceStream 流式直连取流 → mpv open；对齐
