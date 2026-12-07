@@ -7,7 +7,6 @@
 import { HdsAnimationMode, HdsNavigation, HdsNavigationTitleMode, HdsTabs, HdsTabsBackgroundStyle, HdsTabsController } from '@kit.UIDesignKit';
 import { CustomContentDialog } from '@kit.ArkUI';
 import { bundleManager, common } from '@kit.AbilityKit';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 import { AppState, appState } from '../entryability/AppState';
 import { MainTabPagesBuilder, PageMapBuilder } from '../view/FqAppPages';
 import { DialogManager } from '../utils/DialogUtils';
@@ -325,14 +324,6 @@ struct Index {
         .hideBackButton(true)
         .hideTitleBar(true)
         .navDestination(this.pageMap)
-        // TEMP-DIAG: 转场方向诊断日志（返回 undefined，不改任何动画），定位后移除
-        .customNavContentTransition((from: NavContentInfo, to: NavContentInfo,
-          operation: NavigationOperation): NavigationAnimatedTransition | undefined => {
-          hilog.info(0x0001, 'FqNavDiag',
-            'navTransition op=%{public}d from=%{public}s/%{public}d to=%{public}s/%{public}d',
-            operation, from.name ?? 'NavBar', from.index, to.name ?? 'NavBar', to.index);
-          return undefined;
-        })
         .width('100%')
         .height('100%')
         .foregroundBlurStyle(appState.isForegroundBlur ? BlurStyle.Thin : BlurStyle.NONE,
