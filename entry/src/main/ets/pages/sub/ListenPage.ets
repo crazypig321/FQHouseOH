@@ -1577,7 +1577,9 @@ export struct ListenPage {
     fqPushBookOrDetail(work.id, work.kind === 'video' ? 'video' : 'book', work.title, work.cover);
   }
 
-  /** 边听边读：进阅读页跟读（播放不停，阅读页高亮朗读段落并自动翻页/跟章）。 */
+  /** 边听边读：进阅读页跟读（播放不停，阅读页高亮朗读段落并自动翻页/跟章）。
+   *  覆盖跳转（替换栈顶，与阅读页「听书」对称）：返回不再回到旧听书页，
+   *  避免 听书↔阅读 来回切换无限叠栈。 */
   private openReadAlong(): void {
     if (fqAudioSession.bookId.length === 0) {
       return;
@@ -1596,7 +1598,7 @@ export struct ListenPage {
       ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
         return FqBackend.get().shuqiChapterText(rawBookId, chapter.itemId);
       };
-      NavPathUtils.push(ROUTE_READER2);
+      NavPathUtils.replace(ROUTE_READER2);
       return;
     }
     ReaderNavParams.id = fqAudioSession.bookId;
@@ -1605,7 +1607,7 @@ export struct ListenPage {
     ReaderNavParams.cover = fqAudioSession.cover;
     ReaderNavParams.chapterIndex = fqAudioSession.index;
     ReaderNavParams.listenAlong = true;
-    NavPathUtils.push(ROUTE_READER2);
+    NavPathUtils.replace(ROUTE_READER2);
   }
 
   /** 音色条显示列表（保持原始顺序，滚动定位到选中项）。 */

@@ -83,6 +83,10 @@ export class AppState {
   /** 全局悬浮播控球隐藏标记：播放器/听书页经 CommonNav onShown 声明，Index 据此显隐球体。 */
   @Trace hidePlaybackBall: boolean = false;
 
+  /** 跟读阅读页存活标记：ReaderPage 挂载/显示时按 listenAlong 写入、销毁时清零，
+   *  播控球据此把「进入听书页」改为覆盖进入，避免 跟读↔听书 经球体来回切换无限叠栈。 */
+  @Trace listenAlongReading: boolean = false;
+
   /** 系统当前是否深色模式（EntryAbility 启动与 onConfigurationUpdate 同步） */
   @Trace isDark: boolean = false;
 

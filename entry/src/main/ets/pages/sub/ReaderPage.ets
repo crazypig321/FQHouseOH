@@ -446,6 +446,8 @@ export struct ReaderPage {
     ReaderNavParams.previewNoSave = false;
     this.listenAlong = ReaderNavParams.listenAlong;
     ReaderNavParams.listenAlong = false;
+    // 跟读标记同步全局：播控球据此把进入听书页改为覆盖进入（跟读↔听书 循环不叠栈）
+    appState.listenAlongReading = this.listenAlong;
     FqReaderStore.init(getContext(this));
     FqLocalBookStore.init(getContext(this));
     FqReadStatsStore.init(getContext(this));

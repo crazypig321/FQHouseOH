@@ -350,7 +350,9 @@ export struct FqPlaybackBall {
     })
   }
 
-  /** 展开态点击封面：进入听书页（同书 open 早退，保持现场）。 */
+  /** 展开态点击封面：进入听书页（同书 open 早退，保持现场）。
+   *  跟读阅读页存活时改覆盖进入：跟读↔听书 经球体来回切换不叠栈，
+   *  返回仍能回到跟读现场；普通后台听书场景保持 push（返回回原页面）。 */
   private openPlayingPage(): void {
     this.collapse();
     ListenNavParams.bookId = fqAudioSession.bookId;
@@ -359,7 +361,11 @@ export struct FqPlaybackBall {
     ListenNavParams.cover = fqAudioSession.cover;
     ListenNavParams.chapters = fqAudioSession.chapters;
     ListenNavParams.chapterIndex = -1;
-    NavPathUtils.push(ROUTE_LISTEN);
+    if (appState.listenAlongReading) {
+      NavPathUtils.replace(ROUTE_LISTEN);
+    } else {
+      NavPathUtils.push(ROUTE_LISTEN);
+    }
   }
 
   /** 收回展开态并取消自动收回定时器。 */
