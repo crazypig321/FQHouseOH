@@ -82,6 +82,7 @@ import { drawing } from '@kit.ArkGraphics2D';
 import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition, FqLayoutYieldOptions } from '../../reader/FqPagination';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
+import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy } from '../../utils/FqImmersiveBar';
 import { fqBubbleIcon } from '../../utils/FqBubbleIcon';
 
 /** 眉页「第N章」前缀匹配（N 支持数字与中文数字，量词：章节回卷集话篇）。 */
@@ -408,6 +409,13 @@ export struct ReaderPage {
   private readerCover: string = '';
   /** 页面当前可见（NavDestination onShown/onHidden 维护；被压栈隐藏时注销音量键拦截）。 */
   private pageShown: boolean = true;
+  /** 状态栏隐藏延迟定时器：push/返回转场（~400ms）进行中不隐藏状态栏，
+   *  否则窗口避让区在转场中途塌陷，底层书架（实时绑 topRect）在白页下上跳，
+   *  直读进入时观感像页面被怼一下/从左侧划入，且随异步时序随机出现。 */
+  private systemBarDeferTimer: number = -1;
+  /** 沉浸系统栏仲裁令牌（fqAcquireImmersiveBar）：快速退出→再进入时，
+   *  旧实例的在途状态栏恢复/延迟书架刷新凭此令牌跳过，不再落进新转场中途。 */
+  private immersiveToken: number = 0;
 
   aboutToAppear(): void {
     this.bookId = ReaderNavParams.id;
@@ -493,23 +501,33 @@ export struct ReaderPage {
       }
     }, 30000);
     this.cachedMetrics = this.buildMetrics();
-    this.applySystemBar(false);
+    // 接管沉浸系统栏仲裁：作废上一阅读实例退出时仍在途的状态栏恢复请求
+    this.immersiveToken = fqAcquireImmersiveBar();
+    this.deferSystemBarHide();
     this.attachSettingsBus();
     this.load();
   }
 
   aboutToDisappear(): void {
     this.restoreSystemColorMode();
-    this.applySystemBar(true);
+    this.cancelSystemBarHide();
+    // 已被新沉浸实例接管（快速退出→再进入）则不恢复，避免状态栏落进新转场中途
+    if (fqImmersiveBarHeldBy(this.immersiveToken)) {
+      this.applySystemBar(true);
+    }
     // 页面销毁兜底注销音量键拦截（onHidden 被跳过时仍能恢复系统音量）
     FqVolumeKeyPaging.disable();
     this.loadToken += 1;
     this.saveProgressNow();
     // 内嵌书架页无 onShown，短读（整书百分比未变）不会触发总线：
-    // 离页强制 +1，保证「最近观看」排序即时刷新；延迟到 pop 转场（~400ms）后
-    // 触发，避免书架全量重建与退出动画同帧竞争掉帧
+    // 离页强制 +1，保证「最近观看」排序即时刷新；延迟到 pop 转场（~400ms）
+    // 后触发，避免书架全量重建与退出动画同帧竞争掉帧。
+    // 快速退出→再进入阅读时凭令牌跳过：否则这次全量重建正好落在新 push
+    // 转场中途，书架在白色加载页下整表跳动（观感「白页怼一下/左划」的元凶）。
     setTimeout((): void => {
-      fqStoreBus.readerProgressVersion++;
+      if (fqImmersiveBarHeldBy(this.immersiveToken)) {
+        fqStoreBus.readerProgressVersion++;
+      }
     }, 400);
     fqReaderSettingsBus.handler = null;
     DialogManager.CloseDialog();
@@ -763,10 +781,18 @@ export struct ReaderPage {
         appState.hidePcSideNav = true;
         // 上层普通阅读页 pop 回跟读页时恢复全局跟读标记（上层页 aboutToAppear 曾覆盖为 false）
         appState.listenAlongReading = this.listenAlong;
+        // 重新接管沉浸系统栏仲裁（onShown 在转场早期即触发，先于上层页销毁）
+        this.immersiveToken = fqAcquireImmersiveBar();
+        // 返回本页的转场同样不在中途隐藏状态栏（onShown 在转场早期即触发，重挂延迟窗口）
+        if (!this.menuVisible) {
+          this.deferSystemBarHide();
+        }
       },
       onHidden: (): void => {
         this.pageShown = false;
         this.syncVolumeKeyConsumer();
+        // 被压栈期间不定时隐藏状态栏，交由覆盖页管理；返回时 onShown 重挂
+        this.cancelSystemBarHide();
         // PC 布局：被压栈隐藏时恢复左侧主导航，覆盖页正常展示
         appState.hidePcSideNav = false;
       },
@@ -2361,6 +2387,7 @@ export struct ReaderPage {
     }
     // 返回放行前先恢复系统状态栏：让状态栏在转场开始时即就位（随页面滑动出现），
     // 而非转场结束后突兀弹出（aboutToDisappear 里仍兜底恢复一次）。
+    this.cancelSystemBarHide();
     this.applySystemBar(true);
     return false;
   }
@@ -2370,7 +2397,12 @@ export struct ReaderPage {
   @Monitor('menuVisible', 'flipIndex', 'volumeKeyPaging', 'sheetVisible',
     'commentSheetVisible', 'paraSheetVisible', 'bookmarkSheetVisible')
   onReaderOverlayChange(): void {
-    this.applySystemBar(this.menuVisible);
+    // 状态栏隐藏延迟窗口（进场/返回转场）内不动状态栏，由 deferSystemBarHide 定时器统一收口：
+    // 一是避免 aboutToAppear 的设置赋值触发本 @Monitor 在转场中途直隐状态栏，
+    // 二是保证转场期间避让区稳定、底层书架不跳。
+    if (this.systemBarDeferTimer < 0) {
+      this.applySystemBar(this.menuVisible);
+    }
     this.syncVolumeKeyConsumer();
   }
 
@@ -2437,17 +2469,31 @@ export struct ReaderPage {
     return (appState.screenWidth > 0 ? appState.screenWidth : displayData.width) / density;
   }
 
+  /** 延迟隐藏状态栏：转场（~400ms）进行中直隐会让窗口避让区中途塌陷，
+   *  底层书架（实时绑 topRect）在白色加载页下上跳，直读进入时观感像页面
+   *  被怼一下/从左侧划入且随机出现；推迟到转场结束后再隐。返回/压栈/呼出
+   *  菜单时取消定时器走即时恢复。 */
+  private deferSystemBarHide(): void {
+    this.cancelSystemBarHide();
+    this.systemBarDeferTimer = setTimeout((): void => {
+      this.systemBarDeferTimer = -1;
+      if (!this.menuVisible) {
+        this.applySystemBar(false);
+      }
+    }, 500);
+  }
+
+  private cancelSystemBarHide(): void {
+    if (this.systemBarDeferTimer >= 0) {
+      clearTimeout(this.systemBarDeferTimer);
+      this.systemBarDeferTimer = -1;
+    }
+  }
+
   private applySystemBar(show: boolean): void {
     const context: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext;
-    window.getLastWindow(context).then((win: window.Window) => {
-      if (show) {
-        win.setWindowSystemBarEnable(['status', 'navigation']);
-      } else {
-        win.setWindowSystemBarEnable(['navigation']);
-      }
-    }).catch((): void => {
-    });
+    fqApplyImmersiveSystemBar(context, show);
   }
 
   /** 实际生效的主题下标：-1 跟随应用深浅模式（深 → 夜间，浅 → 纸白）；

@@ -53,6 +53,7 @@ import { FqFlipTurnController } from '../../reader/FqFlipTurn';
 import { FqComicCanvas } from '../../reader/FqComicCanvas';
 import { fqComicSettingsBus } from '../../core/FqComicSettingsBus';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
+import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy } from '../../utils/FqImmersiveBar';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { FqContinueKit } from '../../utils/continue/FqContinueKit';
 
@@ -233,6 +234,11 @@ export struct ComicPage {
   private disposed: boolean = false;
   /** 页面当前可见（NavDestination onShown/onHidden 维护；被压栈隐藏时注销音量键拦截）。 */
   private pageShown: boolean = true;
+  /** 状态栏隐藏延迟定时器：push/返回转场（~400ms）进行中不隐藏状态栏，
+   *  否则窗口避让区在转场中途塌陷，底层书架（实时绑 topRect）随之上跳（阅读页同款）。 */
+  private systemBarDeferTimer: number = -1;
+  /** 沉浸系统栏仲裁令牌（fqAcquireImmersiveBar，阅读页同款）。 */
+  private immersiveToken: number = 0;
 
   aboutToAppear(): void {
     this.bookId = ComicNavParams.id;
@@ -260,7 +266,9 @@ export struct ComicPage {
       // 阅读页驻留累计今日已读时长（30s 心跳，按书+全局双层）
       FqReadStatsStore.addBookSeconds(this.bookId, 30, 'manga', this.bookTitle, this.bookCover);
     }, 30000);
-    this.applySystemBar(false);
+    // 接管沉浸系统栏仲裁：作废上一沉浸实例退出时仍在途的状态栏恢复请求
+    this.immersiveToken = fqAcquireImmersiveBar();
+    this.deferSystemBarHide();
     this.attachSettingsBus();
     this.load();
   }
@@ -268,7 +276,11 @@ export struct ComicPage {
   aboutToDisappear(): void {
     this.disposed = true;
     this.releasePixelCache();
-    this.applySystemBar(true);
+    this.cancelSystemBarHide();
+    // 已被新沉浸实例接管（快速退出→再进入）则不恢复，避免状态栏落进新转场中途
+    if (fqImmersiveBarHeldBy(this.immersiveToken)) {
+      this.applySystemBar(true);
+    }
     // 页面销毁兜底注销音量键拦截（onHidden 被跳过时仍能恢复系统音量）
     FqVolumeKeyPaging.disable();
     this.loadToken += 1;
@@ -436,10 +448,18 @@ export struct ComicPage {
         this.syncVolumeKeyConsumer();
         // PC 布局：页面可见时隐藏左侧主导航（onHidden 时被压栈页面可能已改值）
         appState.hidePcSideNav = true;
+        // 重新接管沉浸系统栏仲裁（onShown 在转场早期即触发，先于上层页销毁）
+        this.immersiveToken = fqAcquireImmersiveBar();
+        // 返回本页的转场同样不在中途隐藏状态栏（onShown 在转场早期即触发，重挂延迟窗口）
+        if (!this.menuVisible) {
+          this.deferSystemBarHide();
+        }
       },
       onHidden: (): void => {
         this.pageShown = false;
         this.syncVolumeKeyConsumer();
+        // 被压栈期间不定时隐藏状态栏，交由覆盖页管理；返回时 onShown 重挂
+        this.cancelSystemBarHide();
         // PC 布局：被压栈隐藏时恢复左侧主导航，覆盖页正常展示
         appState.hidePcSideNav = false;
       },
@@ -1378,6 +1398,7 @@ export struct ComicPage {
       return true;
     }
     // 返回放行前先恢复系统状态栏（aboutToDisappear 里仍兜底恢复一次）
+    this.cancelSystemBarHide();
     this.applySystemBar(true);
     return false;
   }
@@ -1387,7 +1408,11 @@ export struct ComicPage {
   @Monitor('menuVisible', 'comicFlipIndex', 'volumeKeyPaging', 'sheetVisible',
     'commentSheetVisible', 'cacheSheetVisible', 'bookmarkSheetVisible')
   onComicOverlayChange(): void {
-    this.applySystemBar(this.menuVisible);
+    // 状态栏隐藏延迟窗口（进场/返回转场）内不动状态栏，由 deferSystemBarHide 定时器统一收口
+    // （阅读页同款：避免转场中途避让区塌陷导致底层书架上跳）。
+    if (this.systemBarDeferTimer < 0) {
+      this.applySystemBar(this.menuVisible);
+    }
     this.syncVolumeKeyConsumer();
   }
 
@@ -1452,17 +1477,29 @@ export struct ComicPage {
     return (appState.screenWidth > 0 ? appState.screenWidth : displayData.width) / density;
   }
 
+  /** 延迟隐藏状态栏：转场（~400ms）进行中直隐会让窗口避让区中途塌陷，
+   *  底层书架（实时绑 topRect）随之上跳；推迟到转场结束后再隐（阅读页同款）。 */
+  private deferSystemBarHide(): void {
+    this.cancelSystemBarHide();
+    this.systemBarDeferTimer = setTimeout((): void => {
+      this.systemBarDeferTimer = -1;
+      if (!this.menuVisible) {
+        this.applySystemBar(false);
+      }
+    }, 500);
+  }
+
+  private cancelSystemBarHide(): void {
+    if (this.systemBarDeferTimer >= 0) {
+      clearTimeout(this.systemBarDeferTimer);
+      this.systemBarDeferTimer = -1;
+    }
+  }
+
   private applySystemBar(show: boolean): void {
     const context: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext;
-    window.getLastWindow(context).then((win: window.Window) => {
-      if (show) {
-        win.setWindowSystemBarEnable(['status', 'navigation']);
-      } else {
-        win.setWindowSystemBarEnable(['navigation']);
-      }
-    }).catch((): void => {
-    });
+    fqApplyImmersiveSystemBar(context, show);
   }
 
   /** 避让区高度（供 @Monitor 监听状态栏/手势条变化）。 */
