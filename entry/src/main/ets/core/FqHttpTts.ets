@@ -5,18 +5,22 @@
  * 扩展字段（method / body / headers / format / maxChars）。占位符：
  * - {{speakText}}：朗读文本（URL 内自动 percent-encode，body 内原文）；
  * - {{speakTextJson}}：朗读文本（JSON 字符串转义，用于 JSON 请求体）；
+ * - {{speakTextUriTwice}}：朗读文本（双重 URL 编码，百度等表单接口 tex 用，
+ *   服务端表单解码一次后接口内部再解码一次，&/% 等特殊字符不丢不截断）；
  * - {{speedRate}}：语速浮点（如 1.25）；
  * - {{speedPercent}}：语速百分比整数（如 125）。
  *
  * 合成链路：按引擎配置发 http 请求 → 字节嗅探（RIFF→wav / ID3|帧同步→mp3，
  * format 字段可显式指定）→ wav RIFF 解析或 fq.decodeMp3 解码 →
  * 小端 i16 PCM（sampleRate/channels 由解码结果给出）。
+ * 瞬态失败（引擎接口限流、网络抖动等）自动重试，非瞬态失败立即报错。
  *
  * 内置引擎例外：url 为 fqbackend:// 时不走 http，改经 FqBackend NAPI 桥请求
  * 本地 Rust 核心的 /api/v1/tts/edge（内置 Edge 朗读），回包恒为 mp3。
  */
 
 import http from '@ohos.net.http';
+import { util } from '@kit.ArkTS';
 import { BusinessError } from '@kit.BasicServicesKit';
 import fq, { FqMp3DecodeResult } from 'libfqapi_napi.so';
 import { FqBackend } from './FqBackend';
@@ -42,6 +46,19 @@ const FQ_TTS_BUILTIN_EDGE_MAX_CHARS: number = 500;
 
 /** fqbackend:// 请求桥超时（ms）：rust 侧 Edge 合成内部超时 30s，桥超时略放宽。 */
 const FQ_TTS_BACKEND_REQUEST_TIMEOUT_MS: number = 35000;
+
+/** 瞬态错误（引擎接口限流、网络抖动等）：synthesize 自动重试，不立即中断朗读。 */
+class FqTtsTransientError extends Error {
+}
+
+/** 引擎 JSON 错误响应体（百度限流 JSON 及常见错误字段的兼容形态）。 */
+interface FqTtsJsonErrorBody {
+  err_msg?: string;
+  err_detail?: string;
+  err_no?: number;
+  msg?: string;
+  message?: string;
+}
 
 /** 内置 Edge 音色（微软 Edge TTS zh-CN Neural 系）。 */
 export class FqTtsEdgeVoice {
@@ -307,6 +324,7 @@ export class FqHttpTts {
   /**
    * 合成一段文本：按引擎配置请求 → 嗅探/解码 → PCM。
    * task.cancel() 可随时作废在途请求（Promise 会以异常结算）。
+   * 瞬态失败（引擎接口限流、网络抖动）自动重试，最多 3 次尝试。
    */
   static async synthesize(engine: FqHttpTtsEngine, text: string, rate: number,
     task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
@@ -316,6 +334,49 @@ export class FqHttpTts {
     if (engine.url.startsWith(FQ_TTS_BACKEND_SCHEME)) {
       return FqHttpTts.synthesizeViaBackend(engine, text, rate, task);
     }
+    let lastError: Error = new Error('引擎合成失败');
+    for (let attempt = 0; attempt < 3; attempt++) {
+      if (attempt > 0) {
+        await FqHttpTts.waitRetryDelay(attempt, task);
+        if (task.isCancelled()) {
+          throw new Error('已取消');
+        }
+      }
+      try {
+        return await FqHttpTts.synthesizeDirect(engine, text, rate, task);
+      } catch (error) {
+        const err: Error = error as Error;
+        if (task.isCancelled()) {
+          throw err;
+        }
+        lastError = err;
+        if (!(error instanceof FqTtsTransientError)) {
+          throw err;
+        }
+      }
+    }
+    throw lastError;
+  }
+
+  /** 重试间隔等待（attempt×1.5s，每 250ms 检查一次任务取消，取消立即返回）。 */
+  private static waitRetryDelay(attempt: number, task: FqHttpTtsTask): Promise<void> {
+    return new Promise<void>((resolve: (value: void) => void) => {
+      const stepMs: number = 250;
+      const totalMs: number = attempt * 1500;
+      let waited: number = 0;
+      const timer: number = setInterval(() => {
+        waited += stepMs;
+        if (waited >= totalMs || task.isCancelled()) {
+          clearInterval(timer);
+          resolve();
+        }
+      }, stepMs);
+    });
+  }
+
+  /** 单次直连合成（无重试）：瞬态失败抛 FqTtsTransientError，由 synthesize 统一重试。 */
+  private static async synthesizeDirect(engine: FqHttpTtsEngine, text: string,
+    rate: number, task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
     const url: string = FqHttpTts.applyPlaceholders(engine.url, text, true, rate);
     const isPost: boolean = engine.method === 'POST';
     const client: http.HttpRequest = http.createHttp();
@@ -335,16 +396,30 @@ export class FqHttpTts {
       options.extraData = FqHttpTts.applyPlaceholders(engine.body, text, false, rate);
     }
     try {
-      const response: http.HttpResponse = await client.request(url, options);
+      let response: http.HttpResponse;
+      try {
+        response = await client.request(url, options);
+      } catch (error) {
+        if (task.isCancelled()) {
+          throw new Error('已取消');
+        }
+        const err: BusinessError = error as BusinessError;
+        throw new FqTtsTransientError(
+          `引擎请求失败：${err.message !== undefined ? err.message : '网络错误'}`);
+      }
       if (task.isCancelled()) {
         throw new Error('已取消');
       }
       if (response.responseCode < 200 || response.responseCode >= 300) {
-        throw new Error(`引擎响应失败（${response.responseCode}）`);
+        const message: string = `引擎响应失败（${response.responseCode}）`;
+        if (response.responseCode === 429 || response.responseCode >= 500) {
+          throw new FqTtsTransientError(message);
+        }
+        throw new Error(message);
       }
       const result: Object = response.result;
       if (!(result instanceof ArrayBuffer) || result.byteLength === 0) {
-        throw new Error('引擎未返回音频数据');
+        throw new FqTtsTransientError('引擎未返回音频数据');
       }
       const audio: FqHttpTtsAudio =
         await FqHttpTts.decodeAudio(engine, new Uint8Array(result));
@@ -398,14 +473,36 @@ export class FqHttpTts {
           throw new Error(`mp3 解码失败：${error.message !== undefined ? error.message : '未知错误'}`);
         });
     }
+    const jsonError: string | null = FqHttpTts.extractJsonError(bytes);
+    if (jsonError !== null) {
+      throw new FqTtsTransientError(jsonError);
+    }
     throw new Error('无法识别引擎音频格式（仅支持 mp3/wav，可在引擎 format 字段指定）');
   }
 
-  /** 字节嗅探：RIFF→wav；ID3 / MPEG 帧同步→mp3；format 字段显式指定优先。 */
+  /**
+   * 字节嗅探：RIFF→wav；ID3 / MPEG 帧同步→mp3。
+   * 魔数嗅探优先（真音频必有标准文件头）；声明了 format 但嗅探不出时，
+   * 先检查是否为 JSON 错误响应（如引擎接口限流返回 JSON），是则抛瞬态错误，
+   * 否则兜底信任声明格式。
+   */
   private static sniffFormat(bytes: Uint8Array, declared: string): string {
+    const sniffed: string = FqHttpTts.sniffMagic(bytes);
+    if (sniffed !== '') {
+      return sniffed;
+    }
     if (declared === 'mp3' || declared === 'wav') {
+      const jsonError: string | null = FqHttpTts.extractJsonError(bytes);
+      if (jsonError !== null) {
+        throw new FqTtsTransientError(jsonError);
+      }
       return declared;
     }
+    return '';
+  }
+
+  /** 纯魔数嗅探：RIFF→wav；ID3 / MPEG 帧同步→mp3；识别不出返回空串。 */
+  private static sniffMagic(bytes: Uint8Array): string {
     const len: number = bytes.byteLength;
     if (len >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46
       && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x41
@@ -419,6 +516,35 @@ export class FqHttpTts {
       return 'mp3';
     }
     return '';
+  }
+
+  /**
+   * JSON 错误响应提取（引擎接口限流/报错时常以 HTTP 200 + JSON 返回错误，
+   * 如百度 {"err_no":529,"err_msg":"ratelimit error",...}）。
+   * 返回可读错误消息；不是 JSON（首字节非 {）时返回 null。
+   */
+  private static extractJsonError(bytes: Uint8Array): string | null {
+    if (bytes.byteLength < 2 || bytes[0] !== 0x7B) {
+      return null;
+    }
+    let body: string = '';
+    try {
+      body = util.TextDecoder.create('utf-8', { fatal: false }).decodeToString(bytes);
+    } catch (error) {
+      return null;
+    }
+    try {
+      const parsed: FqTtsJsonErrorBody = JSON.parse(body) as FqTtsJsonErrorBody;
+      const msg: string = parsed.err_msg ?? parsed.msg ?? parsed.message ?? parsed.err_detail ?? '';
+      const no: string = parsed.err_no !== undefined ? String(parsed.err_no) : '';
+      if (msg.length > 0 || no.length > 0) {
+        const suffix: string = no.length > 0 ? `（${no}）` : '';
+        return `引擎接口错误：${msg}${suffix}`;
+      }
+    } catch (error) {
+      // 非 JSON 结构：走兜底原文提示
+    }
+    return `引擎返回了非音频内容：${body.substring(0, 80)}`;
   }
 
   /** WAV RIFF 解析（仅 PCM s16le 单/双声道；data 与 fmt 顺序不限）。 */
@@ -468,13 +594,15 @@ export class FqHttpTts {
     const speakText: string = encode ? encodeURIComponent(text) : text;
     const speakJsonRaw: string = FqHttpTts.jsonEscape(text);
     const speakJson: string = encode ? encodeURIComponent(speakJsonRaw) : speakJsonRaw;
+    const speakUriTwice: string = encodeURIComponent(encodeURIComponent(text));
     const rateStr: string = String(Math.round(rate * 100) / 100);
-    const percentStr: string = String(Math.round(rate * 100));
+    const percentStr: number = Math.round(rate * 100);
     return template
       .replace(new RegExp('\\{\\{speakTextJson\\}\\}', 'g'), speakJson)
+      .replace(new RegExp('\\{\\{speakTextUriTwice\\}\\}', 'g'), speakUriTwice)
       .replace(new RegExp('\\{\\{speakText\\}\\}', 'g'), speakText)
       .replace(new RegExp('\\{\\{speedRate\\}\\}', 'g'), rateStr)
-      .replace(new RegExp('\\{\\{speedPercent\\}\\}', 'g'), percentStr);
+      .replace(new RegExp('\\{\\{speedPercent\\}\\}', 'g'), String(percentStr));
   }
 
   /** JSON 字符串转义（{{speakTextJson}} 用：引号 / 反斜杠 / 控制字符）。 */

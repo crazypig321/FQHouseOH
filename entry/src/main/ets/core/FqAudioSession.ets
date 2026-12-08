@@ -68,6 +68,12 @@ const FQ_TTS_LOOKAHEAD_SECONDS: number = 90;
 /** 预合成 lookahead 上限（字节回退值；16kHz/16bit/单声道 32KB/s）。 */
 const FQ_TTS_LOOKAHEAD_BYTES: number = 32000 * FQ_TTS_LOOKAHEAD_SECONDS;
 
+/** http 引擎片段合成失败的会话内退避重试间隔（ms，逐次拉长）：rust 侧
+ *  已有 3 次快速重试兜瞬态抖动，这里再兜持续数秒的网络波动（WiFi 漫游、
+ *  短暂断网等）——失败片段按间隔原位重读，期间已缓冲音频继续播放，
+ *  全部重试耗尽才报错终止朗读。 */
+const FQ_TTS_PIECE_RETRY_DELAYS_MS: number[] = [3000, 8000, 15000];
+
 /** onData 乱序到达的合成音频块（sequence 排序缓冲）。 */
 class FqTtsAudioChunk {
   readonly seq: number;
@@ -229,6 +235,9 @@ export class FqAudioSession {
   private ttsEndStallTicks: number = 0;
   /** http 引擎在途合成任务（flush/切引擎时取消，作废在途 http 请求）。 */
   private ttsHttpTask: FqHttpTtsTask | null = null;
+  /** http 片段失败会话内退避重试：已重试次数 / 下次重试时间戳（0=无待重试）。 */
+  private ttsPieceRetryCount: number = 0;
+  private ttsPieceRetryAt: number = 0;
   /** 冻结式打断暂停标记：临时失焦打断时保留渲染器冻结（RESUME 打断事件
    *  只会投递给收到 PAUSE 的同一渲染器实例，释放即失去自动续播能力），
    *  焦点恢复时作废冻结管线、从当前朗读位置重建续播；flushTtsAudio 统一清除。 */
@@ -1390,12 +1399,24 @@ export class FqAudioSession {
           return;
         }
         this.ttsHttpTask = null;
+        const message: string = error.message.length > 0 ? error.message : '在线朗读失败，请稍后重试';
+        // 网络波动不断读：片段失败先按退避间隔在会话内原位重试（期间已
+        // 缓冲音频继续播放），重试耗尽才终止朗读报错。
+        if (this.ttsPieceRetryCount < FQ_TTS_PIECE_RETRY_DELAYS_MS.length) {
+          const delay: number = FQ_TTS_PIECE_RETRY_DELAYS_MS[this.ttsPieceRetryCount];
+          this.ttsPieceRetryCount += 1;
+          this.ttsPieceRetryAt = Date.now() + delay;
+          hilog.warn(0x0001, TAG,
+            `http tts synth failed, retry ${this.ttsPieceRetryCount}/${FQ_TTS_PIECE_RETRY_DELAYS_MS.length} in ${delay}ms: ${message}`);
+          return;
+        }
+        this.ttsPieceRetryAt = 0;
         this.ttsSynthInFlight = false;
         this.wantPlay = false;
-        this.errorMessage = error.message.length > 0 ? error.message : '在线朗读失败，请稍后重试';
+        this.errorMessage = message;
         this.persistHistory();
         this.syncAvPlaybackState(true);
-        hilog.error(0x0001, TAG, `http tts synth failed: ${this.errorMessage}`);
+        hilog.error(0x0001, TAG, `http tts synth failed: ${message}`);
       });
   }
 
@@ -1424,6 +1445,7 @@ export class FqAudioSession {
       this.syncAvPlaybackState(true);
       return;
     }
+    this.ttsPieceRetryCount = 0;
     this.ttsPieceBytes += audio.pcm.byteLength;
     this.ttsQueue.push(audio.pcm);
     this.ttsTotalSynthBytes += this.ttsPieceBytes;
@@ -1678,7 +1700,28 @@ export class FqAudioSession {
   /** 播放追平后继续预合成（lookahead 预算内）。 */
   private maybeContinueTtsSynth(): void {
     if (!this.ttsMode || !this.wantPlay || this.completed || this.loading
-      || this.ttsSynthInFlight || this.ttsSynthDone || this.errorMessage.length > 0) {
+      || this.errorMessage.length > 0) {
+      return;
+    }
+    // 片段失败退避重试到期：原位重读失败片段（不跳段不越过），等待期间
+    // 已缓冲音频继续播放。
+    if (this.ttsSynthInFlight && this.ttsPieceRetryAt > 0) {
+      if (Date.now() < this.ttsPieceRetryAt) {
+        return;
+      }
+      this.ttsPieceRetryAt = 0;
+      const httpEngine: FqHttpTtsEngine | null = this.currentHttpEngine();
+      if (httpEngine !== null) {
+        const start: number = this.ttsPieceStart;
+        const end: number = this.ttsPieceEnd;
+        this.speakHttpTtsPiece(httpEngine, start, end, this.ttsText.substring(start, end));
+      } else {
+        // 引擎被停用/切走：释放合成占用，交回常规续合成路径
+        this.ttsSynthInFlight = false;
+      }
+      return;
+    }
+    if (this.ttsSynthInFlight || this.ttsSynthDone) {
       return;
     }
     if (this.ttsUnplayedBytes() >= this.ttsLookaheadBytes()) {
@@ -1711,6 +1754,8 @@ export class FqAudioSession {
     this.ttsSynthOffset = 0;
     this.ttsSynthInFlight = false;
     this.ttsSynthDone = false;
+    this.ttsPieceRetryCount = 0;
+    this.ttsPieceRetryAt = 0;
     this.ttsExpectedSeq = 0;
     this.ttsPlayedAtLastTick = 0;
     this.ttsEndStallTicks = 0;
