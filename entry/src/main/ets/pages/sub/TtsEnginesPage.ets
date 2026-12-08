@@ -460,7 +460,7 @@ export struct TtsEnginesPage {
   private NoteCard() {
     Column({ space: 8 }) {
       this.NoteText('httpTTS 引擎需联网使用：将正文分段发送到引擎地址，返回 mp3/wav 音频在线朗读。引擎 JSON 兼容 legado httpTTS 格式（name、url 必填），支持 method、body、contentType、headers、format（mp3/wav）、maxChars 扩展字段，可粘贴、本地文件或网络导入。')
-      this.NoteText('内置 Edge 朗读：后端直连微软 Edge 语音（晓晓/晓伊/云健/云希/云夏/云扬），无需自建服务，联网可用；删除后可在导入菜单「恢复内置 Edge 引擎」找回。')
+      this.NoteText('内置 Edge 朗读：后端直连微软 Edge 语音，含晓晓等六个中文音色与 Ava/Emma/Andrew/Brian 四个多语言音色（中英混读），无需自建服务，联网可用；删除后可在导入菜单「恢复内置 Edge 引擎」找回。')
       this.NoteText('朗读文本占位符：{{speakText}} 为正文文本（URL 中自动转义），{{speedRate}} 为语速（如 1.25），{{speedPercent}} 为语速百分比（如 125）。')
       this.NoteText('长按引擎可试听、启停或删除；停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
     }

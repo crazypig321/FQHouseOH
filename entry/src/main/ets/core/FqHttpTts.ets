@@ -54,6 +54,16 @@ export class FqTtsEdgeVoice {
   }
 }
 
+/** 内置 Edge 多语言音色（en-US Multilingual 系，新一代音色，中英混读更自然）。 */
+const FQ_TTS_EDGE_VOICE_AVA: FqTtsEdgeVoice =
+  new FqTtsEdgeVoice('en-US-AvaMultilingualNeural', 'Ava（多语言）');
+const FQ_TTS_EDGE_VOICE_EMMA: FqTtsEdgeVoice =
+  new FqTtsEdgeVoice('en-US-EmmaMultilingualNeural', 'Emma（多语言）');
+const FQ_TTS_EDGE_VOICE_ANDREW: FqTtsEdgeVoice =
+  new FqTtsEdgeVoice('en-US-AndrewMultilingualNeural', 'Andrew（多语言）');
+const FQ_TTS_EDGE_VOICE_BRIAN: FqTtsEdgeVoice =
+  new FqTtsEdgeVoice('en-US-BrianMultilingualNeural', 'Brian（多语言）');
+
 /** 内置 Edge 音色表（晓晓默认启用，其余默认停用）。 */
 export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
   new FqTtsEdgeVoice('zh-CN-XiaoxiaoNeural', '晓晓'),
@@ -62,11 +72,23 @@ export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
   new FqTtsEdgeVoice('zh-CN-YunxiNeural', '云希'),
   new FqTtsEdgeVoice('zh-CN-YunxiaNeural', '云夏'),
   new FqTtsEdgeVoice('zh-CN-YunyangNeural', '云扬'),
+  FQ_TTS_EDGE_VOICE_AVA,
+  FQ_TTS_EDGE_VOICE_EMMA,
+  FQ_TTS_EDGE_VOICE_ANDREW,
+  FQ_TTS_EDGE_VOICE_BRIAN,
+];
+
+/** 内置 Edge 多语言音色子表（老安装一次性补种用）。 */
+export const FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES: FqTtsEdgeVoice[] = [
+  FQ_TTS_EDGE_VOICE_AVA,
+  FQ_TTS_EDGE_VOICE_EMMA,
+  FQ_TTS_EDGE_VOICE_ANDREW,
+  FQ_TTS_EDGE_VOICE_BRIAN,
 ];
 
 /** 内置 Edge 引擎固定 id（builtin-edge-xiaoxiao 形态）。 */
 export function fqTtsBuiltinEdgeId(voice: FqTtsEdgeVoice): string {
-  const raw: string = voice.voice.startsWith('zh-CN-') ? voice.voice.substring(6) : voice.voice;
+  const raw: string = voice.voice.replace(/^[A-Za-z]{2}-[A-Za-z]{2}-/, '');
   const short: string = raw.endsWith('Neural') ? raw.substring(0, raw.length - 6) : raw;
   return `${FQ_TTS_BUILTIN_EDGE_ID_PREFIX}${short.toLowerCase()}`;
 }

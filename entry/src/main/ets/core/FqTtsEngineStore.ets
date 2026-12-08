@@ -13,13 +13,16 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fqAsArray, fqAsRecord } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
-import { FqHttpTtsEngine, FQ_TTS_BUILTIN_EDGE_VOICES, fqTtsBuiltinEdgeEngine,
+import { FqHttpTtsEngine, FQ_TTS_BUILTIN_EDGE_VOICES,
+  FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES, fqTtsBuiltinEdgeEngine,
   fqTtsBuiltinEdgeId } from './FqHttpTts';
 
 const FQ_TTS_ENGINE_STORE_NAME: string = 'fq_tts_engines';
 const FQ_TTS_ENGINE_KEY_DOC: string = 'doc_v1';
 /** 内置 Edge 引擎播种标记 key（置位后不再自动补种，删除后靠「恢复内置」找补）。 */
 const FQ_TTS_ENGINE_KEY_BUILTIN_SEEDED: string = 'builtin_edge_seeded_v1';
+/** 内置 Edge 多语言音色补种标记 key（1.3.6 后期新增，老安装一次性补齐）。 */
+const FQ_TTS_ENGINE_KEY_MULTILINGUAL_SEEDED: string = 'builtin_edge_multilingual_seeded_v1';
 /** 引擎数量上限。 */
 const FQ_TTS_ENGINE_MAX: number = 50;
 
@@ -40,6 +43,7 @@ export class FqTtsEngineStore {
     }
     FqTtsEngineStore.loadDoc();
     FqTtsEngineStore.seedBuiltinEdgeOnce();
+    FqTtsEngineStore.seedBuiltinEdgeMultilingualOnce();
   }
 
   private static loadDoc(): void {
@@ -107,6 +111,36 @@ export class FqTtsEngineStore {
     for (const voice of FQ_TTS_BUILTIN_EDGE_VOICES) {
       if (FqTtsEngineStore.byId(fqTtsBuiltinEdgeId(voice)) === null) {
         FqTtsEngineStore.put(fqTtsBuiltinEdgeEngine(voice, voice.voice === 'zh-CN-XiaoxiaoNeural'));
+      }
+    }
+  }
+
+  /**
+   * 一次性补种多语言音色（Ava/Emma/Andrew/Brian，默认停用）。
+   * 老安装首启由 seedBuiltinEdgeOnce 播过 6 个 zh-CN 音色、标记已置位，
+   * 后续版本新增的多语言音色靠这里一次性补齐；新安装两轮幂等无重复。
+   * 标记置位后删除不复活，走「恢复内置 Edge 引擎」。
+   */
+  private static seedBuiltinEdgeMultilingualOnce(): void {
+    const pref: preferences.Preferences | null = FqTtsEngineStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      const raw: preferences.ValueType = pref.getSync(FQ_TTS_ENGINE_KEY_MULTILINGUAL_SEEDED, false);
+      if (raw === true) {
+        return;
+      }
+      pref.putSync(FQ_TTS_ENGINE_KEY_MULTILINGUAL_SEEDED, true);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断（下次启动可能重播，覆盖同 id 无害）
+      });
+    } catch (error) {
+      return;
+    }
+    for (const voice of FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES) {
+      if (FqTtsEngineStore.byId(fqTtsBuiltinEdgeId(voice)) === null) {
+        FqTtsEngineStore.put(fqTtsBuiltinEdgeEngine(voice, false));
       }
     }
   }
