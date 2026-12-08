@@ -222,6 +222,10 @@ export class FqAudioSession {
   private ttsEndStallTicks: number = 0;
   /** http 引擎在途合成任务（flush/切引擎时取消，作废在途 http 请求）。 */
   private ttsHttpTask: FqHttpTtsTask | null = null;
+  /** 冻结式打断暂停标记：临时失焦打断时保留渲染器冻结（RESUME 打断事件
+   *  只会投递给收到 PAUSE 的同一渲染器实例，释放即失去自动续播能力），
+   *  焦点恢复时作废冻结管线、从当前朗读位置重建续播；flushTtsAudio 统一清除。 */
+  private ttsFrozenByInterrupt: boolean = false;
   /** 自渲染渲染器格式（framePos→字节换算；渲染器释放后归零待重建）。 */
   private ttsRendererRate: number = 0;
   private ttsRendererChannels: number = 1;
@@ -263,6 +267,13 @@ export class FqAudioSession {
     this.engine.onPausedByInterrupt = (): void => {
       this.wantPlay = false;
       this.persistHistory();
+      this.syncAvPlaybackState(true);
+    };
+    this.engine.onResumedByInterrupt = (): void => {
+      if (this.completed) {
+        return;
+      }
+      this.wantPlay = true;
       this.syncAvPlaybackState(true);
     };
   }
@@ -495,6 +506,12 @@ export class FqAudioSession {
 
   public play(): void {
     if (!this.hasSession) {
+      return;
+    }
+    if (this.ttsFrozenByInterrupt) {
+      // 冻结式打断暂停：走解冻重建续播（作废旧管线，复活旧渲染器会无声），
+      // 不能直接走 startTtsPipeline——冻结队列/缓冲的旧 PCM 会与新合成片段重复播
+      this.resumeTtsFromInterrupt();
       return;
     }
     this.ensureAvSession();
@@ -904,6 +921,8 @@ export class FqAudioSession {
       this.ttsEstimatedDurationSec = FqAudioSession.estimateTtsDurationSec(this.ttsText, rate);
       this.syncAvMetadata();
     }
+    // 冻结态改语速：缓冲 PCM 仍是旧语速，作废冻结态免续播语速前后不一
+    this.discardTtsFrozen();
     if (this.ttsMode && this.wantPlay && !this.completed && !this.loading
       && this.errorMessage.length === 0) {
       this.restartTtsFrom(this.ttsOffset);
@@ -920,6 +939,8 @@ export class FqAudioSession {
     this.ttsVoicePerson = person;
     FqAppSettingsStore.setTtsPerson(person);
     this.shutdownTtsEngine();
+    // 冻结态换音色：缓冲 PCM 仍是旧音色，作废冻结态免续播音色前后不一
+    this.discardTtsFrozen();
     if (this.ttsMode && this.wantPlay && !this.completed && !this.loading
       && this.errorMessage.length === 0) {
       this.restartTtsFrom(this.ttsOffset);
@@ -937,6 +958,8 @@ export class FqAudioSession {
     }
     this.ttsEngineId = target;
     FqAppSettingsStore.setTtsEngineId(target);
+    // 冻结态换引擎：缓冲 PCM 仍是旧引擎产物（格式还可能突变），作废冻结态
+    this.discardTtsFrozen();
     if (this.ttsMode && this.wantPlay && !this.completed && !this.loading
       && this.errorMessage.length === 0) {
       this.restartTtsFrom(this.ttsOffset);
@@ -948,6 +971,8 @@ export class FqAudioSession {
     if (!this.hasSession || !this.ttsMode || this.loading) {
       return;
     }
+    // 冻结态定位：缓冲 PCM 对应旧位置，作废冻结态免续播时进度回跳
+    this.discardTtsFrozen();
     let target: number = fraction;
     if (target < 0) {
       target = 0;
@@ -1671,6 +1696,8 @@ export class FqAudioSession {
     this.ttsExpectedSeq = 0;
     this.ttsPlayedAtLastTick = 0;
     this.ttsEndStallTicks = 0;
+    // 冻结式打断暂停随管线一并作废（管线不在，RESUME 无处投递，标记留着只会误触发）
+    this.ttsFrozenByInterrupt = false;
     this.ttsRendererStarted = false;
     this.ttsRendererRate = 0;
     this.ttsRendererChannels = 1;
@@ -1764,15 +1791,72 @@ export class FqAudioSession {
     return null;
   }
 
-  /** 音频焦点被打断（来电/其他应用抢焦点）：暂停朗读。 */
+  /** 音频焦点被打断（来电/其他应用抢焦点）：
+    * PAUSE（临时失焦）冻结式暂停——保留渲染器（RESUME 打断事件只会投递给
+    * 收到 PAUSE 的同一渲染器实例），焦点恢复时作废冻结管线重建续播；
+    * STOP（永久失焦）不会再有 RESUME，走全量暂停；RESUME 仅冻结态响应。 */
   private onTtsRendererInterrupt(event: audio.InterruptEvent): void {
-    if (!this.ttsMode || !this.wantPlay) {
+    if (!this.ttsMode) {
       return;
     }
     if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE
       || event.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP) {
-      this.pause();
+      if (!this.wantPlay || this.ttsFrozenByInterrupt) {
+        return;
+      }
+      if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE) {
+        this.freezeTtsByInterrupt();
+      } else {
+        this.pause();
+      }
+      return;
     }
+    if (event.hintType === audio.InterruptHint.INTERRUPT_HINT_RESUME
+      && this.ttsFrozenByInterrupt) {
+      this.resumeTtsFromInterrupt();
+    }
+  }
+
+  /** 冻结式打断暂停：渲染器保留待 RESUME（冻结期间只是停流，不释放），
+   *  仅落暂停态（UI/播控呈现暂停）。合成由 wantPlay 门控自然背压停止，
+   *  在途合成落地入队无害（续播时随管线一并作废）。 */
+  private freezeTtsByInterrupt(): void {
+    this.ttsFrozenByInterrupt = true;
+    this.wantPlay = false;
+    const renderer: audio.AudioRenderer | null = this.ttsRenderer;
+    if (renderer !== null && renderer.state === audio.AudioState.STATE_RUNNING) {
+      // SHARE 型打断系统未代停：自暂停兜底（FORCE 型系统已停，非 RUNNING 跳过）
+      renderer.pause().catch((): void => {
+      });
+    }
+    this.persistHistory();
+    this.syncAvPlaybackState(true);
+  }
+
+  /** 解冻续播：不复活冻结渲染器——系统强制打断会作废其底层流/丢弃内缓冲
+   *  （后台播放实测 start 成功但无声），改走「手动暂停后再点播放」同路径：
+   *  作废冻结管线后从当前朗读位置重新合成起播，保证有声（当前句从头读）。 */
+  private resumeTtsFromInterrupt(): void {
+    this.ttsFrozenByInterrupt = false;
+    if (!this.ttsMode || this.completed || this.loading || this.errorMessage.length > 0) {
+      return;
+    }
+    // 打断回调由音频服务派发：回调内同步 release 渲染器有重入风险，延迟重建
+    setTimeout((): void => {
+      this.flushTtsAudio();
+      this.play();
+    }, 0);
+  }
+
+  /** 冻结态下变更朗读参数（定位/语速/音色/引擎）：冻结缓冲 PCM 已过时，
+   *  作废冻结态并落全量暂停，等用户手动续播（新参数从当前进度重新合成）。 */
+  private discardTtsFrozen(): void {
+    if (!this.ttsFrozenByInterrupt) {
+      return;
+    }
+    this.flushTtsAudio();
+    this.persistHistory();
+    this.syncAvPlaybackState(true);
   }
 
   private onTtsError(requestId: string, errorCode: number, errorMessage: string): void {

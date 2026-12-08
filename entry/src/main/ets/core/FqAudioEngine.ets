@@ -37,6 +37,9 @@ export class FqAudioEngine {
   private rateValue: number = 1;
   /** 本地缓存播放的 fd 句柄（换曲/回收时关闭，fd 生命周期需跨整个播放过程）。 */
   private localFile: fs.File | null = null;
+  /** 被打断待续播标记：RESUME 打断事件到达时自动续播；手动播放/暂停/换曲清除
+   * （打断期间用户主动暂停后不再违背意图自动复活）。 */
+  private pausedByInterrupt: boolean = false;
 
   /** 引擎状态翻转（completed/error 之外的状态迁移）。 */
   onStateChanged: (state: FqPlayState) => void = (_state: FqPlayState) => {
@@ -48,6 +51,9 @@ export class FqAudioEngine {
   };
   /** 被其他应用/系统打断转暂停（会话层同步 wantPlay/播控卡片）。 */
   onPausedByInterrupt: () => void = () => {
+  };
+  /** 打断结束自动续播（临时失焦恢复；会话层同步 wantPlay/播控卡片）。 */
+  onResumedByInterrupt: () => void = () => {
   };
 
   get state(): FqPlayState {
@@ -113,9 +119,19 @@ export class FqAudioEngine {
   private handleInterrupt(info: audio.InterruptEvent): void {
     if (info.hintType === audio.InterruptHint.INTERRUPT_HINT_PAUSE
       || info.hintType === audio.InterruptHint.INTERRUPT_HINT_STOP) {
+      // 强制打断：系统已停流，同步自身状态转暂停并记打断标记
       this.pause().catch((): void => {
       });
+      this.pausedByInterrupt = true;
       this.onPausedByInterrupt();
+      return;
+    }
+    if (info.hintType === audio.InterruptHint.INTERRUPT_HINT_RESUME && this.pausedByInterrupt) {
+      // 临时失焦结束（SHARE）：从打断暂停处自动续播
+      this.pausedByInterrupt = false;
+      this.play().catch((): void => {
+      });
+      this.onResumedByInterrupt();
     }
   }
 
@@ -186,6 +202,7 @@ export class FqAudioEngine {
 
   /** 加载音源并 prepare 完成（网络 http(s) 地址；file:// 本地缓存走 fd://）。 */
   async load(url: string): Promise<void> {
+    this.pausedByInterrupt = false;
     const player: media.AVPlayer = await this.recycle();
     if (url.startsWith('file://')) {
       // avPlayer 不支持裸磁盘路径：READ_ONLY 打开后以 fd:// 播放，
@@ -222,6 +239,8 @@ export class FqAudioEngine {
   }
 
   async play(): Promise<void> {
+    // 手动播放取消待续播（打断标记仅服务于自动续播）
+    this.pausedByInterrupt = false;
     const player: media.AVPlayer = await this.ensurePlayer();
     const state: media.AVPlayerState = player.state;
     if (state === 'playing') {
@@ -238,6 +257,8 @@ export class FqAudioEngine {
   }
 
   async pause(): Promise<void> {
+    // 手动暂停取消待续播：打断期间用户主动暂停，焦点恢复后不再自动开播
+    this.pausedByInterrupt = false;
     const player: media.AVPlayer | null = this.player;
     if (player === null) {
       return;
@@ -284,6 +305,7 @@ export class FqAudioEngine {
   }
 
   async release(): Promise<void> {
+    this.pausedByInterrupt = false;
     this.closeLocalFile();
     const player: media.AVPlayer | null = this.player;
     this.player = null;
