@@ -8,7 +8,9 @@
  * - {{speakTextUriTwice}}：朗读文本（双重 URL 编码，百度等表单接口 tex 用，
  *   服务端表单解码一次后接口内部再解码一次，&/% 等特殊字符不丢不截断）；
  * - {{speedRate}}：语速浮点（如 1.25）；
- * - {{speedPercent}}：语速百分比整数（如 125）。
+ * - {{speedPercent}}：语速百分比整数（如 125）；
+ * - {{speedScaled:min:max:base}}：语速档位映射，值 = min(max(round(base×语速), min), max)，
+ *   用于百度等按档位调速的引擎（百度 spd 0~15 档、5 为常速：spd={{speedScaled:0:15:5}}）。
  *
  * 合成链路：按引擎配置发 http 请求 → 字节嗅探（RIFF→wav / ID3|帧同步→mp3，
  * format 字段可显式指定）→ wav RIFF 解析或 fq.decodeMp3 解码 →
@@ -602,7 +604,18 @@ export class FqHttpTts {
       .replace(new RegExp('\\{\\{speakTextUriTwice\\}\\}', 'g'), speakUriTwice)
       .replace(new RegExp('\\{\\{speakText\\}\\}', 'g'), speakText)
       .replace(new RegExp('\\{\\{speedRate\\}\\}', 'g'), rateStr)
-      .replace(new RegExp('\\{\\{speedPercent\\}\\}', 'g'), String(percentStr));
+      .replace(new RegExp('\\{\\{speedPercent\\}\\}', 'g'), String(percentStr))
+      .replace(new RegExp('\\{\\{speedScaled:(-?\\d+):(-?\\d+):(-?\\d+)\\}\\}', 'g'),
+        (substring: string, minRaw: string, maxRaw: string, baseRaw: string): string => {
+          const min: number = parseInt(minRaw, 10);
+          const max: number = parseInt(maxRaw, 10);
+          const base: number = parseInt(baseRaw, 10);
+          if (max <= min) {
+            return substring;
+          }
+          const value: number = Math.min(max, Math.max(min, Math.round(base * rate)));
+          return String(value);
+        });
   }
 
   /** JSON 字符串转义（{{speakTextJson}} 用：引号 / 反斜杠 / 控制字符）。 */
