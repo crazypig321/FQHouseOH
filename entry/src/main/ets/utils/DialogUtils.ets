@@ -171,6 +171,12 @@ export class DialogManager {
   /** 验证码登录成功回调（回传登录 cookie；取消/关闭不触发）。 */
   private static hongguoSmsSuccess: ((cookie: string) => void) | null = null;
 
+  // ===== TTS 引擎导入弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
+  /** TTS 导入弹窗文本域当前值。 */
+  public static ttsImportValue: string = '';
+  /** TTS 导入确认回调（回传文本；取消/关闭不触发）。 */
+  private static ttsImportConfirm: ((text: string) => void) | null = null;
+
   // ===== 宿主注册动作（由持有 CustomDialogController 的页面注入） =====
   private static opener: (() => void) | null = null;
   private static toaster: ((message: string) => void) | null = null;
@@ -377,6 +383,13 @@ export class DialogManager {
     }
   }
 
+  /** TTS 引擎导入弹窗：initial 预填文本，onConfirm 确认后回传用户输入文本。 */
+  public static InputTtsImport(initial: string, onConfirm: (text: string) => void): void {
+    DialogManager.ttsImportValue = initial;
+    DialogManager.ttsImportConfirm = onConfirm;
+    DialogManager.OpenDialog('TTS引擎导入');
+  }
+
   /** 自定义阅读主题编辑弹窗：initial 为待编辑主题（null = 新建模式，无删除行），
    *  onSave 保存回调（回传双模式草稿，id 为空 = 新建），onDelete 删除回调（仅编辑模式），
    *  onNameLive 名称实时回调（仅编辑模式，输入即写回主题行标签）。 */
@@ -570,6 +583,9 @@ export class DialogManager {
     if (key === '红果验证码登录') {
       return '验证码登录红果';
     }
+    if (key === 'TTS引擎导入') {
+      return '导入 TTS 引擎';
+    }
     return '';
   }
 
@@ -598,7 +614,8 @@ export class DialogManager {
     }
     if (key === '通用确认' || key === '自定义颜色' ||
       key === '选择WebDAV备份' || key === '备份保留数量' || key === '自定义主题编辑' ||
-      key === '章节缓存限制' || key === '分组命名' || key === '跳转排序' || key === '分组密码') {
+      key === '章节缓存限制' || key === '分组命名' || key === '跳转排序' || key === '分组密码' ||
+      key === 'TTS引擎导入') {
       // 通用确认弹窗支持自定义取消文案与取消回调（分享进度「保持我的进度」等二选一场景）
       let cancelLabel: string = '取消';
       let cancelAction: (() => void) | null = null;
@@ -633,6 +650,8 @@ export class DialogManager {
         confirmLabel = '确定';
       } else if (key === '分组密码') {
         confirmLabel = '确定';
+      } else if (key === 'TTS引擎导入') {
+        confirmLabel = '导入';
       }
       const confirm: ButtonOptions = {
         value: confirmLabel,
@@ -739,6 +758,17 @@ export class DialogManager {
         cb(pwd);
       }
     }
+    if (key === 'TTS引擎导入') {
+      const text: string = DialogManager.ttsImportValue.trim();
+      if (text.length === 0) {
+        DialogManager.Toast('请粘贴或输入 httpTTS 引擎 JSON');
+        return;
+      }
+      const cb: ((text: string) => void) | null = DialogManager.ttsImportConfirm;
+      if (cb !== null) {
+        cb(text);
+      }
+    }
   }
 
   /** 弹窗消失清理（宿主 onWillDisappear 调用）：清标识、触发一次性关闭回调。 */
@@ -820,6 +850,11 @@ export class DialogManager {
     // 红果验证码登录弹窗参数一次性，关闭后清理（取消/关闭不触发成功回调）
     if (key === '红果验证码登录') {
       DialogManager.hongguoSmsSuccess = null;
+    }
+    // TTS 引擎导入弹窗参数一次性，关闭后清理
+    if (key === 'TTS引擎导入') {
+      DialogManager.ttsImportValue = '';
+      DialogManager.ttsImportConfirm = null;
     }
     const cb: (() => void) | null = DialogManager.onDialogClosed;
     DialogManager.onDialogClosed = null;

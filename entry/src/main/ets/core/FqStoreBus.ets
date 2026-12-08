@@ -26,6 +26,8 @@ export class FqStoreBus {
   @Trace listenVersion: number = 0;
   /** 书架分组数据版本（FqShelfGroupStore 每次变更 +1）。 */
   @Trace shelfGroupVersion: number = 0;
+  /** TTS 引擎列表数据版本（FqTtsEngineStore 每次变更 +1）。 */
+  @Trace ttsEngineVersion: number = 0;
 }
 
 export const fqStoreBus: FqStoreBus = new FqStoreBus();

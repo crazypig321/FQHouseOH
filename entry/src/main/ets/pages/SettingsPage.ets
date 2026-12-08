@@ -12,7 +12,7 @@
 import { CommonNav } from '../view/CommonNav';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
 import { common, Want } from '@kit.AbilityKit';
-import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_PROFILE, ROUTE_TIPS } from '../model/FqNavModels';
+import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS } from '../model/FqNavModels';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import {
   FQ_THEME_DARK,
@@ -186,6 +186,12 @@ export struct SettingsPage {
               '朗读音色下载与语速设置', '', true,
               (): void => {
                 NavPathUtils.push(ROUTE_TTS_SETTINGS);
+              })
+            this.RowDivider()
+            this.SettingRow($r('sys.symbol.waveform'), '#FF3B82F6', 'TTS 引擎',
+              'httpTTS 在线朗读引擎导入与管理', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_TTS_ENGINES);
               })
           }
 

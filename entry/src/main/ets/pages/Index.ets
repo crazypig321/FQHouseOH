@@ -25,6 +25,7 @@ import { HomeCategoryDialogContent } from '../view/dialog/HomeCategoryDialogCont
 import { DisclaimerDialogContent } from '../view/dialog/DisclaimerDialogContent';
 import { HongguoQrDialogContent } from '../view/dialog/HongguoQrDialogContent';
 import { HongguoSmsLoginDialogContent } from '../view/dialog/HongguoSmsLoginDialogContent';
+import { TtsImportDialogContent } from '../view/dialog/TtsImportDialogContent';
 import { FqPlaybackBall } from '../view/FqPlaybackBall';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
 import { FqChangelogSheet } from '../view/sheet/FqChangelogSheet';
@@ -728,6 +729,8 @@ struct Index {
       HongguoQrDialogContent()
     } else if (key === '红果验证码登录') {
       HongguoSmsLoginDialogContent()
+    } else if (key === 'TTS引擎导入') {
+      TtsImportDialogContent()
     }
   }
 }

@@ -1,0 +1,416 @@
+/**
+ * httpTTS 在线朗读引擎（legado httpTTS JSON 兼容子集）。
+ *
+ * 引擎配置支持 legado 常见字段（name / url / contentType / enabled）与
+ * 扩展字段（method / body / headers / format / maxChars）。占位符：
+ * - {{speakText}}：朗读文本（URL 内自动 percent-encode，body 内原文）；
+ * - {{speakTextJson}}：朗读文本（JSON 字符串转义，用于 JSON 请求体）；
+ * - {{speedRate}}：语速浮点（如 1.25）；
+ * - {{speedPercent}}：语速百分比整数（如 125）。
+ *
+ * 合成链路：按引擎配置发 http 请求 → 字节嗅探（RIFF→wav / ID3|帧同步→mp3，
+ * format 字段可显式指定）→ wav RIFF 解析或 fq.decodeMp3 解码 →
+ * 小端 i16 PCM（sampleRate/channels 由解码结果给出）。
+ */
+
+import http from '@ohos.net.http';
+import { BusinessError } from '@kit.BasicServicesKit';
+import fq, { FqMp3DecodeResult } from 'libfqapi_napi.so';
+import { fqAsArray, fqAsRecord, fqBool, fqStr } from './FqJson';
+
+/** 系统朗读引擎 id（非 http 引擎，CoreSpeechKit）。 */
+export const FQ_TTS_SYSTEM_ENGINE_ID: string = 'system';
+
+/** 默认单次合成字符上限（句读边界切分）。 */
+export const FQ_HTTP_TTS_DEFAULT_MAX_CHARS: number = 280;
+
+const FQ_HTTP_TTS_MIN_MAX_CHARS: number = 50;
+const FQ_HTTP_TTS_MAX_MAX_CHARS: number = 1000;
+
+/** httpTTS 引擎配置。 */
+export class FqHttpTtsEngine {
+  /** 稳定 id（url+method+body 哈希；'system' 保留给系统朗读）。 */
+  readonly id: string;
+  name: string;
+  /** 请求模板（含占位符；http/https）。 */
+  url: string;
+  /** 'GET' | 'POST'。 */
+  method: string;
+  /** POST 请求 Content-Type（空则用系统默认）。 */
+  contentType: string;
+  /** POST body 模板（含占位符）。 */
+  body: string;
+  /** 附加请求头。 */
+  headers: Record<string, string>;
+  /** 响应音频格式：'auto'（字节嗅探）| 'mp3' | 'wav'。 */
+  format: string;
+  /** 单次合成字符上限（50~1000）。 */
+  maxChars: number;
+  enabled: boolean;
+
+  constructor(id: string, name: string, url: string, method: string, contentType: string,
+    body: string, headers: Record<string, string>, format: string, maxChars: number,
+    enabled: boolean) {
+    this.id = id;
+    this.name = name;
+    this.url = url;
+    this.method = method;
+    this.contentType = contentType;
+    this.body = body;
+    this.headers = headers;
+    this.format = format;
+    this.maxChars = maxChars;
+    this.enabled = enabled;
+  }
+
+  /** 存储序列化（preferences / 备份共用形态）。 */
+  toRecord(): Record<string, Object> {
+    const record: Record<string, Object> = {
+      'id': this.id,
+      'name': this.name,
+      'url': this.url,
+      'method': this.method,
+      'contentType': this.contentType,
+      'body': this.body,
+      'headers': this.headers,
+      'format': this.format,
+      'maxChars': this.maxChars,
+      'enabled': this.enabled,
+    };
+    return record;
+  }
+
+  /** 从存储/导入 JSON 记录还原（url 非法返回 null）。 */
+  static fromRecord(rec: Record<string, Object>): FqHttpTtsEngine | null {
+    const url: string = fqStr(rec, 'url').trim();
+    if (url.length === 0 || !(url.startsWith('http://') || url.startsWith('https://'))) {
+      return null;
+    }
+    let name: string = fqStr(rec, 'name').trim();
+    if (name.length === 0) {
+      name = FqHttpTtsEngine.hostOf(url);
+    }
+    const method: string = fqStr(rec, 'method').trim().toUpperCase() === 'POST' ? 'POST' : 'GET';
+    const contentType: string = fqStr(rec, 'contentType').trim();
+    const body: string = fqStr(rec, 'body');
+    const formatRaw: string = fqStr(rec, 'format').trim().toLowerCase();
+    const format: string = formatRaw === 'mp3' || formatRaw === 'wav' ? formatRaw : 'auto';
+    const rawMaxChars: Object | undefined = rec['maxChars'];
+    let maxChars: number = FQ_HTTP_TTS_DEFAULT_MAX_CHARS;
+    if (typeof rawMaxChars === 'number' && Number.isFinite(rawMaxChars) && rawMaxChars > 0) {
+      maxChars = Math.min(FQ_HTTP_TTS_MAX_MAX_CHARS,
+        Math.max(FQ_HTTP_TTS_MIN_MAX_CHARS, Math.round(rawMaxChars)));
+    }
+    const enabledRaw: Object | undefined = rec['enabled'];
+    const enabled: boolean = enabledRaw === undefined ? true : fqBool(rec, 'enabled');
+    const headersRec: Record<string, Object> | null = fqAsRecord(rec['headers']);
+    const headers: Record<string, string> = {};
+    if (headersRec !== null) {
+      const keys: string[] = Object.keys(headersRec);
+      for (const key of keys) {
+        const value: Object | undefined = headersRec[key];
+        if (typeof value === 'string' && key.length > 0) {
+          headers[key] = value;
+        }
+      }
+    }
+    let id: string = fqStr(rec, 'id').trim();
+    if (id.length === 0 || id === FQ_TTS_SYSTEM_ENGINE_ID) {
+      id = FqHttpTtsEngine.stableId(url, method, body);
+    }
+    return new FqHttpTtsEngine(id, name, url, method, contentType, body, headers, format,
+      maxChars, enabled);
+  }
+
+  /** 引擎稳定 id：url+method+body 哈希（同配置重复导入去重）。 */
+  static stableId(url: string, method: string, body: string): string {
+    const source: string = `${method}\n${url}\n${body}`;
+    let hash: number = 5381;
+    for (let i: number = 0; i < source.length; i++) {
+      hash = ((hash << 5) + hash + source.charCodeAt(i)) | 0;
+    }
+    return `e${(hash >>> 0).toString(36)}`;
+  }
+
+  /** URL host（引擎名缺省回退）。 */
+  private static hostOf(url: string): string {
+    const rest: string = url.startsWith('https://') ? url.substring(8) : url.substring(7);
+    const slash: number = rest.indexOf('/');
+    return slash > 0 ? rest.substring(0, slash) : rest;
+  }
+}
+
+/** 解码后的合成音频（小端 i16 交错 PCM）。 */
+export class FqHttpTtsAudio {
+  readonly sampleRate: number;
+  readonly channels: number;
+  readonly pcm: ArrayBuffer;
+
+  constructor(sampleRate: number, channels: number, pcm: ArrayBuffer) {
+    this.sampleRate = sampleRate;
+    this.channels = channels;
+    this.pcm = pcm;
+  }
+}
+
+/** 可取消的合成任务（flush/切引擎时作废在途 http 请求）。 */
+export class FqHttpTtsTask {
+  private client: http.HttpRequest | null = null;
+  private cancelled: boolean = false;
+
+  isCancelled(): boolean {
+    return this.cancelled;
+  }
+
+  cancel(): void {
+    this.cancelled = true;
+    const client: http.HttpRequest | null = this.client;
+    this.client = null;
+    if (client !== null) {
+      FqHttpTts.safeDestroy(client);
+    }
+  }
+
+  /** 绑定底层 http 客户端（仅 FqHttpTts.synthesize 内部使用）。 */
+  bind(client: http.HttpRequest): void {
+    if (this.cancelled) {
+      FqHttpTts.safeDestroy(client);
+      return;
+    }
+    this.client = client;
+  }
+}
+
+export class FqHttpTts {
+  /**
+   * 解析 httpTTS 导入 JSON（legado 单对象或数组）。
+   * 无效 JSON 或无有效条目时抛错。
+   */
+  static parseEnginesJson(raw: string): FqHttpTtsEngine[] {
+    const trimmed: string = raw.trim();
+    if (trimmed.length === 0) {
+      throw new Error('导入内容为空');
+    }
+    const parsed: Object | null = JSON.parse(trimmed);
+    const items: Object[] = [];
+    if (parsed !== null && fqAsRecord(parsed) !== null) {
+      items.push(parsed);
+    } else {
+      const arr: Object[] | null = fqAsArray(parsed);
+      if (arr === null) {
+        throw new Error('导入内容不是有效的 httpTTS JSON');
+      }
+      for (const item of arr) {
+        items.push(item);
+      }
+    }
+    const engines: FqHttpTtsEngine[] = [];
+    for (const item of items) {
+      const rec: Record<string, Object> | null = fqAsRecord(item);
+      if (rec === null) {
+        continue;
+      }
+      const engine: FqHttpTtsEngine | null = FqHttpTtsEngine.fromRecord(rec);
+      if (engine !== null) {
+        engines.push(engine);
+      }
+    }
+    if (engines.length === 0) {
+      throw new Error('导入内容中没有有效的 TTS 引擎（url 必须为 http(s) 地址）');
+    }
+    return engines;
+  }
+
+  /**
+   * 合成一段文本：按引擎配置请求 → 嗅探/解码 → PCM。
+   * task.cancel() 可随时作废在途请求（Promise 会以异常结算）。
+   */
+  static async synthesize(engine: FqHttpTtsEngine, text: string, rate: number,
+    task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
+    if (text.length === 0) {
+      throw new Error('朗读文本为空');
+    }
+    const url: string = FqHttpTts.applyPlaceholders(engine.url, text, true, rate);
+    const isPost: boolean = engine.method === 'POST';
+    const client: http.HttpRequest = http.createHttp();
+    task.bind(client);
+    if (task.isCancelled()) {
+      throw new Error('已取消');
+    }
+    const header: Record<string, string> = FqHttpTts.buildHeader(engine);
+    const options: http.HttpRequestOptions = {
+      method: isPost ? http.RequestMethod.POST : http.RequestMethod.GET,
+      expectDataType: http.HttpDataType.ARRAY_BUFFER,
+      header: header,
+      connectTimeout: 10000,
+      readTimeout: 30000,
+    };
+    if (isPost) {
+      options.extraData = FqHttpTts.applyPlaceholders(engine.body, text, false, rate);
+    }
+    try {
+      const response: http.HttpResponse = await client.request(url, options);
+      if (task.isCancelled()) {
+        throw new Error('已取消');
+      }
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error(`引擎响应失败（${response.responseCode}）`);
+      }
+      const result: Object = response.result;
+      if (!(result instanceof ArrayBuffer) || result.byteLength === 0) {
+        throw new Error('引擎未返回音频数据');
+      }
+      const audio: FqHttpTtsAudio =
+        await FqHttpTts.decodeAudio(engine, new Uint8Array(result));
+      if (task.isCancelled()) {
+        throw new Error('已取消');
+      }
+      return audio;
+    } finally {
+      FqHttpTts.safeDestroy(client);
+    }
+  }
+
+  /** 试听短句（引擎管理页）：合成一小段固定文本。 */
+  static previewText(): string {
+    return '你好，这是TTS引擎试听。';
+  }
+
+  private static decodeAudio(engine: FqHttpTtsEngine,
+    bytes: Uint8Array): Promise<FqHttpTtsAudio> {
+    const format: string = FqHttpTts.sniffFormat(bytes, engine.format);
+    if (format === 'wav') {
+      return Promise.resolve(FqHttpTts.parseWav(bytes));
+    }
+    if (format === 'mp3') {
+      return fq.decodeMp3(bytes)
+        .then((result: FqMp3DecodeResult): FqHttpTtsAudio =>
+          new FqHttpTtsAudio(result.sampleRate, result.channels, result.pcm))
+        .catch((error: BusinessError): FqHttpTtsAudio => {
+          throw new Error(`mp3 解码失败：${error.message !== undefined ? error.message : '未知错误'}`);
+        });
+    }
+    throw new Error('无法识别引擎音频格式（仅支持 mp3/wav，可在引擎 format 字段指定）');
+  }
+
+  /** 字节嗅探：RIFF→wav；ID3 / MPEG 帧同步→mp3；format 字段显式指定优先。 */
+  private static sniffFormat(bytes: Uint8Array, declared: string): string {
+    if (declared === 'mp3' || declared === 'wav') {
+      return declared;
+    }
+    const len: number = bytes.byteLength;
+    if (len >= 12 && bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46
+      && bytes[3] === 0x46 && bytes[8] === 0x57 && bytes[9] === 0x41
+      && bytes[10] === 0x56 && bytes[11] === 0x45) {
+      return 'wav';
+    }
+    if (len >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33) {
+      return 'mp3';
+    }
+    if (len >= 2 && bytes[0] === 0xFF && (bytes[1] & 0xE0) === 0xE0) {
+      return 'mp3';
+    }
+    return '';
+  }
+
+  /** WAV RIFF 解析（仅 PCM s16le 单/双声道；data 与 fmt 顺序不限）。 */
+  private static parseWav(bytes: Uint8Array): FqHttpTtsAudio {
+    const view: DataView = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    const total: number = bytes.byteLength;
+    if (total < 44) {
+      throw new Error('wav 数据不完整');
+    }
+    let offset: number = 12;
+    let audioFormat: number = 0;
+    let channels: number = 0;
+    let sampleRate: number = 0;
+    let bitsPerSample: number = 0;
+    let dataStart: number = -1;
+    let dataLength: number = 0;
+    while (offset + 8 <= total) {
+      const chunkId: string = String.fromCharCode(bytes[offset], bytes[offset + 1],
+        bytes[offset + 2], bytes[offset + 3]);
+      const chunkSize: number = view.getUint32(offset + 4, true);
+      if (chunkId === 'fmt ' && offset + 24 <= total) {
+        audioFormat = view.getUint16(offset + 8, true);
+        channels = view.getUint16(offset + 10, true);
+        sampleRate = view.getUint32(offset + 12, true);
+        bitsPerSample = view.getUint16(offset + 22, true);
+      } else if (chunkId === 'data') {
+        dataStart = offset + 8;
+        dataLength = Math.min(chunkSize, total - dataStart);
+      }
+      if (chunkSize < 0 || chunkSize > total) {
+        break;
+      }
+      offset += 8 + chunkSize + (chunkSize % 2);
+    }
+    if (audioFormat !== 1 || bitsPerSample !== 16 || channels < 1 || channels > 2
+      || sampleRate < 8000 || sampleRate > 48000 || dataStart < 0 || dataLength <= 0) {
+      throw new Error('仅支持 PCM s16le 单/双声道 wav');
+    }
+    const start: number = bytes.byteOffset + dataStart;
+    const pcm: ArrayBuffer = bytes.buffer.slice(start, start + dataLength);
+    return new FqHttpTtsAudio(sampleRate, channels, pcm);
+  }
+
+  /** 占位符替换（encode=true 时 speakText 用 percent-encode，URL 用）。 */
+  private static applyPlaceholders(template: string, text: string, encode: boolean,
+    rate: number): string {
+    const speakText: string = encode ? encodeURIComponent(text) : text;
+    const speakJsonRaw: string = FqHttpTts.jsonEscape(text);
+    const speakJson: string = encode ? encodeURIComponent(speakJsonRaw) : speakJsonRaw;
+    const rateStr: string = String(Math.round(rate * 100) / 100);
+    const percentStr: string = String(Math.round(rate * 100));
+    return template
+      .replace(new RegExp('\\{\\{speakTextJson\\}\\}', 'g'), speakJson)
+      .replace(new RegExp('\\{\\{speakText\\}\\}', 'g'), speakText)
+      .replace(new RegExp('\\{\\{speedRate\\}\\}', 'g'), rateStr)
+      .replace(new RegExp('\\{\\{speedPercent\\}\\}', 'g'), percentStr);
+  }
+
+  /** JSON 字符串转义（{{speakTextJson}} 用：引号 / 反斜杠 / 控制字符）。 */
+  private static jsonEscape(text: string): string {
+    let out: string = '';
+    for (let i = 0; i < text.length; i++) {
+      const ch: string = text.charAt(i);
+      const code: number = text.charCodeAt(i);
+      if (ch === '"') {
+        out += '\\"';
+      } else if (ch === '\\') {
+        out += '\\\\';
+      } else if (code === 0x0A) {
+        out += '\\n';
+      } else if (code === 0x0D) {
+        out += '\\r';
+      } else if (code === 0x09) {
+        out += '\\t';
+      } else if (code < 0x20) {
+        out += '\\u' + code.toString(16).padStart(4, '0');
+      } else {
+        out += ch;
+      }
+    }
+    return out;
+  }
+
+  private static buildHeader(engine: FqHttpTtsEngine): Record<string, string> {
+    const header: Record<string, string> = {};
+    const keys: string[] = Object.keys(engine.headers);
+    for (const key of keys) {
+      header[key] = engine.headers[key];
+    }
+    if (engine.method === 'POST' && engine.contentType.length > 0) {
+      header['Content-Type'] = engine.contentType;
+    }
+    return header;
+  }
+
+  static safeDestroy(client: http.HttpRequest): void {
+    try {
+      client.destroy();
+    } catch (error) {
+      // 重复 destroy 等异常忽略
+    }
+  }
+}

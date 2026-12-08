@@ -22,6 +22,8 @@ import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_VIDEO_PLAYBACK_RATE_MIN, FQ_VIDEO_PLAYBACK_RATE_MAX } from './FqAppSettingsStore';
 import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
+import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
+import { FqTtsEngineStore } from './FqTtsEngineStore';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
 /** 备份格式版本：v2 起包含应用设置段（外观/阅读偏好）；decode 兼容 v1（无设置段）。 */
@@ -125,6 +127,50 @@ function fqBackupCheckList(raw: Object | undefined): Object[] {
     throw new Error('备份列表无效或超过 10000 条');
   }
   return arr;
+}
+
+/** 备份内 TTS 引擎条数上限（与 FqTtsEngineStore 引擎上限一致）。 */
+const FQ_BACKUP_MAX_TTS_ENGINES: number = 50;
+/** 备份内 TTS 引擎 URL 长度上限。 */
+const FQ_BACKUP_TTS_URL_MAX: number = 2048;
+/** 备份内 TTS 引擎 POST body 长度上限。 */
+const FQ_BACKUP_TTS_BODY_MAX: number = 4096;
+/** 备份内 TTS 引擎名称/请求头值长度上限。 */
+const FQ_BACKUP_TTS_TEXT_MAX: number = 256;
+/** 备份内 TTS 引擎单条请求头值长度上限。 */
+const FQ_BACKUP_TTS_HEADER_VALUE_MAX: number = 1024;
+
+/**
+ * 备份内 TTS 引擎条目校验（范围/类型与 FqHttpTtsEngine.fromRecord 钳制一致）。
+ * 无效条目返回 null（跳过该条，不阻断整份恢复）。
+ */
+function fqBackupParseTtsEngine(rec: Record<string, Object>): FqHttpTtsEngine | null {
+  const url: string = fqStr(rec, 'url').trim();
+  if (url.length === 0 || url.length > FQ_BACKUP_TTS_URL_MAX
+    || !(url.startsWith('http://') || url.startsWith('https://'))) {
+    return null;
+  }
+  if (fqStr(rec, 'name').length > FQ_BACKUP_TTS_TEXT_MAX
+    || fqStr(rec, 'contentType').length > FQ_BACKUP_TTS_TEXT_MAX
+    || fqStr(rec, 'body').length > FQ_BACKUP_TTS_BODY_MAX
+    || fqStr(rec, 'id').length > FQ_BACKUP_TTS_TEXT_MAX) {
+    return null;
+  }
+  const headersRec: Record<string, Object> | null = fqAsRecord(rec['headers']);
+  if (headersRec !== null && Object.keys(headersRec).length > 20) {
+    return null;
+  }
+  if (headersRec !== null) {
+    const keys: string[] = Object.keys(headersRec);
+    for (const key of keys) {
+      const value: Object | undefined = headersRec[key];
+      if (key.length > FQ_BACKUP_TTS_TEXT_MAX || (typeof value === 'string'
+        && value.length > FQ_BACKUP_TTS_HEADER_VALUE_MAX)) {
+        return null;
+      }
+    }
+  }
+  return FqHttpTtsEngine.fromRecord(rec);
 }
 
 /** 已看剧集续播进度内的整剧百分比（书架角标）：旧备份缺省 -1；非法值报错。 */
@@ -381,6 +427,8 @@ export class FqBackupPlaybackSettings {
   readonly videoFillScreen: boolean | null;
   /** 跨季续播（null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly videoCrossSeasonNext: boolean | null;
+  /** 朗读引擎 id（'system' 或引擎 id；null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  readonly ttsEngineId: string | null;
 
   constructor(danmakuAlphaPercent: number, danmakuSpeedTier: number, danmakuLineCount: number,
     danmakuLineSpaceTier: number, danmakuSizeTier: number, danmakuBgTransparent: boolean,
@@ -388,7 +436,8 @@ export class FqBackupPlaybackSettings {
     dramaAutoCacheWifiOnly: boolean, pipVideo: boolean, ttsPerson: number, ttsRate: number,
     videoFanqieOnly: boolean | null = null, videoHgSignSdk: boolean | null = null,
     videoDanmakuOn: boolean | null = null, videoPlaybackRate: number | null = null,
-    videoFillScreen: boolean | null = null, videoCrossSeasonNext: boolean | null = null) {
+    videoFillScreen: boolean | null = null, videoCrossSeasonNext: boolean | null = null,
+    ttsEngineId: string | null = null) {
     this.danmakuAlphaPercent = danmakuAlphaPercent;
     this.danmakuSpeedTier = danmakuSpeedTier;
     this.danmakuLineCount = danmakuLineCount;
@@ -408,6 +457,7 @@ export class FqBackupPlaybackSettings {
     this.videoPlaybackRate = videoPlaybackRate;
     this.videoFillScreen = videoFillScreen;
     this.videoCrossSeasonNext = videoCrossSeasonNext;
+    this.ttsEngineId = ttsEngineId;
   }
 }
 
@@ -558,13 +608,16 @@ export class FqLibraryBackupData {
   readonly watchHistory: FqWatchHistoryRecord[] | null;
   /** 阅读书签段（旧备份无此段时为 null，恢复时跳过）。 */
   readonly bookmarks: FqBackupBookmark[] | null;
+  /** TTS 引擎段（旧备份无此段时为 null，恢复时按 id 合并）。 */
+  readonly ttsEngines: FqHttpTtsEngine[] | null;
 
   constructor(createdAt: number, appVersion: string, shelf: FqShelfItem[],
     browse: FqBrowseItem[], listen: FqListenRecord[], watched: FqBackupWatched[],
     reader: FqBackupReaderProgress[], excludedLocalRecords: number,
     settings: FqBackupAppSettings | null, groups: FqBackupShelfGroup[] | null = null,
     watchHistory: FqWatchHistoryRecord[] | null = null,
-    bookmarks: FqBackupBookmark[] | null = null) {
+    bookmarks: FqBackupBookmark[] | null = null,
+    ttsEngines: FqHttpTtsEngine[] | null = null) {
     this.createdAt = createdAt;
     this.appVersion = appVersion;
     this.shelf = shelf;
@@ -577,6 +630,7 @@ export class FqLibraryBackupData {
     this.groups = groups;
     this.watchHistory = watchHistory;
     this.bookmarks = bookmarks;
+    this.ttsEngines = ttsEngines;
   }
 
   /** 已看集总数（预览统计用）。 */
@@ -755,7 +809,8 @@ export class FqLibraryBackup {
       FqAppSettingsStore.isVideoDanmakuOn(),
       FqAppSettingsStore.getVideoPlaybackRate(),
       FqAppSettingsStore.isVideoFillScreen(),
-      FqAppSettingsStore.isVideoCrossSeasonNext());
+      FqAppSettingsStore.isVideoCrossSeasonNext(),
+      FqAppSettingsStore.getTtsEngineId());
     const settings: FqBackupAppSettings = new FqBackupAppSettings(
       FqAppSettingsStore.getThemeMode(),
       FqAppSettingsStore.getThemeColor(),
@@ -829,9 +884,14 @@ export class FqLibraryBackup {
       bookmarks.push(new FqBackupBookmark(item.bookId, item.chapterIndex, item.chapterItemId,
         item.chapterTitle, item.domPos, item.excerpt, item.createdAt));
     }
+    // TTS 引擎段：httpTTS 在线朗读引擎全量（含停用项；恢复按 id 合并）
+    const ttsEngines: FqHttpTtsEngine[] = [];
+    for (const engine of FqTtsEngineStore.all()) {
+      ttsEngines.push(engine);
+    }
     return new FqLibraryBackupData(Date.now(), FqLibraryBackup.appVersion(),
       shelf, browse, listen, watched, reader, excluded, settings, groups, watchHistory,
-      bookmarks);
+      bookmarks, ttsEngines);
   }
 
   /** 序列化为备份 JSON 文本（体积超限抛错）。 */
@@ -1109,9 +1169,21 @@ export class FqLibraryBackup {
         playback['videoPlaybackRate'] = data.settings.playback.videoPlaybackRate ?? 1;
         playback['videoFillScreen'] = data.settings.playback.videoFillScreen === true;
         playback['videoCrossSeasonNext'] = data.settings.playback.videoCrossSeasonNext === true;
+        // 朗读引擎（旧备份无此字段跳过，恢复时目标引擎须存在才应用）
+        if (data.settings.playback.ttsEngineId !== null) {
+          playback['ttsEngineId'] = data.settings.playback.ttsEngineId;
+        }
         settings['playback'] = playback;
       }
       root['settings'] = settings;
+    }
+    // TTS 引擎段（旧备份无此段）
+    if (data.ttsEngines !== null) {
+      const ttsEngines: Object[] = [];
+      for (const engine of data.ttsEngines) {
+        ttsEngines.push(engine.toRecord());
+      }
+      root['ttsEngines'] = ttsEngines;
     }
     const text: string = JSON.stringify(root);
     if (fqBackupUtf8Length(text) > FQ_BACKUP_MAX_BYTES) {
@@ -1702,6 +1774,15 @@ export class FqLibraryBackup {
         // 跨季续播（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）
         const pbCrossSeason: boolean | null = pbRec['videoCrossSeasonNext'] === undefined ? null
           : fqBackupCheckBool(pbRec, 'videoCrossSeasonNext');
+        // 朗读引擎 id（旧备份无此字段为 null，恢复时目标引擎须存在才应用）
+        let pbTtsEngineId: string | null = null;
+        if (pbRec['ttsEngineId'] !== undefined) {
+          const pbEngineId: string = fqBackupCheckText(pbRec, 'ttsEngineId').trim();
+          if (pbEngineId.length > FQ_BACKUP_TTS_TEXT_MAX) {
+            throw new Error('备份字段 ttsEngineId 无效');
+          }
+          pbTtsEngineId = pbEngineId.length > 0 ? pbEngineId : null;
+        }
         playback = new FqBackupPlaybackSettings(pbAlpha, pbSpeed, pbLines, pbSpace, pbSize,
           fqBackupCheckBool(pbRec, 'danmakuBgTransparent'),
           fqBackupCheckBool(pbRec, 'videoHwdec'),
@@ -1716,7 +1797,8 @@ export class FqLibraryBackup {
           pbDanmakuOn,
           pbPlaybackRate,
           pbFillScreen,
-          pbCrossSeason);
+          pbCrossSeason,
+          pbTtsEngineId);
       }
       // 旧备份（v1/v2）主题档位迁移：2=夜间→3，3=自定义→4；v3 备份已是新档位。
       let readerThemeIndex: number =
@@ -1767,8 +1849,31 @@ export class FqLibraryBackup {
         readerTapPagingMode,
         addShelfPickGroup);
     }
+    // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
+    let ttsEngines: FqHttpTtsEngine[] | null = null;
+    if (root['ttsEngines'] !== undefined) {
+      const engineRecs: Object[] = fqBackupCheckList(root['ttsEngines']);
+      if (engineRecs.length > FQ_BACKUP_MAX_TTS_ENGINES) {
+        throw new Error('备份 TTS 引擎数量超限');
+      }
+      const engines: FqHttpTtsEngine[] = [];
+      const seenEngineIds: Set<string> = new Set<string>();
+      for (const value of engineRecs) {
+        const rec: Record<string, Object> | null = fqAsRecord(value);
+        if (rec === null) {
+          continue;
+        }
+        const engine: FqHttpTtsEngine | null = fqBackupParseTtsEngine(rec);
+        if (engine === null || seenEngineIds.has(engine.id)) {
+          continue;
+        }
+        seenEngineIds.add(engine.id);
+        engines.push(engine);
+      }
+      ttsEngines = engines;
+    }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
-      watched, reader, excluded, settings, groups, watchHistory, bookmarks);
+      watched, reader, excluded, settings, groups, watchHistory, bookmarks, ttsEngines);
   }
 
   /** 合并恢复到本机（只补缺失，绝不覆盖本机已有记录）。 */
@@ -1852,6 +1957,10 @@ export class FqLibraryBackup {
       }
     }
     // 应用设置段：深浅模式/主题色/后台播放 + 阅读偏好即时应用（v1 备份无此段跳过）。
+    // TTS 引擎段先于设置段合并（朗读引擎选择的恢复依赖合并后的引擎列表）。
+    if (data.ttsEngines !== null && data.ttsEngines.length > 0) {
+      FqTtsEngineStore.mergeEngines(data.ttsEngines);
+    }
     let settingsApplied: boolean = false;
     let playbackApplied: boolean = false;
     if (data.settings !== null) {
@@ -1910,6 +2019,14 @@ export class FqLibraryBackup {
         // 跨季续播（旧备份无此字段为 null，跳过不重置本机已有设置）
         if (playback.videoCrossSeasonNext !== null) {
           FqAppSettingsStore.setVideoCrossSeasonNext(playback.videoCrossSeasonNext);
+        }
+        // 朗读引擎（旧备份无此字段跳过；目标引擎须已存在（含引擎段合并结果）才应用，
+        // 否则保持本机已有选择）
+        if (playback.ttsEngineId !== null) {
+          if (playback.ttsEngineId === FQ_TTS_SYSTEM_ENGINE_ID
+            || FqTtsEngineStore.byId(playback.ttsEngineId) !== null) {
+            FqAppSettingsStore.setTtsEngineId(playback.ttsEngineId);
+          }
         }
         playbackApplied = true;
       }

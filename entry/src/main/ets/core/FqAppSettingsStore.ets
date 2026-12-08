@@ -81,6 +81,7 @@ const FQ_SETTINGS_KEY_MINE_SETTINGS_STYLE: string = 'mineSettingsStyle';
 const FQ_SETTINGS_KEY_DRAMA_PAGE_ENABLED: string = 'dramaPageEnabled';
 const FQ_SETTINGS_KEY_TTS_PERSON: string = 'ttsPerson';
 const FQ_SETTINGS_KEY_TTS_RATE: string = 'ttsRate';
+const FQ_SETTINGS_KEY_TTS_ENGINE: string = 'ttsEngineId';
 const FQ_SETTINGS_KEY_SMART_REACH: string = 'smartReach';
 const FQ_SETTINGS_KEY_CHAPTER_CACHE_LIMIT: string = 'chapterCacheLimitMb';
 const FQ_SETTINGS_KEY_DRAMA_AUTO_AHEAD: string = 'dramaAutoCacheAhead';
@@ -207,6 +208,8 @@ export class FqAppSettingsStore {
   private static ttsPerson: number = 0;
   /** 离线朗读语速（0.5 ~ 2）。 */
   private static ttsRate: number = 1;
+  /** 离线朗读引擎 id（'system' 系统朗读 | httpTTS 引擎 id；未知 id 回退 system）。 */
+  private static ttsEngineId: string = 'system';
   /** 智感握姿开关。 */
   private static smartReach: boolean = false;
   /** 局域网共享开关（本地接口对局域网开放，对齐 fqapp LanSharePreferences）。 */
@@ -356,6 +359,10 @@ export class FqAppSettingsStore {
       const rawTtsRate: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_TTS_RATE, 1);
       if (typeof rawTtsRate === 'number' && rawTtsRate >= 0.5 && rawTtsRate <= 2) {
         FqAppSettingsStore.ttsRate = rawTtsRate;
+      }
+      const rawTtsEngine: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_TTS_ENGINE, 'system');
+      if (typeof rawTtsEngine === 'string' && rawTtsEngine.length > 0) {
+        FqAppSettingsStore.ttsEngineId = rawTtsEngine;
       }
       const rawSmartReach: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_SMART_REACH, false);
       if (typeof rawSmartReach === 'boolean') {
@@ -868,6 +875,27 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_TTS_RATE, rate);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 离线朗读引擎 id（'system' | httpTTS 引擎 id）。 */
+  public static getTtsEngineId(): string {
+    return FqAppSettingsStore.ttsEngineId;
+  }
+
+  public static setTtsEngineId(engineId: string): void {
+    FqAppSettingsStore.ttsEngineId = engineId;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_TTS_ENGINE, engineId);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

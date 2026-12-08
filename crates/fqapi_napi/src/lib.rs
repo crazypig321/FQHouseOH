@@ -738,6 +738,137 @@ unsafe fn js_string_future(
 }
 
 // ---------------------------------------------------------------------------
+// decodeMp3 (httpTTS engines: decode a complete MP3 piece to PCM s16le).
+// ---------------------------------------------------------------------------
+
+struct DecodeMp3Ctx {
+    deferred: napi_deferred,
+    data: Vec<u8>,
+    result: Option<Result<(u32, u32, Vec<i16>), String>>,
+    panicked: bool,
+}
+
+/// Decodes a complete MP3 stream to interleaved s16 PCM. The first frame's
+/// sample rate / channel count is authoritative; decoding stops at the first
+/// later frame that disagrees (truncation, never re-sampling), so the caller
+/// always receives a single homogeneous format.
+fn decode_mp3_pcm(bytes: &[u8]) -> Result<(u32, u32, Vec<i16>), String> {
+    let mut decoder = minimp3::Decoder::new(std::io::Cursor::new(bytes.to_vec()));
+    let mut sample_rate: u32 = 0;
+    let mut channels: u32 = 0;
+    let mut pcm: Vec<i16> = Vec::new();
+    let mut frames: usize = 0;
+    loop {
+        match decoder.next_frame() {
+            Ok(frame) => {
+                let frame_rate = frame.sample_rate.max(0) as u32;
+                let frame_channels = frame.channels as u32;
+                if frames == 0 {
+                    if frame_rate == 0 || frame_channels == 0 {
+                        return Err("mp3 decode: bad first frame".to_string());
+                    }
+                    sample_rate = frame_rate;
+                    channels = frame_channels;
+                } else if frame_rate != sample_rate || frame_channels != channels {
+                    // Format changed mid-stream: truncate here.
+                    break;
+                }
+                pcm.extend_from_slice(&frame.data);
+                frames += 1;
+            }
+            Err(minimp3::Error::Eof) => break,
+            Err(err) => {
+                if frames == 0 {
+                    return Err(format!("mp3 decode failed: {}", err));
+                }
+                // Salvage what was decoded before the damaged tail.
+                break;
+            }
+        }
+    }
+    if frames == 0 || pcm.is_empty() {
+        return Err("mp3 decode: no audio frames".to_string());
+    }
+    Ok((sample_rate, channels, pcm))
+}
+
+unsafe extern "C" fn decode_mp3_execute(_env: napi_env, data: *mut c_void) {
+    let ctx = &mut *(data as *mut DecodeMp3Ctx);
+    let bytes = std::mem::take(&mut ctx.data);
+    let r = catch_unwind(AssertUnwindSafe(|| decode_mp3_pcm(&bytes)));
+    match r {
+        Ok(res) => ctx.result = Some(res),
+        Err(_) => ctx.panicked = true,
+    }
+}
+
+unsafe extern "C" fn decode_mp3_complete(env: napi_env, _status: napi_status, data: *mut c_void) {
+    let mut ctx = Box::from_raw(data as *mut DecodeMp3Ctx);
+    if ctx.panicked {
+        reject_string(env, ctx.deferred, "fqapi_napi panicked during decodeMp3");
+        return;
+    }
+    match ctx.result.take() {
+        Some(Ok((sample_rate, channels, pcm))) => {
+            // PCM travels as little-endian i16 bytes in an ArrayBuffer.
+            let mut bytes: Vec<u8> = Vec::with_capacity(pcm.len() * 2);
+            for s in pcm.iter() {
+                bytes.extend_from_slice(&s.to_le_bytes());
+            }
+            let mut obj = ptr::null_mut();
+            if napi_create_object(env, &mut obj) != NAPI_OK {
+                reject_string(env, ctx.deferred, "napi_create_object failed");
+                return;
+            }
+            set_uint32_named(env, obj, b"sampleRate\0", sample_rate);
+            set_uint32_named(env, obj, b"channels\0", channels);
+            napi_set_named_property(
+                env,
+                obj,
+                b"pcm\0".as_ptr() as *const c_char,
+                make_arraybuffer(env, &bytes),
+            );
+            napi_resolve_deferred(env, ctx.deferred, obj);
+        }
+        Some(Err(e)) => reject_string(env, ctx.deferred, &e),
+        None => reject_string(env, ctx.deferred, "decodeMp3 produced no result"),
+    }
+}
+
+unsafe extern "C" fn js_decode_mp3(env: napi_env, info: napi_callback_info) -> napi_value {
+    let argv = argv_of(env, info, 1);
+    let mut deferred: napi_deferred = 0;
+    let mut promise = ptr::null_mut();
+    if napi_create_promise(env, &mut deferred, &mut promise) != NAPI_OK {
+        let mut u = ptr::null_mut();
+        napi_get_undefined(env, &mut u);
+        return u;
+    }
+    let data = match typedarray_bytes(env, argv.first().copied().unwrap_or(ptr::null_mut())) {
+        Some(b) => b,
+        None => {
+            reject_string(env, deferred, "decodeMp3 expects a Uint8Array");
+            return promise;
+        }
+    };
+    let ctx = DecodeMp3Ctx {
+        deferred,
+        data,
+        result: None,
+        panicked: false,
+    };
+    queue_work(
+        env,
+        "fqcore.decodeMp3",
+        Box::new(ctx),
+        decode_mp3_execute,
+        decode_mp3_complete,
+        promise,
+        deferred,
+    )
+}
+
+// ---------------------------------------------------------------------------
 // shutdown
 // ---------------------------------------------------------------------------
 
@@ -823,6 +954,7 @@ unsafe extern "C" fn module_init(env: napi_env, exports: napi_value) -> napi_val
     export(env, exports, b"status\0", Some(js_status));
     export(env, exports, b"baseUrl\0", Some(js_base_url));
     export(env, exports, b"sessionCapability\0", Some(js_session_capability));
+    export(env, exports, b"decodeMp3\0", Some(js_decode_mp3));
     export(env, exports, b"shutdown\0", Some(js_shutdown));
     exports
 }

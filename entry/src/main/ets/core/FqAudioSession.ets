@@ -5,10 +5,11 @@
  * EntryAbility onDestroy 触发。负责：
  * - 章节装载（generation 取消、NO_THIS_TONE 兜底、历史恢复、播完态恢复）；
  * - 音色切换（智能朗读 toneId 重载 / 真人讲书跨书 switchBookVersion）；
- * - 离线朗读（CoreSpeechKit textToSpeech：正文句读切分串行合成，
- *   playType 0 仅合成 + onData PCM 由本应用 AudioRenderer 自渲染，
- *   音频归属本应用（实况窗胶囊跟随 AVSession），与在线听书共享章节
- *   进度 / AVSession / 长时任务 / 睡眠定时，随时互切）；
+ * - 离线朗读（系统 CoreSpeechKit textToSpeech / httpTTS 在线引擎共用同一
+ *   自渲染管线：正文句读切分串行合成，playType 0 仅合成 + onData PCM 由
+ *   本应用 AudioRenderer 自渲染；http 引擎按 maxChars 切分请求解码 PCM，
+ *   渲染器格式跟随解码结果。音频归属本应用（实况窗胶囊跟随 AVSession），
+ *   与在线听书共享章节进度 / AVSession / 长时任务 / 睡眠定时，随时互切）；
  * - 历史持久化（5s 周期 + 暂停/切章/关闭即时写）；
  * - 睡眠定时（分钟档 + 播完本章）；
  * - AVSession 同步（胶囊/播控中心，1s 节流）与播控命令；
@@ -50,6 +51,9 @@ import {
 import { fqMergeToneVoices, fqUniqueTones } from './FqAudioParser';
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../model/FqShuqiModels';
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../model/FqQimaoModels';
+import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
+  FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
+import { FqTtsEngineStore } from './FqTtsEngineStore';
 
 const TAG: string = 'FqAudioSession';
 
@@ -153,6 +157,8 @@ export class FqAudioSession {
   // ---- 离线朗读（CoreSpeechKit textToSpeech）----
   /** 离线朗读模式（与在线听书互斥，共享章节/历史/AVSession/长时任务，随时互切）。 */
   @Trace ttsMode: boolean = false;
+  /** 朗读引擎 id（'system' 系统朗读 | httpTTS 引擎 id；全局持久化设置）。 */
+  @Trace ttsEngineId: string = FQ_TTS_SYSTEM_ENGINE_ID;
   /** 当前章朗读进度（0~1，字符偏移比）。 */
   @Trace ttsProgress: number = 0;
   /** 当前朗读片段原文（阅读页边听边读段落高亮用）。 */
@@ -214,6 +220,11 @@ export class FqAudioSession {
   /** 章尾停滞检测：上一 tick 已播字节数 / 连续停滞 tick 数。 */
   private ttsPlayedAtLastTick: number = 0;
   private ttsEndStallTicks: number = 0;
+  /** http 引擎在途合成任务（flush/切引擎时取消，作废在途 http 请求）。 */
+  private ttsHttpTask: FqHttpTtsTask | null = null;
+  /** 自渲染渲染器格式（framePos→字节换算；渲染器释放后归零待重建）。 */
+  private ttsRendererRate: number = 0;
+  private ttsRendererChannels: number = 1;
   // ---- 内部 ----
   private context: common.UIAbilityContext | null = null;
   private readonly engine: FqAudioEngine = new FqAudioEngine();
@@ -344,6 +355,7 @@ export class FqAudioSession {
     this.ttsMode = false;
     this.ttsProgress = 0;
     this.ttsCueText = '';
+    this.ttsEngineId = FqAppSettingsStore.getTtsEngineId();
     this.ttsVoicePerson = FqAppSettingsStore.getTtsPerson();
     this.ttsText = '';
     this.ttsOffset = 0;
@@ -455,6 +467,8 @@ export class FqAudioSession {
     this.ttsMode = false;
     this.ttsProgress = 0;
     this.ttsCueText = '';
+    this.ttsEngineId = FqAppSettingsStore.getTtsEngineId();
+    this.ttsVoicePerson = FqAppSettingsStore.getTtsPerson();
     this.ttsText = '';
     this.ttsOffset = 0;
     this.ttsSerial += 1;
@@ -851,6 +865,7 @@ export class FqAudioSession {
       }
     }
     this.ttsMode = true;
+    this.ttsEngineId = FqAppSettingsStore.getTtsEngineId();
     this.ttsVoicePerson = FqAppSettingsStore.getTtsPerson();
     this.rate = FqAppSettingsStore.getTtsRate();
     this.refreshTtsVoices(false);
@@ -905,6 +920,23 @@ export class FqAudioSession {
     this.ttsVoicePerson = person;
     FqAppSettingsStore.setTtsPerson(person);
     this.shutdownTtsEngine();
+    if (this.ttsMode && this.wantPlay && !this.completed && !this.loading
+      && this.errorMessage.length === 0) {
+      this.restartTtsFrom(this.ttsOffset);
+    }
+  }
+
+  /** 选择朗读引擎（'system' | httpTTS 引擎 id；全局持久化；朗读中即时重起）。 */
+  public selectTtsEngine(engineId: string): void {
+    const target: string = engineId.length > 0 ? engineId : FQ_TTS_SYSTEM_ENGINE_ID;
+    if (target === this.ttsEngineId) {
+      return;
+    }
+    if (target !== FQ_TTS_SYSTEM_ENGINE_ID && FqTtsEngineStore.byId(target) === null) {
+      return;
+    }
+    this.ttsEngineId = target;
+    FqAppSettingsStore.setTtsEngineId(target);
     if (this.ttsMode && this.wantPlay && !this.completed && !this.loading
       && this.errorMessage.length === 0) {
       this.restartTtsFrom(this.ttsOffset);
@@ -1169,53 +1201,77 @@ export class FqAudioSession {
     return listener;
   }
 
-  /** 起播/续播朗读管线（wantPlay 已置位）：引擎+渲染器就绪后从 offset 续读。 */
+  /** 起播/续播朗读管线（wantPlay 已置位）：引擎+渲染器就绪后从 offset 续读。
+   *  http 引擎：渲染器格式由解码结果决定，首片就绪时才创建（ensureTtsRenderer）。 */
   private async startTtsPipeline(offset: number): Promise<void> {
     if (!this.ttsMode || this.ttsText.trim().length === 0) {
       return;
     }
     // 先落预合成游标：await 期间 tick 续合成也定位正确
     this.ttsSynthOffset = offset;
-    const engineReady: boolean = await this.ensureTtsEngine();
-    if (!engineReady) {
-      if (this.ttsMode && this.wantPlay) {
-        this.wantPlay = false;
-        this.errorMessage = '离线朗读引擎初始化失败，请稍后重试';
-        this.persistHistory();
-        this.syncAvPlaybackState(true);
-      }
-      return;
-    }
-    if (!this.ttsMode || !this.wantPlay || this.completed) {
-      return;
-    }
     const start: number = FqAudioSession.skipWhitespace(this.ttsText, this.ttsSynthOffset);
     if (start >= this.ttsText.length) {
       this.handleTtsChapterEnd();
       return;
     }
-    const rendererReady: boolean = await this.ensureTtsRenderer();
-    if (!rendererReady) {
-      if (this.ttsMode && this.wantPlay) {
-        this.wantPlay = false;
-        this.errorMessage = '离线朗读音频设备初始化失败，请稍后重试';
-        this.persistHistory();
-        this.syncAvPlaybackState(true);
+    const httpEngine: FqHttpTtsEngine | null = this.currentHttpEngine();
+    if (httpEngine === null) {
+      const engineReady: boolean = await this.ensureTtsEngine();
+      if (!engineReady) {
+        if (this.ttsMode && this.wantPlay) {
+          this.wantPlay = false;
+          this.errorMessage = '离线朗读引擎初始化失败，请稍后重试';
+          this.persistHistory();
+          this.syncAvPlaybackState(true);
+        }
+        return;
       }
-      return;
-    }
-    if (!this.ttsMode || !this.wantPlay || this.completed) {
-      return;
+      if (!this.ttsMode || !this.wantPlay || this.completed) {
+        return;
+      }
+      const rendererReady: boolean = await this.ensureTtsRenderer(16000, 1);
+      if (!rendererReady) {
+        if (this.ttsMode && this.wantPlay) {
+          this.wantPlay = false;
+          this.errorMessage = '离线朗读音频设备初始化失败，请稍后重试';
+          this.persistHistory();
+          this.syncAvPlaybackState(true);
+        }
+        return;
+      }
+      if (!this.ttsMode || !this.wantPlay || this.completed) {
+        return;
+      }
     }
     this.pumpTtsWrites();
     this.ttsOffset = start;
-    this.ttsCueText = this.ttsText.substring(start, FqAudioSession.findPieceEnd(this.ttsText, start));
+    this.ttsCueText = this.ttsText.substring(start,
+      FqAudioSession.findPieceEnd(this.ttsText, start, this.ttsPieceMax()));
     this.updateTtsProgress();
     this.syncAvPlaybackState(true);
     this.speakNextTtsPiece(start);
   }
 
-  /** 合成下一片段（playType 0 仅合成，PCM 经 onData 自渲染播放）。 */
+  /** 当前生效的 http 引擎（未选/停用/不存在时 null → 系统朗读）。 */
+  private currentHttpEngine(): FqHttpTtsEngine | null {
+    if (this.ttsEngineId === FQ_TTS_SYSTEM_ENGINE_ID) {
+      return null;
+    }
+    const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(this.ttsEngineId);
+    if (engine === null || !engine.enabled) {
+      return null;
+    }
+    return engine;
+  }
+
+  /** 当前片段字符上限（http 引擎 maxChars / 系统默认）。 */
+  private ttsPieceMax(): number {
+    const engine: FqHttpTtsEngine | null = this.currentHttpEngine();
+    return engine !== null ? engine.maxChars : FQ_TTS_PIECE_MAX;
+  }
+
+  /** 合成下一片段（playType 0 仅合成，PCM 经 onData 自渲染播放；
+   *  http 引擎：请求→解码→PCM 入队，串行由 ttsHttpTask/ttsSerial 守卫）。 */
   private speakNextTtsPiece(fromOffset: number): void {
     if (!this.ttsMode || !this.wantPlay || this.completed || this.loading || this.ttsSynthInFlight) {
       return;
@@ -1225,7 +1281,7 @@ export class FqAudioSession {
       this.ttsSynthDone = true;
       return;
     }
-    const end: number = FqAudioSession.findPieceEnd(this.ttsText, start);
+    const end: number = FqAudioSession.findPieceEnd(this.ttsText, start, this.ttsPieceMax());
     const piece: string = this.ttsText.substring(start, end);
     this.ttsPieceStart = start;
     this.ttsPieceEnd = end;
@@ -1235,6 +1291,11 @@ export class FqAudioSession {
     this.ttsPendingChunks = [];
     this.ttsSerial += 1;
     this.ttsSynthInFlight = true;
+    const httpEngine: FqHttpTtsEngine | null = this.currentHttpEngine();
+    if (httpEngine !== null) {
+      this.speakHttpTtsPiece(httpEngine, start, end, piece);
+      return;
+    }
     const speakExtra: Record<string, Object> = {
       'speed': this.rate,
       'languageContext': 'zh-CN',
@@ -1259,6 +1320,77 @@ export class FqAudioSession {
       this.errorMessage = fqErrorMessage(error);
       this.persistHistory();
       this.syncAvPlaybackState(true);
+    }
+  }
+
+  /** http 引擎合成当前片段（在线朗读）：请求 → 嗅探/解码 → PCM 入队。 */
+  private speakHttpTtsPiece(httpEngine: FqHttpTtsEngine, start: number, end: number,
+    piece: string): void {
+    const serial: number = this.ttsSerial;
+    const task: FqHttpTtsTask = new FqHttpTtsTask();
+    this.ttsHttpTask = task;
+    FqHttpTts.synthesize(httpEngine, piece, this.rate, task)
+      .then((audio: FqHttpTtsAudio): void => {
+        if (serial !== this.ttsSerial || !this.ttsMode) {
+          return;
+        }
+        this.ttsHttpTask = null;
+        this.onHttpTtsPieceReady(serial, start, end, audio);
+      })
+      .catch((error: BusinessError): void => {
+        if (serial !== this.ttsSerial || !this.ttsMode) {
+          return;
+        }
+        this.ttsHttpTask = null;
+        this.ttsSynthInFlight = false;
+        this.wantPlay = false;
+        this.errorMessage = error.message.length > 0 ? error.message : '在线朗读失败，请稍后重试';
+        this.persistHistory();
+        this.syncAvPlaybackState(true);
+        hilog.error(0x0001, TAG, `http tts synth failed: ${this.errorMessage}`);
+      });
+  }
+
+  /** http 引擎片段就绪：渲染器格式跟随解码结果创建 → 记片段边界 → 入队驱动写泵。 */
+  private async onHttpTtsPieceReady(serial: number, start: number, end: number,
+    audio: FqHttpTtsAudio): Promise<void> {
+    // 播放中格式突变：渲染器无法热切换（进度映射会断），停播报错
+    if (this.ttsRenderer !== null
+      && (this.ttsRendererRate !== audio.sampleRate || this.ttsRendererChannels !== audio.channels)) {
+      this.ttsSynthInFlight = false;
+      this.wantPlay = false;
+      this.errorMessage = '引擎音频格式中途变化，已停止朗读';
+      this.persistHistory();
+      this.syncAvPlaybackState(true);
+      return;
+    }
+    const rendererReady: boolean = await this.ensureTtsRenderer(audio.sampleRate, audio.channels);
+    if (serial !== this.ttsSerial || !this.ttsMode) {
+      return;
+    }
+    if (!rendererReady) {
+      this.ttsSynthInFlight = false;
+      this.wantPlay = false;
+      this.errorMessage = '离线朗读音频设备初始化失败，请稍后重试';
+      this.persistHistory();
+      this.syncAvPlaybackState(true);
+      return;
+    }
+    this.ttsPieceBytes += audio.pcm.byteLength;
+    this.ttsQueue.push(audio.pcm);
+    this.ttsTotalSynthBytes += this.ttsPieceBytes;
+    this.ttsPieceStarts.push(start);
+    this.ttsPieceEnds.push(end);
+    this.ttsPieceBytesAtEnd.push(this.ttsTotalSynthBytes);
+    this.ttsPieceBytes = 0;
+    this.ttsSynthInFlight = false;
+    this.pumpTtsWrites();
+    if (end >= this.ttsText.length) {
+      this.ttsSynthDone = true;
+      return;
+    }
+    if (this.wantPlay && !this.completed && this.ttsUnplayedBytes() < this.ttsLookaheadBytes()) {
+      this.speakNextTtsPiece(end);
     }
   }
 
@@ -1391,12 +1523,12 @@ export class FqAudioSession {
       this.ttsSynthDone = true;
       return;
     }
-    if (this.wantPlay && !this.completed && this.ttsUnplayedBytes() < FQ_TTS_LOOKAHEAD_BYTES) {
+    if (this.wantPlay && !this.completed && this.ttsUnplayedBytes() < this.ttsLookaheadBytes()) {
       this.speakNextTtsPiece(this.ttsPieceEnd);
     }
   }
 
-  /** 渲染器已播字节数（单声道 16bit：帧数 ×2）。 */
+  /** 渲染器已播字节数（帧数 × 声道数 × 2 字节采样）。 */
   private ttsPlayedBytes(): number {
     const renderer: audio.AudioRenderer | null = this.ttsRenderer;
     if (renderer === null) {
@@ -1404,7 +1536,7 @@ export class FqAudioSession {
     }
     try {
       const info: audio.AudioTimestampInfo = renderer.getAudioTimestampInfoSync();
-      return info.framePos * 2;
+      return info.framePos * this.ttsRendererChannels * 2;
     } catch (error) {
       return 0;
     }
@@ -1413,6 +1545,22 @@ export class FqAudioSession {
   /** 已合成未播放字节数（lookahead 预算判据）。 */
   private ttsUnplayedBytes(): number {
     return this.ttsTotalSynthBytes + this.ttsPieceBytes - this.ttsPlayedBytes();
+  }
+
+  /** lookahead 预算（字节）：约 20 秒未播音频，按渲染器格式换算（未知回退系统默认）。 */
+  private ttsLookaheadBytes(): number {
+    if (this.ttsRendererRate > 0 && this.ttsRendererChannels > 0) {
+      return this.ttsRendererRate * this.ttsRendererChannels * 2 * 20;
+    }
+    return FQ_TTS_LOOKAHEAD_BYTES;
+  }
+
+  /** 章尾精确判尾容差（字节）：约 20ms 音频（16k 单声道 = 640）。 */
+  private ttsEndSlackBytes(): number {
+    if (this.ttsRendererRate > 0 && this.ttsRendererChannels > 0) {
+      return Math.round(this.ttsRendererRate * this.ttsRendererChannels * 2 * 0.02);
+    }
+    return 640;
   }
 
   /** 播放进度 → 片段定位（进度/高亮/章尾判定），tick 驱动。 */
@@ -1438,7 +1586,8 @@ export class FqAudioSession {
         this.updateTtsProgress();
         this.persistHistory();
       }
-    } else if (this.ttsSynthDone && !this.ttsSynthInFlight && playedBytes >= totalBytes - 640) {
+    } else if (this.ttsSynthDone && !this.ttsSynthInFlight
+      && playedBytes >= totalBytes - this.ttsEndSlackBytes()) {
       // 已播完所有已合成音频且合成完毕：章尾（精确判尾：pieceIndex == -1
       // 时 playedBytes 已越过全部片段边界）
       this.ttsEndStallTicks = 0;
@@ -1474,7 +1623,7 @@ export class FqAudioSession {
       || this.ttsSynthInFlight || this.ttsSynthDone || this.errorMessage.length > 0) {
       return;
     }
-    if (this.ttsUnplayedBytes() >= FQ_TTS_LOOKAHEAD_BYTES) {
+    if (this.ttsUnplayedBytes() >= this.ttsLookaheadBytes()) {
       return;
     }
     this.speakNextTtsPiece(this.ttsSynthOffset);
@@ -1486,9 +1635,14 @@ export class FqAudioSession {
     this.handleTtsChapterEnd();
   }
 
-  /** 清空自渲染管线：作废在途回调、丢弃队列/片段表、释放渲染器。 */
+  /** 清空自渲染管线：作废在途回调、取消在途 http 合成、丢弃队列/片段表、释放渲染器。 */
   private flushTtsAudio(): void {
     this.ttsSerial += 1;
+    const httpTask: FqHttpTtsTask | null = this.ttsHttpTask;
+    this.ttsHttpTask = null;
+    if (httpTask !== null) {
+      httpTask.cancel();
+    }
     this.ttsQueue = [];
     this.ttsPendingChunks = [];
     this.ttsPieceBytes = 0;
@@ -1503,6 +1657,8 @@ export class FqAudioSession {
     this.ttsPlayedAtLastTick = 0;
     this.ttsEndStallTicks = 0;
     this.ttsRendererStarted = false;
+    this.ttsRendererRate = 0;
+    this.ttsRendererChannels = 1;
     const renderer: audio.AudioRenderer | null = this.ttsRenderer;
     this.ttsRenderer = null;
     if (renderer !== null) {
@@ -1511,16 +1667,22 @@ export class FqAudioSession {
     }
   }
 
-  /** 创建自渲染 AudioRenderer（16kHz/16bit/单声道 PCM，媒体流）。
-   * 仅创建不启动：首块 PCM 写入时才惰性 start（pumpTtsWrites），
-   * 播放失败/合成卡住时渲染器从未空转，不会循环脏缓冲出电流音。 */
-  private async ensureTtsRenderer(): Promise<boolean> {
+  /** 创建自渲染 AudioRenderer（16bit 小端 PCM，媒体流；采样率/声道由引擎解码结果决定）。
+   *  仅创建不启动：首块 PCM 写入时才惰性 start（pumpTtsWrites），
+   *  播放失败/合成卡住时渲染器从未空转，不会循环脏缓冲出电流音。 */
+  private async ensureTtsRenderer(sampleRate: number, channels: number): Promise<boolean> {
     if (this.ttsRenderer !== null) {
       return true;
     }
+    const samplingRate: audio.AudioSamplingRate | null = FqAudioSession.samplingRateOf(sampleRate);
+    const channelMask: audio.AudioChannel | null = FqAudioSession.channelMaskOf(channels);
+    if (samplingRate === null || channelMask === null) {
+      hilog.warn(0x0001, TAG, `tts renderer unsupported format: ${sampleRate}Hz/${channels}ch`);
+      return false;
+    }
     const streamInfo: audio.AudioStreamInfo = {
-      samplingRate: audio.AudioSamplingRate.SAMPLE_RATE_16000,
-      channels: audio.AudioChannel.CHANNEL_1,
+      samplingRate: samplingRate,
+      channels: channelMask,
       sampleFormat: audio.AudioSampleFormat.SAMPLE_FORMAT_S16LE,
       encodingType: audio.AudioEncodingType.ENCODING_TYPE_RAW,
     };
@@ -1544,8 +1706,47 @@ export class FqAudioSession {
       this.onTtsRendererInterrupt(event);
     });
     this.ttsRenderer = renderer;
+    this.ttsRendererRate = sampleRate;
+    this.ttsRendererChannels = channels;
     this.ttsRendererStarted = false;
     return true;
+  }
+
+  /** 采样率 → AudioSamplingRate 枚举（不支持返回 null）。 */
+  public static samplingRateOf(sampleRate: number): audio.AudioSamplingRate | null {
+    switch (sampleRate) {
+      case 8000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_8000;
+      case 11025:
+        return audio.AudioSamplingRate.SAMPLE_RATE_11025;
+      case 12000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_12000;
+      case 16000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_16000;
+      case 22050:
+        return audio.AudioSamplingRate.SAMPLE_RATE_22050;
+      case 24000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_24000;
+      case 32000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_32000;
+      case 44100:
+        return audio.AudioSamplingRate.SAMPLE_RATE_44100;
+      case 48000:
+        return audio.AudioSamplingRate.SAMPLE_RATE_48000;
+      default:
+        return null;
+    }
+  }
+
+  /** 声道数 → AudioChannel 枚举（不支持返回 null）。 */
+  public static channelMaskOf(channels: number): audio.AudioChannel | null {
+    if (channels === 1) {
+      return audio.AudioChannel.CHANNEL_1;
+    }
+    if (channels === 2) {
+      return audio.AudioChannel.CHANNEL_2;
+    }
+    return null;
   }
 
   /** 音频焦点被打断（来电/其他应用抢焦点）：暂停朗读。 */
@@ -1880,8 +2081,8 @@ export class FqAudioSession {
   }
 
   /** 片段窗口内最后一个句读断点（换行即段界；无句读 1.5 倍扩找再硬切）。 */
-  private static findPieceEnd(text: string, start: number): number {
-    const limit: number = Math.min(text.length, start + FQ_TTS_PIECE_MAX);
+  private static findPieceEnd(text: string, start: number, pieceMax: number): number {
+    const limit: number = Math.min(text.length, start + pieceMax);
     let end: number = -1;
     for (let i: number = start + 1; i < limit; i++) {
       const ch: string = text.charAt(i);
@@ -1904,7 +2105,7 @@ export class FqAudioSession {
       return text.length;
     }
     // 窗口内无句读：1.5 倍扩找
-    const extended: number = Math.min(text.length, start + Math.floor(FQ_TTS_PIECE_MAX * 1.5));
+    const extended: number = Math.min(text.length, start + Math.floor(pieceMax * 1.5));
     for (let i: number = limit; i < extended; i++) {
       const ch: string = text.charAt(i);
       if (ch === '\n' || FqAudioSession.isTtsBreakChar(ch)) {

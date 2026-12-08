@@ -9,6 +9,13 @@ export interface FqBridgeResponse {
   body: ArrayBuffer;
 }
 
+export interface FqMp3DecodeResult {
+  sampleRate: number;
+  channels: number;
+  /** 小端 i16 交错 PCM 字节。 */
+  pcm: ArrayBuffer;
+}
+
 export const version: () => string;
 export const cancel: (requestId: string) => boolean;
 export const setDevicePoolKey: (key: Uint8Array) => boolean;
@@ -34,4 +41,5 @@ export const request: (
 export const status: () => Promise<string>;
 export const baseUrl: () => Promise<string>;
 export const sessionCapability: () => Promise<string>;
+export const decodeMp3: (data: Uint8Array) => Promise<FqMp3DecodeResult>;
 export const shutdown: () => Promise<void>;

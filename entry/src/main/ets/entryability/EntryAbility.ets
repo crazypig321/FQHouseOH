@@ -33,6 +33,7 @@ import { FqReaderBookmarkStore } from '../core/FqReaderBookmarkStore';
 import { FqReadStatsStore } from '../core/FqReadStatsStore';
 import { FqLocalBookStore } from '../core/FqLocalBookStore';
 import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
+import { FqTtsEngineStore } from '../core/FqTtsEngineStore';
 import { FqChapterCacheStore } from '../core/FqChapterCacheStore';
 import { FqDramaCacheStore } from '../core/FqDramaCacheStore';
 import { fqDramaDownloader } from '../core/FqDramaDownloader';
@@ -81,6 +82,8 @@ export default class EntryAbility extends UIAbility {
     appState.tapPagingMode = FqReaderStore.getSettings().tapPagingMode;
     // 应用设置（深色模式恢复 + 后台保活开关）初始化
     FqAppSettingsStore.init(this.context);
+    // TTS 引擎列表（httpTTS 在线朗读）：启动即初始化（备份导出需枚举全量引擎）
+    FqTtsEngineStore.init(this.context);
     // 智感握姿：按持久化开关恢复握持手识别订阅（播控球侧位 + 底部栏 handedness 适配）
     FqSmartReach.setup();
     // 章节缓存/剧集缓存（阅读即缓存 + 离线播放）初始化

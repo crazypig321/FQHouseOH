@@ -19,9 +19,12 @@ import {
   ReaderNavParams,
   ROUTE_READER2,
   ROUTE_CACHED_AUDIO,
+  ROUTE_TTS_ENGINES,
 } from '../../model/FqNavModels';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession, FqChapterOpenOptions, FqTtsVoice } from '../../core/FqAudioSession';
+import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
+import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { FqAudioTone, FqRelatedWork, FqSubtitleTrack, fqSubtitleStartSec } from '../../model/FqAudioModels';
 import { FqChapter, FqCacheTaskView } from '../../model/FqModels';
 import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
@@ -675,7 +678,11 @@ export struct ListenPage {
     })
     .onClick((): void => {
       if (fqAudioSession.ttsMode) {
-        this.onTtsVoiceChipTap(Number(tone.id));
+        if (this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
+          fqAudioSession.selectTtsEngine(tone.id);
+        } else {
+          this.onTtsVoiceChipTap(Number(tone.id));
+        }
       } else if (fqAudioSession.hasFixedTone) {
         fqAudioSession.selectNarrator(tone);
       } else {
@@ -692,7 +699,7 @@ export struct ListenPage {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
         Row({ space: 4 }) {
-          Text(fqAudioSession.ttsMode ? '离线朗读'
+          Text(fqAudioSession.ttsMode ? '文字朗读'
             : (fqAudioSession.hasFixedTone ? '真人讲书' : '智能朗读'))
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
@@ -866,11 +873,11 @@ export struct ListenPage {
             Column({ space: 10 }) {
               Row({ space: 12 }) {
                 Column({ space: 3 }) {
-                  Text('离线朗读')
+                  Text('文字朗读')
                     .fontSize(15)
                     .fontWeight(FontWeight.Bold)
                     .fontColor($r('sys.color.font_primary'))
-                  Text('系统语音引擎朗读正文，无网络也能听')
+                  Text('朗读引擎离线/在线合成正文，可与真人听书互切')
                     .fontSize(12)
                     .fontColor($r('sys.color.font_secondary'))
                 }
@@ -894,6 +901,41 @@ export struct ListenPage {
           }
         }
         if (fqAudioSession.ttsMode) {
+          ListItem() {
+            Column({ space: 10 }) {
+              Row({ space: 8 }) {
+                Text('朗读引擎')
+                  .fontSize(16)
+                  .fontWeight(FontWeight.Bold)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .layoutWeight(1)
+                Text('管理')
+                  .fontSize(12.5)
+                  .fontWeight(FontWeight.Medium)
+                  .fontColor(appState.accentColor)
+                  .onClick((): void => {
+                    this.closeSheet();
+                    NavPathUtils.push(ROUTE_TTS_ENGINES);
+                  })
+              }
+              .width('100%')
+
+              this.TtsEngineRow('系统朗读', '聆小珊 / 凌飞哲 · 离线可用', FQ_TTS_SYSTEM_ENGINE_ID)
+              ForEach(this.enabledTtsEngines(), (engine: FqHttpTtsEngine) => {
+                this.TtsEngineRow(engine.name, '在线合成 · 需联网', engine.id)
+              }, (engine: FqHttpTtsEngine) => `${engine.id}_${engine.enabled}`)
+              if (this.enabledTtsEngines().length === 0) {
+                Text('暂无在线引擎，可点右上「管理」导入 httpTTS 配置')
+                  .fontSize(11.5)
+                  .fontColor($r('sys.color.font_secondary'))
+                  .alignSelf(ItemAlign.Start)
+              }
+            }
+            .width('100%')
+          }
+          .width('100%')
+        }
+        if (fqAudioSession.ttsMode && this.activeTtsEngineId() === FQ_TTS_SYSTEM_ENGINE_ID) {
           ListItem() {
             Column({ space: 10 }) {
               Text('朗读音色')
@@ -1029,6 +1071,50 @@ export struct ListenPage {
       .padding({ left: 16, right: 16 })
       .contentEndOffset(appState.bottomRect)
     }
+  }
+
+  /** 声音面板朗读引擎行（系统/在线引擎通用）。 */
+  @Builder
+  private TtsEngineRow(rowTitle: string, rowSubtitle: string, rowEngineId: string) {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Text(rowTitle)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(this.activeTtsEngineId() === rowEngineId ? appState.accentColor
+            : $r('sys.color.font_primary'))
+        Text(rowSubtitle)
+          .fontSize(11.5)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      if (this.activeTtsEngineId() === rowEngineId) {
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(14)
+          .fontColor([appState.accentColor])
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(8)
+    .backgroundColor(this.activeTtsEngineId() === rowEngineId
+      ? FqColorUtils.withOpacity(appState.accentColor, 0.1)
+      : $r('sys.color.comp_background_list_card'))
+    .border({
+      width: this.activeTtsEngineId() === rowEngineId ? 1 : 0,
+      color: this.activeTtsEngineId() === rowEngineId
+        ? FqColorUtils.withOpacity(appState.accentColor, 0.32) : Color.Transparent,
+    })
+    .onClick((): void => {
+      if (this.activeTtsEngineId() !== rowEngineId) {
+        fqAudioSession.selectTtsEngine(rowEngineId);
+      }
+    })
   }
 
   /** 智能朗读音色卡（双列网格单元）。 */
@@ -1632,10 +1718,48 @@ export struct ListenPage {
   /** 音色条显示列表（保持原始顺序，滚动定位到选中项）。 */
   private toneChips(): FqAudioTone[] {
     if (fqAudioSession.ttsMode) {
+      if (this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
+        return this.ttsEngineChips();
+      }
       return this.ttsVoiceChips();
     }
     return fqAudioSession.hasFixedTone
       ? fqAudioSession.toneSet.narratorTones : fqAudioSession.toneSet.ttsTones;
+  }
+
+  /** 当前生效朗读引擎 id（未选/停用/不存在回退系统）。 */
+  private activeTtsEngineId(): string {
+    const id: string = fqAudioSession.ttsEngineId;
+    if (id === FQ_TTS_SYSTEM_ENGINE_ID) {
+      return FQ_TTS_SYSTEM_ENGINE_ID;
+    }
+    const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(id);
+    if (engine === null || !engine.enabled) {
+      return FQ_TTS_SYSTEM_ENGINE_ID;
+    }
+    return id;
+  }
+
+  /** 已启用的 http 朗读引擎列表。 */
+  private enabledTtsEngines(): FqHttpTtsEngine[] {
+    const engines: FqHttpTtsEngine[] = [];
+    for (const engine of FqTtsEngineStore.all()) {
+      if (engine.enabled) {
+        engines.push(engine);
+      }
+    }
+    return engines;
+  }
+
+  /** http 引擎音色条（系统朗读 + 已启用在线引擎）。 */
+  private ttsEngineChips(): FqAudioTone[] {
+    const chips: FqAudioTone[] = [];
+    chips.push(new FqAudioTone(FQ_TTS_SYSTEM_ENGINE_ID, '系统朗读',
+      '聆小珊 / 凌飞哲', '', '', false));
+    for (const engine of this.enabledTtsEngines()) {
+      chips.push(new FqAudioTone(engine.id, engine.name, '在线引擎', '', '', false));
+    }
+    return chips;
   }
 
   /** 离线朗读音色条（ttsVoices → FqAudioTone 映射，未安装/下载中副标题提示）。 */
@@ -1705,6 +1829,9 @@ export struct ListenPage {
 
   private toneChipSelected(tone: FqAudioTone): boolean {
     if (fqAudioSession.ttsMode) {
+      if (this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
+        return tone.id === this.activeTtsEngineId();
+      }
       return tone.id === `${fqAudioSession.ttsVoicePerson}`;
     }
     return fqAudioSession.hasFixedTone

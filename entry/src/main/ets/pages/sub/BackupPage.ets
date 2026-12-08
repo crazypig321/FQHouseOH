@@ -219,7 +219,7 @@ export struct BackupPage {
                 .fontColor($r('sys.color.font_primary'))
                 .width('100%')
               Text(`包含书架收藏（含自定义分组）、浏览记录、收听进度、阅读进度、阅读书签、已看剧集（含续播进度）、短剧观看历史与外观、阅读设置（含账号个性化推荐开关与推荐账号），` +
-                '以及播放设置（弹幕样式、清晰度偏好、解码方式、取密方式、边看边缓存、画中画、跨季续播、朗读音色语速）。\n\n' +
+                '以及播放设置（弹幕样式、清晰度偏好、解码方式、取密方式、边看边缓存、画中画、跨季续播、朗读音色语速）与 TTS 在线朗读引擎（含选中引擎）。\n\n' +
                 '不含本地 TXT 书籍、下载缓存、阅读时长统计与搜索历史，这些需要另行保留。\n\n' +
                 `导出的备份保存在 ${FQ_BACKUP_DIR_TEXT} 目录，可跨设备传输；` +
                 '恢复采用合并方式，只补充缺失记录，不会覆盖本机已有数据，可重复导入。')
@@ -349,6 +349,9 @@ export struct BackupPage {
       }
       if (result.groupsApplied) {
         summary += '\n书架分组已同步（仅补未分组的书）。';
+      }
+      if (data.ttsEngines !== null && data.ttsEngines.length > 0) {
+        summary += '\nTTS 朗读引擎已同步（同配置覆盖，选中引擎随播放设置恢复）。';
       }
       if (data.bookmarks !== null) {
         summary += '\n阅读书签已同步（已有书签保持不变）。';
