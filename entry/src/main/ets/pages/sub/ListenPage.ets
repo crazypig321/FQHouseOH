@@ -9,6 +9,7 @@
  */
 
 import { promptAction, display, SymbolGlyphModifier } from '@kit.ArkUI';
+import { common } from '@kit.AbilityKit';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { FqCatalogSheet } from '../../view/sheet/FqCatalogSheet';
@@ -44,6 +45,7 @@ import { NavPathUtils } from '../../utils/NavPathUtils';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqContinueKit } from '../../utils/continue/FqContinueKit';
+import { fqApplyImmersiveSystemBar } from '../../utils/FqImmersiveBar';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { TitleBarContentOptions, HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 
@@ -177,6 +179,15 @@ export struct ListenPage {
       });
   }
 
+  /** 进入/回到听书页时确保系统状态栏可见：沉浸阅读页隐藏状态栏（topRect 塌为 0）
+   *  期间经播控球 push 进本页，无人恢复状态栏，页面顶部不再避让状态栏/摄像头区；
+   *  此处代际守卫重显状态栏，避让区恢复（topRect 回升）后标题栏与内容重新避让。 */
+  private ensureStatusBarShown(): void {
+    const context: common.UIAbilityContext =
+      this.getUIContext().getHostContext() as common.UIAbilityContext;
+    fqApplyImmersiveSystemBar(context, true);
+  }
+
   /** 当前书是否在书架（依赖 bookId 与刷新令牌）。 */
   @Computed
   get inShelf(): boolean {
@@ -249,6 +260,9 @@ export struct ListenPage {
       titleBarOp: this.buildTitleBar(),
       scroller: this.scroller,
       showPlaybackBall: false,
+      onShown: (): void => {
+        this.ensureStatusBarShown();
+      },
     }) {
       Scroll(this.scroller) {
         Column() {

@@ -1276,12 +1276,22 @@ export class FqAudioSession {
     if (!this.ttsMode || !this.wantPlay || this.completed || this.loading || this.ttsSynthInFlight) {
       return;
     }
-    const start: number = FqAudioSession.skipWhitespace(this.ttsText, fromOffset);
-    if (start >= this.ttsText.length) {
+    let start: number = FqAudioSession.skipWhitespace(this.ttsText, fromOffset);
+    let end: number = -1;
+    while (start < this.ttsText.length) {
+      const pieceEnd: number = FqAudioSession.findPieceEnd(this.ttsText, start, this.ttsPieceMax());
+      if (FqAudioSession.hasSpeakableChar(this.ttsText.substring(start, pieceEnd))) {
+        end = pieceEnd;
+        break;
+      }
+      // 无可发音字符的片段（如整段仅「……」/引号/标点的独立段）：合成必返空
+      // （Edge 服务正常收束但不发任何音频，表现为后端错误 502），直接跳过续下一段
+      start = FqAudioSession.skipWhitespace(this.ttsText, pieceEnd);
+    }
+    if (end < 0) {
       this.ttsSynthDone = true;
       return;
     }
-    const end: number = FqAudioSession.findPieceEnd(this.ttsText, start, this.ttsPieceMax());
     const piece: string = this.ttsText.substring(start, end);
     this.ttsPieceStart = start;
     this.ttsPieceEnd = end;
@@ -1567,6 +1577,11 @@ export class FqAudioSession {
   private updateTtsPlayback(): void {
     const totalBytes: number = this.ttsTotalSynthBytes + this.ttsPieceBytes;
     if (totalBytes <= 0) {
+      // 整章无可发音内容（片段全被跳过）：无音频可播，合成流程走完即判章尾
+      // 切下一章，否则永久停在「正在朗读」
+      if (this.ttsSynthDone && !this.ttsSynthInFlight) {
+        this.finishTtsPlayback();
+      }
       return;
     }
     const playedBytes: number = this.ttsPlayedBytes();
@@ -2078,6 +2093,28 @@ export class FqAudioSession {
       index += 1;
     }
     return index;
+  }
+
+  /** 片段是否含可发音字符（字母/数字/汉字/假名/谚文等；纯标点/省略号段返回 false，
+   * TTS 服务对此类片段不产音频，需跳过不合成）。 */
+  private static hasSpeakableChar(text: string): boolean {
+    for (let i: number = 0; i < text.length; i++) {
+      const code: number = text.charCodeAt(i);
+      if ((code >= 0x41 && code <= 0x5A) || (code >= 0x61 && code <= 0x7A)
+        || (code >= 0x30 && code <= 0x39)
+        || (code >= 0xC0 && code <= 0x24F)
+        || (code >= 0x370 && code <= 0x4FF)
+        || (code >= 0x4E00 && code <= 0x9FFF)
+        || (code >= 0x3400 && code <= 0x4DBF)
+        || (code >= 0x3040 && code <= 0x31FF)
+        || (code >= 0xAC00 && code <= 0xD7AF)
+        || (code >= 0xFF10 && code <= 0xFF19)
+        || (code >= 0xFF21 && code <= 0xFF3A)
+        || (code >= 0xFF41 && code <= 0xFF5A)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** 片段窗口内最后一个句读断点（换行即段界；无句读 1.5 倍扩找再硬切）。 */
