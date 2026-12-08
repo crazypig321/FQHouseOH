@@ -8,4 +8,7 @@
 /** 翻页回调槽位：isNext = true 向后翻页 / false 向前翻页；null = 翻页容器未挂载。 */
 export class FqFlipTurnController {
   public turn: ((isNext: boolean) => void) | null = null;
+  /** 整页点击分区转发槽位（边听边读段落手势组单击转发翻页/菜单）：
+   *  入参为窗口全局 x（vp）；null = 翻页容器未挂载。 */
+  public zoneTap: ((globalXVp: number) => void) | null = null;
 }

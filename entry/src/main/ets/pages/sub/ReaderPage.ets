@@ -365,6 +365,8 @@ export struct ReaderPage {
   private lastTtsCue: string = '';
   /** 去空白段落数组（字幕文本匹配用，与 curLayout.paragraphs 同步重建）。 */
   private normParas: string[] = [];
+  /** 上下滚动模式列表窗口全局横向偏移（vp，onAreaChange 捕获；边听边读段落单击转发坐标换算用）。 */
+  private verticalListGlobalXVp: number = 0;
   private bookId: string = '';
   private kind: string = 'book';
   private bookTitle: string = '';
@@ -1029,8 +1031,15 @@ export struct ReaderPage {
       fontFamily: this.readerFontFamily,
       highlightParaIndex: this.slotHighlightPara(slot),
       highlightColor: this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1),
+      listenAlongTap: this.listenAlong,
       onBubbleTap: (paraIndex: number): void => {
         this.openParaSheet(paraIndex);
+      },
+      onParaDoubleTap: (paraIndex: number): void => {
+        this.seekListenParaFromTap(paraIndex);
+      },
+      onParaZoneTap: (globalXVp: number): void => {
+        this.onParaZoneTap(globalXVp);
       },
     })
   }
@@ -1230,69 +1239,43 @@ export struct ReaderPage {
       List({ scroller: this.verticalScroller }) {
         LazyForEach(this.verticalSource, (item: FqVerticalTextItem) => {
           ListItem() {
-            Column() {
-              Text() {
-                if (this.effDialogueHighlightColor().length > 0 && this.effDialogueFormsOn() && item.paraIndex > 0) {
-                  ForEach(this.verticalSegments(item), (seg: FqDialogueSegment) => {
-                    if (seg.dialogue) {
-                      Span(seg.text)
-                        .textBackgroundStyle({
-                          color: this.effDialogueBgOn() ? fqSemiDialogueColor(this.effDialogueHighlightColor()) : Color.Transparent,
-                          radius: 4,
-                        })
-                        .decoration({
-                          type: this.effDialogueUnderlineOn() ? TextDecorationType.Underline : TextDecorationType.None,
-                          color: this.effDialogueHighlightColor(),
-                          style: FQ_DIALOGUE_DECORATION_STYLES[this.effDialogueUnderlineStyle()],
-                        })
-                        .fontColor(this.effDialogueFontColorOn() ? this.effDialogueHighlightColor() : this.effFontColor())
-                    } else {
-                      Span(seg.text)
-                    }
-                  }, (seg: FqDialogueSegment): string => `${seg.dialogue ? 1 : 0}_${seg.text}`)
-                } else {
-                  Span(item.layout.paragraphs[item.paraIndex])
-                }
-                if (this.verticalBubbleCount(item) > 0) {
-                  ImageSpan(fqBubbleIcon(this.verticalBubbleCount(item)))
-                    .width(this.cachedMetrics.bubbleIconFp)
-                    .height(this.cachedMetrics.bubbleIconFp)
-                    .supportSvg2(true)
-                    .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-                      drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')),
-                      drawing.BlendMode.SRC_IN))
-                    .onClick(() => {
-                      this.openParaSheet(item.paraIndex);
-                    })
-                /*  Span(` ${this.verticalBubbleCount(item)}`)
-                    .fontSize(this.cachedMetrics.bubbleTextFp)
-                    .fontColor($r('sys.color.icon_tertiary'))
-                    .fontFamily(this.readerFontFamily)*/
-                }
+            if (this.listenAlong) {
+              Column() {
+                this.verticalParaText(item)
               }
-              .fontSize(item.paraIndex === 0 ? this.cachedMetrics.titleFontFp
-                : this.cachedMetrics.fontSizeFp)
-              .fontWeight(item.paraIndex === 0 ? FontWeight.Bold : FontWeight.Normal)
-              .lineHeight(item.paraIndex === 0 ? this.cachedMetrics.titleLineFp
-                : this.cachedMetrics.lineHeightFp)
-              .fontColor(this.effFontColor())
-              .fontFamily(this.readerFontFamily)
-              .textAlign(TextAlign.JUSTIFY)
               .width('100%')
-              .margin({
-                top: item.paraIndex === 0 ? this.cachedMetrics.titleTopVp
-                  : this.cachedMetrics.paraGapVp,
-                bottom: item.paraIndex === 0 ? this.cachedMetrics.titleBottomVp : 0,
+              .padding({
+                left: this.cachedMetrics.sidePaddingVp,
+                right: this.cachedMetrics.sidePaddingVp,
               })
+              .backgroundColor(this.verticalParaHighlighted(item)
+                ? (this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1)) : 'transparent')
+              .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
+              .gesture(
+                GestureGroup(GestureMode.Exclusive,
+                  TapGesture({ count: 2 })
+                    .onAction((): void => {
+                      this.seekListenParaFromTap(item.paraIndex);
+                    }),
+                  TapGesture({ count: 1 })
+                    .onAction((event?: GestureEvent): void => {
+                      this.onVerticalTap(this.tapGlobalXVp(event) - this.verticalListGlobalXVp);
+                    })
+                )
+              )
+            } else {
+              Column() {
+                this.verticalParaText(item)
+              }
+              .width('100%')
+              .padding({
+                left: this.cachedMetrics.sidePaddingVp,
+                right: this.cachedMetrics.sidePaddingVp,
+              })
+              .backgroundColor(this.verticalParaHighlighted(item)
+                ? (this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1)) : 'transparent')
+              .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
             }
-            .width('100%')
-            .padding({
-              left: this.cachedMetrics.sidePaddingVp,
-              right: this.cachedMetrics.sidePaddingVp,
-            })
-            .backgroundColor(this.verticalParaHighlighted(item)
-              ? (this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1)) : 'transparent')
-            .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
           }
         }, (item: FqVerticalTextItem): string =>
               `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}`)
@@ -1307,6 +1290,10 @@ export struct ReaderPage {
       })
       .onReachEnd((): void => {
         this.onVerticalReachEnd();
+      })
+      .onAreaChange((_oldArea: Area, newArea: Area): void => {
+        // 记录列表窗口全局横向偏移（边听边读段落单击转发坐标换算用）
+        this.verticalListGlobalXVp = typeof newArea.globalPosition.x === 'number' ? newArea.globalPosition.x : 0;
       })
       .onClick((event: ClickEvent): void => {
         this.onVerticalTap(event.x);
@@ -1336,6 +1323,64 @@ export struct ReaderPage {
     .width('100%')
     .height('100%')
     .backgroundColor(this.pageBg())
+  }
+
+  /** 上下滚动模式段落文本（VerticalBody 条目内容，普通/边听边读两分支共用）。 */
+  @Builder
+  private verticalParaText(item: FqVerticalTextItem) {
+    Text() {
+      if (this.effDialogueHighlightColor().length > 0 && this.effDialogueFormsOn() && item.paraIndex > 0) {
+        ForEach(this.verticalSegments(item), (seg: FqDialogueSegment) => {
+          if (seg.dialogue) {
+            Span(seg.text)
+              .textBackgroundStyle({
+                color: this.effDialogueBgOn() ? fqSemiDialogueColor(this.effDialogueHighlightColor()) : Color.Transparent,
+                radius: 4,
+              })
+              .decoration({
+                type: this.effDialogueUnderlineOn() ? TextDecorationType.Underline : TextDecorationType.None,
+                color: this.effDialogueHighlightColor(),
+                style: FQ_DIALOGUE_DECORATION_STYLES[this.effDialogueUnderlineStyle()],
+              })
+              .fontColor(this.effDialogueFontColorOn() ? this.effDialogueHighlightColor() : this.effFontColor())
+          } else {
+            Span(seg.text)
+          }
+        }, (seg: FqDialogueSegment): string => `${seg.dialogue ? 1 : 0}_${seg.text}`)
+      } else {
+        Span(item.layout.paragraphs[item.paraIndex])
+      }
+      if (this.verticalBubbleCount(item) > 0) {
+        ImageSpan(fqBubbleIcon(this.verticalBubbleCount(item)))
+          .width(this.cachedMetrics.bubbleIconFp)
+          .height(this.cachedMetrics.bubbleIconFp)
+          .supportSvg2(true)
+          .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
+            drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')),
+            drawing.BlendMode.SRC_IN))
+          .onClick(() => {
+            this.openParaSheet(item.paraIndex);
+          })
+      /*  Span(` ${this.verticalBubbleCount(item)}`)
+         .fontSize(this.cachedMetrics.bubbleTextFp)
+         .fontColor($r('sys.color.icon_tertiary'))
+         .fontFamily(this.readerFontFamily)*/
+      }
+    }
+    .fontSize(item.paraIndex === 0 ? this.cachedMetrics.titleFontFp
+      : this.cachedMetrics.fontSizeFp)
+    .fontWeight(item.paraIndex === 0 ? FontWeight.Bold : FontWeight.Normal)
+    .lineHeight(item.paraIndex === 0 ? this.cachedMetrics.titleLineFp
+      : this.cachedMetrics.lineHeightFp)
+    .fontColor(this.effFontColor())
+    .fontFamily(this.readerFontFamily)
+    .textAlign(TextAlign.JUSTIFY)
+    .width('100%')
+    .margin({
+      top: item.paraIndex === 0 ? this.cachedMetrics.titleTopVp
+        : this.cachedMetrics.paraGapVp,
+      bottom: item.paraIndex === 0 ? this.cachedMetrics.titleBottomVp : 0,
+    })
   }
 
   /** 上下滚动段评气泡计数（本地书全 0；段评开关关闭恒 0）。 */
@@ -2051,6 +2096,72 @@ export struct ReaderPage {
       }
       this.afterPageShown();
     }
+  }
+
+  /** 边听边读：双击段落 → 听书定位到该段（离线朗读按段原文定位，在线听书按字幕行定位；
+   *  跨章/未命中/装载失败自然忽略）。 */
+  private seekListenParaFromTap(paraIndex: number): void {
+    if (!this.listenAlong || paraIndex < 0) {
+      return;
+    }
+    const layout: FqChapterLayout | null = this.curLayout;
+    if (layout === null || paraIndex >= layout.paragraphs.length) {
+      return;
+    }
+    const paraText: string = layout.paragraphs[paraIndex].trim();
+    if (paraText.length === 0) {
+      return;
+    }
+    // 仅当前播放章生效：朗读文本/字幕轨属于播放章，跨章段落定位会错位
+    const curChapter: FqChapter | undefined = this.chapters[this.chapterIndex];
+    const audioChapter: FqChapter | undefined = fqAudioSession.chapters[fqAudioSession.index];
+    if (curChapter === undefined || audioChapter === undefined || curChapter.itemId !== audioChapter.itemId) {
+      return;
+    }
+    if (fqAudioSession.ttsMode) {
+      // 离线朗读：按段原文定位（装载中延后、未命中忽略）
+      const accepted: boolean = fqAudioSession.seekTtsByText(paraText);
+      if (accepted && !fqAudioSession.wantPlay) {
+        promptAction.showToast({ message: '已定位到本段，播放后从这里开始读', duration: 1500 });
+      }
+      return;
+    }
+    // 在线听书：段落 → 命中字幕行 → 定位到该行起始（无字幕轨/未命中忽略）
+    const track: FqSubtitleTrack = fqAudioSession.subtitleTrack;
+    if (track.isEmpty) {
+      return;
+    }
+    const normPara: string = ReaderPage.normText(paraText);
+    for (const cue of track.cues) {
+      if (ReaderPage.cueMatchesPara(ReaderPage.normText(cue.text), normPara)) {
+        fqAudioSession.seekTo(cue.startMs / 1000);
+        if (!fqAudioSession.wantPlay) {
+          promptAction.showToast({ message: '已定位到本段，播放后从这里开始读', duration: 1500 });
+        }
+        return;
+      }
+    }
+  }
+
+  /** 边听边读段落单击转发：按当前阅读模式走既有触区分发
+   *  （翻页模式 → 翻页容器槽位，上下滚动模式 → 滚动分区）。 */
+  private onParaZoneTap(globalXVp: number): void {
+    if (this.flipIndex === 2) {
+      this.onVerticalTap(globalXVp - this.verticalListGlobalXVp);
+      return;
+    }
+    const zoneTap: ((globalXVp: number) => void) | null = this.flipTurn.zoneTap;
+    if (zoneTap !== null) {
+      zoneTap(globalXVp);
+    }
+  }
+
+  /** 手势事件首个触点窗口全局 x（vp；无触点回退 0）。 */
+  private tapGlobalXVp(event?: GestureEvent): number {
+    if (event !== undefined && event.fingerList.length > 0) {
+      return event.fingerList[0].globalX;
+    }
+    return 0;
   }
 
   /** 字幕行 → 段落下标（游标向前优先，未中回绕；去空白双向包含匹配）。 */

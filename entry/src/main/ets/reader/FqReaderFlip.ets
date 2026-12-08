@@ -90,6 +90,8 @@ export struct FqReaderFlip {
   /** 实际占用区（vp，onAreaChange 捕获；0 = 未测量回退窗口尺寸）。 */
   @Local areaWidthVp: number = 0;
   @Local areaHeightVp: number = 0;
+  /** 占用区窗口全局横向偏移（vp，onAreaChange 捕获；段落单击转发坐标换算用）。 */
+  private areaGlobalXVp: number = 0;
 
   /** 仿真控制器（全 px 状态）。 */
   private sim: FqSimFlipController = new FqSimFlipController();
@@ -110,6 +112,9 @@ export struct FqReaderFlip {
       this.turnController.turn = (isNext: boolean): void => {
         this.pageTurn(isNext);
       };
+      this.turnController.zoneTap = (globalXVp: number): void => {
+        this.onZoneTapGlobal(globalXVp);
+      };
     }
   }
 
@@ -122,6 +127,7 @@ export struct FqReaderFlip {
   aboutToDisappear(): void {
     if (this.turnController !== null) {
       this.turnController.turn = null;
+      this.turnController.zoneTap = null;
     }
     this.clearSimTimer();
     this.sim.releasePixelMap();
@@ -218,20 +224,30 @@ export struct FqReaderFlip {
     return `${this.snapshotPrefix}_l${layer}`;
   }
 
-  /** 整页点击分发：左/右三分之一翻页（按 x 定折点），中区呼出菜单。
-   *  段评气泡由正文行内计数 Span 消费（子级点击手势优先，本回调不触发）。
+  /** 整页点击入口（根节点 onClick；段评气泡由正文行内计数 Span 消费，子级手势优先不触发）。 */
+  private onPageTap(event: ClickEvent): void {
+    this.dispatchZoneTap(event.x);
+  }
+
+  /** 段落单击转发（边听边读手势组）：窗口全局 x → 本容器内坐标后走整页点击同款分区。 */
+  private onZoneTapGlobal(globalXVp: number): void {
+    this.dispatchZoneTap(globalXVp - this.areaGlobalXVp);
+  }
+
+  /** 触区点击统一分发（xVp = 本容器内横向坐标 vp）：左/右三分之一翻页（按 x 定折点），
+   *  中区呼出菜单。
    *  屏幕区域点击翻页（appState.tapPagingMode）：0 右翻页 / 1 左翻页 / 2 智感握姿随握持手；
    *  次页触区在左侧时仿真折点取镜像 x，动画与自然侧点击一致。 */
-  private onPageTap(event: ClickEvent): void {
+  private dispatchZoneTap(xVp: number): void {
     const w: number = this.pageWidthVp();
     const nextOnLeft: boolean = appState.tapPagingMode === 1
       || (appState.tapPagingMode === 2 && appState.holdingHand === 'left');
-    const foldX: number = nextOnLeft ? w - event.x : event.x;
-    if (event.x < w / 3) {
+    const foldX: number = nextOnLeft ? w - xVp : xVp;
+    if (xVp < w / 3) {
       this.tapZoneFlip(foldX, nextOnLeft);
       return;
     }
-    if (event.x >= w * 2 / 3) {
+    if (xVp >= w * 2 / 3) {
       this.tapZoneFlip(foldX, !nextOnLeft);
       return;
     }
@@ -530,7 +546,7 @@ export struct FqReaderFlip {
     this.startSimAuto(commit);
   }
 
-  /** 占用区变化（菜单栏弹出等）：同步仿真页尺寸。 */
+  /** 占用区变化（菜单栏弹出等）：同步仿真页尺寸与全局偏移。 */
   private onAreaChanged(newArea: Area): void {
     // Area.width/height 类型为 Length，运行时为 vp 数值，先归一化
     const widthVp: number = typeof newArea.width === 'number' ? newArea.width : 0;
@@ -540,6 +556,7 @@ export struct FqReaderFlip {
     }
     this.areaWidthVp = widthVp;
     this.areaHeightVp = heightVp;
+    this.areaGlobalXVp = typeof newArea.globalPosition.x === 'number' ? newArea.globalPosition.x : 0;
     if (this.simTimer === -1 && !this.simDrawing) {
       this.sim.setSize(this.pageWidthPx(), this.pageHeightPx());
     }

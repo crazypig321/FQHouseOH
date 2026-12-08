@@ -37,6 +37,20 @@ export struct FqPageCanvas {
   @Param dialogueFontColorOn: boolean = false;
   /** 下划线线型（0-4 对应 TextDecorationStyle）。 */
   @Param dialogueUnderlineStyle: number = 0;
+  /** 边听边读：段落挂双击/单击互斥手势组（双击定位听书进度，单击转发现有触区分发）。 */
+  @Param listenAlongTap: boolean = false;
+  /** 段落双击（边听边读：听书定位到该段）。 */
+  @Event onParaDoubleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
+  /** 段落单击转发（窗口全局 x，vp；宿主转发现有触区分发）。 */
+  @Event onParaZoneTap: (globalXVp: number) => void = (_globalXVp: number): void => {};
+
+  /** 手势事件首个触点窗口全局 x（vp；无触点回退 0）。 */
+  private tapGlobalXVp(event?: GestureEvent): number {
+    if (event !== undefined && event.fingerList.length > 0) {
+      return event.fingerList[0].globalX;
+    }
+    return 0;
+  }
 
   /** 双页模式取指定栏的片段（单栏路径不经此，渲染与引擎装页同序）。 */
   private fragsOfColumn(column: number): FqPageFragment[] {
@@ -71,8 +85,15 @@ export struct FqPageCanvas {
           dialogueUnderlineOn: this.dialogueUnderlineOn,
           dialogueFontColorOn: this.dialogueFontColorOn,
           dialogueUnderlineStyle: this.dialogueUnderlineStyle,
+          listenAlongTap: this.listenAlongTap,
           onBubbleTap: (paraIndex: number): void => {
             this.onBubbleTap(paraIndex);
+          },
+          onParaDoubleTap: (paraIndex: number): void => {
+            this.onParaDoubleTap(paraIndex);
+          },
+          onParaZoneTap: (globalXVp: number): void => {
+            this.onParaZoneTap(globalXVp);
           },
         })
           .layoutWeight(1)
@@ -95,8 +116,15 @@ export struct FqPageCanvas {
           dialogueUnderlineOn: this.dialogueUnderlineOn,
           dialogueFontColorOn: this.dialogueFontColorOn,
           dialogueUnderlineStyle: this.dialogueUnderlineStyle,
+          listenAlongTap: this.listenAlongTap,
           onBubbleTap: (paraIndex: number): void => {
             this.onBubbleTap(paraIndex);
+          },
+          onParaDoubleTap: (paraIndex: number): void => {
+            this.onParaDoubleTap(paraIndex);
+          },
+          onParaZoneTap: (globalXVp: number): void => {
+            this.onParaZoneTap(globalXVp);
           },
         })
           .layoutWeight(1)
@@ -116,82 +144,7 @@ export struct FqPageCanvas {
       Flex({ direction: FlexDirection.Column, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Center }) {
         if (this.page !== null) {
           ForEach(this.page.fragments, (frag: FqPageFragment) => {
-            Column() {
-              ForEach(frag.lines, (line: string, lineIdx: number) => {
-                Text() {
-                  if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
-                    ForEach(this.lineSegments(frag, line, lineIdx), (seg: FqDialogueSegment) => {
-                      if (seg.dialogue) {
-                        Span(seg.text)
-                          .textBackgroundStyle({
-                            color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
-                            radius: 4,
-                          })
-                          .decoration({
-                            type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
-                            color: this.dialogueHighlightColor,
-                            style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
-                          })
-                            .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.fontColor)
-                      } else {
-                        Span(seg.text)
-                      }
-                    }, (seg: FqDialogueSegment): string => `${seg.dialogue ? 1 : 0}_${seg.text}`)
-                  } else {
-                    Span(line)
-                  }
-                  if (this.lineHasBubble(frag, lineIdx)) {
-                    ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
-                      .width(this.metrics.bubbleIconFp)
-                      .height(this.metrics.bubbleIconFp)
-                      .supportSvg2(true)
-                      .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-                        drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
-                      .onClick(() => {
-                        this.onBubbleTap(frag.paraIndex);
-                      })
-                /*   Span(` ${this.bubbleCount(frag)}`)
-                     .fontSize(this.metrics.bubbleTextFp)
-                     .fontColor($r('sys.color.icon_tertiary'))
-                     .fontFamily(this.fontFamily)
-                     .onClick(() => {
-                       this.onBubbleTap(frag.paraIndex);
-                     })*/
-                  }
-                }
-                .fontSize(frag.isTitle ? this.metrics.titleFontFp : this.metrics.fontSizeFp)
-                .fontWeight(frag.isTitle ? FontWeight.Bold : FontWeight.Normal)
-                .lineHeight(frag.isTitle ? this.metrics.titleLineFp : this.metrics.lineHeightFp)
-                .fontColor(this.fontColor)
-                .fontFamily(this.fontFamily)
-                // 行尾空隙由引擎逐行预算的 letterSpacing 补齐（满行贴右边，段末行自然收尾）
-                .letterSpacing(this.lineStretchText(frag, lineIdx))
-                .textAlign(TextAlign.Start)
-                .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
-                .width('100%')
-              }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
-              // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
-              if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
-                Text() {
-                  ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
-                    .width(this.metrics.bubbleIconFp)
-                    .height(this.metrics.bubbleIconFp)
-                    .supportSvg2(true)
-                    .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-                      drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
-                    .onClick(() => {
-                      this.onBubbleTap(frag.paraIndex);
-                    })
-                }
-                .lineHeight(this.metrics.lineHeightFp)
-                .maxLines(1)
-                .width('100%')
-              }
-            }
-            .width('100%')
-            .margin({ top: this.topMarginVp(frag), bottom: frag.isTitle ? this.metrics.titleBottomVp : 0 })
-            .borderRadius(this.paraHighlighted(frag) ? 6 : 0)
-            .backgroundColor(this.paraHighlighted(frag) ? this.highlightColor : 'transparent')
+            this.fragColumn(frag)
           }, (frag: FqPageFragment): string =>
             `f_${frag.paraIndex}_${frag.startChar}_${frag.endChar}_${frag.showBubble ? 1 : 0}_${frag.bubbleOwnRow ? 1 : 0}_${this.bubbleCount(frag)}_${frag.lines.length}_${frag.text.length}_${this.metrics.fontSizeFp}_${this.metrics.contentWidthPx}_${this.metrics.textDensity}_${this.fontFamily}`)
         }
@@ -206,6 +159,109 @@ export struct FqPageCanvas {
       .height('100%')
       .backgroundColor(this.pageBgColor)
       .clip(true)
+    }
+  }
+
+  /** 段落片段节点：边听边读挂双击/单击互斥手势组（双击优先仲裁，单击延迟约 300ms 判定；
+   *  普通阅读不挂组，单击直达根节点整页点击，两分支 Column 内容与属性保持一致）。 */
+  @Builder
+  private fragColumn(frag: FqPageFragment) {
+    if (this.listenAlongTap) {
+      Column() {
+        this.fragLines(frag)
+      }
+      .width('100%')
+      .margin({ top: this.topMarginVp(frag), bottom: frag.isTitle ? this.metrics.titleBottomVp : 0 })
+      .borderRadius(this.paraHighlighted(frag) ? 6 : 0)
+      .backgroundColor(this.paraHighlighted(frag) ? this.highlightColor : 'transparent')
+      .gesture(
+        GestureGroup(GestureMode.Exclusive,
+          TapGesture({ count: 2 })
+            .onAction((): void => {
+              this.onParaDoubleTap(frag.paraIndex);
+            }),
+          TapGesture({ count: 1 })
+            .onAction((event?: GestureEvent): void => {
+              this.onParaZoneTap(this.tapGlobalXVp(event));
+            })
+        )
+      )
+    } else {
+      Column() {
+        this.fragLines(frag)
+      }
+      .width('100%')
+      .margin({ top: this.topMarginVp(frag), bottom: frag.isTitle ? this.metrics.titleBottomVp : 0 })
+      .borderRadius(this.paraHighlighted(frag) ? 6 : 0)
+      .backgroundColor(this.paraHighlighted(frag) ? this.highlightColor : 'transparent')
+    }
+  }
+
+  /** 片段内容：逐行 Text（maxLines(1) + 行尾拉伸 + 段评气泡）+ 末行气泡独立行。 */
+  @Builder
+  private fragLines(frag: FqPageFragment) {
+    ForEach(frag.lines, (line: string, lineIdx: number) => {
+      Text() {
+        if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
+          ForEach(this.lineSegments(frag, line, lineIdx), (seg: FqDialogueSegment) => {
+            if (seg.dialogue) {
+              Span(seg.text)
+                .textBackgroundStyle({
+                  color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
+                  radius: 4,
+                })
+                .decoration({
+                  type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
+                  color: this.dialogueHighlightColor,
+                  style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
+                })
+                  .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.fontColor)
+            } else {
+              Span(seg.text)
+            }
+          }, (seg: FqDialogueSegment): string => `${seg.dialogue ? 1 : 0}_${seg.text}`)
+        } else {
+          Span(line)
+        }
+        if (this.lineHasBubble(frag, lineIdx)) {
+          ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+            .width(this.metrics.bubbleIconFp)
+            .height(this.metrics.bubbleIconFp)
+            .supportSvg2(true)
+            .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
+              drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+            .onClick(() => {
+              this.onBubbleTap(frag.paraIndex);
+            })
+        }
+      }
+      .fontSize(frag.isTitle ? this.metrics.titleFontFp : this.metrics.fontSizeFp)
+      .fontWeight(frag.isTitle ? FontWeight.Bold : FontWeight.Normal)
+      .lineHeight(frag.isTitle ? this.metrics.titleLineFp : this.metrics.lineHeightFp)
+      .fontColor(this.fontColor)
+      .fontFamily(this.fontFamily)
+      // 行尾空隙由引擎逐行预算的 letterSpacing 补齐（满行贴右边，段末行自然收尾）
+      .letterSpacing(this.lineStretchText(frag, lineIdx))
+      .textAlign(TextAlign.Start)
+      .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
+      .width('100%')
+    }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
+    // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
+    if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
+      Text() {
+        ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+          .width(this.metrics.bubbleIconFp)
+          .height(this.metrics.bubbleIconFp)
+          .supportSvg2(true)
+          .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
+            drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+          .onClick(() => {
+            this.onBubbleTap(frag.paraIndex);
+          })
+      }
+      .lineHeight(this.metrics.lineHeightFp)
+      .maxLines(1)
+      .width('100%')
     }
   }
 
@@ -291,84 +347,133 @@ struct FqPageColumnCanvas {
   /** 下划线线型（0-4 对应 TextDecorationStyle）。 */
   @Param dialogueUnderlineStyle: number = 0;
   @Event onBubbleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
+  /** 边听边读：段落挂双击/单击互斥手势组（双击定位听书进度，单击转发现有触区分发）。 */
+  @Param listenAlongTap: boolean = false;
+  /** 段落双击（边听边读：听书定位到该段）。 */
+  @Event onParaDoubleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
+  /** 段落单击转发（窗口全局 x，vp；宿主转发现有触区分发）。 */
+  @Event onParaZoneTap: (globalXVp: number) => void = (_globalXVp: number): void => {};
+
+  /** 手势事件首个触点窗口全局 x（vp；无触点回退 0）。 */
+  private tapGlobalXVp(event?: GestureEvent): number {
+    if (event !== undefined && event.fingerList.length > 0) {
+      return event.fingerList[0].globalX;
+    }
+    return 0;
+  }
 
   build() {
     Flex({ direction: FlexDirection.Column, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Center }) {
       ForEach(this.frags, (frag: FqPageFragment) => {
-        Column() {
-          ForEach(frag.lines, (line: string, lineIdx: number) => {
-            Text() {
-              if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
-                  ForEach(this.lineSegments(frag, line, lineIdx), (seg: FqDialogueSegment) => {
-                    if (seg.dialogue) {
-                      Span(seg.text)
-                        .textBackgroundStyle({
-                          color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
-                          radius: 4,
-                        })
-                        .decoration({
-                          type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
-                          color: this.dialogueHighlightColor,
-                          style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
-                        })
-                        .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.fontColor)
-                    } else {
-                      Span(seg.text)
-                    }
-                  }, (seg: FqDialogueSegment): string => `${seg.dialogue ? 1 : 0}_${seg.text}`)
-              } else {
-                Span(line)
-              }
-              if (this.lineHasBubble(frag, lineIdx)) {
-                ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
-                  .width(this.metrics.bubbleIconFp)
-                  .height(this.metrics.bubbleIconFp)
-                  .supportSvg2(true)
-                  .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-                    drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
-                  .onClick(() => {
-                    this.onBubbleTap(frag.paraIndex);
-                  })
-              }
-            }
-            .fontSize(frag.isTitle ? this.metrics.titleFontFp : this.metrics.fontSizeFp)
-            .fontWeight(frag.isTitle ? FontWeight.Bold : FontWeight.Normal)
-            .lineHeight(frag.isTitle ? this.metrics.titleLineFp : this.metrics.lineHeightFp)
-            .fontColor(this.fontColor)
-            .fontFamily(this.fontFamily)
-            // 行尾空隙由引擎逐行预算的 letterSpacing 补齐（满行贴右边，段末行自然收尾）
-            .letterSpacing(this.lineStretchText(frag, lineIdx))
-            .textAlign(TextAlign.Start)
-            .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
-            .width('100%')
-          }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
-          // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
-          if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
-            Text() {
-              ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
-                .width(this.metrics.bubbleIconFp)
-                .height(this.metrics.bubbleIconFp)
-                .supportSvg2(true)
-                .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-                  drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
-                .onClick(() => {
-                  this.onBubbleTap(frag.paraIndex);
-                })
-            }
-            .lineHeight(this.metrics.lineHeightFp)
-            .maxLines(1)
-            .width('100%')
-          }
-        }
-        .width('100%')
-        .margin({ top: this.topMarginVp(frag), bottom: frag.isTitle ? this.metrics.titleBottomVp : 0 })
-        .borderRadius(this.paraHighlighted(frag) ? 6 : 0)
-        .backgroundColor(this.paraHighlighted(frag) ? this.highlightColor : 'transparent')
+        this.fragColumn(frag)
       }, (frag: FqPageFragment): string =>
         `f_${frag.paraIndex}_${frag.startChar}_${frag.endChar}_${frag.showBubble ? 1 : 0}_${frag.bubbleOwnRow ? 1 : 0}_${this.bubbleCount(frag)}_${frag.lines.length}_${frag.text.length}_${this.metrics.fontSizeFp}_${this.metrics.columnWidthPx}_${this.metrics.textDensity}_${this.fontFamily}`)
     }
     .width('100%')
     .height('100%')
+  }
+
+  /** 段落片段节点：边听边读挂双击/单击互斥手势组（双击优先仲裁，单击延迟约 300ms 判定；
+   *  普通阅读不挂组，单击直达根节点整页点击，两分支 Column 内容与属性保持一致）。 */
+  @Builder
+  private fragColumn(frag: FqPageFragment) {
+    if (this.listenAlongTap) {
+      Column() {
+        this.fragLines(frag)
+      }
+      .width('100%')
+      .margin({ top: this.topMarginVp(frag), bottom: frag.isTitle ? this.metrics.titleBottomVp : 0 })
+      .borderRadius(this.paraHighlighted(frag) ? 6 : 0)
+      .backgroundColor(this.paraHighlighted(frag) ? this.highlightColor : 'transparent')
+      .gesture(
+        GestureGroup(GestureMode.Exclusive,
+          TapGesture({ count: 2 })
+            .onAction((): void => {
+              this.onParaDoubleTap(frag.paraIndex);
+            }),
+          TapGesture({ count: 1 })
+            .onAction((event?: GestureEvent): void => {
+              this.onParaZoneTap(this.tapGlobalXVp(event));
+            })
+        )
+      )
+    } else {
+      Column() {
+        this.fragLines(frag)
+      }
+      .width('100%')
+      .margin({ top: this.topMarginVp(frag), bottom: frag.isTitle ? this.metrics.titleBottomVp : 0 })
+      .borderRadius(this.paraHighlighted(frag) ? 6 : 0)
+      .backgroundColor(this.paraHighlighted(frag) ? this.highlightColor : 'transparent')
+    }
+  }
+
+  /** 片段内容：逐行 Text（maxLines(1) + 行尾拉伸 + 段评气泡）+ 末行气泡独立行。 */
+  @Builder
+  private fragLines(frag: FqPageFragment) {
+    ForEach(frag.lines, (line: string, lineIdx: number) => {
+      Text() {
+        if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
+          ForEach(this.lineSegments(frag, line, lineIdx), (seg: FqDialogueSegment) => {
+            if (seg.dialogue) {
+              Span(seg.text)
+                .textBackgroundStyle({
+                  color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
+                  radius: 4,
+                })
+                .decoration({
+                  type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
+                  color: this.dialogueHighlightColor,
+                  style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
+                })
+                  .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.fontColor)
+            } else {
+              Span(seg.text)
+            }
+          }, (seg: FqDialogueSegment): string => `${seg.dialogue ? 1 : 0}_${seg.text}`)
+        } else {
+          Span(line)
+        }
+        if (this.lineHasBubble(frag, lineIdx)) {
+          ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+            .width(this.metrics.bubbleIconFp)
+            .height(this.metrics.bubbleIconFp)
+            .supportSvg2(true)
+            .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
+              drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+            .onClick(() => {
+              this.onBubbleTap(frag.paraIndex);
+            })
+        }
+      }
+      .fontSize(frag.isTitle ? this.metrics.titleFontFp : this.metrics.fontSizeFp)
+      .fontWeight(frag.isTitle ? FontWeight.Bold : FontWeight.Normal)
+      .lineHeight(frag.isTitle ? this.metrics.titleLineFp : this.metrics.lineHeightFp)
+      .fontColor(this.fontColor)
+      .fontFamily(this.fontFamily)
+      // 行尾空隙由引擎逐行预算的 letterSpacing 补齐（满行贴右边，段末行自然收尾）
+      .letterSpacing(this.lineStretchText(frag, lineIdx))
+      .textAlign(TextAlign.Start)
+      .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
+      .width('100%')
+    }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
+    // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
+    if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
+      Text() {
+        ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+          .width(this.metrics.bubbleIconFp)
+          .height(this.metrics.bubbleIconFp)
+          .supportSvg2(true)
+          .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
+            drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+          .onClick(() => {
+            this.onBubbleTap(frag.paraIndex);
+          })
+      }
+      .lineHeight(this.metrics.lineHeightFp)
+      .maxLines(1)
+      .width('100%')
+    }
   }
 
   /** 高亮形式是否有任一开启（全关 = 关闭高亮）。 */
