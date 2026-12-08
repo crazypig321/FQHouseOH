@@ -59,8 +59,6 @@ const FQ_TTS_EDGE_VOICE_AVA: FqTtsEdgeVoice =
   new FqTtsEdgeVoice('en-US-AvaMultilingualNeural', 'Ava（多语言）');
 const FQ_TTS_EDGE_VOICE_EMMA: FqTtsEdgeVoice =
   new FqTtsEdgeVoice('en-US-EmmaMultilingualNeural', 'Emma（多语言）');
-const FQ_TTS_EDGE_VOICE_ANDREW: FqTtsEdgeVoice =
-  new FqTtsEdgeVoice('en-US-AndrewMultilingualNeural', 'Andrew（多语言）');
 const FQ_TTS_EDGE_VOICE_BRIAN: FqTtsEdgeVoice =
   new FqTtsEdgeVoice('en-US-BrianMultilingualNeural', 'Brian（多语言）');
 
@@ -74,7 +72,6 @@ export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
   new FqTtsEdgeVoice('zh-CN-YunyangNeural', '云扬'),
   FQ_TTS_EDGE_VOICE_AVA,
   FQ_TTS_EDGE_VOICE_EMMA,
-  FQ_TTS_EDGE_VOICE_ANDREW,
   FQ_TTS_EDGE_VOICE_BRIAN,
 ];
 
@@ -82,7 +79,6 @@ export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
 export const FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES: FqTtsEdgeVoice[] = [
   FQ_TTS_EDGE_VOICE_AVA,
   FQ_TTS_EDGE_VOICE_EMMA,
-  FQ_TTS_EDGE_VOICE_ANDREW,
   FQ_TTS_EDGE_VOICE_BRIAN,
 ];
 

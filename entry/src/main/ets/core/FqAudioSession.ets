@@ -60,8 +60,13 @@ const TAG: string = 'FqAudioSession';
 /** 离线朗读单次合成片段上限（字符，句读边界切分；官方接口单次上限 10000）。 */
 const FQ_TTS_PIECE_MAX: number = 280;
 
-/** 预合成 lookahead 上限（字节；16kHz/16bit/单声道 32KB/s，约 20 秒音频）。 */
-const FQ_TTS_LOOKAHEAD_BYTES: number = 640000;
+/** 预合成 lookahead 预算（秒）：维持约 90 秒未播音频（约 2~3 段），
+ *  播放消耗中持续预合成补齐、播过的即时释放；余量远大于单段合成耗时，
+ *  网络慢/重试/倍速下段落间不再停顿。 */
+const FQ_TTS_LOOKAHEAD_SECONDS: number = 90;
+
+/** 预合成 lookahead 上限（字节回退值；16kHz/16bit/单声道 32KB/s）。 */
+const FQ_TTS_LOOKAHEAD_BYTES: number = 32000 * FQ_TTS_LOOKAHEAD_SECONDS;
 
 /** onData 乱序到达的合成音频块（sequence 排序缓冲）。 */
 class FqTtsAudioChunk {
@@ -1595,10 +1600,10 @@ export class FqAudioSession {
     return this.ttsTotalSynthBytes + this.ttsPieceBytes - this.ttsPlayedBytes();
   }
 
-  /** lookahead 预算（字节）：约 20 秒未播音频，按渲染器格式换算（未知回退系统默认）。 */
+  /** lookahead 预算（字节）：约 90 秒未播音频，按渲染器格式换算（未知回退系统默认）。 */
   private ttsLookaheadBytes(): number {
     if (this.ttsRendererRate > 0 && this.ttsRendererChannels > 0) {
-      return this.ttsRendererRate * this.ttsRendererChannels * 2 * 20;
+      return this.ttsRendererRate * this.ttsRendererChannels * 2 * FQ_TTS_LOOKAHEAD_SECONDS;
     }
     return FQ_TTS_LOOKAHEAD_BYTES;
   }
