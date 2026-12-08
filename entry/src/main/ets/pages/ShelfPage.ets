@@ -218,6 +218,11 @@ export struct ShelfPage {
   private tagsVisibleBefore: boolean = false;
   /** 去抖刷新排程句柄（-1 = 无排程）。 */
   private refreshTimer: number = -1;
+  /** 页面当前是否可见（被路由页覆盖时 onHidden 置 false）。
+   *  覆盖期间的 store 变化若立即 reload，LazyForEach 全量失效的重建会被推迟到
+   *  回显（pop 转场中）执行，与转场动画同帧竞争掉帧；改为挂起，
+   *  等 onShown（转场结束）后 scheduleRefresh 统一重建。 */
+  private pageVisible: boolean = true;
   /** 已尝试封面匹配的本地书（会话内去重，避免重复搜索）。 */
   private coverMatchTried: Set<string> = new Set<string>();
 
@@ -340,9 +345,14 @@ export struct ShelfPage {
       doubleTapToTop: true,
       scrollToTopYOffset: -this.listTopInset(),
       onShown: (): void => {
+        // 被路由页覆盖期间挂起的刷新在此（转场结束后）统一重建；
         // 去抖合并：退出阅读页时 onShown 与延迟进度总线（ReaderPage 离页 +1）撞车，
-        // 直接重建会连续全量重排两次；排程合并为动画结束后一次
+        // 直接重建会连续全量重排两次；排程合并为一次
+        this.pageVisible = true;
         this.scheduleRefresh();
+      },
+      onHidden: (): void => {
+        this.pageVisible = false;
       },
     }) {
       Stack({ alignContent: Alignment.Top }) {
@@ -526,8 +536,13 @@ export struct ShelfPage {
       + (this.showSearchBox ? SHELF_SEARCH_ROW_HEIGHT : 0) + 10;
   }
 
-  /** 重新读取 store 并重建懒加载数据。 */
+  /** 重新读取 store 并重建懒加载数据。
+   *  被路由页覆盖期间挂起：立即 reload 会让 LazyForEach 全量失效，
+   *  重建推迟到回显（pop 转场中）执行导致掉帧；由 onShown 转场结束后统一重建。 */
   private refreshData(): void {
+    if (!this.pageVisible) {
+      return;
+    }
     this.todayMinutesNum = FqReadStatsStore.todayMinutes();
     this.rebuildRows();
   }
