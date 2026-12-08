@@ -877,6 +877,12 @@ export struct ListenPage {
     CommonSheet({
       sheetTitle: '声音设置',
       showClose: true,
+      showManage: true,
+      manageIcon: $r('sys.symbol.waveform_1'),
+      manageClick: (): void => {
+        this.closeSheet();
+        NavPathUtils.push(ROUTE_TTS_ENGINES);
+      },
       closeClick: (): void => {
         this.closeSheet();
       },
@@ -916,30 +922,21 @@ export struct ListenPage {
         }
         if (fqAudioSession.ttsMode) {
           ListItem() {
+            this.SheetSectionHeader('离线朗读')
+          }
+          ListItem() {
+            this.TtsEngineRow('系统朗读', '聆小珊 / 凌飞哲 · 离线可用', FQ_TTS_SYSTEM_ENGINE_ID)
+          }
+          ListItem() {
+            this.SheetSectionHeader('在线引擎')
+          }
+          ListItem() {
             Column({ space: 10 }) {
-              Row({ space: 8 }) {
-                Text('朗读引擎')
-                  .fontSize(16)
-                  .fontWeight(FontWeight.Bold)
-                  .fontColor($r('sys.color.font_tertiary'))
-                  .layoutWeight(1)
-                Text('管理')
-                  .fontSize(12.5)
-                  .fontWeight(FontWeight.Medium)
-                  .fontColor(appState.accentColor)
-                  .onClick((): void => {
-                    this.closeSheet();
-                    NavPathUtils.push(ROUTE_TTS_ENGINES);
-                  })
-              }
-              .width('100%')
-
-              this.TtsEngineRow('系统朗读', '聆小珊 / 凌飞哲 · 离线可用', FQ_TTS_SYSTEM_ENGINE_ID)
               ForEach(this.enabledTtsEngines(), (engine: FqHttpTtsEngine) => {
                 this.TtsEngineRow(engine.name, '在线合成 · 需联网', engine.id)
               }, (engine: FqHttpTtsEngine) => `${engine.id}_${engine.enabled}`)
               if (this.enabledTtsEngines().length === 0) {
-                Text('暂无在线引擎，可点右上「管理」导入 httpTTS 配置')
+                Text('暂无在线引擎，可点右上角管理按钮导入 httpTTS 配置')
                   .fontSize(11.5)
                   .fontColor($r('sys.color.font_secondary'))
                   .alignSelf(ItemAlign.Start)
@@ -947,7 +944,6 @@ export struct ListenPage {
             }
             .width('100%')
           }
-          .width('100%')
         }
         if (fqAudioSession.ttsMode && this.activeTtsEngineId() === FQ_TTS_SYSTEM_ENGINE_ID) {
           ListItem() {
@@ -1025,15 +1021,10 @@ export struct ListenPage {
         }
         if (!fqAudioSession.ttsMode && fqAudioSession.toneSet.narratorTones.length > 0) {
           ListItem(){
-            Column({ space: 10 }){
-              Text('真人讲书')
-                .fontSize(16)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('sys.color.font_tertiary'))
-                .alignSelf(ItemAlign.Start)
+             Column({ space: 10 }){
+               this.SheetSectionHeader('真人讲书')
 
-
-              ForEach(fqAudioSession.toneSet.narratorTones, (voice: FqAudioTone) => {
+               ForEach(fqAudioSession.toneSet.narratorTones, (voice: FqAudioTone) => {
                 Text(voice.title)
                   .fontSize(14)
                   .fontWeight(FontWeight.Medium)
@@ -1061,14 +1052,10 @@ export struct ListenPage {
         }
         if (!fqAudioSession.ttsMode && fqAudioSession.onlineToneOptions().length > 0) {
           ListItem() {
-            Column({ space: 10 }){
-              Text('智能朗读')
-                .fontSize(16)
-                .fontWeight(FontWeight.Bold)
-                .fontColor($r('sys.color.font_tertiary'))
-                .alignSelf(ItemAlign.Start)
+             Column({ space: 10 }){
+               this.SheetSectionHeader('智能朗读')
 
-              GridRow({ columns: 2, gutter: { x: 12, y: 12 } }) {
+               GridRow({ columns: 2, gutter: { x: 12, y: 12 } }) {
                 ForEach(fqAudioSession.onlineToneOptions(), (voice: FqAudioTone) => {
                   GridCol() {
                     this.VoiceCard(voice)
@@ -1085,6 +1072,23 @@ export struct ListenPage {
       .padding({ left: 16, right: 16 })
       .contentEndOffset(appState.bottomRect)
     }
+  }
+
+  /** 声音设置小节标题（对齐 TTS 引擎页 SectionHeader：主题色竖条 + 加粗标题）。 */
+  @Builder
+  private SheetSectionHeader(title: string) {
+    Row({ space: 8 }) {
+      Column()
+        .width(3.5)
+        .height(15)
+        .borderRadius(2)
+        .backgroundColor(appState.accentColor)
+      Text(title)
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('sys.color.font_primary'))
+    }
+    .width('100%')
   }
 
   /** 声音面板朗读引擎行（系统/在线引擎通用）。 */

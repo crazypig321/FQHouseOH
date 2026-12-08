@@ -77,6 +77,8 @@ export struct CommonSheet {
   @Param showClose: boolean = false;
   /** 标题栏右侧是否显示管理按钮（关闭钮之前）。 */
   @Param showManage: boolean = false;
+  /** 管理按钮图标（默认下载圈箭头，听书声音设置等场景可换波形图标）。 */
+  @Param manageIcon: Resource = $r('sys.symbol.circle_and_arrow_down');
   /** 标题栏左侧是否显示 HDS 返回按钮（二级页返回上一级）。 */
   @Param showBack: boolean = false;
   /** 标题栏右侧是否显示「恢复默认」按钮（关闭钮之前）。 */
@@ -336,7 +338,7 @@ export struct CommonSheet {
     if (this.showManage) {
       menus.push({
         content: {
-          icon: $r('sys.symbol.circle_and_arrow_down'),
+          icon: this.manageIcon,
           label: 'manage',
           action: (): void => {
             this.manageClick();

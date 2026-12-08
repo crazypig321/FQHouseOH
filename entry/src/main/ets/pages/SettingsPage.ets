@@ -188,7 +188,7 @@ export struct SettingsPage {
                 NavPathUtils.push(ROUTE_TTS_SETTINGS);
               })
             this.RowDivider()
-            this.SettingRow($r('sys.symbol.waveform'), '#FF3B82F6', 'TTS 引擎',
+            this.SettingRow($r('sys.symbol.waveform_1'), '#FF3B82F6', 'TTS 引擎',
               'httpTTS 在线朗读引擎导入与管理', '', true,
               (): void => {
                 NavPathUtils.push(ROUTE_TTS_ENGINES);
