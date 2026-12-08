@@ -3,8 +3,9 @@
  * - 引擎列表：httpTTS 在线朗读引擎（legado JSON 导入）+ 内置 Edge 引擎，
  *   点选全局生效，长按弹菜单试听/启停/删除；
  * - 系统朗读：系统朗读引擎（小艺语音），始终可用；
- * - 导入：右上角按钮或「添加 / 导入引擎」行打开菜单——粘贴/手动输入、
- *   导入本地 JSON 文件、网络导入（输入网址）、恢复内置 Edge 引擎。
+ * - 导入：右上角 + 按钮打开菜单——粘贴/手动输入、导入本地 JSON 文件、
+ *   网络导入（输入网址）、恢复内置 Edge 引擎；
+ * - 批量管理：右上角按钮进入批量模式，勾选后底部操作栏全选/删除。
  */
 
 import audio from '@ohos.multimedia.audio';
@@ -13,7 +14,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
-import { FqTitleBarMenuOptions } from '../../model/FqNavModels';
+import { FqTitleBarTwoMenusOptions } from '../../model/FqNavModels';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession, FqAudioSession } from '../../core/FqAudioSession';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
@@ -22,6 +23,7 @@ import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
+import { CommonBlur } from '../../view/CommonCom';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 
@@ -29,6 +31,8 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 const FQ_ENGINES_TOP_INSET: number = 56;
 /** 行内分割线左侧避让：行 padding 14 + 头像 34 + 间距 12。 */
 const FQ_ENGINES_ROW_DIVIDER_INSET: number = 60;
+/** 导入菜单锚点（标题栏右上角按钮，菜单位置跟随按钮）。 */
+const TTS_IMPORT_TITLE_ANCHOR_ID: string = 'tts_import_title_anchor';
 
 /** 一次性试听播放器：合成 PCM → 临时 AudioRenderer 播完即释放（不经 fqAudioSession）。 */
 class FqTtsPreviewPlayer {
@@ -121,6 +125,10 @@ export struct TtsEnginesPage {
   @Local previewingId: string = '';
   /** 网络导入进行中（防重复触发）。 */
   @Local netImporting: boolean = false;
+  /** 批量管理模式（右上角按钮进入，勾选删除引擎）。 */
+  @Local batchMode: boolean = false;
+  /** 批量模式已勾选的引擎 id。 */
+  @Local selectedEngineIds: string[] = [];
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
 
   aboutToAppear(): void {
@@ -140,44 +148,146 @@ export struct TtsEnginesPage {
 
   build() {
     CommonNav({
-      titleBarOp: FqTitleBarMenuOptions('TTS 引擎', $r('sys.symbol.doc_plaintext'),
-        'import', (): void => {
-          this.openImportMenu();
+      // 批量模式标题显示已选数（标题文本可实时刷新；菜单图标静态，规避 HDS 挂载期冻结）
+      titleBarOp: FqTitleBarTwoMenusOptions(
+        this.batchMode ? `已选 ${this.selectedEngineIds.length} 项` : 'TTS 引擎',
+        $r('sys.symbol.plus'), 'import', (): void => {
+          this.openImportMenu(TTS_IMPORT_TITLE_ANCHOR_ID);
+        },
+        $r('sys.symbol.list_bullet'), 'batch', (): void => {
+          this.toggleBatchMode();
         }),
       scroller: this.scroller,
+      // 批量模式中返回先退出批量，再次返回才退出页面
+      backPressed: (): boolean => {
+        if (this.batchMode) {
+          this.exitBatchMode();
+          return true;
+        }
+        return false;
+      },
     }) {
-      List({ space: 12 }) {
-        ListItem() {
-          this.SectionHeader('在线引擎（httpTTS）')
+      Stack({ alignContent: Alignment.Top }) {
+        List({ space: 12 }) {
+          ListItem() {
+            this.SectionHeader('在线引擎（httpTTS）')
+          }
+          ListItem() {
+            this.EngineCard()
+          }
+          ListItem() {
+            this.SectionHeader('系统朗读')
+          }
+          ListItem() {
+            this.SystemCard()
+          }
+          ListItem() {
+            this.SectionHeader('说明')
+          }
+          ListItem() {
+            this.NoteCard()
+          }
         }
-        ListItem() {
-          this.EngineCard()
+        .width('100%')
+        .height('100%')
+        .padding({ left: 16, right: 16, top: 10 })
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .contentStartOffset(appState.topRect + FQ_ENGINES_TOP_INSET)
+        // 底部避让统一走 contentEndOffset（含原 padding 底部留白 40），沉浸模式底部无内容色块
+        .contentEndOffset(appState.bottomRect + 24 + (this.batchMode ? 130 : 0))
+
+        // 导入菜单锚点（对齐标题栏 + 按钮：+ 在批量按钮左侧，右缘偏移一个菜单位 48 + 16）
+        Row() {
+          Column()
+            .id(TTS_IMPORT_TITLE_ANCHOR_ID)
+            .width(24)
+            .height(24)
         }
-        ListItem() {
-          this.SectionHeader('系统朗读')
-        }
-        ListItem() {
-          this.SystemCard()
-        }
-        ListItem() {
-          this.SectionHeader('说明')
-        }
-        ListItem() {
-          this.NoteCard()
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .padding({ right: 64 })
+        .margin({ top: appState.topRect + 16 })
+
+        // 批量模式底部操作栏（书架页批量底栏样式）
+        if (this.batchMode) {
+          Stack() {
+            CommonBlur()
+
+            Column({ space: 10 }) {
+              Row() {
+                Text(`已选 ${this.selectedEngineIds.length} 项`)
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+                Blank()
+                Text('取消')
+                  .fontSize(16)
+                  .fontColor($r('sys.color.font_secondary'))
+                  .onClick((): void => {
+                    this.exitBatchMode();
+                  })
+              }
+              .width('100%')
+
+              Row({ space: 8 }) {
+                Button(this.allEnginesSelected() ? '取消全选' : '全选')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 8, right: 8 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.toggleSelectAllEngines();
+                  })
+                Button('删除')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 8, right: 8 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.batchDeleteSelected();
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .position({ bottom: 0 })
+            .padding({
+              top: 14,
+              left: 16,
+              right: 16,
+              bottom: appState.bottomRect,
+            })
+            .transition(TransitionEffect.OPACITY)
+          }
+          .width('100%')
+          .layoutGravity(LocalizedAlignment.BOTTOM_END)
+          .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 300, curve: Curve.EaseOut }))
         }
       }
-      .width('100%')
-      .padding({ left: 16, right: 16, top: 10, bottom: 40 })
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .contentStartOffset(appState.topRect + FQ_ENGINES_TOP_INSET)
-      .contentEndOffset(appState.bottomRect + 24)
     }
   }
 
   private refresh(): void {
     this.engines = FqTtsEngineStore.all().slice();
     this.selectedEngineId = this.normalizeEngineId(FqAppSettingsStore.getTtsEngineId());
+    // 列表变化后清掉已不存在的勾选（批量模式删除/导入后保持勾选有效）
+    if (this.batchMode) {
+      const alive: string[] = [];
+      for (const id of this.selectedEngineIds) {
+        if (this.engines.some((engine: FqHttpTtsEngine): boolean => engine.id === id)) {
+          alive.push(id);
+        }
+      }
+      this.selectedEngineIds = alive;
+    }
   }
 
   /** 引擎卡片：httpTTS 引擎行列表 + 空态提示。 */
@@ -198,7 +308,7 @@ export struct TtsEnginesPage {
           Text('暂无在线引擎')
             .fontSize(13)
             .fontColor($r('sys.color.font_secondary'))
-          Text('点右上角按钮或下方「添加 / 导入引擎」导入配置')
+          Text('点右上角 + 按钮导入配置')
             .fontSize(11.5)
             .fontColor($r('sys.color.font_tertiary'))
         }
@@ -206,10 +316,6 @@ export struct TtsEnginesPage {
         .padding({ top: 22, bottom: 22 })
         .alignItems(HorizontalAlign.Center)
       }
-      if (this.engines.length > 0) {
-        this.RowDivider()
-      }
-      this.ImportRow()
     }
     .borderRadius(16)
     .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -218,28 +324,6 @@ export struct TtsEnginesPage {
       color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent,
     })
     .width('100%')
-  }
-
-  /** 导入引擎入口行（导入菜单锚点，右上角按钮共用同一菜单）。 */
-  @Builder
-  private ImportRow() {
-    Row({ space: 8 }) {
-      SymbolGlyph($r('sys.symbol.plus'))
-        .fontSize(15)
-        .fontColor([appState.accentColor])
-      Text('添加 / 导入引擎')
-        .fontSize(13.5)
-        .fontWeight(FontWeight.Medium)
-        .fontColor(appState.accentColor)
-        .layoutWeight(1)
-    }
-    .width('100%')
-    .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-    .id('tts_import_anchor')
-    .onClick((): void => {
-      this.openImportMenu();
-    })
   }
 
   /** 单个引擎行：头像 + 名称/描述 + 试听按钮 / 选中勾。 */
@@ -273,7 +357,22 @@ export struct TtsEnginesPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      if (this.previewingId === engine.id) {
+      if (this.batchMode) {
+        // 批量模式：勾选圈（书架页多选徽标样式）；仅进出批量模式带缩放淡入淡出，勾选切换即时
+        Stack() {
+          SymbolGlyph($r('sys.symbol.circle'))
+            .fontSize(21)
+            .fontColor([$r('sys.color.icon_tertiary')])
+          if (this.isEngineSelected(engine.id)) {
+            SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+              .fontSize(21)
+              .fontColor([appState.accentColor])
+          }
+        }
+        .transition(TransitionEffect.OPACITY
+          .combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
+          .animation({ duration: 180, curve: Curve.EaseOut }))
+      } else if (this.previewingId === engine.id) {
         LoadingProgress()
           .width(18)
           .height(18)
@@ -289,12 +388,18 @@ export struct TtsEnginesPage {
     .alignItems(VerticalAlign.Center)
     .id(`engine_row_${engine.id}`)
     .onClick((): void => {
-      this.onEngineTap(engine);
+      if (this.batchMode) {
+        this.toggleEngineSelected(engine);
+      } else {
+        this.onEngineTap(engine);
+      }
     })
     .gesture(
       LongPressGesture({ repeat: false, duration: 400 })
         .onAction((): void => {
-          this.openEngineMenu(engine);
+          if (!this.batchMode) {
+            this.openEngineMenu(engine);
+          }
         })
     )
   }
@@ -535,6 +640,78 @@ export struct TtsEnginesPage {
       });
   }
 
+  /** 进入/退出批量模式（右上角按钮切换，退出清空勾选）。 */
+  private toggleBatchMode(): void {
+    if (this.batchMode) {
+      this.exitBatchMode();
+      return;
+    }
+    this.batchMode = true;
+    this.selectedEngineIds = [];
+  }
+
+  /** 退出批量模式并清空勾选。 */
+  private exitBatchMode(): void {
+    this.batchMode = false;
+    this.selectedEngineIds = [];
+  }
+
+  /** 引擎是否已勾选（批量模式）。 */
+  private isEngineSelected(id: string): boolean {
+    return this.selectedEngineIds.indexOf(id) >= 0;
+  }
+
+  /** 勾选/取消勾选引擎（批量模式）。 */
+  private toggleEngineSelected(engine: FqHttpTtsEngine): void {
+    const index: number = this.selectedEngineIds.indexOf(engine.id);
+    if (index >= 0) {
+      this.selectedEngineIds.splice(index, 1);
+    } else {
+      this.selectedEngineIds.push(engine.id);
+    }
+  }
+
+  /** 是否已全选（批量模式）。 */
+  private allEnginesSelected(): boolean {
+    return this.engines.length > 0 && this.selectedEngineIds.length === this.engines.length;
+  }
+
+  /** 全选/取消全选（批量模式）。 */
+  private toggleSelectAllEngines(): void {
+    if (this.allEnginesSelected()) {
+      this.selectedEngineIds = [];
+      return;
+    }
+    this.selectedEngineIds = this.engines.map((engine: FqHttpTtsEngine): string => engine.id);
+  }
+
+  /** 批量删除勾选的引擎（确认弹窗；删除使用中的引擎自动回退系统朗读）。 */
+  private batchDeleteSelected(): void {
+    if (this.selectedEngineIds.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要删除的引擎', duration: 1500 });
+      return;
+    }
+    const ids: string[] = this.selectedEngineIds.slice();
+    const count: number = ids.length;
+    DialogManager.ShowConfirm('删除引擎', `确定删除选中的 ${count} 个引擎？删除后不可恢复。`,
+      '删除', (): void => {
+        if (this.previewingId.length > 0 && ids.indexOf(this.previewingId) >= 0) {
+          this.previewPlayer.stop();
+          this.previewingId = '';
+        }
+        for (const id of ids) {
+          FqTtsEngineStore.remove(id);
+        }
+        if (ids.indexOf(FqAppSettingsStore.getTtsEngineId()) >= 0) {
+          fqAudioSession.selectTtsEngine(FQ_TTS_SYSTEM_ENGINE_ID);
+        }
+        this.exitBatchMode();
+        this.getUIContext().getPromptAction()
+          .showToast({ message: `已删除 ${count} 个引擎`, duration: 1000 });
+      });
+  }
+
   /** 打开导入弹窗：Textarea 粘贴/输入 httpTTS 引擎 JSON，确认后解析导入。 */
   private openImportDialog(): void {
     DialogManager.InputTtsImport('', (text: string): void => {
@@ -542,8 +719,8 @@ export struct TtsEnginesPage {
     });
   }
 
-  /** 导入菜单（右上角按钮与「添加 / 导入引擎」行共用）：粘贴、文件、网络、恢复内置。 */
-  private openImportMenu(): void {
+  /** 导入菜单（右上角按钮与「添加 / 导入引擎」行共用，锚点跟随触发方）：粘贴、文件、网络、恢复内置。 */
+  private openImportMenu(anchorId: string): void {
     const items: FqMenuItem[] = [];
     const pasteItem: FqMenuItem = new FqMenuItem();
     pasteItem.label = '粘贴 / 手动输入';
@@ -573,7 +750,7 @@ export struct TtsEnginesPage {
       this.restoreBuiltinEngines();
     };
     items.push(builtinItem);
-    FqMenu.open(this.getUIContext(), 'tts_import_anchor', items);
+    FqMenu.open(this.getUIContext(), anchorId, items);
   }
 
   /** 从本地 JSON 文件导入：系统选择器（json/txt）→ 读取 → 解析导入。 */
