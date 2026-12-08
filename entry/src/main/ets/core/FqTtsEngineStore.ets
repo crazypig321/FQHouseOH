@@ -13,10 +13,13 @@ import { common } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { fqAsArray, fqAsRecord } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
-import { FqHttpTtsEngine } from './FqHttpTts';
+import { FqHttpTtsEngine, FQ_TTS_BUILTIN_EDGE_VOICES, fqTtsBuiltinEdgeEngine,
+  fqTtsBuiltinEdgeId } from './FqHttpTts';
 
 const FQ_TTS_ENGINE_STORE_NAME: string = 'fq_tts_engines';
 const FQ_TTS_ENGINE_KEY_DOC: string = 'doc_v1';
+/** 内置 Edge 引擎播种标记 key（置位后不再自动补种，删除后靠「恢复内置」找补）。 */
+const FQ_TTS_ENGINE_KEY_BUILTIN_SEEDED: string = 'builtin_edge_seeded_v1';
 /** 引擎数量上限。 */
 const FQ_TTS_ENGINE_MAX: number = 50;
 
@@ -35,9 +38,18 @@ export class FqTtsEngineStore {
       FqTtsEngineStore.pref = null;
       return;
     }
+    FqTtsEngineStore.loadDoc();
+    FqTtsEngineStore.seedBuiltinEdgeOnce();
+  }
+
+  private static loadDoc(): void {
+    const pref: preferences.Preferences | null = FqTtsEngineStore.pref;
+    if (pref === null) {
+      return;
+    }
     let text: string = '';
     try {
-      const raw: preferences.ValueType = FqTtsEngineStore.pref.getSync(FQ_TTS_ENGINE_KEY_DOC, '');
+      const raw: preferences.ValueType = pref.getSync(FQ_TTS_ENGINE_KEY_DOC, '');
       if (typeof raw === 'string') {
         text = raw;
       }
@@ -69,6 +81,48 @@ export class FqTtsEngineStore {
     } catch (error) {
       // 损坏文档按无引擎处理
     }
+  }
+
+  /**
+   * 首次启动播种内置 Edge 引擎（晓晓启用、其余停用）。
+   * 播种标记只置位一次：之后删除内置引擎不自动复活，走「恢复内置 Edge 引擎」。
+   */
+  private static seedBuiltinEdgeOnce(): void {
+    const pref: preferences.Preferences | null = FqTtsEngineStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      const raw: preferences.ValueType = pref.getSync(FQ_TTS_ENGINE_KEY_BUILTIN_SEEDED, false);
+      if (raw === true) {
+        return;
+      }
+      pref.putSync(FQ_TTS_ENGINE_KEY_BUILTIN_SEEDED, true);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断（下次启动可能重播，覆盖同 id 无害）
+      });
+    } catch (error) {
+      return;
+    }
+    for (const voice of FQ_TTS_BUILTIN_EDGE_VOICES) {
+      if (FqTtsEngineStore.byId(fqTtsBuiltinEdgeId(voice)) === null) {
+        FqTtsEngineStore.put(fqTtsBuiltinEdgeEngine(voice, voice.voice === 'zh-CN-XiaoxiaoNeural'));
+      }
+    }
+  }
+
+  /** 恢复内置 Edge 引擎（导入菜单）：补回缺失音色（晓晓启用、其余停用）；返回补回数。 */
+  public static restoreBuiltinEdgeEngines(): number {
+    let added: number = 0;
+    for (const voice of FQ_TTS_BUILTIN_EDGE_VOICES) {
+      if (FqTtsEngineStore.byId(fqTtsBuiltinEdgeId(voice)) === null) {
+        if (FqTtsEngineStore.put(fqTtsBuiltinEdgeEngine(voice,
+          voice.voice === 'zh-CN-XiaoxiaoNeural'))) {
+          added++;
+        }
+      }
+    }
+    return added;
   }
 
   /** 全部引擎（导入序）。 */

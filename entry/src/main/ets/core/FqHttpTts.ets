@@ -11,11 +11,15 @@
  * 合成链路：按引擎配置发 http 请求 → 字节嗅探（RIFF→wav / ID3|帧同步→mp3，
  * format 字段可显式指定）→ wav RIFF 解析或 fq.decodeMp3 解码 →
  * 小端 i16 PCM（sampleRate/channels 由解码结果给出）。
+ *
+ * 内置引擎例外：url 为 fqbackend:// 时不走 http，改经 FqBackend NAPI 桥请求
+ * 本地 Rust 核心的 /api/v1/tts/edge（内置 Edge 朗读），回包恒为 mp3。
  */
 
 import http from '@ohos.net.http';
 import { BusinessError } from '@kit.BasicServicesKit';
 import fq, { FqMp3DecodeResult } from 'libfqapi_napi.so';
+import { FqBackend } from './FqBackend';
 import { fqAsArray, fqAsRecord, fqBool, fqStr } from './FqJson';
 
 /** 系统朗读引擎 id（非 http 引擎，CoreSpeechKit）。 */
@@ -26,6 +30,61 @@ export const FQ_HTTP_TTS_DEFAULT_MAX_CHARS: number = 280;
 
 const FQ_HTTP_TTS_MIN_MAX_CHARS: number = 50;
 const FQ_HTTP_TTS_MAX_MAX_CHARS: number = 1000;
+
+/** 内置后端引擎 URL scheme：fqbackend://path?query，经 FqBackend NAPI 桥请求本地 Rust 核心。 */
+export const FQ_TTS_BACKEND_SCHEME: string = 'fqbackend://';
+
+/** 内置 Edge 引擎 id 前缀（恢复内置/备份过滤按前缀识别）。 */
+export const FQ_TTS_BUILTIN_EDGE_ID_PREFIX: string = 'builtin-edge-';
+
+/** 内置 Edge 引擎单次合成字符上限（rust tts 端点单次上限 2000，留安全余量）。 */
+const FQ_TTS_BUILTIN_EDGE_MAX_CHARS: number = 500;
+
+/** fqbackend:// 请求桥超时（ms）：rust 侧 Edge 合成内部超时 30s，桥超时略放宽。 */
+const FQ_TTS_BACKEND_REQUEST_TIMEOUT_MS: number = 35000;
+
+/** 内置 Edge 音色（微软 Edge TTS zh-CN Neural 系）。 */
+export class FqTtsEdgeVoice {
+  readonly voice: string;
+  readonly name: string;
+
+  constructor(voice: string, name: string) {
+    this.voice = voice;
+    this.name = name;
+  }
+}
+
+/** 内置 Edge 音色表（晓晓默认启用，其余默认停用）。 */
+export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
+  new FqTtsEdgeVoice('zh-CN-XiaoxiaoNeural', '晓晓'),
+  new FqTtsEdgeVoice('zh-CN-XiaoyiNeural', '晓伊'),
+  new FqTtsEdgeVoice('zh-CN-YunjianNeural', '云健'),
+  new FqTtsEdgeVoice('zh-CN-YunxiNeural', '云希'),
+  new FqTtsEdgeVoice('zh-CN-YunxiaNeural', '云夏'),
+  new FqTtsEdgeVoice('zh-CN-YunyangNeural', '云扬'),
+];
+
+/** 内置 Edge 引擎固定 id（builtin-edge-xiaoxiao 形态）。 */
+export function fqTtsBuiltinEdgeId(voice: FqTtsEdgeVoice): string {
+  const raw: string = voice.voice.startsWith('zh-CN-') ? voice.voice.substring(6) : voice.voice;
+  const short: string = raw.endsWith('Neural') ? raw.substring(0, raw.length - 6) : raw;
+  return `${FQ_TTS_BUILTIN_EDGE_ID_PREFIX}${short.toLowerCase()}`;
+}
+
+/** 是否内置 Edge 引擎 id。 */
+export function fqTtsIsBuiltinEdgeId(id: string): boolean {
+  return id.startsWith(FQ_TTS_BUILTIN_EDGE_ID_PREFIX);
+}
+
+/** 构造内置 Edge 引擎（fqbackend:// 直连后端 /api/v1/tts/edge，mp3 回包）。 */
+export function fqTtsBuiltinEdgeEngine(voice: FqTtsEdgeVoice,
+  enabled: boolean): FqHttpTtsEngine {
+  const id: string = fqTtsBuiltinEdgeId(voice);
+  const url: string =
+    `${FQ_TTS_BACKEND_SCHEME}/api/v1/tts/edge?voice=${voice.voice}&rate={{speedRate}}&text={{speakText}}`;
+  return new FqHttpTtsEngine(id, `Edge ${voice.name}`, url, 'GET', '', '', {},
+    'mp3', FQ_TTS_BUILTIN_EDGE_MAX_CHARS, enabled);
+}
 
 /** httpTTS 引擎配置。 */
 export class FqHttpTtsEngine {
@@ -83,12 +142,14 @@ export class FqHttpTtsEngine {
   /** 从存储/导入 JSON 记录还原（url 非法返回 null）。 */
   static fromRecord(rec: Record<string, Object>): FqHttpTtsEngine | null {
     const url: string = fqStr(rec, 'url').trim();
-    if (url.length === 0 || !(url.startsWith('http://') || url.startsWith('https://'))) {
+    const isBackendUrl: boolean = url.startsWith(FQ_TTS_BACKEND_SCHEME);
+    if (url.length === 0
+      || !(isBackendUrl || url.startsWith('http://') || url.startsWith('https://'))) {
       return null;
     }
     let name: string = fqStr(rec, 'name').trim();
     if (name.length === 0) {
-      name = FqHttpTtsEngine.hostOf(url);
+      name = isBackendUrl ? 'Edge 引擎' : FqHttpTtsEngine.hostOf(url);
     }
     const method: string = fqStr(rec, 'method').trim().toUpperCase() === 'POST' ? 'POST' : 'GET';
     const contentType: string = fqStr(rec, 'contentType').trim();
@@ -210,6 +271,10 @@ export class FqHttpTts {
       if (rec === null) {
         continue;
       }
+      // 导入通道不收内置引擎配置（防止手贴覆盖/伪造内置项，内置引擎走「恢复内置」菜单）
+      if (fqStr(rec, 'url').trim().startsWith(FQ_TTS_BACKEND_SCHEME)) {
+        throw new Error('内置 Edge 引擎无需导入：请在引擎管理页选择「恢复内置 Edge 引擎」添加');
+      }
       const engine: FqHttpTtsEngine | null = FqHttpTtsEngine.fromRecord(rec);
       if (engine !== null) {
         engines.push(engine);
@@ -229,6 +294,9 @@ export class FqHttpTts {
     task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
     if (text.length === 0) {
       throw new Error('朗读文本为空');
+    }
+    if (engine.url.startsWith(FQ_TTS_BACKEND_SCHEME)) {
+      return FqHttpTts.synthesizeViaBackend(engine, text, rate, task);
     }
     const url: string = FqHttpTts.applyPlaceholders(engine.url, text, true, rate);
     const isPost: boolean = engine.method === 'POST';
@@ -274,6 +342,28 @@ export class FqHttpTts {
   /** 试听短句（引擎管理页）：合成一小段固定文本。 */
   static previewText(): string {
     return '你好，这是TTS引擎试听。';
+  }
+
+  /**
+   * fqbackend:// 引擎合成：模板拆 path+query（占位符照常替换）→
+   * FqBackend.getBinary 走 NAPI 桥 → mp3 解码。仅 GET 语义。
+   */
+  private static async synthesizeViaBackend(engine: FqHttpTtsEngine, text: string,
+    rate: number, task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
+    const rest: string = engine.url.substring(FQ_TTS_BACKEND_SCHEME.length);
+    const queryIndex: number = rest.indexOf('?');
+    const path: string = queryIndex >= 0 ? rest.substring(0, queryIndex) : rest;
+    const rawQuery: string = queryIndex >= 0 ? rest.substring(queryIndex + 1) : '';
+    const query: string = FqHttpTts.applyPlaceholders(rawQuery, text, true, rate);
+    const audio: ArrayBuffer = await FqBackend.get()
+      .getBinary(path.startsWith('/') ? path : `/${path}`, query, FQ_TTS_BACKEND_REQUEST_TIMEOUT_MS);
+    if (task.isCancelled()) {
+      throw new Error('已取消');
+    }
+    if (audio.byteLength === 0) {
+      throw new Error('引擎未返回音频数据');
+    }
+    return FqHttpTts.decodeAudio(engine, new Uint8Array(audio));
   }
 
   private static decodeAudio(engine: FqHttpTtsEngine,

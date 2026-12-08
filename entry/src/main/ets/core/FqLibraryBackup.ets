@@ -22,7 +22,7 @@ import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_VIDEO_PLAYBACK_RATE_MIN, FQ_VIDEO_PLAYBACK_RATE_MAX } from './FqAppSettingsStore';
 import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
-import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
+import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId } from './FqHttpTts';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
@@ -884,9 +884,13 @@ export class FqLibraryBackup {
       bookmarks.push(new FqBackupBookmark(item.bookId, item.chapterIndex, item.chapterItemId,
         item.chapterTitle, item.domPos, item.excerpt, item.createdAt));
     }
-    // TTS 引擎段：httpTTS 在线朗读引擎全量（含停用项；恢复按 id 合并）
+    // TTS 引擎段：用户导入的 httpTTS 引擎全量（含停用项；恢复按 id 合并）。
+    // 内置 Edge 引擎（builtin-edge-*）随版本内置、由引擎管理页恢复，不进备份。
     const ttsEngines: FqHttpTtsEngine[] = [];
     for (const engine of FqTtsEngineStore.all()) {
+      if (fqTtsIsBuiltinEdgeId(engine.id)) {
+        continue;
+      }
       ttsEngines.push(engine);
     }
     return new FqLibraryBackupData(Date.now(), FqLibraryBackup.appVersion(),

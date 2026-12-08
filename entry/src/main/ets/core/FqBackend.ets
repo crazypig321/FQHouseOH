@@ -343,6 +343,45 @@ export class FqBackend {
     throw new Error('请求失败');
   }
 
+  /**
+   * GET 并返回原始二进制响应体（内置 Edge TTS 等音频合成端点）。
+   * 不做并发合并（每次请求参数不同）；非 200/超时/取消抛 FqRequestError。
+   */
+  public getBinary(path: string, query: string,
+    timeoutMs: number): Promise<ArrayBuffer> {
+    return this.acquire((): Promise<ArrayBuffer> => this.fetchBinary(path, query, timeoutMs));
+  }
+
+  private async fetchBinary(path: string, query: string,
+    timeoutMs: number): Promise<ArrayBuffer> {
+    const requestId: string = this.nextRequestId();
+    try {
+      const resp: FqBridgeResponse =
+        await fq.request(requestId, 'GET', path, query, new Uint8Array(0), timeoutMs);
+      const status: number = resp.status;
+      if (status === 499) {
+        throw new FqRequestError('请求已取消', 499);
+      }
+      if (status === 504) {
+        throw new FqRequestError('请求超时', 504);
+      }
+      if (status !== 200) {
+        throw new FqRequestError(`后端错误(${status})`, status);
+      }
+      if (resp.body.byteLength === 0) {
+        throw new FqRequestError('后端未返回数据', status);
+      }
+      return resp.body;
+    } catch (error) {
+      // 499 主动取消是预期路径，不记日志
+      const status: number = error instanceof FqRequestError ? error.statusCode : -1;
+      if (status !== 499) {
+        FqLog.w('backend', `GET ${path} 失败: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      throw error instanceof Error ? error : new Error(String(error));
+    }
+  }
+
   private async fetchJson(path: string, query: string,
     timeoutMs: number): Promise<Record<string, Object>> {
     const requestId: string = this.nextRequestId();
