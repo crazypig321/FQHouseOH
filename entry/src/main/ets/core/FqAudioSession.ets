@@ -203,6 +203,8 @@ export class FqAudioSession {
   private ttsPumpingFor: audio.AudioRenderer | null = null;
   /** 渲染器是否已 start：惰性启动，首块 PCM 写入前不启动，避免空转循环脏缓冲出电流音。 */
   private ttsRendererStarted: boolean = false;
+  /** 时间戳接口异常一次性标记（flush 时重置，每个渲染器生命周期各记一次）。 */
+  private ttsTimestampErrLogged: boolean = false;
   /** 合成中片段已收 PCM 字节。 */
   private ttsPieceBytes: number = 0;
   /** 已完成片段累计 PCM 字节。 */
@@ -563,7 +565,8 @@ export class FqAudioSession {
   public togglePlayPause(): void {
     if (this.errorMessage.length > 0 && !this.loading) {
       if (this.ttsMode) {
-        this.openTtsChapter(this.index, true, 0, '');
+        // 朗读错误重试：保留当前朗读位置续读，不回章首
+        this.openTtsChapter(this.index, true, this.ttsProgress, '');
       } else {
         this.openChapter(this.index,
           new FqChapterOpenOptions(this.requestedToneId, this.positionSec, true, false));
@@ -733,9 +736,14 @@ export class FqAudioSession {
     if (index < 0 || index >= this.chapters.length) {
       return;
     }
-    // 离线朗读模式：同章切换走朗读装载（秒级位置不适用，从章首朗读）
+    // 离线朗读模式：同章重开（错误重试/再进听书页）保留当前朗读位置续读；
+    // 异章切换秒级位置不适用，从章首朗读
     if (this.ttsMode) {
-      await this.openTtsChapter(index, options.autoplay || this.wantPlay, 0, '');
+      let startFraction: number = 0;
+      if (index === this.index && !this.completed && this.ttsText.length > 0) {
+        startFraction = this.ttsProgress;
+      }
+      await this.openTtsChapter(index, options.autoplay || this.wantPlay, startFraction, '');
       return;
     }
     const chapter: FqChapter = this.chapters[index];
@@ -1573,6 +1581,11 @@ export class FqAudioSession {
       const info: audio.AudioTimestampInfo = renderer.getAudioTimestampInfoSync();
       return info.framePos * this.ttsRendererChannels * 2;
     } catch (error) {
+      if (!this.ttsTimestampErrLogged) {
+        this.ttsTimestampErrLogged = true;
+        const err: BusinessError = error as BusinessError;
+        hilog.warn(0x0001, TAG, `tts timestamp failed: ${err.code} ${err.message}`);
+      }
       return 0;
     }
   }
@@ -1699,6 +1712,7 @@ export class FqAudioSession {
     // 冻结式打断暂停随管线一并作废（管线不在，RESUME 无处投递，标记留着只会误触发）
     this.ttsFrozenByInterrupt = false;
     this.ttsRendererStarted = false;
+    this.ttsTimestampErrLogged = false;
     this.ttsRendererRate = 0;
     this.ttsRendererChannels = 1;
     const renderer: audio.AudioRenderer | null = this.ttsRenderer;
@@ -1823,6 +1837,8 @@ export class FqAudioSession {
   private freezeTtsByInterrupt(): void {
     this.ttsFrozenByInterrupt = true;
     this.wantPlay = false;
+    hilog.info(0x0001, TAG,
+      `tts interrupt freeze: offset=${this.ttsOffset}/${this.ttsText.length} played=${this.ttsPlayedBytes()} pieces=${this.ttsPieceStarts.length} inFlight=${this.ttsSynthInFlight}`);
     const renderer: audio.AudioRenderer | null = this.ttsRenderer;
     if (renderer !== null && renderer.state === audio.AudioState.STATE_RUNNING) {
       // SHARE 型打断系统未代停：自暂停兜底（FORCE 型系统已停，非 RUNNING 跳过）
@@ -1838,6 +1854,8 @@ export class FqAudioSession {
    *  作废冻结管线后从当前朗读位置重新合成起播，保证有声（当前句从头读）。 */
   private resumeTtsFromInterrupt(): void {
     this.ttsFrozenByInterrupt = false;
+    hilog.info(0x0001, TAG,
+      `tts interrupt resume: offset=${this.ttsOffset}/${this.ttsText.length} completed=${this.completed} loading=${this.loading} err=${this.errorMessage.length}`);
     if (!this.ttsMode || this.completed || this.loading || this.errorMessage.length > 0) {
       return;
     }
