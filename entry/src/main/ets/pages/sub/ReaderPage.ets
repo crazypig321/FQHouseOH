@@ -741,7 +741,9 @@ export struct ReaderPage {
     NavPathUtils.replace(ROUTE_LISTEN);
   }
 
-  /** 当前阅读位置段落原文（翻页取页首段、上下滚动取首可见段），供听书页字幕定位起播点。 */
+  /** 当前阅读位置段落原文（翻页取页首段、上下滚动取首可见段），供听书页定位起播点。
+   *  trim 去掉 buildParagraphs 补的 '\u3000\u3000' 合成缩进：TTS 原文定位是原样 indexOf，
+   *  带原文没有的缩进前缀必匹配失败，会退回本章开头朗读。 */
   private currentReadingParaText(): string {
     const layout: FqChapterLayout | null = this.curLayout;
     if (layout === null) {
@@ -755,7 +757,7 @@ export struct ReaderPage {
       para = page !== undefined && page.startPara >= 0 ? page.startPara : -1;
     }
     if (para >= 0 && para < layout.paragraphs.length) {
-      return layout.paragraphs[para];
+      return layout.paragraphs[para].trim();
     }
     return '';
   }
