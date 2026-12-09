@@ -28,6 +28,7 @@ import { HongguoSmsLoginDialogContent } from '../view/dialog/HongguoSmsLoginDial
 import { TtsImportDialogContent } from '../view/dialog/TtsImportDialogContent';
 import { TtsNetImportDialogContent } from '../view/dialog/TtsNetImportDialogContent';
 import { TtsTokenDialogContent } from '../view/dialog/TtsTokenDialogContent';
+import { TextFieldDialogContent } from '../view/dialog/TextFieldDialogContent';
 import { FqPlaybackBall } from '../view/FqPlaybackBall';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
 import { FqChangelogSheet } from '../view/sheet/FqChangelogSheet';
@@ -737,6 +738,8 @@ struct Index {
       TtsNetImportDialogContent()
     } else if (key === 'TTS引擎密钥') {
       TtsTokenDialogContent()
+    } else if (key === '文本输入') {
+      TextFieldDialogContent()
     }
   }
 }

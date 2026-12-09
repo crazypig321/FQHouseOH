@@ -280,27 +280,25 @@ export struct VoiceCastsPage {
       .layoutWeight(1)
 
       if (this.batchMode) {
-        // 批量模式：选中勾用 TTS 引擎页在线引擎选中勾样式，未选中留空圈提示可点
+        // 批量模式：勾选圈（TTS 引擎页批量样式）；仅进出批量模式带缩放淡入淡出，勾选切换即时
         Stack() {
           SymbolGlyph($r('sys.symbol.circle'))
             .fontSize(21)
             .fontColor([$r('sys.color.icon_tertiary')])
           if (this.isCastChecked(cast.id)) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(15)
-              .fontColor([appState.accentColor])
-          }
-        }
-      } else {
-        Stack() {
-          SymbolGlyph($r('sys.symbol.circle'))
-            .fontSize(21)
-            .fontColor([$r('sys.color.icon_tertiary')])
-          if (this.selectedCastId === cast.id) {
             SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
               .fontSize(21)
               .fontColor([appState.accentColor])
           }
+        }
+        .transition(TransitionEffect.OPACITY
+          .combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
+          .animation({ duration: 180, curve: Curve.EaseOut }))
+      } else {
+        if (this.selectedCastId === cast.id) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(15)
+            .fontColor([appState.accentColor])
         }
 
         SymbolGlyph(this.expandedCastId === cast.id
@@ -699,7 +697,7 @@ export struct VoiceCastsPage {
     this.expandedCastId = this.expandedCastId === castId ? '' : castId;
   }
 
-  /** 新建方案（默认名「方案N」，空旁白 = 跟随全局，建后展开编辑）。 */
+  /** 新建方案：先弹窗输入名称（默认「方案N」，留空回退默认名），确认后创建并展开编辑。 */
   private createCast(): void {
     if (this.casts.length >= FQ_VOICE_CAST_MAX) {
       this.getUIContext().getPromptAction()
@@ -716,14 +714,20 @@ export struct VoiceCastsPage {
       serial += 1;
       name = `方案${serial}`;
     }
-    const cast: FqVoiceCast =
-      new FqVoiceCast(FqVoiceCastStore.newId('cast'), name, '', []);
-    if (!FqVoiceCastStore.put(cast)) {
-      this.getUIContext().getPromptAction()
-        .showToast({ message: '方案数量已达上限', duration: 1500 });
-      return;
-    }
-    this.expandedCastId = cast.id;
+    const defaultName: string = name;
+    DialogManager.InputTextField('新建方案', defaultName, '输入方案名称',
+      '建好后展开方案可绑定旁白与角色引擎', (value: string): void => {
+        const finalName: string = value.length === 0 ? defaultName : value;
+        const cast: FqVoiceCast =
+          new FqVoiceCast(FqVoiceCastStore.newId('cast'),
+            finalName.substring(0, FQ_VOICE_NAME_MAX), '', []);
+        if (!FqVoiceCastStore.put(cast)) {
+          this.getUIContext().getPromptAction()
+            .showToast({ message: '方案数量已达上限', duration: 1500 });
+          return;
+        }
+        this.expandedCastId = cast.id;
+      }, '创建');
   }
 
   /** 保存方案变更（persist + 版本总线刷新）；编辑的是当前生效方案时
@@ -756,7 +760,7 @@ export struct VoiceCastsPage {
   }
 
   private renameCast(cast: FqVoiceCast): void {
-    DialogManager.InputTtsToken('方案名称', cast.name, (value: string): void => {
+    DialogManager.InputTextField('重命名方案', cast.name, '输入方案名称', '', (value: string): void => {
       const name: string = value.trim();
       if (name.length === 0) {
         return;
@@ -1201,14 +1205,15 @@ export struct VoiceCastsPage {
   }
 
   private renameRole(cast: FqVoiceCast, role: FqVoiceRole): void {
-    DialogManager.InputTtsToken('角色名称', role.name, (value: string): void => {
-      const name: string = value.trim();
-      if (name.length === 0) {
-        return;
-      }
-      role.name = name.substring(0, FQ_VOICE_NAME_MAX);
-      this.saveCast(cast);
-    });
+    DialogManager.InputTextField('重命名角色', role.name, '输入角色名',
+      '角色名需与正文中人名一致，如「林枫」', (value: string): void => {
+        const name: string = value.trim();
+        if (name.length === 0) {
+          return;
+        }
+        role.name = name.substring(0, FQ_VOICE_NAME_MAX);
+        this.saveCast(cast);
+      });
   }
 
   private deleteRole(cast: FqVoiceCast, role: FqVoiceRole): void {
@@ -1230,27 +1235,28 @@ export struct VoiceCastsPage {
         .showToast({ message: '角色数量已达上限', duration: 1500 });
       return;
     }
-    DialogManager.InputTtsToken('角色名称（与正文人名一致）', '', (value: string): void => {
-      const name: string = value.trim();
-      if (name.length === 0) {
-        return;
-      }
-      for (const role of cast.roles) {
-        if (role.name.trim() === name) {
-          this.getUIContext().getPromptAction()
-            .showToast({ message: '角色已存在', duration: 1500 });
+    DialogManager.InputTextField('添加角色', '', '输入角色名',
+      '角色名需与正文中人名一致，如「林枫」', (value: string): void => {
+        const name: string = value.trim();
+        if (name.length === 0) {
           return;
         }
-      }
-      if (cast.roles.length >= FQ_VOICE_ROLE_MAX) {
-        this.getUIContext().getPromptAction()
-          .showToast({ message: '角色数量已达上限', duration: 1500 });
-        return;
-      }
-      cast.roles.push(new FqVoiceRole(FqVoiceCastStore.newId('role'),
-        name.substring(0, FQ_VOICE_NAME_MAX), ''));
-      this.saveCast(cast);
-    });
+        for (const role of cast.roles) {
+          if (role.name.trim() === name) {
+            this.getUIContext().getPromptAction()
+              .showToast({ message: '角色已存在', duration: 1500 });
+            return;
+          }
+        }
+        if (cast.roles.length >= FQ_VOICE_ROLE_MAX) {
+          this.getUIContext().getPromptAction()
+            .showToast({ message: '角色数量已达上限', duration: 1500 });
+          return;
+        }
+        cast.roles.push(new FqVoiceRole(FqVoiceCastStore.newId('role'),
+          name.substring(0, FQ_VOICE_NAME_MAX), ''));
+        this.saveCast(cast);
+      }, '添加');
   }
 
   /** 角色实际朗读引擎（角色绑定 → 旁白 → 全局；均不可用 null）。 */
@@ -1314,26 +1320,32 @@ export struct VoiceCastsPage {
       });
   }
 
-  /** 编辑 AI 配置单字段（接口地址 / 模型 / 密钥）。 */
+  /** 编辑 AI 配置单字段（接口地址 / 模型 / 密钥）：标题、占位与说明按字段区分。 */
   private editAiField(field: string): void {
     const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
-    let label: string = '接口地址';
+    let title: string = '接口地址';
     let initial: string = config.baseUrl;
+    let placeholder: string = 'https://api.example.com/v1';
+    let hint: string = '支持 OpenAI、DeepSeek、Kimi、通义千问、智谱、豆包等 OpenAI 兼容接口，地址填到 /v1 层级即可';
     if (field === 'model') {
-      label = '模型';
+      title = '识别模型';
       initial = config.model;
+      placeholder = 'gpt-4o-mini';
+      hint = '识别对白说话人所用的对话模型，任意 OpenAI 兼容模型均可，模型越强归属越准';
     } else if (field === 'apiKey') {
-      label = '密钥';
+      title = 'API 密钥';
       initial = config.apiKey;
+      placeholder = 'sk-...';
+      hint = '识别请求以 Bearer 方式携带密钥，仅保存在本机，随本机备份导出';
     }
-    DialogManager.InputTtsToken(label, initial, (value: string): void => {
+    DialogManager.InputTextField(title, initial, placeholder, hint, (value: string): void => {
       const next: FqVoiceAiConfig = new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model);
       if (field === 'baseUrl') {
-        next.baseUrl = value.trim();
+        next.baseUrl = value;
       } else if (field === 'model') {
-        next.model = value.trim();
+        next.model = value;
       } else {
-        next.apiKey = value.trim();
+        next.apiKey = value;
       }
       FqVoiceCastStore.setAiConfig(next);
       this.getUIContext().getPromptAction()
