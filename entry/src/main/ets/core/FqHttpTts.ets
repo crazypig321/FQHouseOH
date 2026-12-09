@@ -287,6 +287,14 @@ export class FqHttpTtsEngine {
         tokenLabel = fqStr(tokenRec, 'label').trim().substring(0, FQ_TTS_TOKEN_TEXT_MAX);
       }
     }
+    if (tokenHeader.length === 0) {
+      // 持久化/备份记录为 toRecord 扁平形态（无嵌套 token 对象）：回退读扁平声明字段
+      const header: string = fqStr(rec, 'tokenHeader').trim();
+      if (header.length > 0 && header.length <= FQ_TTS_TOKEN_TEXT_MAX) {
+        tokenHeader = header;
+        tokenLabel = fqStr(rec, 'tokenLabel').trim().substring(0, FQ_TTS_TOKEN_TEXT_MAX);
+      }
+    }
     const tokenValue: string = fqStr(rec, 'tokenValue').substring(0, FQ_TTS_TOKEN_VALUE_MAX);
     // 语气声明：value 必填非空，label 缺省回退 value
     const stylesRaw: Object[] | null = fqAsArray(rec['styles']);
