@@ -10,7 +10,14 @@
  * - {{speedRate}}：语速浮点（如 1.25）；
  * - {{speedPercent}}：语速百分比整数（如 125）；
  * - {{speedScaled:min:max:base}}：语速档位映射，值 = min(max(round(base×语速), min), max)，
- *   用于百度等按档位调速的引擎（百度 spd 0~15 档、5 为常速：spd={{speedScaled:0:15:5}}）。
+ *   用于百度等按档位调速的引擎（百度 spd 0~15 档、5 为常速：spd={{speedScaled:0:15:5}}）；
+ * - {{style}}：引擎声明的语气当前值（styles 数组条目 value，长按引擎「语气」切换；
+ *   未声明 styles 的引擎该占位符替换为空串）。
+ *
+ * 引擎能力声明（导入 JSON 扩展字段）：
+ * - token：{header, label}——引擎需用户密钥，合成时注入 token.header 请求头；
+ *   声明后长按引擎出现「填写密钥」菜单（tokenValue 持久化，密钥缺失时合成显式报错）；
+ * - styles：[{value, label}]——引擎支持的语气列表，声明后长按引擎出现「语气」菜单。
  *
  * 合成链路：按引擎配置发 http 请求 → 字节嗅探（RIFF→wav / ID3|帧同步→mp3，
  * format 字段可显式指定）→ wav RIFF 解析或 fq.decodeMp3 解码 →
@@ -46,6 +53,15 @@ export const FQ_TTS_BUILTIN_EDGE_ID_PREFIX: string = 'builtin-edge-';
 /** 内置 Edge 引擎单次合成字符上限（rust tts 端点单次上限 2000，留安全余量）。 */
 const FQ_TTS_BUILTIN_EDGE_MAX_CHARS: number = 500;
 
+/** 引擎声明语气条数上限。 */
+const FQ_TTS_STYLE_MAX_COUNT: number = 20;
+/** 引擎声明语气 value/label 长度上限。 */
+const FQ_TTS_STYLE_TEXT_MAX: number = 64;
+/** 引擎 token.header/tokenLabel 长度上限。 */
+const FQ_TTS_TOKEN_TEXT_MAX: number = 256;
+/** 用户填写密钥长度上限。 */
+const FQ_TTS_TOKEN_VALUE_MAX: number = 512;
+
 /** fqbackend:// 请求桥超时（ms）：rust 侧 Edge 合成内部超时 30s，桥超时略放宽。 */
 const FQ_TTS_BACKEND_REQUEST_TIMEOUT_MS: number = 35000;
 
@@ -80,6 +96,8 @@ const FQ_TTS_EDGE_VOICE_EMMA: FqTtsEdgeVoice =
   new FqTtsEdgeVoice('en-US-EmmaMultilingualNeural', 'Emma（多语言）');
 const FQ_TTS_EDGE_VOICE_BRIAN: FqTtsEdgeVoice =
   new FqTtsEdgeVoice('en-US-BrianMultilingualNeural', 'Brian（多语言）');
+const FQ_TTS_EDGE_VOICE_ANDREW: FqTtsEdgeVoice =
+  new FqTtsEdgeVoice('en-US-AndrewMultilingualNeural', 'Andrew（多语言）');
 
 /** 内置 Edge 音色表（晓晓默认启用，其余默认停用）。 */
 export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
@@ -92,6 +110,7 @@ export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
   FQ_TTS_EDGE_VOICE_AVA,
   FQ_TTS_EDGE_VOICE_EMMA,
   FQ_TTS_EDGE_VOICE_BRIAN,
+  FQ_TTS_EDGE_VOICE_ANDREW,
 ];
 
 /** 内置 Edge 多语言音色子表（老安装一次性补种用）。 */
@@ -99,6 +118,7 @@ export const FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES: FqTtsEdgeVoice[] = [
   FQ_TTS_EDGE_VOICE_AVA,
   FQ_TTS_EDGE_VOICE_EMMA,
   FQ_TTS_EDGE_VOICE_BRIAN,
+  FQ_TTS_EDGE_VOICE_ANDREW,
 ];
 
 /** 内置 Edge 引擎固定 id（builtin-edge-xiaoxiao 形态）。 */
@@ -123,6 +143,17 @@ export function fqTtsBuiltinEdgeEngine(voice: FqTtsEdgeVoice,
     'mp3', FQ_TTS_BUILTIN_EDGE_MAX_CHARS, enabled);
 }
 
+/** 引擎声明的语气选项（导入 JSON styles 数组条目）。 */
+export class FqTtsStyleOption {
+  readonly value: string;
+  readonly label: string;
+
+  constructor(value: string, label: string) {
+    this.value = value;
+    this.label = label;
+  }
+}
+
 /** httpTTS 引擎配置。 */
 export class FqHttpTtsEngine {
   /** 稳定 id（url+method+body 哈希；'system' 保留给系统朗读）。 */
@@ -143,10 +174,21 @@ export class FqHttpTtsEngine {
   /** 单次合成字符上限（50~1000）。 */
   maxChars: number;
   enabled: boolean;
+  /** 密钥注入请求头名（token.header 声明；空 = 无需密钥）。 */
+  tokenHeader: string;
+  /** 密钥填写提示（token.label 声明）。 */
+  tokenLabel: string;
+  /** 用户填写的密钥值（长按引擎「填写密钥」；空 = 未填）。 */
+  tokenValue: string;
+  /** 声明的语气选项（styles 声明；空 = 无语气能力）。 */
+  styles: FqTtsStyleOption[];
+  /** 当前选中语气 value（{{style}} 替换值；无声明恒空）。 */
+  styleValue: string;
 
   constructor(id: string, name: string, url: string, method: string, contentType: string,
     body: string, headers: Record<string, string>, format: string, maxChars: number,
-    enabled: boolean) {
+    enabled: boolean, tokenHeader: string = '', tokenLabel: string = '',
+    tokenValue: string = '', styles: FqTtsStyleOption[] = [], styleValue: string = '') {
     this.id = id;
     this.name = name;
     this.url = url;
@@ -157,10 +199,23 @@ export class FqHttpTtsEngine {
     this.format = format;
     this.maxChars = maxChars;
     this.enabled = enabled;
+    this.tokenHeader = tokenHeader;
+    this.tokenLabel = tokenLabel;
+    this.tokenValue = tokenValue;
+    this.styles = styles;
+    this.styleValue = styleValue;
   }
 
   /** 存储序列化（preferences / 备份共用形态）。 */
   toRecord(): Record<string, Object> {
+    const styleRecords: Object[] = [];
+    for (const style of this.styles) {
+      const styleRecord: Record<string, Object> = {
+        'value': style.value,
+        'label': style.label,
+      };
+      styleRecords.push(styleRecord);
+    }
     const record: Record<string, Object> = {
       'id': this.id,
       'name': this.name,
@@ -172,6 +227,11 @@ export class FqHttpTtsEngine {
       'format': this.format,
       'maxChars': this.maxChars,
       'enabled': this.enabled,
+      'tokenHeader': this.tokenHeader,
+      'tokenLabel': this.tokenLabel,
+      'tokenValue': this.tokenValue,
+      'styles': styleRecords,
+      'styleValue': this.styleValue,
     };
     return record;
   }
@@ -216,8 +276,48 @@ export class FqHttpTtsEngine {
     if (id.length === 0 || id === FQ_TTS_SYSTEM_ENGINE_ID) {
       id = FqHttpTtsEngine.stableId(url, method, body);
     }
+    // 密钥声明：token.header 必填非空，缺省整个声明忽略
+    const tokenRec: Record<string, Object> | null = fqAsRecord(rec['token']);
+    let tokenHeader: string = '';
+    let tokenLabel: string = '';
+    if (tokenRec !== null) {
+      const header: string = fqStr(tokenRec, 'header').trim();
+      if (header.length > 0 && header.length <= FQ_TTS_TOKEN_TEXT_MAX) {
+        tokenHeader = header;
+        tokenLabel = fqStr(tokenRec, 'label').trim().substring(0, FQ_TTS_TOKEN_TEXT_MAX);
+      }
+    }
+    const tokenValue: string = fqStr(rec, 'tokenValue').substring(0, FQ_TTS_TOKEN_VALUE_MAX);
+    // 语气声明：value 必填非空，label 缺省回退 value
+    const stylesRaw: Object[] | null = fqAsArray(rec['styles']);
+    const styles: FqTtsStyleOption[] = [];
+    if (stylesRaw !== null) {
+      for (const styleItem of stylesRaw) {
+        if (styles.length >= FQ_TTS_STYLE_MAX_COUNT) {
+          break;
+        }
+        const styleRec: Record<string, Object> | null = fqAsRecord(styleItem);
+        if (styleRec === null) {
+          continue;
+        }
+        const value: string = fqStr(styleRec, 'value').trim();
+        if (value.length === 0 || value.length > FQ_TTS_STYLE_TEXT_MAX) {
+          continue;
+        }
+        let label: string = fqStr(styleRec, 'label').trim();
+        if (label.length === 0 || label.length > FQ_TTS_STYLE_TEXT_MAX) {
+          label = value;
+        }
+        styles.push(new FqTtsStyleOption(value, label));
+      }
+    }
+    // 语气当前值：必须在声明列表内，缺省/非法回退首个声明语气（无声明恒空）
+    let styleValue: string = fqStr(rec, 'styleValue').substring(0, FQ_TTS_STYLE_TEXT_MAX);
+    if (!styles.some((style: FqTtsStyleOption): boolean => style.value === styleValue)) {
+      styleValue = styles.length > 0 ? styles[0].value : '';
+    }
     return new FqHttpTtsEngine(id, name, url, method, contentType, body, headers, format,
-      maxChars, enabled);
+      maxChars, enabled, tokenHeader, tokenLabel, tokenValue, styles, styleValue);
   }
 
   /** 引擎稳定 id：url+method+body 哈希（同配置重复导入去重）。 */
@@ -379,7 +479,11 @@ export class FqHttpTts {
   /** 单次直连合成（无重试）：瞬态失败抛 FqTtsTransientError，由 synthesize 统一重试。 */
   private static async synthesizeDirect(engine: FqHttpTtsEngine, text: string,
     rate: number, task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
-    const url: string = FqHttpTts.applyPlaceholders(engine.url, text, true, rate);
+    if (engine.tokenHeader.length > 0 && engine.tokenValue.trim().length === 0) {
+      throw new Error('该引擎需要密钥：长按引擎「填写密钥」后使用');
+    }
+    const url: string = FqHttpTts.applyPlaceholders(
+      FqHttpTts.applyEngineValues(engine, engine.url), text, true, rate);
     const isPost: boolean = engine.method === 'POST';
     const client: http.HttpRequest = http.createHttp();
     task.bind(client);
@@ -395,7 +499,8 @@ export class FqHttpTts {
       readTimeout: 30000,
     };
     if (isPost) {
-      options.extraData = FqHttpTts.applyPlaceholders(engine.body, text, false, rate);
+      options.extraData = FqHttpTts.applyPlaceholders(
+        FqHttpTts.applyEngineValues(engine, engine.body), text, false, rate);
     }
     try {
       let response: http.HttpResponse;
@@ -643,11 +748,22 @@ export class FqHttpTts {
     return out;
   }
 
+  /** 引擎级占位符替换（{{style}} → 当前语气；无声明替换为空串）。 */
+  private static applyEngineValues(engine: FqHttpTtsEngine, template: string): string {
+    if (template.indexOf('{{style}}') < 0) {
+      return template;
+    }
+    return template.replace(new RegExp('\\{\\{style\\}\\}', 'g'), engine.styleValue);
+  }
+
   private static buildHeader(engine: FqHttpTtsEngine): Record<string, string> {
     const header: Record<string, string> = {};
     const keys: string[] = Object.keys(engine.headers);
     for (const key of keys) {
-      header[key] = engine.headers[key];
+      header[key] = FqHttpTts.applyEngineValues(engine, engine.headers[key]);
+    }
+    if (engine.tokenHeader.length > 0 && engine.tokenValue.trim().length > 0) {
+      header[engine.tokenHeader] = engine.tokenValue.trim();
     }
     if (engine.method === 'POST' && engine.contentType.length > 0) {
       header['Content-Type'] = engine.contentType;

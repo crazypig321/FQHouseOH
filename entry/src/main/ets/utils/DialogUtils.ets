@@ -183,6 +183,14 @@ export class DialogManager {
   /** TTS 网络导入确认回调（回传 URL；取消/关闭不触发）。 */
   private static ttsNetImportConfirm: ((url: string) => void) | null = null;
 
+  // ===== TTS 引擎密钥弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
+  /** TTS 引擎密钥弹窗输入框当前值。 */
+  public static ttsTokenValue: string = '';
+  /** TTS 引擎密钥弹窗说明文案（引擎 token.label 声明；空串不显示）。 */
+  public static ttsTokenLabel: string = '';
+  /** TTS 引擎密钥确认回调（回传 trim 后密钥；空串 = 清除；取消/关闭不触发）。 */
+  private static ttsTokenConfirm: ((value: string) => void) | null = null;
+
   // ===== 宿主注册动作（由持有 CustomDialogController 的页面注入） =====
   private static opener: (() => void) | null = null;
   private static toaster: ((message: string) => void) | null = null;
@@ -403,6 +411,16 @@ export class DialogManager {
     DialogManager.OpenDialog('TTS网络导入');
   }
 
+  /** TTS 引擎密钥弹窗：label 密钥说明（引擎 token.label 声明），initial 预填密钥，
+   *  onConfirm 确认后回传 trim 后密钥（空串 = 清除）。 */
+  public static InputTtsToken(label: string, initial: string,
+    onConfirm: (value: string) => void): void {
+    DialogManager.ttsTokenLabel = label;
+    DialogManager.ttsTokenValue = initial;
+    DialogManager.ttsTokenConfirm = onConfirm;
+    DialogManager.OpenDialog('TTS引擎密钥');
+  }
+
   /** 自定义阅读主题编辑弹窗：initial 为待编辑主题（null = 新建模式，无删除行），
    *  onSave 保存回调（回传双模式草稿，id 为空 = 新建），onDelete 删除回调（仅编辑模式），
    *  onNameLive 名称实时回调（仅编辑模式，输入即写回主题行标签）。 */
@@ -602,6 +620,9 @@ export class DialogManager {
     if (key === 'TTS网络导入') {
       return '网络导入 TTS 引擎';
     }
+    if (key === 'TTS引擎密钥') {
+      return '填写密钥';
+    }
     return '';
   }
 
@@ -631,7 +652,7 @@ export class DialogManager {
     if (key === '通用确认' || key === '自定义颜色' ||
       key === '选择WebDAV备份' || key === '备份保留数量' || key === '自定义主题编辑' ||
       key === '章节缓存限制' || key === '分组命名' || key === '跳转排序' || key === '分组密码' ||
-      key === 'TTS引擎导入' || key === 'TTS网络导入') {
+      key === 'TTS引擎导入' || key === 'TTS网络导入' || key === 'TTS引擎密钥') {
       // 通用确认弹窗支持自定义取消文案与取消回调（分享进度「保持我的进度」等二选一场景）
       let cancelLabel: string = '取消';
       let cancelAction: (() => void) | null = null;
@@ -670,6 +691,8 @@ export class DialogManager {
         confirmLabel = '导入';
       } else if (key === 'TTS网络导入') {
         confirmLabel = '下载';
+      } else if (key === 'TTS引擎密钥') {
+        confirmLabel = '保存';
       }
       const confirm: ButtonOptions = {
         value: confirmLabel,
@@ -798,6 +821,17 @@ export class DialogManager {
         cb(url);
       }
     }
+    if (key === 'TTS引擎密钥') {
+      const value: string = DialogManager.ttsTokenValue.trim();
+      if (value.length > 512) {
+        DialogManager.Toast('密钥长度需不超过 512 字符');
+        return;
+      }
+      const cb: ((value: string) => void) | null = DialogManager.ttsTokenConfirm;
+      if (cb !== null) {
+        cb(value);
+      }
+    }
   }
 
   /** 弹窗消失清理（宿主 onWillDisappear 调用）：清标识、触发一次性关闭回调。 */
@@ -889,6 +923,12 @@ export class DialogManager {
     if (key === 'TTS网络导入') {
       DialogManager.ttsNetImportValue = '';
       DialogManager.ttsNetImportConfirm = null;
+    }
+    // TTS 引擎密钥弹窗参数一次性，关闭后清理
+    if (key === 'TTS引擎密钥') {
+      DialogManager.ttsTokenValue = '';
+      DialogManager.ttsTokenLabel = '';
+      DialogManager.ttsTokenConfirm = null;
     }
     const cb: (() => void) | null = DialogManager.onDialogClosed;
     DialogManager.onDialogClosed = null;

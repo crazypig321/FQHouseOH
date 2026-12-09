@@ -15,7 +15,7 @@ import { fqAsArray, fqAsRecord } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 import { FqHttpTtsEngine, FQ_TTS_BUILTIN_EDGE_VOICES,
   FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES, fqTtsBuiltinEdgeEngine,
-  fqTtsBuiltinEdgeId } from './FqHttpTts';
+  fqTtsBuiltinEdgeId, FqTtsStyleOption } from './FqHttpTts';
 
 const FQ_TTS_ENGINE_STORE_NAME: string = 'fq_tts_engines';
 const FQ_TTS_ENGINE_KEY_DOC: string = 'doc_v1';
@@ -263,9 +263,61 @@ export class FqTtsEngineStore {
     return changed;
   }
 
+  /** 设置引擎密钥（长按菜单「填写密钥」；空串清除）。 */
+  public static setTokenValue(id: string, tokenValue: string): boolean {
+    for (let index = 0; index < FqTtsEngineStore.engines.length; index++) {
+      const engine: FqHttpTtsEngine = FqTtsEngineStore.engines[index];
+      if (engine.id === id) {
+        if (engine.tokenValue === tokenValue) {
+          return true;
+        }
+        FqTtsEngineStore.engines[index] = FqTtsEngineStore.cloneWithTokenValue(engine, tokenValue);
+        FqTtsEngineStore.persist();
+        fqStoreBus.ttsEngineVersion++;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 设置引擎语气（长按菜单「语气」；value 需在声明列表内）。 */
+  public static setStyleValue(id: string, styleValue: string): boolean {
+    for (let index = 0; index < FqTtsEngineStore.engines.length; index++) {
+      const engine: FqHttpTtsEngine = FqTtsEngineStore.engines[index];
+      if (engine.id === id) {
+        if (!engine.styles.some((style: FqTtsStyleOption): boolean => style.value === styleValue)) {
+          return false;
+        }
+        if (engine.styleValue === styleValue) {
+          return true;
+        }
+        FqTtsEngineStore.engines[index] = FqTtsEngineStore.cloneWithStyleValue(engine, styleValue);
+        FqTtsEngineStore.persist();
+        fqStoreBus.ttsEngineVersion++;
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static cloneWithEnabled(engine: FqHttpTtsEngine, enabled: boolean): FqHttpTtsEngine {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
-      engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars, enabled);
+      engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars, enabled,
+      engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles, engine.styleValue);
+  }
+
+  private static cloneWithTokenValue(engine: FqHttpTtsEngine, tokenValue: string): FqHttpTtsEngine {
+    return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
+      engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
+      engine.enabled, engine.tokenHeader, engine.tokenLabel, tokenValue, engine.styles,
+      engine.styleValue);
+  }
+
+  private static cloneWithStyleValue(engine: FqHttpTtsEngine, styleValue: string): FqHttpTtsEngine {
+    return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
+      engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
+      engine.enabled, engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles,
+      styleValue);
   }
 
   private static persist(): void {

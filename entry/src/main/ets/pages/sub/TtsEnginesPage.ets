@@ -18,7 +18,7 @@ import { FqTitleBarTwoMenusOptions } from '../../model/FqNavModels';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession, FqAudioSession } from '../../core/FqAudioSession';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
-  FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId } from '../../core/FqHttpTts';
+  FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId, FqTtsStyleOption } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
@@ -299,7 +299,8 @@ export struct TtsEnginesPage {
           this.RowDivider()
         }
         this.EngineRow(engine)
-      }, (engine: FqHttpTtsEngine) => `engine_${engine.id}_${engine.enabled}`)
+      }, (engine: FqHttpTtsEngine) =>
+        `engine_${engine.id}_${engine.enabled}_${engine.tokenValue.length > 0 ? 1 : 0}_${engine.styleValue}`)
       if (this.engines.length === 0) {
         Column({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.waveform'))
@@ -460,9 +461,9 @@ export struct TtsEnginesPage {
   private NoteCard() {
     Column({ space: 8 }) {
       this.NoteText('httpTTS 引擎需联网使用：将正文分段发送到引擎地址，返回 mp3/wav 音频在线朗读。引擎 JSON 兼容 legado httpTTS 格式（name、url 必填），支持 method、body、contentType、headers、format（mp3/wav）、maxChars 扩展字段，可粘贴、本地文件或网络导入。')
-      this.NoteText('内置 Edge 朗读：后端直连微软 Edge 语音，含晓晓等六个中文音色与 Ava/Emma/Brian 三个多语言音色（中英混读），无需自建服务，联网可用；删除后可在导入菜单「恢复内置 Edge 引擎」找回。')
+      this.NoteText('内置 Edge 朗读：后端直连微软 Edge 语音，含晓晓等六个中文音色与 Ava/Emma/Brian/Andrew 四个多语言音色（中英混读），无需自建服务，联网可用；删除后可在导入菜单「恢复内置 Edge 引擎」找回。')
       this.NoteText('朗读文本占位符：{{speakText}} 为正文文本（URL 中自动转义），{{speedRate}} 为语速（如 1.25），{{speedPercent}} 为语速百分比（如 125）。')
-      this.NoteText('长按引擎可试听、启停或删除；停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
+      this.NoteText('长按引擎可试听、启停或删除；声明了密钥（token）或语气（styles）的引擎，长按还可填写密钥、切换语气（如 Azure 晓晓语气插件）。停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -527,7 +528,17 @@ export struct TtsEnginesPage {
       return engine.enabled ? edgeBase : `${edgeBase}（已停用）`;
     }
     const method: string = engine.method === 'POST' ? 'POST' : 'GET';
-    const base: string = `${method} · ${engine.maxChars} 字/段 · ${engine.format === 'auto' ? '自动识别' : engine.format.toUpperCase()}`;
+    let base: string = `${method} · ${engine.maxChars} 字/段 · ${engine.format === 'auto' ? '自动识别' : engine.format.toUpperCase()}`;
+    if (engine.styles.length > 0) {
+      const current: FqTtsStyleOption | undefined =
+        engine.styles.find((style: FqTtsStyleOption): boolean => style.value === engine.styleValue);
+      if (current !== undefined) {
+        base = `${base} · ${current.label}`;
+      }
+    }
+    if (engine.tokenHeader.length > 0 && engine.tokenValue.trim().length === 0) {
+      base = `未填密钥 · ${base}`;
+    }
     return engine.enabled ? base : `${base}（已停用）`;
   }
 
@@ -547,7 +558,7 @@ export struct TtsEnginesPage {
     this.selectedEngineId = engine.id;
   }
 
-  /** 长按引擎：试听 / 启停 / 删除菜单。 */
+  /** 长按引擎：试听 / 填写密钥（声明 token 时）/ 语气（声明 styles 时）/ 启停 / 删除菜单。 */
   private openEngineMenu(engine: FqHttpTtsEngine): void {
     const items: FqMenuItem[] = [];
     const previewItem: FqMenuItem = new FqMenuItem();
@@ -557,6 +568,33 @@ export struct TtsEnginesPage {
       this.previewEngine(engine);
     };
     items.push(previewItem);
+    if (engine.tokenHeader.length > 0) {
+      const tokenItem: FqMenuItem = new FqMenuItem();
+      tokenItem.label = engine.tokenValue.length > 0 ? '更换密钥' : '填写密钥';
+      tokenItem.icon = $r('sys.symbol.lock');
+      tokenItem.onAction = (): void => {
+        this.openTokenDialog(engine);
+      };
+      items.push(tokenItem);
+    }
+    if (engine.styles.length > 0) {
+      const styleItem: FqMenuItem = new FqMenuItem();
+      styleItem.label = '语气';
+      styleItem.icon = $r('sys.symbol.waveform');
+      for (const style of engine.styles) {
+        const styleSub: FqMenuItem = new FqMenuItem();
+        styleSub.label = style.label;
+        styleSub.selected = style.value === engine.styleValue;
+        if (styleSub.selected) {
+          styleSub.endIcon = $r('sys.symbol.checkmark');
+        }
+        styleSub.onAction = (): void => {
+          this.applyStyleValue(engine, style.value, style.label);
+        };
+        styleItem.subItems.push(styleSub);
+      }
+      items.push(styleItem);
+    }
     const toggleItem: FqMenuItem = new FqMenuItem();
     toggleItem.label = engine.enabled ? '停用' : '启用';
     toggleItem.icon = engine.enabled
@@ -638,6 +676,28 @@ export struct TtsEnginesPage {
         }
         this.getUIContext().getPromptAction().showToast({ message: '已删除', duration: 1000 });
       });
+  }
+
+  /** 打开引擎密钥弹窗（长按菜单「填写密钥」；保存空串 = 清除）。 */
+  private openTokenDialog(engine: FqHttpTtsEngine): void {
+    DialogManager.InputTtsToken(engine.tokenLabel, engine.tokenValue, (value: string): void => {
+      if (FqTtsEngineStore.setTokenValue(engine.id, value)) {
+        this.getUIContext().getPromptAction().showToast({
+          message: value.length > 0 ? '密钥已保存' : '密钥已清除',
+          duration: 1200,
+        });
+      }
+    });
+  }
+
+  /** 切换引擎语气（长按菜单「语气」）。 */
+  private applyStyleValue(engine: FqHttpTtsEngine, styleValue: string, styleLabel: string): void {
+    if (FqTtsEngineStore.setStyleValue(engine.id, styleValue)) {
+      this.getUIContext().getPromptAction().showToast({
+        message: `已切换语气：${styleLabel}`,
+        duration: 1200,
+      });
+    }
   }
 
   /** 进入/退出批量模式（右上角按钮切换，退出清空勾选）。 */

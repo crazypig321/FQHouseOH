@@ -11,7 +11,7 @@ import { appState } from '../entryability/AppState';
 /** 公共菜单项参数（icon 为空字符串时不显示图标；endIcon 仅支持 sys.symbol 资源，
  *  经 SymbolGlyphModifier 渲染——MenuItem.endIcon 不支持 Symbol 图标，直接赋值不显示；
  *  swatch 非 null 时以自绘色板行渲染（主题色等颜色选择菜单）；
- *  selected 为 true 时高亮（MenuItem.selected，默认无对勾）；
+ *  selected 为 true 时高亮（MenuItem.selected），且尾图标（endIcon）染主题色（勾选态）；
  *  enabled 为 false 时置灰不可点（文字灰色、无点击响应），
  *  disabledHint 非空时置灰态点击弹气泡提示（enabled=true 时不生效）；
  *  subItems 非空时为级联父项：点击侧滑展开子菜单（SIDE_EXPAND），此时
@@ -83,7 +83,8 @@ struct FqMenuContent {
       MenuItem({
         content: item.label,
         symbolEndIcon: typeof item.endIcon === 'string'
-          ? undefined : new SymbolGlyphModifier(item.endIcon).fontColor([$r('sys.color.icon_primary')])
+          ? undefined : new SymbolGlyphModifier(item.endIcon)
+            .fontColor([item.selected ? appState.accentColor : $r('sys.color.icon_primary')])
       })
         .selected(item.selected)
         .onClick(() => {
@@ -94,7 +95,8 @@ struct FqMenuContent {
         startIcon: item.icon,
         content: item.label,
         symbolEndIcon: typeof item.endIcon === 'string'
-          ? undefined : new SymbolGlyphModifier(item.endIcon).fontColor([$r('sys.color.icon_primary')])
+          ? undefined : new SymbolGlyphModifier(item.endIcon)
+            .fontColor([item.selected ? appState.accentColor : $r('sys.color.icon_primary')])
       })
         .selected(item.selected)
         .onClick(() => {

@@ -139,6 +139,12 @@ const FQ_BACKUP_TTS_BODY_MAX: number = 4096;
 const FQ_BACKUP_TTS_TEXT_MAX: number = 256;
 /** 备份内 TTS 引擎单条请求头值长度上限。 */
 const FQ_BACKUP_TTS_HEADER_VALUE_MAX: number = 1024;
+/** 备份内 TTS 引擎密钥长度上限（与 FqHttpTts 引擎 tokenValue 钳制一致）。 */
+const FQ_BACKUP_TTS_TOKEN_VALUE_MAX: number = 512;
+/** 备份内 TTS 引擎语气声明条数上限。 */
+const FQ_BACKUP_TTS_STYLE_MAX_COUNT: number = 20;
+/** 备份内 TTS 引擎语气 value/label 长度上限。 */
+const FQ_BACKUP_TTS_STYLE_TEXT_MAX: number = 64;
 
 /**
  * 备份内 TTS 引擎条目校验（范围/类型与 FqHttpTtsEngine.fromRecord 钳制一致）。
@@ -166,6 +172,34 @@ function fqBackupParseTtsEngine(rec: Record<string, Object>): FqHttpTtsEngine | 
       const value: Object | undefined = headersRec[key];
       if (key.length > FQ_BACKUP_TTS_TEXT_MAX || (typeof value === 'string'
         && value.length > FQ_BACKUP_TTS_HEADER_VALUE_MAX)) {
+        return null;
+      }
+    }
+  }
+  // 密钥/语气声明校验（范围/类型与 FqHttpTtsEngine.fromRecord 钳制一致；旧备份缺省跳过）
+  if (fqStr(rec, 'tokenHeader').length > FQ_BACKUP_TTS_TEXT_MAX
+    || fqStr(rec, 'tokenLabel').length > FQ_BACKUP_TTS_TEXT_MAX
+    || fqStr(rec, 'tokenValue').length > FQ_BACKUP_TTS_TOKEN_VALUE_MAX
+    || fqStr(rec, 'styleValue').length > FQ_BACKUP_TTS_STYLE_TEXT_MAX) {
+    return null;
+  }
+  const tokenRec: Record<string, Object> | null = fqAsRecord(rec['token']);
+  if (tokenRec !== null
+    && (fqStr(tokenRec, 'header').length > FQ_BACKUP_TTS_TEXT_MAX
+      || fqStr(tokenRec, 'label').length > FQ_BACKUP_TTS_TEXT_MAX)) {
+    return null;
+  }
+  const stylesRaw: Object[] | null = fqAsArray(rec['styles']);
+  if (stylesRaw !== null) {
+    if (stylesRaw.length > FQ_BACKUP_TTS_STYLE_MAX_COUNT) {
+      return null;
+    }
+    for (const styleItem of stylesRaw) {
+      const styleRec: Record<string, Object> | null = fqAsRecord(styleItem);
+      if (styleRec === null
+        || fqStr(styleRec, 'value').trim().length === 0
+        || fqStr(styleRec, 'value').length > FQ_BACKUP_TTS_STYLE_TEXT_MAX
+        || fqStr(styleRec, 'label').length > FQ_BACKUP_TTS_STYLE_TEXT_MAX) {
         return null;
       }
     }

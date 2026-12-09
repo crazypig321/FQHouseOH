@@ -881,7 +881,7 @@ export struct ListenPage {
       manageIcon: $r('sys.symbol.waveform_1'),
       manageClick: (): void => {
         this.closeSheet();
-        NavPathUtils.push(ROUTE_TTS_ENGINES);
+        NavPathUtils.replace(ROUTE_TTS_ENGINES);
       },
       closeClick: (): void => {
         this.closeSheet();
@@ -1539,7 +1539,7 @@ export struct ListenPage {
       itemLabel: '章',
       manageClick: (): void => {
         this.closeCacheSheet();
-        NavPathUtils.push(ROUTE_CACHED_AUDIO);
+        NavPathUtils.replace(ROUTE_CACHED_AUDIO);
       },
       closeClick: (): void => {
         this.closeCacheSheet();
