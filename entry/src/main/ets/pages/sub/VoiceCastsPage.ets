@@ -1,14 +1,15 @@
 /**
  * 分角色朗读方案页（离线朗读-分角色朗读入口）：
  * - 方案列表：点选全局生效（radio），右侧箭头展开手风琴编辑区
- *   （旁白引擎、角色绑定引擎、添加角色），长按弹菜单重命名/未指定角色随机音色/删除；
+ *   （旁白引擎、未指定角色随机音色、角色绑定引擎、添加角色），长按弹菜单重命名/删除；
+ * - 批量管理：右上角按钮进入批量模式，勾选后底部操作栏全选/删除；
  * - AI 说话人识别：OpenAI 兼容接口地址/模型/密钥配置（全局共享）；
  * - 说明卡片。
  */
 
 import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav } from '../../view/CommonNav';
-import { FqTitleBarMenuOptions } from '../../model/FqNavModels';
+import { FqTitleBarTwoMenusOptions } from '../../model/FqNavModels';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
@@ -20,6 +21,7 @@ import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoicePoolItem, FqVoic
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
+import { CommonBlur } from '../../view/CommonCom';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqTtsPreviewPlayer } from './TtsEnginesPage';
@@ -66,6 +68,10 @@ export struct VoiceCastsPage {
   private poolSheetCastId: string = '';
   /** 池 sheet 行快照（每次改动重建，驱动 sheet 刷新）。 */
   @Local poolRowList: FqVoicePoolRow[] = [];
+  /** 批量管理模式（右上角按钮进入，勾选删除方案）。 */
+  @Local batchMode: boolean = false;
+  /** 批量模式已勾选的方案 id。 */
+  @Local selectedCastIds: string[] = [];
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
 
   aboutToAppear(): void {
@@ -85,42 +91,122 @@ export struct VoiceCastsPage {
 
   build() {
     CommonNav({
-      titleBarOp: FqTitleBarMenuOptions('分角色朗读', $r('sys.symbol.plus'), 'add', (): void => {
-        this.createCast();
-      }),
+      // 批量模式标题显示已选数（标题文本可实时刷新；菜单图标静态，规避 HDS 挂载期冻结）
+      titleBarOp: FqTitleBarTwoMenusOptions(
+        this.batchMode ? `已选 ${this.selectedCastIds.length} 项` : '分角色朗读',
+        $r('sys.symbol.plus'), 'add', (): void => {
+          this.createCast();
+        },
+        $r('sys.symbol.list_bullet'), 'batch', (): void => {
+          this.toggleBatchMode();
+        }),
       scroller: this.scroller,
+      // 批量模式中返回先退出批量，再次返回才退出页面
+      backPressed: (): boolean => {
+        if (this.batchMode) {
+          this.exitBatchMode();
+          return true;
+        }
+        return false;
+      },
     }) {
-      List({ space: 12 }) {
-        ListItem() {
-          this.SectionHeader('朗读方案')
+      Stack() {
+        List({ space: 12 }) {
+          ListItem() {
+            this.SectionHeader('朗读方案')
+          }
+          ListItem() {
+            this.CastsCard()
+          }
+          ListItem() {
+            this.SectionHeader('AI 说话人识别')
+          }
+          ListItem() {
+            this.AiCard()
+          }
+          ListItem() {
+            this.SectionHeader('说明')
+          }
+          ListItem() {
+            this.NoteCard()
+          }
         }
-        ListItem() {
-          this.CastsCard()
-        }
-        ListItem() {
-          this.SectionHeader('AI 说话人识别')
-        }
-        ListItem() {
-          this.AiCard()
-        }
-        ListItem() {
-          this.SectionHeader('说明')
-        }
-        ListItem() {
-          this.NoteCard()
-        }
-      }
       .width('100%')
       .height('100%')
       .padding({ left: 16, right: 16, top: 10 })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .contentStartOffset(appState.topRect + FQ_CASTS_TOP_INSET)
-      .contentEndOffset(appState.bottomRect + 24)
+      .contentEndOffset(appState.bottomRect + 24 + (this.batchMode ? 130 : 0))
       .bindSheet(this.poolSheetVisible, this.PoolSheetBuilder(),
         FqSheetOptions((): void => {
           this.closePoolSheet();
         }, 540))
+
+        // 批量模式底部操作栏（TTS 引擎页批量底栏样式）
+        if (this.batchMode) {
+          Stack() {
+            CommonBlur()
+
+            Column({ space: 10 }) {
+              Row() {
+                Text(`已选 ${this.selectedCastIds.length} 项`)
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+                Blank()
+                Text('取消')
+                  .fontSize(16)
+                  .fontColor($r('sys.color.font_secondary'))
+                  .onClick((): void => {
+                    this.exitBatchMode();
+                  })
+              }
+              .width('100%')
+
+              Row({ space: 8 }) {
+                Button(this.allCastsSelected() ? '取消全选' : '全选')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 8, right: 8 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.toggleSelectAllCasts();
+                  })
+                Button('删除')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 8, right: 8 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.batchDeleteSelected();
+                  })
+              }
+              .width('100%')
+            }
+            .width('100%')
+            .position({ bottom: 0 })
+            .padding({
+              top: 14,
+              left: 16,
+              right: 16,
+              bottom: appState.bottomRect,
+            })
+            .transition(TransitionEffect.OPACITY)
+          }
+          .width('100%')
+          .layoutGravity(LocalizedAlignment.BOTTOM_END)
+          .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
+            .animation({ duration: 300, curve: Curve.EaseOut }))
+        }
+      }
     }
   }
 
@@ -133,7 +219,7 @@ export struct VoiceCastsPage {
           this.RowDivider()
         }
         this.CastRow(cast)
-        if (this.expandedCastId === cast.id) {
+        if (this.expandedCastId === cast.id && !this.batchMode) {
           this.CastEditArea(cast)
         }
       }, (cast: FqVoiceCast) => this.castKey(cast))
@@ -193,48 +279,68 @@ export struct VoiceCastsPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      Stack() {
-        SymbolGlyph($r('sys.symbol.circle'))
-          .fontSize(21)
-          .fontColor([$r('sys.color.icon_tertiary')])
-        if (this.selectedCastId === cast.id) {
-          SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+      if (this.batchMode) {
+        // 批量模式：选中勾用 TTS 引擎页在线引擎选中勾样式，未选中留空圈提示可点
+        Stack() {
+          SymbolGlyph($r('sys.symbol.circle'))
             .fontSize(21)
-            .fontColor([appState.accentColor])
+            .fontColor([$r('sys.color.icon_tertiary')])
+          if (this.isCastChecked(cast.id)) {
+            SymbolGlyph($r('sys.symbol.checkmark'))
+              .fontSize(15)
+              .fontColor([appState.accentColor])
+          }
         }
-      }
+      } else {
+        Stack() {
+          SymbolGlyph($r('sys.symbol.circle'))
+            .fontSize(21)
+            .fontColor([$r('sys.color.icon_tertiary')])
+          if (this.selectedCastId === cast.id) {
+            SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+              .fontSize(21)
+              .fontColor([appState.accentColor])
+          }
+        }
 
-      SymbolGlyph(this.expandedCastId === cast.id
-        ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
-        .fontSize(13)
-        .fontColor([$r('sys.color.icon_tertiary')])
-        .onClick((): void => {
-          this.toggleExpand(cast.id);
-        })
+        SymbolGlyph(this.expandedCastId === cast.id
+          ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+          .fontSize(13)
+          .fontColor([$r('sys.color.icon_tertiary')])
+          .onClick((): void => {
+            this.toggleExpand(cast.id);
+          })
+      }
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })
     .alignItems(VerticalAlign.Center)
     .id(`cast_row_${cast.id}`)
     .onClick((): void => {
+      if (this.batchMode) {
+        this.toggleCastChecked(cast.id);
+        return;
+      }
       this.selectCast(cast);
     })
     .gesture(
       LongPressGesture({ repeat: false, duration: 400 })
         .onAction((): void => {
-          this.openCastMenu(cast);
+          if (!this.batchMode) {
+            this.openCastMenu(cast);
+          }
         })
     )
   }
 
-  /** 方案展开编辑区：旁白引擎行 + 角色行列表 + 添加角色行。 */
+  /** 方案展开编辑区：旁白引擎行 + 未指定角色随机音色行 + 角色行列表 + 添加角色行。 */
   @Builder
   private CastEditArea(cast: FqVoiceCast) {
     Column() {
       Divider()
         .strokeWidth(0.6)
         .color($r('sys.color.comp_divider'))
-        .margin({ left: 14, right: 12 })
+        .margin({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 12 })
 
       Row({ space: 10 }) {
         Text('旁白引擎')
@@ -251,18 +357,46 @@ export struct VoiceCastsPage {
           .fontColor([$r('sys.color.icon_tertiary')])
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+      .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 10 })
       .alignItems(VerticalAlign.Center)
       .id(`cast_narrator_${cast.id}`)
       .onClick((): void => {
         this.openNarratorEngineMenu(cast);
       })
 
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 12 })
+
+      // 未指定角色随机音色：固定在旁白引擎下方，点开音色池配置 sheet
+      Row({ space: 10 }) {
+        Text('未指定角色随机音色')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(cast.pool.length > 0 ? `音色池 ${cast.pool.length} 个` : '未配置')
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary']])
+      }
+      .width('100%')
+      .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 10 })
+      .alignItems(VerticalAlign.Center)
+      .id(`cast_pool_${cast.id}`)
+      .onClick((): void => {
+        this.openPoolSheet(cast);
+      })
+
       ForEach(cast.roles, (role: FqVoiceRole, index: number) => {
         Divider()
           .strokeWidth(0.6)
           .color($r('sys.color.comp_divider'))
-          .margin({ left: 14, right: 12 })
+          .margin({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 12 })
         Row({ space: 10 }) {
           Text(role.name)
             .fontSize(13)
@@ -296,7 +430,7 @@ export struct VoiceCastsPage {
             .fontColor([$r('sys.color.icon_tertiary')])
         }
         .width('100%')
-        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 10 })
         .alignItems(VerticalAlign.Center)
         .id(`cast_role_${cast.id}_${role.id}`)
         .onClick((): void => {
@@ -315,7 +449,7 @@ export struct VoiceCastsPage {
       Divider()
         .strokeWidth(0.6)
         .color($r('sys.color.comp_divider'))
-        .margin({ left: 14, right: 12 })
+        .margin({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 12 })
 
       Row({ space: 8 }) {
         SymbolGlyph($r('sys.symbol.plus'))
@@ -326,7 +460,7 @@ export struct VoiceCastsPage {
           .fontColor(appState.accentColor)
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 10, bottom: 12 })
+      .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 12 })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.addRole(cast);
@@ -429,7 +563,7 @@ export struct VoiceCastsPage {
     Column({ space: 8 }) {
       this.NoteText('分角色朗读：为方案配置旁白与角色朗读引擎，选中方案后离线朗读按说话人切换音色。引号内的对白由角色音色朗读，引导语与叙述由旁白朗读；角色名需与正文中人名一致（如「林枫」），识别「林枫说道」「林枫：」等模式，独立成段的引号对白会联系上下文（前后说话人、对话轮替）自动归属。')
       this.NoteText('角色性别：长按角色设置性别后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
-      this.NoteText('未指定角色随机音色：长按方案配置音色池后，未识别到角色的对白从池内引擎随机挑选音色朗读；引擎可设男/女标签，按「他说/她说」性别提示就近匹配。')
+      this.NoteText('未指定角色随机音色：展开方案配置音色池后，未识别到角色的对白从池内引擎随机挑选音色朗读；引擎可设男/女标签，按「他说/她说」性别提示就近匹配。')
       this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
       this.NoteText('AI 说话人识别（可选）：配置 OpenAI 兼容接口后逐段识别对白说话人，对话密集的小说识别更准；未配置或识别失败自动回退规则匹配。接口地址填到 /v1 层级，如 https://api.example.com/v1。')
     }
@@ -484,6 +618,16 @@ export struct VoiceCastsPage {
     if (this.expandedCastId.length > 0 && FqVoiceCastStore.byId(this.expandedCastId) === null) {
       this.expandedCastId = '';
     }
+    // 列表变化后清掉已不存在的勾选（批量模式删除后保持勾选有效）
+    if (this.batchMode) {
+      const alive: string[] = [];
+      for (const id of this.selectedCastIds) {
+        if (FqVoiceCastStore.byId(id) !== null) {
+          alive.push(id);
+        }
+      }
+      this.selectedCastIds = alive;
+    }
   }
 
   /** 方案行 ForEach key：字段摘要 + 选中/展开态（任一变化重建行）。 */
@@ -492,7 +636,7 @@ export struct VoiceCastsPage {
     for (const role of cast.roles) {
       roleParts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`);
     }
-    return `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${roleParts.join('-')}`
+    return `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${cast.pool.length}_${roleParts.join('-')}`
       + `_${this.selectedCastId === cast.id ? 1 : 0}_${this.expandedCastId === cast.id ? 1 : 0}`;
   }
 
@@ -602,13 +746,6 @@ export struct VoiceCastsPage {
       this.renameCast(cast);
     };
     items.push(renameItem);
-    const poolItem: FqMenuItem = new FqMenuItem();
-    poolItem.label = '未指定角色随机音色';
-    poolItem.icon = $r('sys.symbol.waveform');
-    poolItem.onAction = (): void => {
-      this.openPoolSheet(cast);
-    };
-    items.push(poolItem);
     const deleteItem: FqMenuItem = new FqMenuItem();
     deleteItem.label = '删除';
     deleteItem.icon = $r('sys.symbol.trash');
@@ -641,6 +778,82 @@ export struct VoiceCastsPage {
       });
   }
 
+  /** 进入/退出批量模式（右上角按钮切换，进入收起展开区并清空勾选）。 */
+  private toggleBatchMode(): void {
+    if (this.batchMode) {
+      this.exitBatchMode();
+      return;
+    }
+    this.batchMode = true;
+    this.selectedCastIds = [];
+    this.expandedCastId = '';
+    if (this.poolSheetVisible) {
+      this.closePoolSheet();
+    }
+  }
+
+  /** 退出批量模式并清空勾选。 */
+  private exitBatchMode(): void {
+    this.batchMode = false;
+    this.selectedCastIds = [];
+  }
+
+  /** 方案是否已勾选（批量模式）。 */
+  private isCastChecked(id: string): boolean {
+    return this.selectedCastIds.indexOf(id) >= 0;
+  }
+
+  /** 勾选/取消勾选方案（批量模式）。 */
+  private toggleCastChecked(id: string): void {
+    const index: number = this.selectedCastIds.indexOf(id);
+    if (index >= 0) {
+      this.selectedCastIds.splice(index, 1);
+    } else {
+      this.selectedCastIds.push(id);
+    }
+  }
+
+  /** 是否已全选（批量模式）。 */
+  private allCastsSelected(): boolean {
+    return this.casts.length > 0 && this.selectedCastIds.length === this.casts.length;
+  }
+
+  /** 全选/取消全选（批量模式）。 */
+  private toggleSelectAllCasts(): void {
+    if (this.allCastsSelected()) {
+      this.selectedCastIds = [];
+      return;
+    }
+    this.selectedCastIds = this.casts.map((cast: FqVoiceCast): string => cast.id);
+  }
+
+  /** 批量删除勾选的方案（确认弹窗；删除启用中的方案自动关闭分角色朗读）。 */
+  private batchDeleteSelected(): void {
+    if (this.selectedCastIds.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要删除的方案', duration: 1500 });
+      return;
+    }
+    const ids: string[] = this.selectedCastIds.slice();
+    const count: number = ids.length;
+    DialogManager.ShowConfirm('删除方案', `确定删除选中的 ${count} 个方案？删除后不可恢复。`,
+      '删除', (): void => {
+        if (ids.indexOf(FqAppSettingsStore.getTtsCastId()) >= 0) {
+          fqAudioSession.selectTtsCast('');
+        }
+        if (this.poolSheetVisible && this.poolSheetCastId.length > 0
+          && ids.indexOf(this.poolSheetCastId) >= 0) {
+          this.closePoolSheet();
+        }
+        for (const id of ids) {
+          FqVoiceCastStore.remove(id);
+        }
+        this.exitBatchMode();
+        this.getUIContext().getPromptAction()
+          .showToast({ message: `已删除 ${count} 个方案`, duration: 1000 });
+      });
+  }
+
   /** 随机音色池配置半模态（引擎多选 + 性别标签，改动即存实时生效）。 */
   @Builder
   private PoolSheetBuilder() {
@@ -661,6 +874,11 @@ export struct VoiceCastsPage {
       Text(this.poolSheetHint())
         .fontSize(12)
         .fontColor($r('sys.color.font_secondary'))
+        .lineHeight(18)
+        .padding({ left: 20, right: 20, top: 2 })
+      Text('已加入音色池的引擎，点右侧标签可切换男/女')
+        .fontSize(12)
+        .fontColor('#FFEF4444')
         .lineHeight(18)
         .padding({ left: 20, right: 20, top: 2 })
       List({ space: 2 }) {
