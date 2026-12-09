@@ -1,7 +1,8 @@
 /**
  * 分角色朗读：角色方案（cast）模型 + 仓库 + 说话人标注器 + AI 识别器。
  *
- * - 方案（FqVoiceCast）：旁白引擎 + 角色绑定列表（角色名 → httpTTS 引擎 id），
+ * - 方案（FqVoiceCast）：旁白引擎 + 角色绑定列表（角色名 → httpTTS 引擎 id）
+ *   + 未指定角色随机音色池（未归属对白随机分配池内引擎，性别标签就近匹配），
  *   角色引擎复用引擎池（FqTtsEngineStore），不复制引擎配置；
  * - 全局设置 FqAppSettingsStore.ttsCastId 选中一个方案（空 = 关闭，零侵入现状）；
  * - 标注器（FqVoiceAnnotator）：
@@ -31,6 +32,8 @@ const FQ_VOICE_CAST_KEY_AI: string = 'ai_config_v1';
 export const FQ_VOICE_CAST_MAX: number = 20;
 /** 单方案角色数量上限。 */
 export const FQ_VOICE_ROLE_MAX: number = 12;
+/** 单方案随机音色池条数上限。 */
+export const FQ_VOICE_POOL_MAX: number = 16;
 /** 方案/角色名称长度上限。 */
 export const FQ_VOICE_NAME_MAX: number = 32;
 /** id 长度上限。 */
@@ -90,19 +93,51 @@ export class FqVoiceRole {
   }
 }
 
-/** 分角色朗读方案：旁白引擎 + 角色绑定列表。 */
+/** 未指定角色随机音色池条目（引擎 + 性别标签，就近匹配「他说/她说」性别提示）。 */
+export class FqVoicePoolItem {
+  readonly engineId: string;
+  /** 性别标签（'male'/'female'，空 = 不限）。 */
+  gender: string;
+
+  constructor(engineId: string, gender: string = '') {
+    this.engineId = engineId;
+    this.gender = FqVoiceRole.clampGender(gender);
+  }
+
+  toRecord(): Record<string, Object> {
+    const record: Record<string, Object> = {
+      'engineId': this.engineId,
+      'gender': this.gender,
+    };
+    return record;
+  }
+
+  static fromRecord(rec: Record<string, Object>): FqVoicePoolItem | null {
+    const engineId: string = fqStr(rec, 'engineId').trim();
+    if (engineId.length === 0) {
+      return null;
+    }
+    return new FqVoicePoolItem(engineId.substring(0, FQ_VOICE_ID_MAX), fqStr(rec, 'gender'));
+  }
+}
+
+/** 分角色朗读方案：旁白引擎 + 角色绑定列表 + 随机音色池。 */
 export class FqVoiceCast {
   readonly id: string;
   name: string;
   /** 旁白引擎 id（空 = 跟随全局朗读引擎）。 */
   narratorEngineId: string;
   roles: FqVoiceRole[];
+  /** 未指定角色随机音色池（未归属对白随机分配池内引擎，空 = 关闭）。 */
+  pool: FqVoicePoolItem[];
 
-  constructor(id: string, name: string, narratorEngineId: string, roles: FqVoiceRole[]) {
+  constructor(id: string, name: string, narratorEngineId: string, roles: FqVoiceRole[],
+    pool: FqVoicePoolItem[] = []) {
     this.id = id;
     this.name = name;
     this.narratorEngineId = narratorEngineId;
     this.roles = roles;
+    this.pool = pool;
   }
 
   findRole(roleId: string): FqVoiceRole | null {
@@ -119,11 +154,16 @@ export class FqVoiceCast {
     for (const role of this.roles) {
       roleRecords.push(role.toRecord());
     }
+    const poolRecords: Object[] = [];
+    for (const item of this.pool) {
+      poolRecords.push(item.toRecord());
+    }
     const record: Record<string, Object> = {
       'id': this.id,
       'name': this.name,
       'narratorEngineId': this.narratorEngineId,
       'roles': roleRecords,
+      'pool': poolRecords,
     };
     return record;
   }
@@ -157,8 +197,28 @@ export class FqVoiceCast {
         roles.push(role);
       }
     }
+    const pool: FqVoicePoolItem[] = [];
+    const poolRaw: Object[] | null = fqAsArray(rec['pool']);
+    if (poolRaw !== null) {
+      const seenEngine: Set<string> = new Set<string>();
+      for (const poolItem of poolRaw) {
+        if (pool.length >= FQ_VOICE_POOL_MAX) {
+          break;
+        }
+        const poolRec: Record<string, Object> | null = fqAsRecord(poolItem);
+        if (poolRec === null) {
+          continue;
+        }
+        const item: FqVoicePoolItem | null = FqVoicePoolItem.fromRecord(poolRec);
+        if (item === null || seenEngine.has(item.engineId)) {
+          continue;
+        }
+        seenEngine.add(item.engineId);
+        pool.push(item);
+      }
+    }
     return new FqVoiceCast(id, name.substring(0, FQ_VOICE_NAME_MAX),
-      fqStr(rec, 'narratorEngineId').substring(0, FQ_VOICE_ID_MAX), roles);
+      fqStr(rec, 'narratorEngineId').substring(0, FQ_VOICE_ID_MAX), roles, pool);
   }
 }
 
@@ -254,9 +314,11 @@ class FqVoiceGroup {
   speaker: string;
   /** 复数主语拦截（他们/众人等 → 强制旁白）。 */
   blocked: boolean;
+  /** 性别提示（代词引导语 tracker 未命中时记录 male/female，随机池就近匹配）。 */
+  genderHint: string;
 
   constructor(family: string, start: number, end: number, openPara: number,
-    closePara: number, speaker: string, blocked: boolean) {
+    closePara: number, speaker: string, blocked: boolean, genderHint: string = '') {
     this.family = family;
     this.start = start;
     this.end = end;
@@ -264,6 +326,7 @@ class FqVoiceGroup {
     this.closePara = closePara;
     this.speaker = speaker;
     this.blocked = blocked;
+    this.genderHint = genderHint;
   }
 }
 
@@ -293,6 +356,17 @@ class FqVoiceMention {
   }
 }
 
+/** segmentSpeaker 解析结果（speaker：角色 id / PLURAL / 空；hint：代词性别提示）。 */
+class FqVoiceSpeakerResult {
+  readonly speaker: string;
+  readonly hint: string;
+
+  constructor(speaker: string, hint: string) {
+    this.speaker = speaker;
+    this.hint = hint;
+  }
+}
+
 /** tokenize 结果：引号段列表 + 引号组列表。 */
 class FqVoiceTokenized {
   readonly segments: FqVoiceSegment[];
@@ -319,6 +393,8 @@ const PLURAL_MARKERS: string =
 const MAX_SPAN_PARAGRAPHS: number = 8;
 /** 复数归属哨兵（拦截标记，非角色 id）。 */
 const PLURAL: string = '__PLURAL__';
+/** 随机音色池运行时标记前缀（run.roleId = 前缀 + 引擎 id；角色 id 不以 @ 开头）。 */
+export const FQ_VOICE_POOL_PREFIX: string = '@pool:';
 /** 全部对白引号字符。 */
 const ALL_QUOTE_CHARS: string = '"“”「」『』';
 
@@ -597,6 +673,7 @@ export class FqVoiceAnnotator {
     FqVoiceAnnotator.localAttribution(text, paragraphs, segments, groups, cast, trackers);
     FqVoiceAnnotator.applyContextAttribution(paragraphs, groups, paraSpeaker,
       paraDialogueLead, paraHasQuote, paraInsideQuote, cornerStyle);
+    FqVoiceAnnotator.applyRandomPool(groups, cast);
     return FqVoiceAnnotator.runsFromSegments(segments, groups);
   }
 
@@ -716,11 +793,57 @@ export class FqVoiceAnnotator {
     }
   }
 
-  /** 方案签名（标注缓存键成分：方案/角色/引擎任一变化即令对应缓存失效）。 */
+  /** 未指定角色随机音色：未归属对白组从池内随机挑引擎（roleId = 前缀 + 引擎 id）；
+   *  性别提示（genderHint）就近匹配池内同性别引擎，无匹配/无提示全池随机；
+   *  相邻池组避免连续同引擎（有多选时）；blocked/已归属组不进池。 */
+  private static applyRandomPool(groups: FqVoiceGroup[], cast: FqVoiceCast): void {
+    const pool: FqVoicePoolItem[] = cast.pool;
+    if (pool.length === 0) {
+      return;
+    }
+    let lastEngineId: string = '';
+    for (const group of groups) {
+      if (group.blocked || group.speaker !== '') {
+        continue;
+      }
+      let candidates: FqVoicePoolItem[] = pool;
+      if (group.genderHint === 'male' || group.genderHint === 'female') {
+        const matched: FqVoicePoolItem[] = [];
+        for (const item of pool) {
+          if (item.gender === group.genderHint) {
+            matched.push(item);
+          }
+        }
+        if (matched.length > 0) {
+          candidates = matched;
+        }
+      }
+      if (lastEngineId.length > 0 && candidates.length > 1) {
+        const fresh: FqVoicePoolItem[] = [];
+        for (const item of candidates) {
+          if (item.engineId !== lastEngineId) {
+            fresh.push(item);
+          }
+        }
+        if (fresh.length > 0) {
+          candidates = fresh;
+        }
+      }
+      const picked: FqVoicePoolItem =
+        candidates[Math.floor(Math.random() * candidates.length)];
+      lastEngineId = picked.engineId;
+      group.speaker = FQ_VOICE_POOL_PREFIX + picked.engineId;
+    }
+  }
+
+  /** 方案签名（标注缓存键成分：方案/角色/引擎/随机池任一变化即令对应缓存失效）。 */
   public static castSignature(cast: FqVoiceCast): string {
     const parts: string[] = [cast.id, cast.narratorEngineId];
     for (const role of cast.roles) {
       parts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`);
+    }
+    for (const item of cast.pool) {
+      parts.push(`pool.${item.engineId}.${item.gender}`);
     }
     return parts.join('|');
   }
@@ -757,6 +880,7 @@ export class FqVoiceAnnotator {
       }
     }
     if (contents.length === 0) {
+      FqVoiceAnnotator.applyRandomPool(tokenized.groups, cast);
       return FqVoiceAnnotator.runsFromSegments(tokenized.segments, tokenized.groups);
     }
     // 超长章分批识别，结果按批拼回
@@ -779,6 +903,7 @@ export class FqVoiceAnnotator {
         }
       }
     }
+    FqVoiceAnnotator.applyRandomPool(tokenized.groups, cast);
     return FqVoiceAnnotator.runsFromSegments(tokenized.segments, tokenized.groups);
   }
 
@@ -994,17 +1119,22 @@ export class FqVoiceAnnotator {
             for (const m of mentions) {
               trackers.set(m.gender, m.id);
             }
-            const sp: string = FqVoiceAnnotator.segmentSpeaker(trimmed, cast, trackers);
-            if (sp !== '') {
+            const sp: FqVoiceSpeakerResult =
+              FqVoiceAnnotator.segmentSpeaker(trimmed, cast, trackers);
+            if (sp.speaker !== '' || sp.hint !== '') {
               const endsLead: boolean = /[：,，:]$/.test(trimmed);
               const target: FqVoiceGroup | null = endsLead
                 ? FqVoiceAnnotator.nextGroupAfter(groups, pieceEnd)
                 : FqVoiceAnnotator.prevGroupBefore(groups, pieceStart);
               if (target !== null) {
-                if (sp === PLURAL) {
+                if (sp.speaker === PLURAL) {
                   target.blocked = true;
-                } else if (target.speaker === '' && !target.blocked) {
-                  target.speaker = sp;
+                } else if (sp.speaker !== '') {
+                  if (target.speaker === '' && !target.blocked) {
+                    target.speaker = sp.speaker;
+                  }
+                } else if (target.speaker === '' && !target.blocked && target.genderHint === '') {
+                  target.genderHint = sp.hint;
                 }
               }
             }
@@ -1017,9 +1147,9 @@ export class FqVoiceAnnotator {
 
   /** piece 级说话人解析：段首单数代词（他/她/它）> 名字锚点 > 复数标记。
    *  代词分支：心想类回落名字路径；「说了什么」疑问式不归属；有动词或段尾
-   *  冒号 → 按性别取最近提及角色（未追踪返回 ''）。 */
+   *  冒号 → 按性别取最近提及角色（未追踪记录性别提示 hint，随机池就近匹配）。 */
   private static segmentSpeaker(s: string, cast: FqVoiceCast,
-    trackers: Map<string, string>): string {
+    trackers: Map<string, string>): FqVoiceSpeakerResult {
     const c0: string = s.charAt(0);
     if ((c0 === '他' || c0 === '她' || c0 === '它') && s.charAt(1) !== '们') {
       const thinkGuard: RegExp =
@@ -1036,26 +1166,29 @@ export class FqVoiceAnnotator {
           if (hasVerb || endsColon) {
             const key: string = c0 === '他' ? 'male' : (c0 === '她' ? 'female' : '');
             if (key === '') {
-              return '';
+              return new FqVoiceSpeakerResult('', '');
             }
-            return trackers.get(key) ?? '';
+            const tracked: string = trackers.get(key) ?? '';
+            return tracked.length > 0
+              ? new FqVoiceSpeakerResult(tracked, '')
+              : new FqVoiceSpeakerResult('', key);
           }
         }
-        return '';
+        return new FqVoiceSpeakerResult('', '');
       }
     }
     const nameSpeaker: string = FqVoiceAnnotator.detectSpeakerName(s, cast);
     if (nameSpeaker !== '') {
-      return nameSpeaker;
+      return new FqVoiceSpeakerResult(nameSpeaker, '');
     }
     if (new RegExp('^(?:' + PLURAL_MARKERS + ')').test(s)) {
       const hasVerb: boolean = new RegExp('(?:' + FqVoiceAnnotator.SPEAK_VERBS + ')').test(s);
       const endsColonComma: boolean = /[:：,，]$/.test(s);
       if (hasVerb || endsColonComma) {
-        return PLURAL;
+        return new FqVoiceSpeakerResult(PLURAL, '');
       }
     }
-    return '';
+    return new FqVoiceSpeakerResult('', '');
   }
 
   /** 引号段/叙述段 → 同角色连续区间（引号段取组说话人，blocked 归旁白；

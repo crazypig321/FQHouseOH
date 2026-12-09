@@ -54,7 +54,7 @@ import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../model/FqQimaoM
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAnnotator,
-  FqVoiceRole, FqSpeakerRun } from './FqVoiceCast';
+  FqVoiceRole, FqSpeakerRun, FQ_VOICE_POOL_PREFIX } from './FqVoiceCast';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 
 const TAG: string = 'FqAudioSession';
@@ -1488,15 +1488,23 @@ export class FqAudioSession {
     return this.ttsText.length;
   }
 
-  /** offset 处片段的合成引擎（角色引擎失效回落旁白引擎）。 */
+  /** offset 处片段的合成引擎（随机池 run 直接解析池引擎；角色引擎失效回落旁白引擎）。 */
   private castEngineForOffset(cast: FqVoiceCast, start: number): FqHttpTtsEngine | null {
     const run: FqSpeakerRun | null = this.castRunAt(start);
     if (run !== null && run.roleId.length > 0) {
-      const role: FqVoiceRole | null = cast.findRole(run.roleId);
-      if (role !== null && role.engineId.length > 0) {
-        const engine: FqHttpTtsEngine | null = this.validHttpEngine(role.engineId);
-        if (engine !== null) {
-          return engine;
+      if (run.roleId.startsWith(FQ_VOICE_POOL_PREFIX)) {
+        const poolEngine: FqHttpTtsEngine | null =
+          this.validHttpEngine(run.roleId.substring(FQ_VOICE_POOL_PREFIX.length));
+        if (poolEngine !== null) {
+          return poolEngine;
+        }
+      } else {
+        const role: FqVoiceRole | null = cast.findRole(run.roleId);
+        if (role !== null && role.engineId.length > 0) {
+          const engine: FqHttpTtsEngine | null = this.validHttpEngine(role.engineId);
+          if (engine !== null) {
+            return engine;
+          }
         }
       }
     }

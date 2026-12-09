@@ -1,7 +1,7 @@
 /**
  * 分角色朗读方案页（离线朗读-分角色朗读入口）：
  * - 方案列表：点选全局生效（radio），右侧箭头展开手风琴编辑区
- *   （旁白引擎、角色绑定引擎、添加角色），长按弹菜单重命名/删除；
+ *   （旁白引擎、角色绑定引擎、添加角色），长按弹菜单重命名/未指定角色随机音色/删除；
  * - AI 说话人识别：OpenAI 兼容接口地址/模型/密钥配置（全局共享）；
  * - 说明卡片。
  */
@@ -15,10 +15,11 @@ import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
-import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceRole,
-  FQ_VOICE_CAST_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_NAME_MAX } from '../../core/FqVoiceCast';
+import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoicePoolItem, FqVoiceRole,
+  FQ_VOICE_CAST_MAX, FQ_VOICE_POOL_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_NAME_MAX } from '../../core/FqVoiceCast';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
+import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqTtsPreviewPlayer } from './TtsEnginesPage';
@@ -27,6 +28,24 @@ import { FqTtsPreviewPlayer } from './TtsEnginesPage';
 const FQ_CASTS_TOP_INSET: number = 56;
 /** 行内分割线左侧避让：行 padding 14 + 头像 34 + 间距 12。 */
 const FQ_CASTS_ROW_DIVIDER_INSET: number = 60;
+
+/** 随机音色池 sheet 行快照（引擎 + 池内状态）。 */
+class FqVoicePoolRow {
+  readonly engineId: string;
+  readonly name: string;
+  readonly enabled: boolean;
+  readonly inPool: boolean;
+  readonly gender: string;
+
+  constructor(engineId: string, name: string, enabled: boolean, inPool: boolean,
+    gender: string) {
+    this.engineId = engineId;
+    this.name = name;
+    this.enabled = enabled;
+    this.inPool = inPool;
+    this.gender = gender;
+  }
+}
 
 @ComponentV2
 export struct VoiceCastsPage {
@@ -41,6 +60,12 @@ export struct VoiceCastsPage {
   @Local expandedCastId: string = '';
   /** 正在试听的角色 key（castId_roleId，'' 无）。 */
   @Local previewingKey: string = '';
+  /** 随机音色池 sheet 可见性。 */
+  @Local poolSheetVisible: boolean = false;
+  /** 池 sheet 打开中的方案 id（'' 无）。 */
+  private poolSheetCastId: string = '';
+  /** 池 sheet 行快照（每次改动重建，驱动 sheet 刷新）。 */
+  @Local poolRowList: FqVoicePoolRow[] = [];
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
 
   aboutToAppear(): void {
@@ -92,6 +117,10 @@ export struct VoiceCastsPage {
       .edgeEffect(EdgeEffect.Spring)
       .contentStartOffset(appState.topRect + FQ_CASTS_TOP_INSET)
       .contentEndOffset(appState.bottomRect + 24)
+      .bindSheet(this.poolSheetVisible, this.PoolSheetBuilder(),
+        FqSheetOptions((): void => {
+          this.closePoolSheet();
+        }, 540))
     }
   }
 
@@ -400,6 +429,7 @@ export struct VoiceCastsPage {
     Column({ space: 8 }) {
       this.NoteText('分角色朗读：为方案配置旁白与角色朗读引擎，选中方案后离线朗读按说话人切换音色。引号内的对白由角色音色朗读，引导语与叙述由旁白朗读；角色名需与正文中人名一致（如「林枫」），识别「林枫说道」「林枫：」等模式，独立成段的引号对白会联系上下文（前后说话人、对话轮替）自动归属。')
       this.NoteText('角色性别：长按角色设置性别后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
+      this.NoteText('未指定角色随机音色：长按方案配置音色池后，未识别到角色的对白从池内引擎随机挑选音色朗读；引擎可设男/女标签，按「他说/她说」性别提示就近匹配。')
       this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
       this.NoteText('AI 说话人识别（可选）：配置 OpenAI 兼容接口后逐段识别对白说话人，对话密集的小说识别更准；未配置或识别失败自动回退规则匹配。接口地址填到 /v1 层级，如 https://api.example.com/v1。')
     }
@@ -572,6 +602,13 @@ export struct VoiceCastsPage {
       this.renameCast(cast);
     };
     items.push(renameItem);
+    const poolItem: FqMenuItem = new FqMenuItem();
+    poolItem.label = '未指定角色随机音色';
+    poolItem.icon = $r('sys.symbol.waveform');
+    poolItem.onAction = (): void => {
+      this.openPoolSheet(cast);
+    };
+    items.push(poolItem);
     const deleteItem: FqMenuItem = new FqMenuItem();
     deleteItem.label = '删除';
     deleteItem.icon = $r('sys.symbol.trash');
@@ -602,6 +639,215 @@ export struct VoiceCastsPage {
         FqVoiceCastStore.remove(cast.id);
         this.getUIContext().getPromptAction().showToast({ message: '已删除', duration: 1000 });
       });
+  }
+
+  /** 随机音色池配置半模态（引擎多选 + 性别标签，改动即存实时生效）。 */
+  @Builder
+  private PoolSheetBuilder() {
+    CommonSheet({
+      sheetTitle: '未指定角色随机音色',
+      showClose: true,
+      closeClick: (): void => {
+        this.closePoolSheet();
+      },
+    }) {
+      this.PoolSheetContent()
+    }
+  }
+
+  @Builder
+  private PoolSheetContent() {
+    Column() {
+      Text(this.poolSheetHint())
+        .fontSize(12)
+        .fontColor($r('sys.color.font_secondary'))
+        .lineHeight(18)
+        .padding({ left: 20, right: 20, top: 2 })
+      List({ space: 2 }) {
+        ForEach(this.poolRowList, (row: FqVoicePoolRow) => {
+          ListItem() {
+            this.PoolEngineRow(row)
+          }
+        }, (row: FqVoicePoolRow) =>
+          `pool_${row.engineId}_${row.inPool ? 1 : 0}_${row.gender}_${row.enabled ? 1 : 0}`)
+        if (this.poolRowList.length === 0) {
+          ListItem() {
+            Text('暂无启用的朗读引擎，请先在 TTS 引擎页添加并启用')
+              .fontSize(12)
+              .fontColor($r('sys.color.font_tertiary'))
+              .width('100%')
+              .textAlign(TextAlign.Center)
+              .padding({ top: 24, bottom: 24 })
+          }
+        }
+      }
+      .width('100%')
+      .layoutWeight(1)
+      .padding({ left: 12, right: 12, top: 8, bottom: 8 })
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+    .width('100%')
+    .height('100%')
+  }
+
+  /** 池内引擎行：勾选圈 + 引擎名 + 性别 chip（点行勾选/移除，点 chip 循环性别）。 */
+  @Builder
+  private PoolEngineRow(row: FqVoicePoolRow) {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.circle'))
+          .fontSize(21)
+          .fontColor([$r('sys.color.icon_tertiary')])
+        if (row.inPool) {
+          SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+            .fontSize(21)
+            .fontColor([appState.accentColor])
+        }
+      }
+      Text(row.name)
+        .fontSize(14)
+        .fontColor($r('sys.color.font_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .layoutWeight(1)
+      if (row.inPool) {
+        Text(this.poolGenderLabel(row.gender))
+          .fontSize(11)
+          .fontColor(appState.accentColor)
+          .padding({ left: 9, right: 9, top: 3, bottom: 3 })
+          .borderRadius(10)
+          .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
+          .onClick((): void => {
+            this.cyclePoolGender(row.engineId);
+          })
+      }
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .borderRadius(12)
+    .alignItems(VerticalAlign.Center)
+    .onClick((): void => {
+      this.togglePoolEngine(row.engineId);
+    })
+  }
+
+  /** sheet 打开时池配置说明文案。 */
+  private poolSheetHint(): string {
+    const cast: FqVoiceCast | null = this.poolSheetCast();
+    const count: number = cast === null ? 0 : cast.pool.length;
+    return `未识别到角色的对白将从勾选的引擎中随机挑选音色朗读（当前 ${count} 个）；`
+      + '为引擎设置性别标签后，「他说/她说」引导的对白优先使用对应性别的引擎，无法分辨时全池随机。';
+  }
+
+  private openPoolSheet(cast: FqVoiceCast): void {
+    this.poolSheetCastId = cast.id;
+    this.rebuildPoolRows();
+    this.poolSheetVisible = true;
+  }
+
+  private closePoolSheet(): void {
+    this.poolSheetVisible = false;
+    this.poolSheetCastId = '';
+    this.poolRowList = [];
+  }
+
+  private poolSheetCast(): FqVoiceCast | null {
+    if (this.poolSheetCastId.length === 0) {
+      return null;
+    }
+    return FqVoiceCastStore.byId(this.poolSheetCastId);
+  }
+
+  /** 重建池 sheet 行快照：启用引擎全列（含池内状态）+ 池内停用/已删引擎行。 */
+  private rebuildPoolRows(): void {
+    const cast: FqVoiceCast | null = this.poolSheetCast();
+    const rows: FqVoicePoolRow[] = [];
+    if (cast !== null) {
+      for (const engine of FqTtsEngineStore.all()) {
+        if (!engine.enabled) {
+          continue;
+        }
+        let inPool: boolean = false;
+        let gender: string = '';
+        for (const item of cast.pool) {
+          if (item.engineId === engine.id) {
+            inPool = true;
+            gender = item.gender;
+            break;
+          }
+        }
+        rows.push(new FqVoicePoolRow(engine.id, engine.name, true, inPool, gender));
+      }
+      for (const item of cast.pool) {
+        const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
+        if (engine !== null && engine.enabled) {
+          continue;
+        }
+        const label: string = engine === null ? '已删除引擎' : `${engine.name}（未启用）`;
+        rows.push(new FqVoicePoolRow(item.engineId, label, false, true, item.gender));
+      }
+    }
+    this.poolRowList = rows;
+  }
+
+  /** 点行切换池内成员（池内停用/已删引擎仅剩移除路径）。 */
+  private togglePoolEngine(engineId: string): void {
+    const cast: FqVoiceCast | null = this.poolSheetCast();
+    if (cast === null) {
+      return;
+    }
+    const next: FqVoicePoolItem[] = [];
+    let found: boolean = false;
+    for (const item of cast.pool) {
+      if (item.engineId === engineId) {
+        found = true;
+      } else {
+        next.push(item);
+      }
+    }
+    if (!found) {
+      if (next.length >= FQ_VOICE_POOL_MAX) {
+        this.getUIContext().getPromptAction()
+          .showToast({ message: '音色池数量已达上限', duration: 1200 });
+        return;
+      }
+      next.push(new FqVoicePoolItem(engineId, ''));
+    }
+    cast.pool = next;
+    this.saveCast(cast);
+    this.rebuildPoolRows();
+  }
+
+  /** 点 chip 循环性别标签：未设置 → 男 → 女 → 未设置。 */
+  private cyclePoolGender(engineId: string): void {
+    const cast: FqVoiceCast | null = this.poolSheetCast();
+    if (cast === null) {
+      return;
+    }
+    const next: FqVoicePoolItem[] = [];
+    for (const item of cast.pool) {
+      if (item.engineId === engineId) {
+        const gender: string = item.gender === '' ? 'male'
+          : (item.gender === 'male' ? 'female' : '');
+        next.push(new FqVoicePoolItem(item.engineId, gender));
+      } else {
+        next.push(item);
+      }
+    }
+    cast.pool = next;
+    this.saveCast(cast);
+    this.rebuildPoolRows();
+  }
+
+  private poolGenderLabel(gender: string): string {
+    if (gender === 'male') {
+      return '男';
+    }
+    if (gender === 'female') {
+      return '女';
+    }
+    return '未设置';
   }
 
   /** 旁白引擎菜单：跟随全局 + 引擎列表。 */

@@ -26,7 +26,7 @@ import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId } from '
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 import { FqVoiceAiConfig, FqVoiceCast, FqVoiceCastStore, FQ_VOICE_AI_URL_MAX,
   FQ_VOICE_AI_KEY_MAX, FQ_VOICE_AI_MODEL_MAX, FQ_VOICE_CAST_MAX, FQ_VOICE_ID_MAX,
-  FQ_VOICE_NAME_MAX, FQ_VOICE_ROLE_MAX } from './FqVoiceCast';
+  FQ_VOICE_NAME_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_POOL_MAX } from './FqVoiceCast';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
 /** 备份格式版本：v2 起包含应用设置段（外观/阅读偏好）；decode 兼容 v1（无设置段）。 */
@@ -234,6 +234,21 @@ function fqBackupParseVoiceCast(rec: Record<string, Object>): FqVoiceCast | null
       if (fqStr(roleRec, 'id').length > FQ_VOICE_ID_MAX
         || fqStr(roleRec, 'name').length > FQ_VOICE_NAME_MAX
         || fqStr(roleRec, 'engineId').length > FQ_VOICE_ID_MAX) {
+        return null;
+      }
+    }
+  }
+  const poolRaw: Object[] | null = fqAsArray(rec['pool']);
+  if (poolRaw !== null) {
+    if (poolRaw.length > FQ_VOICE_POOL_MAX) {
+      return null;
+    }
+    for (const poolItem of poolRaw) {
+      const poolRec: Record<string, Object> | null = fqAsRecord(poolItem);
+      if (poolRec === null) {
+        continue;
+      }
+      if (fqStr(poolRec, 'engineId').length > FQ_VOICE_ID_MAX) {
         return null;
       }
     }
