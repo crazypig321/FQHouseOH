@@ -59,6 +59,9 @@ const FQ_RATES: number[] = [0.75, 1, 1.25, 1.5, 1.75, 2];
 /** 定时分钟档（对齐 fqapp -1/15/30/60）。 */
 const FQ_SLEEP_MINUTES: number[] = [15, 30, 60];
 
+/** 音色条分角色朗读 chip id 前缀（与引擎/系统音色 id 区分）。 */
+const FQ_TTS_CAST_CHIP_PREFIX: string = 'cast:';
+
 /** 听书页半模态种类（单 bindSheet 内切换内容，规避同节点多 bindSheet 互斥闪关）。 */
 enum FqListenSheetKind {
   none = 0,
@@ -698,8 +701,13 @@ export struct ListenPage {
     })
     .onClick((): void => {
       if (fqAudioSession.ttsMode) {
-        if (this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
-          // 音色条与声音面板三模式互斥：选引擎自动关闭分角色朗读
+        if (tone.id.startsWith(FQ_TTS_CAST_CHIP_PREFIX)) {
+          // 分角色朗读 chip 已是当前模式：再点无动作（与方案行一致）
+          return;
+        }
+        if (this.activeCastChip() !== null
+          || this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
+          // 音色条与声音面板三模式互斥：点选引擎 chip 自动关闭分角色朗读
           if (FqAppSettingsStore.getTtsCastId().length > 0) {
             fqAudioSession.selectTtsCast('');
           }
@@ -723,7 +731,8 @@ export struct ListenPage {
     Row({ space: 12 }) {
       Column({ space: 4 }) {
         Row({ space: 4 }) {
-          Text(fqAudioSession.ttsMode ? '文字朗读'
+          Text(fqAudioSession.ttsMode
+            ? (this.activeCastChip() !== null ? '分角色朗读' : '文字朗读')
             : (fqAudioSession.hasFixedTone ? '真人讲书' : '智能朗读'))
             .fontSize(15)
             .fontWeight(FontWeight.Bold)
@@ -1863,6 +1872,15 @@ export struct ListenPage {
   /** 音色条显示列表（保持原始顺序，滚动定位到选中项）。 */
   private toneChips(): FqAudioTone[] {
     if (fqAudioSession.ttsMode) {
+      const castChip: FqAudioTone | null = this.activeCastChip();
+      if (castChip !== null) {
+        // 分角色朗读启用：分角色 chip 置顶选中，后接引擎 chip（点选切回单引擎）
+        const chips: FqAudioTone[] = [castChip];
+        for (const chip of this.ttsEngineChips()) {
+          chips.push(chip);
+        }
+        return chips;
+      }
       if (this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
         return this.ttsEngineChips();
       }
@@ -1870,6 +1888,24 @@ export struct ListenPage {
     }
     return fqAudioSession.hasFixedTone
       ? fqAudioSession.toneSet.narratorTones : fqAudioSession.toneSet.ttsTones;
+  }
+
+  /** 分角色朗读启用时音色条置顶 chip（未启用/方案已删返回 null）。
+   *  读版本号建立方案选中切换的刷新依赖。 */
+  private activeCastChip(): FqAudioTone | null {
+    if (this.storeBus.voiceCastVersion < 0) {
+      return null;
+    }
+    const castId: string = FqAppSettingsStore.getTtsCastId();
+    if (castId.length === 0) {
+      return null;
+    }
+    const cast: FqVoiceCast | null = FqVoiceCastStore.byId(castId);
+    if (cast === null) {
+      return null;
+    }
+    return new FqAudioTone(`${FQ_TTS_CAST_CHIP_PREFIX}${cast.id}`, cast.name,
+      '分角色朗读', '', '', false);
   }
 
   /** 当前生效朗读引擎 id（未选/停用/不存在回退系统）。 */
@@ -1974,6 +2010,10 @@ export struct ListenPage {
 
   private toneChipSelected(tone: FqAudioTone): boolean {
     if (fqAudioSession.ttsMode) {
+      if (this.activeCastChip() !== null) {
+        // 分角色朗读启用：仅分角色 chip 选中，引擎 chip 不显示选中（与声音面板一致）
+        return tone.id === `${FQ_TTS_CAST_CHIP_PREFIX}${FqAppSettingsStore.getTtsCastId()}`;
+      }
       if (this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
         return tone.id === this.activeTtsEngineId();
       }
