@@ -4381,8 +4381,8 @@ export struct ReaderPage {
       });
   }
 
-  /** 标题栏单击：进本书详情页（本地导入书无详情不响应；书旗/七猫剥前缀走对应详情链路；
-   *  栈顶下一层已是同书详情页时直接返回，避免重复压栈——PlayerPage 作品详情同款）。 */
+  /** 标题栏单击：进本书详情页（覆盖进入，阅读↔详情来回切换不叠栈；本地导入书无详情不响应；
+   *  书旗/七猫剥前缀走对应详情链路；栈顶下一层已是同书详情页时直接返回，避免重复压栈）。 */
   private openDetailFromTitle(): void {
     if (FqLocalBookStore.isLocalBookId(this.bookId)) {
       return;
@@ -4402,7 +4402,7 @@ export struct ReaderPage {
     DetailNavParams.cover = this.readerCover;
     DetailNavParams.shuqi = shuqi;
     DetailNavParams.qimao = qimao;
-    NavPathUtils.push(ROUTE_DETAIL);
+    NavPathUtils.replace(ROUTE_DETAIL);
   }
 
   /** 目录半模态：公共 FqCatalogSheet（搜索/排序/定位/进度自理）。 */

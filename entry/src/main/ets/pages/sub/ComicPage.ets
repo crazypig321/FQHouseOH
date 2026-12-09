@@ -2015,7 +2015,8 @@ export struct ComicPage {
       });
   }
 
-  /** 标题栏单击：进本漫画详情页（栈顶下一层已是同漫画详情页时直接返回，避免重复压栈）。 */
+  /** 标题栏单击：进本漫画详情页（覆盖进入，漫画↔详情来回切换不叠栈；
+   *  栈顶下一层已是同漫画详情页时直接返回，避免重复压栈）。 */
   private openDetailFromTitle(): void {
     const names: string[] = appState.pageInfos.getAllPathName();
     if (names.length >= 2 && names[names.length - 2] === ROUTE_DETAIL && DetailNavParams.id === this.bookId) {
@@ -2028,7 +2029,7 @@ export struct ComicPage {
     DetailNavParams.cover = this.bookCover;
     DetailNavParams.shuqi = false;
     DetailNavParams.qimao = false;
-    NavPathUtils.push(ROUTE_DETAIL);
+    NavPathUtils.replace(ROUTE_DETAIL);
   }
 
   /** 漫评半模态：公共 FqCommentSheet（首拉 Loading / 错误重试 / 空态 / 分页列表）。 */
@@ -2074,7 +2075,7 @@ export struct ComicPage {
       itemLabel: '话',
       manageClick: (): void => {
         this.closeCacheSheet();
-        NavPathUtils.push(ROUTE_CACHED_COMICS);
+        NavPathUtils.replace(ROUTE_CACHED_COMICS);
       },
       closeClick: (): void => {
         this.closeCacheSheet();
