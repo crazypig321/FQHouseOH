@@ -359,6 +359,47 @@ export function FqTitleBarTwoMenusOptions(mainTitle: ResourceStr,
 }
 
 /**
+ * 三自定义菜单标题栏配置（右上角需要三个图标菜单的场景，如 TTS 引擎页）：
+ * 标题 + 右上角三个自定义图标菜单（first 在前、third 在后）。
+ */
+export function FqTitleBarThreeMenusOptions(mainTitle: ResourceStr,
+  firstIcon: Resource, firstLabel: string, firstAction: () => void,
+  secondIcon: Resource, secondLabel: string, secondAction: () => void,
+  thirdIcon: Resource, thirdLabel: string, thirdAction: () => void,
+  subTitle?: ResourceStr): TitleBarContentOptions {
+  const title: HdsNavigationTitle = {
+    mainTitle: mainTitle,
+  };
+  if (subTitle !== undefined) {
+    title.subTitle = subTitle;
+  }
+  const menus: HdsNavigationMenuItemOptions[] = [{
+    content: {
+      icon: firstIcon,
+      label: firstLabel,
+      action: firstAction,
+    },
+  }, {
+    content: {
+      icon: secondIcon,
+      label: secondLabel,
+      action: secondAction,
+    },
+  }, {
+    content: {
+      icon: thirdIcon,
+      label: thirdLabel,
+      action: thirdAction,
+    },
+  }];
+  const content: TitleBarContentOptions = {
+    title: title,
+    menu: { value: fqWrapHdsMenuActions(menus) },
+  };
+  return content;
+}
+
+/**
  * HDS 标题栏内容配置（样式统一由 view/CommonNav 的 CommonNav 提供）：
  * 标题 + 书架（onShelf，shelfActive 控制实心图标）/刷新（onRefresh）/
  * 搜索（showSearch）/排行（showRank）菜单 + 可选分类（onCategory，

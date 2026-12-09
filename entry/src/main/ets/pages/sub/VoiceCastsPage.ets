@@ -382,7 +382,7 @@ export struct VoiceCastsPage {
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         SymbolGlyph($r('sys.symbol.chevron_right'))
           .fontSize(12)
-          .fontColor([$r('sys.color.icon_tertiary']])
+          .fontColor([$r('sys.color.icon_tertiary')])
       }
       .width('100%')
       .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 10 })
@@ -425,13 +425,12 @@ export struct VoiceCastsPage {
             .fontColor($r('sys.color.font_secondary'))
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(12)
-            .fontColor([$r('sys.color.icon_tertiary')])
-        }
-        .width('100%')
-        .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 10 })
-        .alignItems(VerticalAlign.Center)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 10 })
         .id(`cast_role_${cast.id}_${role.id}`)
         .onClick((): void => {
           this.openRoleEngineMenu(cast, role);

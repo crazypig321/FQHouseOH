@@ -14,7 +14,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
-import { FqTitleBarTwoMenusOptions, ROUTE_VOICE_CASTS } from '../../model/FqNavModels';
+import { FqTitleBarThreeMenusOptions, ROUTE_VOICE_CASTS } from '../../model/FqNavModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession, FqAudioSession } from '../../core/FqAudioSession';
@@ -159,13 +159,16 @@ export struct TtsEnginesPage {
   build() {
     CommonNav({
       // 批量模式标题显示已选数（标题文本可实时刷新；菜单图标静态，规避 HDS 挂载期冻结）
-      titleBarOp: FqTitleBarTwoMenusOptions(
+      titleBarOp: FqTitleBarThreeMenusOptions(
         this.batchMode ? `已选 ${this.selectedEngineIds.length} 项` : 'TTS 引擎',
         $r('sys.symbol.plus'), 'import', (): void => {
           this.openImportMenu(TTS_IMPORT_TITLE_ANCHOR_ID);
         },
         $r('sys.symbol.list_bullet'), 'batch', (): void => {
           this.toggleBatchMode();
+        },
+        $r('sys.symbol.person_badge_waveform'), 'cast', (): void => {
+          NavPathUtils.push(ROUTE_VOICE_CASTS);
         }),
       scroller: this.scroller,
       // 批量模式中返回先退出批量，再次返回才退出页面
