@@ -28,6 +28,8 @@ export class FqStoreBus {
   @Trace shelfGroupVersion: number = 0;
   /** TTS 引擎列表数据版本（FqTtsEngineStore 每次变更 +1）。 */
   @Trace ttsEngineVersion: number = 0;
+  /** 分角色朗读方案数据版本（FqVoiceCastStore 每次变更 +1）。 */
+  @Trace voiceCastVersion: number = 0;
 }
 
 export const fqStoreBus: FqStoreBus = new FqStoreBus();

@@ -24,6 +24,9 @@ import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId } from './FqHttpTts';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
+import { FqVoiceAiConfig, FqVoiceCast, FqVoiceCastStore, FQ_VOICE_AI_URL_MAX,
+  FQ_VOICE_AI_KEY_MAX, FQ_VOICE_AI_MODEL_MAX, FQ_VOICE_CAST_MAX, FQ_VOICE_ID_MAX,
+  FQ_VOICE_NAME_MAX, FQ_VOICE_ROLE_MAX } from './FqVoiceCast';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
 /** 备份格式版本：v2 起包含应用设置段（外观/阅读偏好）；decode 兼容 v1（无设置段）。 */
@@ -205,6 +208,53 @@ function fqBackupParseTtsEngine(rec: Record<string, Object>): FqHttpTtsEngine | 
     }
   }
   return FqHttpTtsEngine.fromRecord(rec);
+}
+
+/**
+ * 备份内分角色朗读方案条目校验（范围/类型与 FqVoiceCast.fromRecord 钳制一致）。
+ * 无效条目返回 null（跳过该条，不阻断整份恢复）。
+ */
+function fqBackupParseVoiceCast(rec: Record<string, Object>): FqVoiceCast | null {
+  const id: string = fqStr(rec, 'id').trim();
+  if (id.length === 0 || id.length > FQ_VOICE_ID_MAX
+    || fqStr(rec, 'name').length > FQ_VOICE_NAME_MAX
+    || fqStr(rec, 'narratorEngineId').length > FQ_VOICE_ID_MAX) {
+    return null;
+  }
+  const rolesRaw: Object[] | null = fqAsArray(rec['roles']);
+  if (rolesRaw !== null) {
+    if (rolesRaw.length > FQ_VOICE_ROLE_MAX) {
+      return null;
+    }
+    for (const roleItem of rolesRaw) {
+      const roleRec: Record<string, Object> | null = fqAsRecord(roleItem);
+      if (roleRec === null) {
+        continue;
+      }
+      if (fqStr(roleRec, 'id').length > FQ_VOICE_ID_MAX
+        || fqStr(roleRec, 'name').length > FQ_VOICE_NAME_MAX
+        || fqStr(roleRec, 'engineId').length > FQ_VOICE_ID_MAX) {
+        return null;
+      }
+    }
+  }
+  return FqVoiceCast.fromRecord(rec);
+}
+
+/** 备份内 AI 说话人识别配置校验（范围/类型与 FqVoiceAiConfig 钳制一致；无效返回 null 跳过该段）。 */
+function fqBackupParseVoiceAi(rec: Record<string, Object>): FqVoiceAiConfig | null {
+  const baseUrl: string = fqStr(rec, 'baseUrl');
+  const apiKey: string = fqStr(rec, 'apiKey');
+  const model: string = fqStr(rec, 'model');
+  if (baseUrl.length > FQ_VOICE_AI_URL_MAX
+    || apiKey.length > FQ_VOICE_AI_KEY_MAX
+    || model.length > FQ_VOICE_AI_MODEL_MAX) {
+    return null;
+  }
+  if (baseUrl.length > 0 && !(baseUrl.startsWith('http://') || baseUrl.startsWith('https://'))) {
+    return null;
+  }
+  return new FqVoiceAiConfig(baseUrl, apiKey, model);
 }
 
 /** 已看剧集续播进度内的整剧百分比（书架角标）：旧备份缺省 -1；非法值报错。 */
@@ -463,6 +513,8 @@ export class FqBackupPlaybackSettings {
   readonly videoCrossSeasonNext: boolean | null;
   /** 朗读引擎 id（'system' 或引擎 id；null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly ttsEngineId: string | null;
+  /** 分角色朗读方案 id（'' = 关闭分角色朗读；null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  readonly ttsCastId: string | null;
 
   constructor(danmakuAlphaPercent: number, danmakuSpeedTier: number, danmakuLineCount: number,
     danmakuLineSpaceTier: number, danmakuSizeTier: number, danmakuBgTransparent: boolean,
@@ -471,7 +523,7 @@ export class FqBackupPlaybackSettings {
     videoFanqieOnly: boolean | null = null, videoHgSignSdk: boolean | null = null,
     videoDanmakuOn: boolean | null = null, videoPlaybackRate: number | null = null,
     videoFillScreen: boolean | null = null, videoCrossSeasonNext: boolean | null = null,
-    ttsEngineId: string | null = null) {
+    ttsEngineId: string | null = null, ttsCastId: string | null = null) {
     this.danmakuAlphaPercent = danmakuAlphaPercent;
     this.danmakuSpeedTier = danmakuSpeedTier;
     this.danmakuLineCount = danmakuLineCount;
@@ -492,6 +544,7 @@ export class FqBackupPlaybackSettings {
     this.videoFillScreen = videoFillScreen;
     this.videoCrossSeasonNext = videoCrossSeasonNext;
     this.ttsEngineId = ttsEngineId;
+    this.ttsCastId = ttsCastId;
   }
 }
 
@@ -644,6 +697,10 @@ export class FqLibraryBackupData {
   readonly bookmarks: FqBackupBookmark[] | null;
   /** TTS 引擎段（旧备份无此段时为 null，恢复时按 id 合并）。 */
   readonly ttsEngines: FqHttpTtsEngine[] | null;
+  /** 分角色朗读方案段（旧备份无此段时为 null，恢复时按 id 合并）。 */
+  readonly voiceCasts: FqVoiceCast[] | null;
+  /** AI 说话人识别配置段（旧备份无此段时为 null，恢复时整体应用）。 */
+  readonly voiceCastAi: FqVoiceAiConfig | null;
 
   constructor(createdAt: number, appVersion: string, shelf: FqShelfItem[],
     browse: FqBrowseItem[], listen: FqListenRecord[], watched: FqBackupWatched[],
@@ -651,7 +708,9 @@ export class FqLibraryBackupData {
     settings: FqBackupAppSettings | null, groups: FqBackupShelfGroup[] | null = null,
     watchHistory: FqWatchHistoryRecord[] | null = null,
     bookmarks: FqBackupBookmark[] | null = null,
-    ttsEngines: FqHttpTtsEngine[] | null = null) {
+    ttsEngines: FqHttpTtsEngine[] | null = null,
+    voiceCasts: FqVoiceCast[] | null = null,
+    voiceCastAi: FqVoiceAiConfig | null = null) {
     this.createdAt = createdAt;
     this.appVersion = appVersion;
     this.shelf = shelf;
@@ -665,6 +724,8 @@ export class FqLibraryBackupData {
     this.watchHistory = watchHistory;
     this.bookmarks = bookmarks;
     this.ttsEngines = ttsEngines;
+    this.voiceCasts = voiceCasts;
+    this.voiceCastAi = voiceCastAi;
   }
 
   /** 已看集总数（预览统计用）。 */
@@ -844,7 +905,8 @@ export class FqLibraryBackup {
       FqAppSettingsStore.getVideoPlaybackRate(),
       FqAppSettingsStore.isVideoFillScreen(),
       FqAppSettingsStore.isVideoCrossSeasonNext(),
-      FqAppSettingsStore.getTtsEngineId());
+      FqAppSettingsStore.getTtsEngineId(),
+      FqAppSettingsStore.getTtsCastId());
     const settings: FqBackupAppSettings = new FqBackupAppSettings(
       FqAppSettingsStore.getThemeMode(),
       FqAppSettingsStore.getThemeColor(),
@@ -927,9 +989,16 @@ export class FqLibraryBackup {
       }
       ttsEngines.push(engine);
     }
+    // 分角色朗读方案段：全量方案（恢复按 id 合并，备份覆盖同 id）。
+    const voiceCasts: FqVoiceCast[] = [];
+    for (const cast of FqVoiceCastStore.all()) {
+      voiceCasts.push(cast);
+    }
+    // AI 说话人识别配置段（全局共享；随方案段一起备份）。
+    const voiceCastAi: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     return new FqLibraryBackupData(Date.now(), FqLibraryBackup.appVersion(),
       shelf, browse, listen, watched, reader, excluded, settings, groups, watchHistory,
-      bookmarks, ttsEngines);
+      bookmarks, ttsEngines, voiceCasts, voiceCastAi);
   }
 
   /** 序列化为备份 JSON 文本（体积超限抛错）。 */
@@ -1211,6 +1280,10 @@ export class FqLibraryBackup {
         if (data.settings.playback.ttsEngineId !== null) {
           playback['ttsEngineId'] = data.settings.playback.ttsEngineId;
         }
+        // 分角色朗读方案（旧备份无此字段跳过；'' = 关闭分角色朗读）
+        if (data.settings.playback.ttsCastId !== null) {
+          playback['ttsCastId'] = data.settings.playback.ttsCastId;
+        }
         settings['playback'] = playback;
       }
       root['settings'] = settings;
@@ -1222,6 +1295,18 @@ export class FqLibraryBackup {
         ttsEngines.push(engine.toRecord());
       }
       root['ttsEngines'] = ttsEngines;
+    }
+    // 分角色朗读方案段（旧备份无此段）
+    if (data.voiceCasts !== null) {
+      const voiceCasts: Object[] = [];
+      for (const cast of data.voiceCasts) {
+        voiceCasts.push(cast.toRecord());
+      }
+      root['voiceCasts'] = voiceCasts;
+    }
+    // AI 说话人识别配置段（旧备份无此段）
+    if (data.voiceCastAi !== null) {
+      root['voiceCastAi'] = data.voiceCastAi.toRecord();
     }
     const text: string = JSON.stringify(root);
     if (fqBackupUtf8Length(text) > FQ_BACKUP_MAX_BYTES) {
@@ -1821,6 +1906,16 @@ export class FqLibraryBackup {
           }
           pbTtsEngineId = pbEngineId.length > 0 ? pbEngineId : null;
         }
+        // 分角色朗读方案 id（旧备份无此字段为 null，恢复时跳过不重置本机；
+        // '' 是合法值 = 关闭分角色朗读）
+        let pbTtsCastId: string | null = null;
+        if (pbRec['ttsCastId'] !== undefined) {
+          const pbCastId: string = fqBackupCheckText(pbRec, 'ttsCastId').trim();
+          if (pbCastId.length > FQ_VOICE_ID_MAX) {
+            throw new Error('备份字段 ttsCastId 无效');
+          }
+          pbTtsCastId = pbCastId;
+        }
         playback = new FqBackupPlaybackSettings(pbAlpha, pbSpeed, pbLines, pbSpace, pbSize,
           fqBackupCheckBool(pbRec, 'danmakuBgTransparent'),
           fqBackupCheckBool(pbRec, 'videoHwdec'),
@@ -1836,7 +1931,8 @@ export class FqLibraryBackup {
           pbPlaybackRate,
           pbFillScreen,
           pbCrossSeason,
-          pbTtsEngineId);
+          pbTtsEngineId,
+          pbTtsCastId);
       }
       // 旧备份（v1/v2）主题档位迁移：2=夜间→3，3=自定义→4；v3 备份已是新档位。
       let readerThemeIndex: number =
@@ -1910,8 +2006,40 @@ export class FqLibraryBackup {
       }
       ttsEngines = engines;
     }
+    // 分角色朗读方案段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
+    let voiceCasts: FqVoiceCast[] | null = null;
+    if (root['voiceCasts'] !== undefined) {
+      const castRecs: Object[] = fqBackupCheckList(root['voiceCasts']);
+      if (castRecs.length > FQ_VOICE_CAST_MAX) {
+        throw new Error('备份分角色朗读方案数量超限');
+      }
+      const casts: FqVoiceCast[] = [];
+      const seenCastIds: Set<string> = new Set<string>();
+      for (const value of castRecs) {
+        const rec: Record<string, Object> | null = fqAsRecord(value);
+        if (rec === null) {
+          continue;
+        }
+        const cast: FqVoiceCast | null = fqBackupParseVoiceCast(rec);
+        if (cast === null || seenCastIds.has(cast.id)) {
+          continue;
+        }
+        seenCastIds.add(cast.id);
+        casts.push(cast);
+      }
+      voiceCasts = casts;
+    }
+    // AI 说话人识别配置段（旧备份无此段为 null；无效配置置 null 跳过不重置本机）
+    let voiceCastAi: FqVoiceAiConfig | null = null;
+    if (root['voiceCastAi'] !== undefined) {
+      const aiRec: Record<string, Object> | null = fqAsRecord(root['voiceCastAi']);
+      if (aiRec !== null) {
+        voiceCastAi = fqBackupParseVoiceAi(aiRec);
+      }
+    }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
-      watched, reader, excluded, settings, groups, watchHistory, bookmarks, ttsEngines);
+      watched, reader, excluded, settings, groups, watchHistory, bookmarks, ttsEngines,
+      voiceCasts, voiceCastAi);
   }
 
   /** 合并恢复到本机（只补缺失，绝不覆盖本机已有记录）。 */
@@ -1999,6 +2127,14 @@ export class FqLibraryBackup {
     if (data.ttsEngines !== null && data.ttsEngines.length > 0) {
       FqTtsEngineStore.mergeEngines(data.ttsEngines);
     }
+    // 分角色朗读方案段（旧备份无此段跳过）：按 id 合并（备份覆盖同 id，新方案追加）。
+    if (data.voiceCasts !== null && data.voiceCasts.length > 0) {
+      FqVoiceCastStore.mergeCasts(data.voiceCasts);
+    }
+    // AI 说话人识别配置段（旧备份无此段跳过；无效段解码时已置 null，不重置本机配置）。
+    if (data.voiceCastAi !== null) {
+      FqVoiceCastStore.setAiConfig(data.voiceCastAi);
+    }
     let settingsApplied: boolean = false;
     let playbackApplied: boolean = false;
     if (data.settings !== null) {
@@ -2064,6 +2200,14 @@ export class FqLibraryBackup {
           if (playback.ttsEngineId === FQ_TTS_SYSTEM_ENGINE_ID
             || FqTtsEngineStore.byId(playback.ttsEngineId) !== null) {
             FqAppSettingsStore.setTtsEngineId(playback.ttsEngineId);
+          }
+        }
+        // 分角色朗读方案（旧备份无此字段跳过；'' = 关闭；
+        // 目标方案须已存在（含方案段合并结果）才应用，否则保持本机已有选择）
+        if (playback.ttsCastId !== null) {
+          if (playback.ttsCastId.length === 0
+            || FqVoiceCastStore.byId(playback.ttsCastId) !== null) {
+            FqAppSettingsStore.setTtsCastId(playback.ttsCastId);
           }
         }
         playbackApplied = true;

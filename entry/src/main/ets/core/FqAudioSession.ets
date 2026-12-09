@@ -53,6 +53,8 @@ import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../model/FqShuqiM
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../model/FqQimaoModels';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
+import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAnnotator,
+  FqVoiceRole, FqSpeakerRun } from './FqVoiceCast';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 
 const TAG: string = 'FqAudioSession';
@@ -238,6 +240,15 @@ export class FqAudioSession {
   /** http 片段失败会话内退避重试：已重试次数 / 下次重试时间戳（0=无待重试）。 */
   private ttsPieceRetryCount: number = 0;
   private ttsPieceRetryAt: number = 0;
+  // ---- 分角色朗读（FqVoiceCast）----
+  /** 当前激活的分角色方案（null = 未开启/方案已删/旁白引擎不可用；进朗读模式与切章时解析）。 */
+  private ttsCast: FqVoiceCast | null = null;
+  /** 当前章说话人区间（cast 激活时非空，覆盖全文；片段切分按区间收上界、按区间路由引擎）。 */
+  private ttsCastRuns: FqSpeakerRun[] = [];
+  /** 在途片段使用的 http 引擎 id（退避重试原引擎重发用）。 */
+  private ttsPieceEngineId: string = '';
+  /** 说话人标注结果缓存（bookId:itemId:正文长度 → 区间表；容量 12 章，最旧先清）。 */
+  private ttsAnnotateCache: Map<string, FqSpeakerRun[]> = new Map<string, FqSpeakerRun[]>();
   /** 冻结式打断暂停标记：临时失焦打断时保留渲染器冻结（RESUME 打断事件
    *  只会投递给收到 PAUSE 的同一渲染器实例，释放即失去自动续播能力），
    *  焦点恢复时作废冻结管线、从当前朗读位置重建续播；flushTtsAudio 统一清除。 */
@@ -988,6 +999,28 @@ export class FqAudioSession {
     }
   }
 
+  /** 选择分角色朗读方案（'' = 关闭；全局持久化；朗读中重标注并从当前位置重起）。 */
+  public selectTtsCast(castId: string): void {
+    const target: string = castId.trim();
+    if (target.length > 0 && FqVoiceCastStore.byId(target) === null) {
+      return;
+    }
+    if (target === FqAppSettingsStore.getTtsCastId()) {
+      return;
+    }
+    FqAppSettingsStore.setTtsCastId(target);
+    this.resolveActiveCast();
+    if (this.ttsCast !== null) {
+      this.loadOrAnnotateRuns();
+    }
+    // 冻结态换方案：缓冲 PCM 仍是旧角色引擎产物，作废冻结态
+    this.discardTtsFrozen();
+    if (this.ttsMode && this.wantPlay && !this.completed && !this.loading
+      && this.errorMessage.length === 0) {
+      this.restartTtsFrom(this.ttsOffset);
+    }
+  }
+
   /** 章内定位（0~1 字符比）；朗读中即时重起，暂停态仅记录。 */
   public seekTts(fraction: number): void {
     if (!this.hasSession || !this.ttsMode || this.loading) {
@@ -1069,6 +1102,7 @@ export class FqAudioSession {
     this.errorMessage = '';
     this.ttsText = '';
     this.ttsCueText = '';
+    this.ttsCastRuns = [];
     this.ttsOffset = 0;
     this.ttsProgress = this.completed ? 1 : 0;
     this.ttsSerial += 1;
@@ -1098,6 +1132,11 @@ export class FqAudioSession {
       }
       this.ttsText = text;
       this.ttsEstimatedDurationSec = FqAudioSession.estimateTtsDurationSec(text, this.rate);
+      // 分角色朗读：正文就绪后解析方案并标注说话人区间（缓存→L1 规则→AI 异步热替换）
+      this.resolveActiveCast();
+      if (this.ttsCast !== null) {
+        this.loadOrAnnotateRuns();
+      }
       if (startFraction > 0 && startFraction < 1) {
         this.ttsOffset = FqAudioSession.skipWhitespace(text, Math.floor(startFraction * text.length));
         this.updateTtsProgress();
@@ -1293,7 +1332,8 @@ export class FqAudioSession {
     this.pumpTtsWrites();
     this.ttsOffset = start;
     this.ttsCueText = this.ttsText.substring(start,
-      FqAudioSession.findPieceEnd(this.ttsText, start, this.ttsPieceMax()));
+      FqAudioSession.findPieceEnd(this.ttsText, start, this.ttsPieceMaxFor(start),
+        this.ttsPieceHardEndAt(start)));
     this.updateTtsProgress();
     this.syncAvPlaybackState(true);
     this.speakNextTtsPiece(start);
@@ -1317,6 +1357,255 @@ export class FqAudioSession {
     return engine !== null ? engine.maxChars : FQ_TTS_PIECE_MAX;
   }
 
+  /** 指定引擎的片段字符上限（null = 系统默认）。 */
+  private pieceMaxForEngine(engine: FqHttpTtsEngine | null): number {
+    return engine !== null ? engine.maxChars : FQ_TTS_PIECE_MAX;
+  }
+
+  /** 有效 http 引擎（id 非空 + 存在 + 启用），否则 null。 */
+  private validHttpEngine(engineId: string): FqHttpTtsEngine | null {
+    if (engineId.length === 0) {
+      return null;
+    }
+    const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(engineId);
+    if (engine === null || !engine.enabled) {
+      return null;
+    }
+    return engine;
+  }
+
+  /** 方案旁白引擎（方案显式指定 → 校验，无效回落全局；空/失效 = 跟随全局
+   *  http 引擎，全局为系统朗读时 null → 旁白片段走系统朗读）。 */
+  private castNarratorEngine(cast: FqVoiceCast): FqHttpTtsEngine | null {
+    if (cast.narratorEngineId.length > 0) {
+      const engine: FqHttpTtsEngine | null = this.validHttpEngine(cast.narratorEngineId);
+      if (engine !== null) {
+        return engine;
+      }
+    }
+    return this.currentHttpEngine();
+  }
+
+  /** 解析当前生效的分角色方案（选中 + 存在；旁白允许为系统朗读——
+   *  旁白片段走全局引擎/系统，角色片段走绑定引擎；否则 null 走单引擎现状）。 */
+  private resolveActiveCast(): void {
+    this.ttsCast = null;
+    this.ttsCastRuns = [];
+    const castId: string = FqAppSettingsStore.getTtsCastId();
+    if (castId.length === 0) {
+      return;
+    }
+    this.ttsCast = FqVoiceCastStore.byId(castId);
+  }
+
+  /** 装载/标注当前章说话人区间（缓存 → L1 规则 → AI 异步热替换）。
+   *  缓存键含方案签名：同章换方案/改角色不命中旧标注（脏缓存）。 */
+  private loadOrAnnotateRuns(): void {
+    const cast: FqVoiceCast | null = this.ttsCast;
+    if (cast === null || this.ttsText.length === 0) {
+      this.ttsCastRuns = [];
+      return;
+    }
+    const cacheKey: string = `${this.bookId}:${this.itemId}:${this.ttsText.length}`
+      + `:${FqVoiceAnnotator.castSignature(cast)}`;
+    const cached: FqSpeakerRun[] | undefined = this.ttsAnnotateCache.get(cacheKey);
+    if (cached !== undefined) {
+      this.ttsCastRuns = cached;
+      return;
+    }
+    this.ttsCastRuns = FqVoiceAnnotator.annotateRuns(this.ttsText, cast);
+    this.cacheAnnotateRuns(cacheKey, this.ttsCastRuns);
+    this.maybeAiEnhanceRuns(cacheKey);
+  }
+
+  /** 方案内容变化（加/改角色、换引擎）后由方案页调用：重解析方案并重标注
+   *  当前章说话人（缓存键含方案签名自动失效），在途片段照旧、后续片段
+   *  按新标注路由，立即生效。 */
+  public refreshTtsCast(): void {
+    this.resolveActiveCast();
+    this.loadOrAnnotateRuns();
+  }
+
+  /** AI 增强标注（配置完整才跑）：结果热替换区间表（在途片段照旧），失败保留 L1。 */
+  private maybeAiEnhanceRuns(cacheKey: string): void {
+    const cast: FqVoiceCast | null = this.ttsCast;
+    const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    if (cast === null || !ai.configured() || this.ttsText.length === 0) {
+      return;
+    }
+    const text: string = this.ttsText;
+    const bookId: string = this.bookId;
+    const itemId: string = this.itemId;
+    FqVoiceAnnotator.enhanceRuns(text, cast, ai)
+      .then((runs: FqSpeakerRun[]): void => {
+        // 同章守卫：切章/切书/方案变化后结果作废
+        if (this.ttsCast !== cast || this.bookId !== bookId || this.itemId !== itemId
+          || this.ttsText !== text) {
+          return;
+        }
+        this.ttsCastRuns = runs;
+        this.cacheAnnotateRuns(cacheKey, runs);
+        hilog.info(0x0001, TAG, `voice cast ai runs ready: ${runs.length}`);
+      })
+      .catch((error: BusinessError): void => {
+        hilog.warn(0x0001, TAG, `voice cast ai enhance failed: ${error.message}`);
+      });
+  }
+
+  /** 标注结果缓存（容量 12 章，最旧先清）。 */
+  private cacheAnnotateRuns(cacheKey: string, runs: FqSpeakerRun[]): void {
+    this.ttsAnnotateCache.delete(cacheKey);
+    this.ttsAnnotateCache.set(cacheKey, runs);
+    while (this.ttsAnnotateCache.size > 12) {
+      const first: IteratorResult<string> = this.ttsAnnotateCache.keys().next();
+      if (first.done === true) {
+        break;
+      }
+      this.ttsAnnotateCache.delete(first.value);
+    }
+  }
+
+  /** offset 所在说话人区间（未命中 null）。 */
+  private castRunAt(start: number): FqSpeakerRun | null {
+    for (const run of this.ttsCastRuns) {
+      if (start >= run.start && start < run.end) {
+        return run;
+      }
+    }
+    return null;
+  }
+
+  /** offset 所在区间的终点（未命中返回正文长度）。 */
+  private castRunEndAt(start: number): number {
+    for (const run of this.ttsCastRuns) {
+      if (run.start > start) {
+        break;
+      }
+      if (start < run.end) {
+        return run.end;
+      }
+    }
+    return this.ttsText.length;
+  }
+
+  /** offset 处片段的合成引擎（角色引擎失效回落旁白引擎）。 */
+  private castEngineForOffset(cast: FqVoiceCast, start: number): FqHttpTtsEngine | null {
+    const run: FqSpeakerRun | null = this.castRunAt(start);
+    if (run !== null && run.roleId.length > 0) {
+      const role: FqVoiceRole | null = cast.findRole(run.roleId);
+      if (role !== null && role.engineId.length > 0) {
+        const engine: FqHttpTtsEngine | null = this.validHttpEngine(role.engineId);
+        if (engine !== null) {
+          return engine;
+        }
+      }
+    }
+    return this.castNarratorEngine(cast);
+  }
+
+  /** offset 处片段字符上限（分角色 = 该片段引擎 maxChars）。 */
+  private ttsPieceMaxFor(start: number): number {
+    const cast: FqVoiceCast | null = this.ttsCast;
+    if (cast !== null) {
+      return this.pieceMaxForEngine(this.castEngineForOffset(cast, start));
+    }
+    return this.ttsPieceMax();
+  }
+
+  /** offset 处片段强制上界（分角色 = 说话人区间终点；未启用 -1）。 */
+  private ttsPieceHardEndAt(start: number): number {
+    if (this.ttsCast === null) {
+      return -1;
+    }
+    return this.castRunEndAt(start);
+  }
+
+  /** 失败重试引擎：在途片段引擎优先（分角色区间路由结果），否则全局引擎。 */
+  private retryEngineFor(start: number): FqHttpTtsEngine | null {
+    if (this.ttsCast !== null) {
+      const inFlight: FqHttpTtsEngine | null = this.validHttpEngine(this.ttsPieceEngineId);
+      if (inFlight !== null) {
+        return inFlight;
+      }
+      return this.castEngineForOffset(this.ttsCast, start);
+    }
+    return this.currentHttpEngine();
+  }
+
+  /** 分角色引擎格式适配现渲染器（声道转换 + 采样率线性重采样；失败 null）。 */
+  private adaptAudioToRenderer(audio: FqHttpTtsAudio): FqHttpTtsAudio | null {
+    let pcm: ArrayBuffer = audio.pcm;
+    let channels: number = audio.channels;
+    let sampleRate: number = audio.sampleRate;
+    if (channels === 2 && this.ttsRendererChannels === 1) {
+      pcm = FqAudioSession.stereoToMono(pcm);
+      channels = 1;
+    } else if (channels === 1 && this.ttsRendererChannels === 2) {
+      pcm = FqAudioSession.monoToStereo(pcm);
+      channels = 2;
+    }
+    if (sampleRate !== this.ttsRendererRate) {
+      pcm = FqAudioSession.resamplePcm(pcm, sampleRate, this.ttsRendererRate, channels);
+      sampleRate = this.ttsRendererRate;
+    }
+    if (sampleRate !== this.ttsRendererRate || channels !== this.ttsRendererChannels) {
+      return null;
+    }
+    return new FqHttpTtsAudio(sampleRate, channels, pcm);
+  }
+
+  /** 立体声 PCM 折单声道（16bit LE）。 */
+  private static stereoToMono(pcm: ArrayBuffer): ArrayBuffer {
+    const src: Int16Array = new Int16Array(pcm);
+    const frames: number = Math.floor(src.length / 2);
+    const out: Int16Array = new Int16Array(frames);
+    for (let i: number = 0; i < frames; i++) {
+      const avg: number = Math.round((src[i * 2] + src[i * 2 + 1]) / 2);
+      out[i] = Math.max(-32768, Math.min(32767, avg));
+    }
+    return out.buffer;
+  }
+
+  /** 单声道 PCM 复制立体声（16bit LE）。 */
+  private static monoToStereo(pcm: ArrayBuffer): ArrayBuffer {
+    const src: Int16Array = new Int16Array(pcm);
+    const out: Int16Array = new Int16Array(src.length * 2);
+    for (let i: number = 0; i < src.length; i++) {
+      out[i * 2] = src[i];
+      out[i * 2 + 1] = src[i];
+    }
+    return out.buffer;
+  }
+
+  /** 16bit LE PCM 线性插值重采样。 */
+  private static resamplePcm(pcm: ArrayBuffer, fromRate: number, toRate: number,
+    channels: number): ArrayBuffer {
+    if (fromRate <= 0 || toRate <= 0 || channels <= 0) {
+      return new ArrayBuffer(0);
+    }
+    const src: Int16Array = new Int16Array(pcm);
+    const srcFrames: number = Math.floor(src.length / channels);
+    const dstFrames: number = Math.floor(srcFrames * toRate / fromRate);
+    if (dstFrames <= 0) {
+      return new ArrayBuffer(0);
+    }
+    const out: Int16Array = new Int16Array(dstFrames * channels);
+    const step: number = fromRate / toRate;
+    for (let frame: number = 0; frame < dstFrames; frame++) {
+      const pos: number = frame * step;
+      const i0: number = Math.floor(pos);
+      const i1: number = Math.min(srcFrames - 1, i0 + 1);
+      const frac: number = pos - i0;
+      for (let ch: number = 0; ch < channels; ch++) {
+        const s0: number = src[i0 * channels + ch];
+        const s1: number = src[i1 * channels + ch];
+        out[frame * channels + ch] = Math.max(-32768, Math.min(32767,
+          Math.round(s0 + (s1 - s0) * frac)));
+      }
+    }
+    return out.buffer;
+  }
+
   /** 合成下一片段（playType 0 仅合成，PCM 经 onData 自渲染播放；
    *  http 引擎：请求→解码→PCM 入队，串行由 ttsHttpTask/ttsSerial 守卫）。 */
   private speakNextTtsPiece(fromOffset: number): void {
@@ -1326,7 +1615,8 @@ export class FqAudioSession {
     let start: number = FqAudioSession.skipWhitespace(this.ttsText, fromOffset);
     let end: number = -1;
     while (start < this.ttsText.length) {
-      const pieceEnd: number = FqAudioSession.findPieceEnd(this.ttsText, start, this.ttsPieceMax());
+      const pieceEnd: number = FqAudioSession.findPieceEnd(this.ttsText, start,
+        this.ttsPieceMaxFor(start), this.ttsPieceHardEndAt(start));
       if (FqAudioSession.hasSpeakableChar(this.ttsText.substring(start, pieceEnd))) {
         end = pieceEnd;
         break;
@@ -1348,7 +1638,11 @@ export class FqAudioSession {
     this.ttsPendingChunks = [];
     this.ttsSerial += 1;
     this.ttsSynthInFlight = true;
-    const httpEngine: FqHttpTtsEngine | null = this.currentHttpEngine();
+    // 分角色朗读激活：片段引擎按说话人区间路由（角色引擎→旁白）；否则全局引擎/系统
+    const httpEngine: FqHttpTtsEngine | null = this.ttsCast !== null
+      ? this.castEngineForOffset(this.ttsCast, start)
+      : this.currentHttpEngine();
+    this.ttsPieceEngineId = httpEngine !== null ? httpEngine.id : '';
     if (httpEngine !== null) {
       this.speakHttpTtsPiece(httpEngine, start, end, piece);
       return;
@@ -1422,16 +1716,30 @@ export class FqAudioSession {
 
   /** http 引擎片段就绪：渲染器格式跟随解码结果创建 → 记片段边界 → 入队驱动写泵。 */
   private async onHttpTtsPieceReady(serial: number, start: number, end: number,
-    audio: FqHttpTtsAudio): Promise<void> {
-    // 播放中格式突变：渲染器无法热切换（进度映射会断），停播报错
+    audioIn: FqHttpTtsAudio): Promise<void> {
+    let audio: FqHttpTtsAudio = audioIn;
+    // 播放中格式突变：渲染器无法热切换（进度映射会断）
     if (this.ttsRenderer !== null
       && (this.ttsRendererRate !== audio.sampleRate || this.ttsRendererChannels !== audio.channels)) {
-      this.ttsSynthInFlight = false;
-      this.wantPlay = false;
-      this.errorMessage = '引擎音频格式中途变化，已停止朗读';
-      this.persistHistory();
-      this.syncAvPlaybackState(true);
-      return;
+      if (this.ttsCast === null) {
+        this.ttsSynthInFlight = false;
+        this.wantPlay = false;
+        this.errorMessage = '引擎音频格式中途变化，已停止朗读';
+        this.persistHistory();
+        this.syncAvPlaybackState(true);
+        return;
+      }
+      // 分角色朗读：角色引擎与旁白引擎格式可能不同，线性重采样/声道转换适配现渲染器
+      const adapted: FqHttpTtsAudio | null = this.adaptAudioToRenderer(audio);
+      if (adapted === null) {
+        this.ttsSynthInFlight = false;
+        this.wantPlay = false;
+        this.errorMessage = '分角色引擎音频格式无法适配，已停止朗读';
+        this.persistHistory();
+        this.syncAvPlaybackState(true);
+        return;
+      }
+      audio = adapted;
     }
     const rendererReady: boolean = await this.ensureTtsRenderer(audio.sampleRate, audio.channels);
     if (serial !== this.ttsSerial || !this.ttsMode) {
@@ -1710,7 +2018,7 @@ export class FqAudioSession {
         return;
       }
       this.ttsPieceRetryAt = 0;
-      const httpEngine: FqHttpTtsEngine | null = this.currentHttpEngine();
+      const httpEngine: FqHttpTtsEngine | null = this.retryEngineFor(this.ttsPieceStart);
       if (httpEngine !== null) {
         const start: number = this.ttsPieceStart;
         const end: number = this.ttsPieceEnd;
@@ -1756,6 +2064,7 @@ export class FqAudioSession {
     this.ttsSynthDone = false;
     this.ttsPieceRetryCount = 0;
     this.ttsPieceRetryAt = 0;
+    this.ttsPieceEngineId = '';
     this.ttsExpectedSeq = 0;
     this.ttsPlayedAtLastTick = 0;
     this.ttsEndStallTicks = 0;
@@ -2269,9 +2578,12 @@ export class FqAudioSession {
     return false;
   }
 
-  /** 片段窗口内最后一个句读断点（换行即段界；无句读 1.5 倍扩找再硬切）。 */
-  private static findPieceEnd(text: string, start: number, pieceMax: number): number {
-    const limit: number = Math.min(text.length, start + pieceMax);
+  /** 片段窗口内最后一个句读断点（换行即段界；无句读 1.5 倍扩找再硬切）。
+   *  hardEnd > start 时为强制上界（分角色说话人区间终点），limit/extended 均不越过。 */
+  private static findPieceEnd(text: string, start: number, pieceMax: number,
+    hardEnd: number = -1): number {
+    const textEnd: number = hardEnd > start && hardEnd <= text.length ? hardEnd : text.length;
+    const limit: number = Math.min(textEnd, start + pieceMax);
     let end: number = -1;
     for (let i: number = start + 1; i < limit; i++) {
       const ch: string = text.charAt(i);
@@ -2290,11 +2602,11 @@ export class FqAudioSession {
     if (end > start) {
       return end;
     }
-    if (limit >= text.length) {
-      return text.length;
+    if (limit >= textEnd) {
+      return textEnd;
     }
     // 窗口内无句读：1.5 倍扩找
-    const extended: number = Math.min(text.length, start + Math.floor(pieceMax * 1.5));
+    const extended: number = Math.min(textEnd, start + Math.floor(pieceMax * 1.5));
     for (let i: number = limit; i < extended; i++) {
       const ch: string = text.charAt(i);
       if (ch === '\n' || FqAudioSession.isTtsBreakChar(ch)) {

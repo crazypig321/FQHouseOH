@@ -14,12 +14,14 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
-import { FqTitleBarTwoMenusOptions } from '../../model/FqNavModels';
+import { FqTitleBarTwoMenusOptions, ROUTE_VOICE_CASTS } from '../../model/FqNavModels';
+import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession, FqAudioSession } from '../../core/FqAudioSession';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId, FqTtsStyleOption } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
+import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
@@ -35,7 +37,7 @@ const FQ_ENGINES_ROW_DIVIDER_INSET: number = 60;
 const TTS_IMPORT_TITLE_ANCHOR_ID: string = 'tts_import_title_anchor';
 
 /** 一次性试听播放器：合成 PCM → 临时 AudioRenderer 播完即释放（不经 fqAudioSession）。 */
-class FqTtsPreviewPlayer {
+export class FqTtsPreviewPlayer {
   private renderer: audio.AudioRenderer | null = null;
 
   /** 停止试听并释放渲染器。 */
@@ -129,10 +131,13 @@ export struct TtsEnginesPage {
   @Local batchMode: boolean = false;
   /** 批量模式已勾选的引擎 id。 */
   @Local selectedEngineIds: string[] = [];
+  /** 分角色朗读入口副标题（当前方案名 / 未开启；从方案管理页返回时随版本刷新）。 */
+  @Local activeCastLabel: string = '按说话人切换朗读音色 · 未开启';
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
 
   aboutToAppear(): void {
     this.selectedEngineId = this.normalizeEngineId(FqAppSettingsStore.getTtsEngineId());
+    this.activeCastLabel = this.computeCastLabel();
     this.refresh();
   }
 
@@ -144,6 +149,11 @@ export struct TtsEnginesPage {
   @Monitor('storeBus.ttsEngineVersion')
   onEngineStoreChange(): void {
     this.refresh();
+  }
+
+  @Monitor('storeBus.voiceCastVersion')
+  onVoiceCastChange(): void {
+    this.activeCastLabel = this.computeCastLabel();
   }
 
   build() {
@@ -180,6 +190,12 @@ export struct TtsEnginesPage {
           }
           ListItem() {
             this.SystemCard()
+          }
+          ListItem() {
+            this.SectionHeader('分角色朗读')
+          }
+          ListItem() {
+            this.VoiceCastCard()
           }
           ListItem() {
             this.SectionHeader('说明')
@@ -456,6 +472,66 @@ export struct TtsEnginesPage {
     })
   }
 
+  /** 分角色朗读入口卡片：显示当前方案，点按进入方案管理页。 */
+  @Builder
+  private VoiceCastCard() {
+    Row({ space: 12 }) {
+      Text('分')
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(appState.accentColor)
+        .width(34)
+        .height(34)
+        .borderRadius(17)
+        .textAlign(TextAlign.Center)
+        .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
+
+      Column({ space: 3 }) {
+        Text('分角色朗读')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.activeCastLabel)
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.icon_tertiary')])
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .alignItems(VerticalAlign.Center)
+    .borderRadius(16)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .border({
+      width: 0.6,
+      color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent,
+    })
+    .onClick((): void => {
+      NavPathUtils.push(ROUTE_VOICE_CASTS);
+    })
+  }
+
+  /** 分角色朗读入口副标题（当前方案名 / 未开启）。 */
+  private computeCastLabel(): string {
+    const castId: string = FqAppSettingsStore.getTtsCastId();
+    if (castId.length > 0) {
+      const cast: FqVoiceCast | null = FqVoiceCastStore.byId(castId);
+      if (cast !== null) {
+        return `当前方案：${cast.name}`;
+      }
+    }
+    return '按说话人切换朗读音色 · 未开启';
+  }
+
   /** 说明卡片。 */
   @Builder
   private NoteCard() {
@@ -464,6 +540,7 @@ export struct TtsEnginesPage {
       this.NoteText('内置 Edge 朗读：后端直连微软 Edge 语音，含晓晓等六个中文音色与 Ava/Emma/Brian/Andrew 四个多语言音色（中英混读），无需自建服务，联网可用；删除后可在导入菜单「恢复内置 Edge 引擎」找回。')
       this.NoteText('朗读文本占位符：{{speakText}} 为正文文本（URL 中自动转义），{{speedRate}} 为语速（如 1.25），{{speedPercent}} 为语速百分比（如 125）。')
       this.NoteText('长按引擎可试听、启停或删除；声明了密钥（token）或语气（styles）的引擎，长按还可填写密钥、切换语气（如 Azure 晓晓语气插件）。停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
+      this.NoteText('分角色朗读：为旁白与各角色绑定不同朗读引擎，对白与旁白自动切换音色；支持接入 AI 说话人识别（OpenAI 兼容接口）提升识别准确度，未配置时按角色名规则离线识别。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')

@@ -62,6 +62,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { appState } from '../entryability/AppState';
 import { fqThemeColorOf } from './FqThemeColors';
+import { fqStoreBus } from './FqStoreBus';
 
 const FQ_APP_SETTINGS_NAME: string = 'fq_app_settings';
 const FQ_SETTINGS_KEY_THEME: string = 'themeMode';
@@ -82,6 +83,7 @@ const FQ_SETTINGS_KEY_DRAMA_PAGE_ENABLED: string = 'dramaPageEnabled';
 const FQ_SETTINGS_KEY_TTS_PERSON: string = 'ttsPerson';
 const FQ_SETTINGS_KEY_TTS_RATE: string = 'ttsRate';
 const FQ_SETTINGS_KEY_TTS_ENGINE: string = 'ttsEngineId';
+const FQ_SETTINGS_KEY_TTS_CAST: string = 'ttsCastId';
 const FQ_SETTINGS_KEY_SMART_REACH: string = 'smartReach';
 const FQ_SETTINGS_KEY_CHAPTER_CACHE_LIMIT: string = 'chapterCacheLimitMb';
 const FQ_SETTINGS_KEY_DRAMA_AUTO_AHEAD: string = 'dramaAutoCacheAhead';
@@ -210,6 +212,8 @@ export class FqAppSettingsStore {
   private static ttsRate: number = 1;
   /** 离线朗读引擎 id（'system' 系统朗读 | httpTTS 引擎 id；未知 id 回退 system）。 */
   private static ttsEngineId: string = 'system';
+  /** 分角色朗读方案 id（'' = 关闭分角色朗读；未知 id 由会话按关闭处理）。 */
+  private static ttsCastId: string = '';
   /** 智感握姿开关。 */
   private static smartReach: boolean = false;
   /** 局域网共享开关（本地接口对局域网开放，对齐 fqapp LanSharePreferences）。 */
@@ -363,6 +367,10 @@ export class FqAppSettingsStore {
       const rawTtsEngine: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_TTS_ENGINE, 'system');
       if (typeof rawTtsEngine === 'string' && rawTtsEngine.length > 0) {
         FqAppSettingsStore.ttsEngineId = rawTtsEngine;
+      }
+      const rawTtsCast: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_TTS_CAST, '');
+      if (typeof rawTtsCast === 'string') {
+        FqAppSettingsStore.ttsCastId = rawTtsCast;
       }
       const rawSmartReach: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_SMART_REACH, false);
       if (typeof rawSmartReach === 'boolean') {
@@ -896,6 +904,29 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_TTS_ENGINE, engineId);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 分角色朗读方案 id（'' = 关闭）。 */
+  public static getTtsCastId(): string {
+    return FqAppSettingsStore.ttsCastId;
+  }
+
+  public static setTtsCastId(castId: string): void {
+    FqAppSettingsStore.ttsCastId = castId;
+    // 选中方案切换计入分角色版本：驱动 TTS 引擎页入口行等跨页刷新
+    fqStoreBus.voiceCastVersion++;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_TTS_CAST, castId);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

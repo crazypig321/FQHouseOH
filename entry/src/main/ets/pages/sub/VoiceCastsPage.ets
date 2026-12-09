@@ -1,0 +1,880 @@
+/**
+ * 分角色朗读方案页（离线朗读-分角色朗读入口）：
+ * - 方案列表：点选全局生效（radio），右侧箭头展开手风琴编辑区
+ *   （旁白引擎、角色绑定引擎、添加角色），长按弹菜单重命名/删除；
+ * - AI 说话人识别：OpenAI 兼容接口地址/模型/密钥配置（全局共享）；
+ * - 说明卡片。
+ */
+
+import { BusinessError } from '@kit.BasicServicesKit';
+import { CommonNav } from '../../view/CommonNav';
+import { FqTitleBarMenuOptions } from '../../model/FqNavModels';
+import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
+import { fqAudioSession } from '../../core/FqAudioSession';
+import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
+  FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
+import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
+import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
+import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceRole,
+  FQ_VOICE_CAST_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_NAME_MAX } from '../../core/FqVoiceCast';
+import { DialogManager } from '../../utils/DialogUtils';
+import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
+import { appState } from '../../entryability/AppState';
+import { FqColorUtils } from '../../utils/FqColorUtils';
+import { FqTtsPreviewPlayer } from './TtsEnginesPage';
+
+/** 标题栏下方内容起始偏移。 */
+const FQ_CASTS_TOP_INSET: number = 56;
+/** 行内分割线左侧避让：行 padding 14 + 头像 34 + 间距 12。 */
+const FQ_CASTS_ROW_DIVIDER_INSET: number = 60;
+
+@ComponentV2
+export struct VoiceCastsPage {
+  private scroller: Scroller = new Scroller();
+  /** store 版本总线（方案/引擎增删改实时刷新）。 */
+  @Local storeBus: FqStoreBus = fqStoreBus;
+  /** 方案列表快照（store 版本变化时刷新）。 */
+  @Local casts: FqVoiceCast[] = [];
+  /** 当前全局选中的方案 id（'' = 关闭分角色朗读）。 */
+  @Local selectedCastId: string = '';
+  /** 手风琴展开编辑中的方案 id（'' 无）。 */
+  @Local expandedCastId: string = '';
+  /** 正在试听的角色 key（castId_roleId，'' 无）。 */
+  @Local previewingKey: string = '';
+  private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
+
+  aboutToAppear(): void {
+    this.selectedCastId = FqAppSettingsStore.getTtsCastId();
+    this.refresh();
+  }
+
+  aboutToDisappear(): void {
+    this.previewPlayer.stop();
+    this.previewingKey = '';
+  }
+
+  @Monitor('storeBus.voiceCastVersion', 'storeBus.ttsEngineVersion')
+  onCastStoreChange(): void {
+    this.refresh();
+  }
+
+  build() {
+    CommonNav({
+      titleBarOp: FqTitleBarMenuOptions('分角色朗读', $r('sys.symbol.plus'), 'add', (): void => {
+        this.createCast();
+      }),
+      scroller: this.scroller,
+    }) {
+      List({ space: 12 }) {
+        ListItem() {
+          this.SectionHeader('朗读方案')
+        }
+        ListItem() {
+          this.CastsCard()
+        }
+        ListItem() {
+          this.SectionHeader('AI 说话人识别')
+        }
+        ListItem() {
+          this.AiCard()
+        }
+        ListItem() {
+          this.SectionHeader('说明')
+        }
+        ListItem() {
+          this.NoteCard()
+        }
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, top: 10 })
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .contentStartOffset(appState.topRect + FQ_CASTS_TOP_INSET)
+      .contentEndOffset(appState.bottomRect + 24)
+    }
+  }
+
+  /** 方案卡片：方案行（点选/长按菜单）+ 展开编辑区 + 空态提示。 */
+  @Builder
+  private CastsCard() {
+    Column() {
+      ForEach(this.casts, (cast: FqVoiceCast, index: number) => {
+        if (index > 0) {
+          this.RowDivider()
+        }
+        this.CastRow(cast)
+        if (this.expandedCastId === cast.id) {
+          this.CastEditArea(cast)
+        }
+      }, (cast: FqVoiceCast) => this.castKey(cast))
+      if (this.casts.length === 0) {
+        Column({ space: 6 }) {
+          SymbolGlyph($r('sys.symbol.person'))
+            .fontSize(24)
+            .fontColor([$r('sys.color.icon_tertiary')])
+          Text('暂无朗读方案')
+            .fontSize(13)
+            .fontColor($r('sys.color.font_secondary'))
+          Text('点右上角 + 按钮新建方案')
+            .fontSize(11.5)
+            .fontColor($r('sys.color.font_tertiary'))
+        }
+        .width('100%')
+        .padding({ top: 22, bottom: 22 })
+        .alignItems(HorizontalAlign.Center)
+      }
+    }
+    .borderRadius(16)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .border({
+      width: 0.6,
+      color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent,
+    })
+    .width('100%')
+  }
+
+  /** 单个方案行：头像 + 名称/副标题 + 选中圈 + 展开箭头（点行选中，长按菜单）。 */
+  @Builder
+  private CastRow(cast: FqVoiceCast) {
+    Row({ space: 12 }) {
+      Text(cast.name.length > 0 ? cast.name.substring(0, 1) : '案')
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
+        .fontColor(appState.accentColor)
+        .width(34)
+        .height(34)
+        .borderRadius(17)
+        .textAlign(TextAlign.Center)
+        .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
+
+      Column({ space: 3 }) {
+        Text(cast.name)
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Text(this.castSubtitle(cast))
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Stack() {
+        SymbolGlyph($r('sys.symbol.circle'))
+          .fontSize(21)
+          .fontColor([$r('sys.color.icon_tertiary')])
+        if (this.selectedCastId === cast.id) {
+          SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+            .fontSize(21)
+            .fontColor([appState.accentColor])
+        }
+      }
+
+      SymbolGlyph(this.expandedCastId === cast.id
+        ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.icon_tertiary')])
+        .onClick((): void => {
+          this.toggleExpand(cast.id);
+        })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .alignItems(VerticalAlign.Center)
+    .id(`cast_row_${cast.id}`)
+    .onClick((): void => {
+      this.selectCast(cast);
+    })
+    .gesture(
+      LongPressGesture({ repeat: false, duration: 400 })
+        .onAction((): void => {
+          this.openCastMenu(cast);
+        })
+    )
+  }
+
+  /** 方案展开编辑区：旁白引擎行 + 角色行列表 + 添加角色行。 */
+  @Builder
+  private CastEditArea(cast: FqVoiceCast) {
+    Column() {
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 14, right: 12 })
+
+      Row({ space: 10 }) {
+        Text('旁白引擎')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(this.narratorLabel(cast))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+      .alignItems(VerticalAlign.Center)
+      .id(`cast_narrator_${cast.id}`)
+      .onClick((): void => {
+        this.openNarratorEngineMenu(cast);
+      })
+
+      ForEach(cast.roles, (role: FqVoiceRole, index: number) => {
+        Divider()
+          .strokeWidth(0.6)
+          .color($r('sys.color.comp_divider'))
+          .margin({ left: 14, right: 12 })
+        Row({ space: 10 }) {
+          Text(role.name)
+            .fontSize(13)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .constraintSize({ minWidth: 56 })
+          if (role.gender.length > 0) {
+            Text(role.gender === 'male' ? '男' : '女')
+              .fontSize(10)
+              .fontColor(appState.accentColor)
+              .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
+              .borderRadius(4)
+              .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
+          }
+          Blank()
+          if (this.previewingKey === this.rolePreviewKey(cast.id, role.id)) {
+            LoadingProgress()
+              .width(15)
+              .height(15)
+              .color(appState.accentColor)
+          }
+          Text(this.roleEngineLabel(cast, role))
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(12)
+            .fontColor([$r('sys.color.icon_tertiary')])
+        }
+        .width('100%')
+        .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+        .alignItems(VerticalAlign.Center)
+        .id(`cast_role_${cast.id}_${role.id}`)
+        .onClick((): void => {
+          this.openRoleEngineMenu(cast, role);
+        })
+        .gesture(
+          LongPressGesture({ repeat: false, duration: 400 })
+            .onAction((): void => {
+              this.openRoleMenu(cast, role);
+            })
+        )
+      }, (role: FqVoiceRole) =>
+        `role_${cast.id}_${role.id}_${role.name}_${role.engineId}_${role.gender}`
+        + `_${this.previewingKey === this.rolePreviewKey(cast.id, role.id) ? 1 : 0}`)
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 14, right: 12 })
+
+      Row({ space: 8 }) {
+        SymbolGlyph($r('sys.symbol.plus'))
+          .fontSize(14)
+          .fontColor([appState.accentColor])
+        Text('添加角色')
+          .fontSize(13)
+          .fontColor(appState.accentColor)
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 10, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.addRole(cast);
+      })
+    }
+    .width('100%')
+  }
+
+  /** AI 配置卡片：接口地址 / 模型 / 密钥。 */
+  @Builder
+  private AiCard() {
+    Column() {
+      Row({ space: 10 }) {
+        Text('接口地址')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(this.aiFieldText('baseUrl'))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '55%' })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.editAiField('baseUrl');
+      })
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 14, right: 12 })
+
+      Row({ space: 10 }) {
+        Text('模型')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(this.aiFieldText('model'))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '55%' })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.editAiField('model');
+      })
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 14, right: 12 })
+
+      Row({ space: 10 }) {
+        Text('密钥')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(this.aiFieldText('apiKey'))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.editAiField('apiKey');
+      })
+    }
+    .borderRadius(16)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .border({
+      width: 0.6,
+      color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent,
+    })
+    .width('100%')
+  }
+
+  /** 说明卡片。 */
+  @Builder
+  private NoteCard() {
+    Column({ space: 8 }) {
+      this.NoteText('分角色朗读：为方案配置旁白与角色朗读引擎，选中方案后离线朗读按说话人切换音色。引号内的对白由角色音色朗读，引导语与叙述由旁白朗读；角色名需与正文中人名一致（如「林枫」），识别「林枫说道」「林枫：」等模式，独立成段的引号对白会联系上下文（前后说话人、对话轮替）自动归属。')
+      this.NoteText('角色性别：长按角色设置性别后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
+      this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
+      this.NoteText('AI 说话人识别（可选）：配置 OpenAI 兼容接口后逐段识别对白说话人，对话密集的小说识别更准；未配置或识别失败自动回退规则匹配。接口地址填到 /v1 层级，如 https://api.example.com/v1。')
+    }
+    .alignItems(HorizontalAlign.Start)
+    .width('100%')
+    .padding(14)
+    .borderRadius(16)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .border({
+      width: 0.6,
+      color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent,
+    })
+  }
+
+  /** 说明段落文本（统一样式）。 */
+  @Builder
+  private NoteText(message: string) {
+    Text(message)
+      .fontSize(12.5)
+      .fontColor($r('sys.color.font_secondary'))
+      .lineHeight(19)
+      .width('100%')
+  }
+
+  @Builder
+  private SectionHeader(title: string) {
+    Row({ space: 8 }) {
+      Column()
+        .width(3.5)
+        .height(15)
+        .borderRadius(2)
+        .backgroundColor(appState.accentColor)
+      Text(title)
+        .fontSize(16)
+        .fontWeight(FontWeight.Bold)
+        .fontColor($r('sys.color.font_primary'))
+    }
+    .width('100%')
+  }
+
+  @Builder
+  private RowDivider() {
+    Divider()
+      .strokeWidth(0.6)
+      .color($r('sys.color.comp_divider'))
+      .margin({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 12 })
+  }
+
+  private refresh(): void {
+    this.casts = FqVoiceCastStore.all().slice();
+    this.selectedCastId = FqAppSettingsStore.getTtsCastId();
+    if (this.expandedCastId.length > 0 && FqVoiceCastStore.byId(this.expandedCastId) === null) {
+      this.expandedCastId = '';
+    }
+  }
+
+  /** 方案行 ForEach key：字段摘要 + 选中/展开态（任一变化重建行）。 */
+  private castKey(cast: FqVoiceCast): string {
+    const roleParts: string[] = [];
+    for (const role of cast.roles) {
+      roleParts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`);
+    }
+    return `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${roleParts.join('-')}`
+      + `_${this.selectedCastId === cast.id ? 1 : 0}_${this.expandedCastId === cast.id ? 1 : 0}`;
+  }
+
+  private castSubtitle(cast: FqVoiceCast): string {
+    return `旁白：${this.narratorLabel(cast)} · ${cast.roles.length} 个角色`;
+  }
+
+  /** 旁白引擎显示名。 */
+  private narratorLabel(cast: FqVoiceCast): string {
+    if (cast.narratorEngineId.length === 0) {
+      return '跟随全局';
+    }
+    const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(cast.narratorEngineId);
+    if (engine === null) {
+      return '引擎已删除';
+    }
+    return engine.enabled ? engine.name : `${engine.name}（已停用）`;
+  }
+
+  /** 角色引擎显示名。 */
+  private roleEngineLabel(cast: FqVoiceCast, role: FqVoiceRole): string {
+    if (role.engineId.length === 0) {
+      return '跟随旁白';
+    }
+    const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(role.engineId);
+    if (engine === null) {
+      return '引擎已删除';
+    }
+    return engine.enabled ? engine.name : `${engine.name}（停用）`;
+  }
+
+  /** AI 配置行显示文案。 */
+  private aiFieldText(field: string): string {
+    const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    if (field === 'baseUrl') {
+      return config.baseUrl.length > 0 ? config.baseUrl : '未配置';
+    }
+    if (field === 'model') {
+      return config.model.length > 0 ? config.model : '未配置';
+    }
+    return config.apiKey.length > 0 ? '已设置' : '未设置';
+  }
+
+  private rolePreviewKey(castId: string, roleId: string): string {
+    return `${castId}_${roleId}`;
+  }
+
+  /** 点选方案：全局生效（再点已选方案 = 展开编辑区）。 */
+  private selectCast(cast: FqVoiceCast): void {
+    if (this.selectedCastId === cast.id) {
+      this.toggleExpand(cast.id);
+      return;
+    }
+    fqAudioSession.selectTtsCast(cast.id);
+    this.selectedCastId = cast.id;
+    this.getUIContext().getPromptAction()
+      .showToast({ message: '已启用分角色朗读', duration: 1200 });
+  }
+
+  private toggleExpand(castId: string): void {
+    this.expandedCastId = this.expandedCastId === castId ? '' : castId;
+  }
+
+  /** 新建方案（默认名「方案N」，空旁白 = 跟随全局，建后展开编辑）。 */
+  private createCast(): void {
+    if (this.casts.length >= FQ_VOICE_CAST_MAX) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '方案数量已达上限', duration: 1500 });
+      return;
+    }
+    let name: string = `方案${this.casts.length + 1}`;
+    const used: Set<string> = new Set<string>();
+    for (const cast of this.casts) {
+      used.add(cast.name);
+    }
+    let serial: number = this.casts.length + 1;
+    while (used.has(name)) {
+      serial += 1;
+      name = `方案${serial}`;
+    }
+    const cast: FqVoiceCast =
+      new FqVoiceCast(FqVoiceCastStore.newId('cast'), name, '', []);
+    if (!FqVoiceCastStore.put(cast)) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '方案数量已达上限', duration: 1500 });
+      return;
+    }
+    this.expandedCastId = cast.id;
+  }
+
+  /** 保存方案变更（persist + 版本总线刷新）；编辑的是当前生效方案时
+   *  重解析重标注当前章（加/改角色、换引擎立即生效）。 */
+  private saveCast(cast: FqVoiceCast): void {
+    FqVoiceCastStore.put(cast);
+    if (cast.id === FqAppSettingsStore.getTtsCastId()) {
+      fqAudioSession.refreshTtsCast();
+    }
+  }
+
+  /** 长按方案：重命名 / 删除菜单。 */
+  private openCastMenu(cast: FqVoiceCast): void {
+    const items: FqMenuItem[] = [];
+    const renameItem: FqMenuItem = new FqMenuItem();
+    renameItem.label = '重命名';
+    renameItem.icon = $r('sys.symbol.square_and_pencil');
+    renameItem.onAction = (): void => {
+      this.renameCast(cast);
+    };
+    items.push(renameItem);
+    const deleteItem: FqMenuItem = new FqMenuItem();
+    deleteItem.label = '删除';
+    deleteItem.icon = $r('sys.symbol.trash');
+    deleteItem.onAction = (): void => {
+      this.confirmDeleteCast(cast);
+    };
+    items.push(deleteItem);
+    FqMenu.open(this.getUIContext(), `cast_row_${cast.id}`, items);
+  }
+
+  private renameCast(cast: FqVoiceCast): void {
+    DialogManager.InputTtsToken('方案名称', cast.name, (value: string): void => {
+      const name: string = value.trim();
+      if (name.length === 0) {
+        return;
+      }
+      cast.name = name.substring(0, FQ_VOICE_NAME_MAX);
+      this.saveCast(cast);
+    });
+  }
+
+  private confirmDeleteCast(cast: FqVoiceCast): void {
+    DialogManager.ShowConfirm('删除方案', `确定删除「${cast.name}」？删除后不可恢复。`,
+      '删除', (): void => {
+        if (this.selectedCastId === cast.id) {
+          fqAudioSession.selectTtsCast('');
+        }
+        FqVoiceCastStore.remove(cast.id);
+        this.getUIContext().getPromptAction().showToast({ message: '已删除', duration: 1000 });
+      });
+  }
+
+  /** 旁白引擎菜单：跟随全局 + 引擎列表。 */
+  private openNarratorEngineMenu(cast: FqVoiceCast): void {
+    const items: FqMenuItem[] = [];
+    const followItem: FqMenuItem = new FqMenuItem();
+    followItem.label = '跟随全局朗读引擎';
+    followItem.selected = cast.narratorEngineId.length === 0;
+    if (followItem.selected) {
+      followItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    followItem.onAction = (): void => {
+      cast.narratorEngineId = '';
+      this.saveCast(cast);
+    };
+    items.push(followItem);
+    for (const engine of FqTtsEngineStore.all()) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = engine.name;
+      item.selected = engine.id === cast.narratorEngineId;
+      if (item.selected) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      if (!engine.enabled) {
+        item.label = `${engine.name}（未启用）`;
+        item.enabled = false;
+        item.disabledHint = '引擎未启用，请先在引擎管理页启用';
+      } else {
+        item.onAction = (): void => {
+          cast.narratorEngineId = engine.id;
+          this.saveCast(cast);
+        };
+      }
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), `cast_narrator_${cast.id}`, items);
+  }
+
+  /** 角色引擎菜单：跟随旁白 + 引擎列表。 */
+  private openRoleEngineMenu(cast: FqVoiceCast, role: FqVoiceRole): void {
+    const items: FqMenuItem[] = [];
+    const followItem: FqMenuItem = new FqMenuItem();
+    followItem.label = '跟随旁白引擎';
+    followItem.selected = role.engineId.length === 0;
+    if (followItem.selected) {
+      followItem.endIcon = $r('sys.symbol.checkmark');
+    }
+    followItem.onAction = (): void => {
+      role.engineId = '';
+      this.saveCast(cast);
+    };
+    items.push(followItem);
+    for (const engine of FqTtsEngineStore.all()) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = engine.name;
+      item.selected = engine.id === role.engineId;
+      if (item.selected) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      if (!engine.enabled) {
+        item.label = `${engine.name}（未启用）`;
+        item.enabled = false;
+        item.disabledHint = '引擎未启用，请先在引擎管理页启用';
+      } else {
+        item.onAction = (): void => {
+          role.engineId = engine.id;
+          this.saveCast(cast);
+        };
+      }
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), `cast_role_${cast.id}_${role.id}`, items);
+  }
+
+  /** 长按角色：试听 / 重命名 / 性别 / 删除菜单。 */
+  private openRoleMenu(cast: FqVoiceCast, role: FqVoiceRole): void {
+    const items: FqMenuItem[] = [];
+    const previewItem: FqMenuItem = new FqMenuItem();
+    previewItem.label = '试听';
+    previewItem.icon = $r('sys.symbol.play_fill');
+    previewItem.onAction = (): void => {
+      this.previewRole(cast, role);
+    };
+    items.push(previewItem);
+    const renameItem: FqMenuItem = new FqMenuItem();
+    renameItem.label = '重命名';
+    renameItem.icon = $r('sys.symbol.square_and_pencil');
+    renameItem.onAction = (): void => {
+      this.renameRole(cast, role);
+    };
+    items.push(renameItem);
+    const genderItem: FqMenuItem = new FqMenuItem();
+    genderItem.label = '性别';
+    genderItem.subItems = this.genderMenuItems(cast, role);
+    items.push(genderItem);
+    const deleteItem: FqMenuItem = new FqMenuItem();
+    deleteItem.label = '删除';
+    deleteItem.icon = $r('sys.symbol.trash');
+    deleteItem.onAction = (): void => {
+      this.deleteRole(cast, role);
+    };
+    items.push(deleteItem);
+    FqMenu.open(this.getUIContext(), `cast_role_${cast.id}_${role.id}`, items);
+  }
+
+  /** 角色性别子菜单（代词归属用：「他/她说」按性别归属最近提及角色）。 */
+  private genderMenuItems(cast: FqVoiceCast, role: FqVoiceRole): FqMenuItem[] {
+    const items: FqMenuItem[] = [];
+    const options: string[] = ['male', 'female', ''];
+    const labels: string[] = ['男', '女', '未设置'];
+    for (let i: number = 0; i < options.length; i++) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = labels[i];
+      item.selected = role.gender === options[i];
+      if (item.selected) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      const gender: string = options[i];
+      item.onAction = (): void => {
+        this.setRoleGender(cast, role, gender);
+      };
+      items.push(item);
+    }
+    return items;
+  }
+
+  private setRoleGender(cast: FqVoiceCast, role: FqVoiceRole, gender: string): void {
+    role.gender = FqVoiceRole.clampGender(gender);
+    this.saveCast(cast);
+    this.getUIContext().getPromptAction().showToast({
+      message: gender.length === 0 ? '已清除性别' : `性别已设为${gender === 'male' ? '男' : '女'}`,
+      duration: 1000,
+    });
+  }
+
+  private renameRole(cast: FqVoiceCast, role: FqVoiceRole): void {
+    DialogManager.InputTtsToken('角色名称', role.name, (value: string): void => {
+      const name: string = value.trim();
+      if (name.length === 0) {
+        return;
+      }
+      role.name = name.substring(0, FQ_VOICE_NAME_MAX);
+      this.saveCast(cast);
+    });
+  }
+
+  private deleteRole(cast: FqVoiceCast, role: FqVoiceRole): void {
+    const next: FqVoiceRole[] = [];
+    for (const item of cast.roles) {
+      if (item.id !== role.id) {
+        next.push(item);
+      }
+    }
+    cast.roles = next;
+    this.saveCast(cast);
+    this.getUIContext().getPromptAction().showToast({ message: '已删除角色', duration: 1000 });
+  }
+
+  /** 添加角色（重名校验 + 上限校验）。 */
+  private addRole(cast: FqVoiceCast): void {
+    if (cast.roles.length >= FQ_VOICE_ROLE_MAX) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '角色数量已达上限', duration: 1500 });
+      return;
+    }
+    DialogManager.InputTtsToken('角色名称（与正文人名一致）', '', (value: string): void => {
+      const name: string = value.trim();
+      if (name.length === 0) {
+        return;
+      }
+      for (const role of cast.roles) {
+        if (role.name.trim() === name) {
+          this.getUIContext().getPromptAction()
+            .showToast({ message: '角色已存在', duration: 1500 });
+          return;
+        }
+      }
+      if (cast.roles.length >= FQ_VOICE_ROLE_MAX) {
+        this.getUIContext().getPromptAction()
+          .showToast({ message: '角色数量已达上限', duration: 1500 });
+        return;
+      }
+      cast.roles.push(new FqVoiceRole(FqVoiceCastStore.newId('role'),
+        name.substring(0, FQ_VOICE_NAME_MAX), ''));
+      this.saveCast(cast);
+    });
+  }
+
+  /** 角色实际朗读引擎（角色绑定 → 旁白 → 全局；均不可用 null）。 */
+  private roleEngine(cast: FqVoiceCast, role: FqVoiceRole): FqHttpTtsEngine | null {
+    if (role.engineId.length > 0) {
+      const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(role.engineId);
+      return engine !== null && engine.enabled ? engine : null;
+    }
+    if (cast.narratorEngineId.length > 0) {
+      const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(cast.narratorEngineId);
+      return engine !== null && engine.enabled ? engine : null;
+    }
+    const globalId: string = FqAppSettingsStore.getTtsEngineId();
+    if (globalId !== FQ_TTS_SYSTEM_ENGINE_ID) {
+      const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(globalId);
+      return engine !== null && engine.enabled ? engine : null;
+    }
+    return null;
+  }
+
+  /** 试听角色引擎音色（合成固定短句 → 临时渲染器播放）。 */
+  private previewRole(cast: FqVoiceCast, role: FqVoiceRole): void {
+    const key: string = this.rolePreviewKey(cast.id, role.id);
+    if (this.previewingKey === key) {
+      this.previewPlayer.stop();
+      this.previewingKey = '';
+      return;
+    }
+    if (this.previewingKey.length > 0) {
+      this.previewPlayer.stop();
+      this.previewingKey = '';
+    }
+    const engine: FqHttpTtsEngine | null = this.roleEngine(cast, role);
+    if (engine === null) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '无可用的在线朗读引擎', duration: 1500 });
+      return;
+    }
+    this.previewingKey = key;
+    const task: FqHttpTtsTask = new FqHttpTtsTask();
+    FqHttpTts.synthesize(engine, FqHttpTts.previewText(), FqAppSettingsStore.getTtsRate(), task)
+      .then((audioData: FqHttpTtsAudio): Promise<void> => {
+        if (this.previewingKey !== key) {
+          return Promise.resolve();
+        }
+        return this.previewPlayer.play(audioData);
+      })
+      .then((): void => {
+        if (this.previewingKey === key) {
+          this.previewingKey = '';
+        }
+      })
+      .catch((error: BusinessError): void => {
+        if (this.previewingKey === key) {
+          this.previewingKey = '';
+        }
+        this.getUIContext().getPromptAction().showToast({
+          message: error.message.length > 0 ? error.message : '试听失败，请稍后重试',
+          duration: 2000,
+        });
+      });
+  }
+
+  /** 编辑 AI 配置单字段（接口地址 / 模型 / 密钥）。 */
+  private editAiField(field: string): void {
+    const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    let label: string = '接口地址';
+    let initial: string = config.baseUrl;
+    if (field === 'model') {
+      label = '模型';
+      initial = config.model;
+    } else if (field === 'apiKey') {
+      label = '密钥';
+      initial = config.apiKey;
+    }
+    DialogManager.InputTtsToken(label, initial, (value: string): void => {
+      const next: FqVoiceAiConfig = new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model);
+      if (field === 'baseUrl') {
+        next.baseUrl = value.trim();
+      } else if (field === 'model') {
+        next.model = value.trim();
+      } else {
+        next.apiKey = value.trim();
+      }
+      FqVoiceCastStore.setAiConfig(next);
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '已保存', duration: 1000 });
+    });
+  }
+}

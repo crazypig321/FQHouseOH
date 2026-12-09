@@ -21,11 +21,15 @@ import {
   ROUTE_READER2,
   ROUTE_CACHED_AUDIO,
   ROUTE_TTS_ENGINES,
+  ROUTE_VOICE_CASTS,
 } from '../../model/FqNavModels';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession, FqChapterOpenOptions, FqTtsVoice } from '../../core/FqAudioSession';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
+import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
+import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
+import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { FqAudioTone, FqRelatedWork, FqSubtitleTrack, fqSubtitleStartSec } from '../../model/FqAudioModels';
 import { FqChapter, FqCacheTaskView } from '../../model/FqModels';
 import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
@@ -119,6 +123,8 @@ export struct ListenPage {
   private scroller: Scroller = new Scroller();
   /** 音色条横向列表滚动器（定位选中项）。 */
   private toneChipScroller: Scroller = new Scroller();
+  /** store 版本总线（分角色方案增删改/选中变化驱动声音面板刷新）。 */
+  @Local storeBus: FqStoreBus = fqStoreBus;
 
   aboutToAppear(): void {
     FqShelfStore.init(getContext(this));
@@ -693,6 +699,10 @@ export struct ListenPage {
     .onClick((): void => {
       if (fqAudioSession.ttsMode) {
         if (this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
+          // 音色条与声音面板三模式互斥：选引擎自动关闭分角色朗读
+          if (FqAppSettingsStore.getTtsCastId().length > 0) {
+            fqAudioSession.selectTtsCast('');
+          }
           fqAudioSession.selectTtsEngine(tone.id);
         } else {
           this.onTtsVoiceChipTap(Number(tone.id));
@@ -928,6 +938,35 @@ export struct ListenPage {
             this.TtsEngineRow('系统朗读', '聆小珊 / 凌飞哲 · 离线可用', FQ_TTS_SYSTEM_ENGINE_ID)
           }
           ListItem() {
+            this.SheetSectionHeader('分角色朗读')
+          }
+          ListItem() {
+            Column({ space: 10 }) {
+              ForEach(this.voiceCasts(), (cast: FqVoiceCast) => {
+                this.CastSelectRow(cast)
+              }, (cast: FqVoiceCast) =>
+                `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${cast.roles.length}`
+                + `_${this.castSelected(cast) ? 1 : 0}`)
+              Row({ space: 6 }) {
+                SymbolGlyph($r('sys.symbol.plus'))
+                  .fontSize(13)
+                  .fontColor([appState.accentColor])
+                Text(this.voiceCasts().length === 0 ? '新建分角色朗读方案' : '管理方案')
+                  .fontSize(13)
+                  .fontColor(appState.accentColor)
+              }
+              .width('100%')
+              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+              .borderRadius(8)
+              .backgroundColor($r('sys.color.comp_background_list_card'))
+              .onClick((): void => {
+                this.closeSheet();
+                NavPathUtils.replace(ROUTE_VOICE_CASTS);
+              })
+            }
+            .width('100%')
+          }
+          ListItem() {
             this.SheetSectionHeader('在线引擎')
           }
           ListItem() {
@@ -1091,7 +1130,8 @@ export struct ListenPage {
     .width('100%')
   }
 
-  /** 声音面板朗读引擎行（系统/在线引擎通用）。 */
+  /** 声音面板朗读引擎行（系统/在线引擎通用；分角色朗读启用时不显示
+   *  选中态，点选自动切回单引擎模式）。 */
   @Builder
   private TtsEngineRow(rowTitle: string, rowSubtitle: string, rowEngineId: string) {
     Row({ space: 8 }) {
@@ -1101,7 +1141,7 @@ export struct ListenPage {
           .fontWeight(FontWeight.Medium)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor(this.activeTtsEngineId() === rowEngineId ? appState.accentColor
+          .fontColor(this.ttsEngineRowSelected(rowEngineId) ? appState.accentColor
             : $r('sys.color.font_primary'))
         Text(rowSubtitle)
           .fontSize(11.5)
@@ -1111,7 +1151,7 @@ export struct ListenPage {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      if (this.activeTtsEngineId() === rowEngineId) {
+      if (this.ttsEngineRowSelected(rowEngineId)) {
         SymbolGlyph($r('sys.symbol.checkmark'))
           .fontSize(14)
           .fontColor([appState.accentColor])
@@ -1120,19 +1160,106 @@ export struct ListenPage {
     .width('100%')
     .padding({ left: 12, right: 12, top: 10, bottom: 10 })
     .borderRadius(8)
-    .backgroundColor(this.activeTtsEngineId() === rowEngineId
+    .backgroundColor(this.ttsEngineRowSelected(rowEngineId)
       ? FqColorUtils.withOpacity(appState.accentColor, 0.1)
       : $r('sys.color.comp_background_list_card'))
     .border({
-      width: this.activeTtsEngineId() === rowEngineId ? 1 : 0,
-      color: this.activeTtsEngineId() === rowEngineId
+      width: this.ttsEngineRowSelected(rowEngineId) ? 1 : 0,
+      color: this.ttsEngineRowSelected(rowEngineId)
         ? FqColorUtils.withOpacity(appState.accentColor, 0.32) : Color.Transparent,
     })
     .onClick((): void => {
-      if (this.activeTtsEngineId() !== rowEngineId) {
+      if (!this.ttsEngineRowSelected(rowEngineId)) {
+        // 三种朗读模式互斥：点选引擎行自动关闭分角色朗读
+        if (FqAppSettingsStore.getTtsCastId().length > 0) {
+          fqAudioSession.selectTtsCast('');
+        }
         fqAudioSession.selectTtsEngine(rowEngineId);
       }
     })
+  }
+
+  /** 声音面板分角色朗读方案行（点选启用该方案，再点无动作）。 */
+  @Builder
+  private CastSelectRow(cast: FqVoiceCast) {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Text(cast.name)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor(this.castSelected(cast) ? appState.accentColor
+            : $r('sys.color.font_primary'))
+        Text(`旁白：${this.castNarratorText(cast)} · ${cast.roles.length} 个角色`)
+          .fontSize(11.5)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      if (this.castSelected(cast)) {
+        SymbolGlyph($r('sys.symbol.checkmark'))
+          .fontSize(14)
+          .fontColor([appState.accentColor])
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(8)
+    .backgroundColor(this.castSelected(cast)
+      ? FqColorUtils.withOpacity(appState.accentColor, 0.1)
+      : $r('sys.color.comp_background_list_card'))
+    .border({
+      width: this.castSelected(cast) ? 1 : 0,
+      color: this.castSelected(cast)
+        ? FqColorUtils.withOpacity(appState.accentColor, 0.32) : Color.Transparent,
+    })
+    .onClick((): void => {
+      if (!this.castSelected(cast)) {
+        fqAudioSession.selectTtsCast(cast.id);
+      }
+    })
+  }
+
+  /** 引擎行选中态（分角色朗读启用时引擎行不显示选中，突出当前朗读模式）。 */
+  private ttsEngineRowSelected(rowEngineId: string): boolean {
+    if (this.storeBus.voiceCastVersion < 0) {
+      return false;
+    }
+    if (FqAppSettingsStore.getTtsCastId().length > 0) {
+      return false;
+    }
+    return this.activeTtsEngineId() === rowEngineId;
+  }
+
+  /** 分角色朗读方案列表（读版本号建立刷新依赖）。 */
+  private voiceCasts(): FqVoiceCast[] {
+    if (this.storeBus.voiceCastVersion < 0) {
+      return [];
+    }
+    return FqVoiceCastStore.all();
+  }
+
+  /** 方案是否为当前启用的分角色朗读方案。 */
+  private castSelected(cast: FqVoiceCast): boolean {
+    if (this.storeBus.voiceCastVersion < 0) {
+      return false;
+    }
+    return FqAppSettingsStore.getTtsCastId() === cast.id;
+  }
+
+  /** 方案旁白引擎显示名。 */
+  private castNarratorText(cast: FqVoiceCast): string {
+    if (cast.narratorEngineId.length === 0) {
+      return '跟随全局';
+    }
+    const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(cast.narratorEngineId);
+    if (engine === null) {
+      return '引擎已删除';
+    }
+    return engine.enabled ? engine.name : `${engine.name}（停用）`;
   }
 
   /** 智能朗读音色卡（双列网格单元）。 */
