@@ -14,12 +14,11 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { fqAsRecord, fqNum, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
+import { FQ_PART_SUFFIX, FQ_SAFE_ID } from './FqCacheConst';
 
 const FQ_DRAMA_CACHE_STORE_NAME: string = 'fq_drama_cache';
 const FQ_EPISODE_KEY_PREFIX: string = 'ep.';
 const FQ_VIDEO_DIR: string = 'offline_video';
-const FQ_PART_SUFFIX: string = '.part';
-const FQ_SAFE_ID: RegExp = /^[A-Za-z0-9_-]{1,128}$/;
 
 /** 单集缓存记录（完成后写入）。 */
 export class FqCachedEpisode {

@@ -10,12 +10,14 @@
  */
 
 import { CommonNav } from '../../view/CommonNav';
+import { CommonSearch } from '../../view/CommonCom';
 import { FqTitleBarOptions } from '../../model/FqNavModels';
 import { FqCacheEmptyView } from '../../view/FqCacheCommon';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqColorUtils } from '../../utils/FqColorUtils';
+import { FQ_DANGER_TINT } from '../../view/FqPageConst';
 import { appState } from '../../entryability/AppState';
 import { fqExportTextFile } from '../../core/FqCacheExport';
 import { fileIo } from '@kit.CoreFileKit';
@@ -40,8 +42,6 @@ const FQ_LOG_FILTER_ANCHOR_ID: string = 'logs_level_anchor';
 const FQ_LOG_CORE_POLL_MS: number = 2000;
 /** 级别徽标配色（下标 = FqLogLevel）。 */
 const FQ_LOG_LEVEL_TINTS: string[] = ['#FF9CA3AF', '#FF3B82F6', '#FFF59E0B', '#FFF43F5E'];
-/** 危险操作文字色。 */
-const FQ_DANGER_TINT: string = '#FFF43F5E';
 
 /** 列表行模型（条目 + 级别配色）。 */
 class FqLogRow {
@@ -464,19 +464,29 @@ export struct LogsPage {
       }
       .width('100%')
 
-      TextInput({ text: this.query, placeholder: '搜索标签或内容' })
-        .onChange((value: string) => {
+      CommonSearch({
+        searchValue: this.query,
+        isDefaultFocus: false,
+        placeholderValue: '搜索标签或内容',
+        focusId: 'fq_logs_page_search',
+        bgColor: $r('sys.color.comp_background_tertiary'),
+        change: (value: string): void => {
           this.query = value;
           this.refresh();
-        })
+        },
+        submit: (value: string, _event: SubmitEvent): void => {
+          this.query = value;
+          this.refresh();
+        },
+        didDelete: (): void => {
+          this.query = '';
+          this.refresh();
+        },
+        click: (): void => {
+        },
+      })
         .height(36)
-        .fontSize(13)
-        .placeholderFont({ size: 13 })
-        .placeholderColor($r('sys.color.font_tertiary'))
-        .fontColor($r('sys.color.font_primary'))
-        .borderRadius(18)
-        .backgroundColor($r('sys.color.comp_background_tertiary'))
-        .padding({ left: 14, right: 14 })
+        .padding({ right: 20, left: 20, bottom: 10 })
         .width('100%')
 
       Row({ space: 6 }) {

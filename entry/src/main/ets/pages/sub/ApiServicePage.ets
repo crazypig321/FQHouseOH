@@ -18,11 +18,10 @@ import { appState } from '../../entryability/AppState';
 import { connection } from '@kit.NetworkKit';
 import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { common } from '@kit.AbilityKit';
+import { FQ_ROW_DIVIDER_INSET } from '../../view/FqPageConst';
 
 /** 标题栏下方内容起始偏移。 */
 const FQ_API_TOP_INSET: number = 56;
-/** 行内分割线左避让：左侧行 padding 14 + 图标块 34 + 间距 12（与设置页一致）。 */
-const FQ_ROW_DIVIDER_INSET: number = 60;
 /** 静默状态刷新超时（ms）。 */
 const FQ_API_REFRESH_TIMEOUT_MS: number = 3000;
 /** 自测超时（ms）。 */

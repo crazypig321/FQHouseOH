@@ -36,6 +36,8 @@ import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqShelfAdd } from '../../utils/FqShelfAdd';
+import { fqFormatClock } from '../../utils/FqFormatUtils';
+import { FQ_TITLE_BAR_INSET } from '../../view/FqPageConst';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqAudioCacheStore } from '../../core/FqAudioCacheStore';
 import {
@@ -72,21 +74,6 @@ enum FqListenSheetKind {
   more = 5,
   excerpt = 6,
   comments = 7,
-}
-
-/** 标题栏高度（对齐详情页避让）。 */
-const FQ_LISTEN_TOP_INSET: number = 56;
-
-/** mm:ss 播放时间。 */
-function fqFormatClock(seconds: number): string {
-  let value: number = seconds;
-  if (!Number.isFinite(value) || value < 0) {
-    value = 0;
-  }
-  const total: number = Math.floor(value);
-  const minutes: number = Math.floor(total / 60);
-  const rest: number = total % 60;
-  return `${minutes}:${rest < 10 ? '0' : ''}${rest}`;
 }
 
 /** 屏高比例（vp）：Sheet 高度用，异常回退 600。 */
@@ -298,7 +285,7 @@ export struct ListenPage {
         .constraintSize({ maxWidth: 560 })
         .width('100%')
         .padding({
-          top: appState.topRect + FQ_LISTEN_TOP_INSET,
+            top: appState.topRect + FQ_TITLE_BAR_INSET,
           bottom: appState.bottomRect + 24,
         })
       }

@@ -36,19 +36,19 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqContinueKit } from '../../utils/continue/FqContinueKit';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
+import { fqFormatClock } from '../../utils/FqFormatUtils';
+import { FQ_TITLE_BAR_INSET } from '../../view/FqPageConst';
+import {
+  FQ_SPEED_MATCH_TOLERANCE,
+  FQ_SPEED_SLIDER_MAX,
+  FQ_SPEED_STEPS,
+  fqSpeedIndexOf,
+  fqSpeedStepLabel,
+  fqSpeedSteps,
+} from '../../view/player/FqSpeedKit';
 
 /** 定时分钟档（对齐听书页 -1/15/30/60）。 */
 const FQ_SLEEP_MINUTES: number[] = [15, 30, 60];
-
-/** 语速档位（对齐视频页设置 sheet：0.5-2.0 步进 0.25 + 3× 直跳；2×-3× 之间不设中间档）。 */
-const FQ_SPEED_STEPS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
-/** 语速滑杆值 = 档位下标（0..N-1 步进 1；非均匀倍速经下标映射，2× → 3× 直跳）。 */
-const FQ_SPEED_SLIDER_MAX: number = FQ_SPEED_STEPS.length - 1;
-/** 档位命中容差（±；档位标识高亮判定）。 */
-const FQ_SPEED_MATCH_TOLERANCE: number = 0.125;
-
-/** 标题栏高度（对齐听书页避让）。 */
-const FQ_LISTEN_TOP_INSET: number = 56;
 
 /** 听视频页半模态种类（单 bindSheet 内切换内容）。 */
 enum FqListenVideoSheetKind {
@@ -56,43 +56,6 @@ enum FqListenVideoSheetKind {
   catalog = 1,
   rates = 2,
   sleep = 3,
-}
-
-/** mm:ss 播放时间。 */
-function fqFormatClock(seconds: number): string {
-  let value: number = seconds;
-  if (!Number.isFinite(value) || value < 0) {
-    value = 0;
-  }
-  const total: number = Math.floor(value);
-  const minutes: number = Math.floor(total / 60);
-  const rest: number = total % 60;
-  return `${minutes}:${rest < 10 ? '0' : ''}${rest}`;
-}
-
-/** 语速滑杆断点值（0.5 → 2.0 步进 0.25 + 3× 直跳档）。 */
-function fqSpeedSteps(): number[] {
-  return FQ_SPEED_STEPS;
-}
-
-/** 语速值最近档位下标（档外值钳到最近档；滑杆取值用）。 */
-function fqSpeedIndexOf(value: number): number {
-  let best: number = 0;
-  let bestDiff: number = Number.MAX_VALUE;
-  for (let i: number = 0; i < FQ_SPEED_STEPS.length; i++) {
-    const diff: number = Math.abs(FQ_SPEED_STEPS[i] - value);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      best = i;
-    }
-  }
-  return best;
-}
-
-/** 语速断点显示文案（去尾零，如 0.75× / 1× / 1.5×）。 */
-function fqSpeedStepLabel(step: number): string {
-  const rounded: number = Math.round(step * 100) / 100;
-  return `${rounded}×`;
 }
 
 @ComponentV2
@@ -378,7 +341,7 @@ export struct ListenVideoPage {
         .justifyContent(FlexAlign.Start)
         .width('100%')
         .padding({
-          top: appState.topRect + FQ_LISTEN_TOP_INSET,
+          top: appState.topRect + FQ_TITLE_BAR_INSET,
           bottom: appState.bottomRect + 24,
         })
       }

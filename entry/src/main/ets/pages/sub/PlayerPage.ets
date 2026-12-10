@@ -123,27 +123,24 @@ import { FqContinueKit } from '../../utils/continue/FqContinueKit';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqWindowManager } from '../../utils/FqWindowManager';
+import { fqFormatClock } from '../../utils/FqFormatUtils';
+import { FQ_AUTO_CACHE_LOG_TAG, FQ_HONGGUO_STREAM_FALLBACK_MAX } from '../../core/FqHongguoConst';
+import {
+  FQ_DARK_CARD_BG,
+  FQ_DARK_DIVIDER,
+  FQ_DARK_TERTIARY_TEXT,
+  FQ_DARK_TRACK,
+  FQ_SPEED_MATCH_TOLERANCE,
+  FQ_SPEED_STEPS,
+  fqSpeedStepLabel,
+  fqSpeedSteps,
+} from '../../view/player/FqSpeedKit';
 import { appState } from '../../entryability/AppState';
 
 /** 官方竖屏播放页底部信息/进度/选集区高度（PlayerVideoLayout bottom 163）。 */
 const FQ_STORY_BOTTOM_INSET: number = 163;
 /** 全屏控件自动隐藏延时（官方横屏 3s，_scheduleHide）。 */
 const FQ_FS_HIDE_MS: number = 3000;
-/** 播放设置倍速档位（0.5-2.0 步进 0.25 + 3× 直跳；2×-3× 之间不设中间档）。 */
-const FQ_SPEED_STEPS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
-/** 档位命中容差（±；档位标识高亮判定）。 */
-const FQ_SPEED_MATCH_TOLERANCE: number = 0.125;
-
-/** 倍速滑杆断点值（0.5 → 2.0 步进 0.25 + 3× 直跳档）。 */
-function fqSpeedSteps(): number[] {
-  return FQ_SPEED_STEPS;
-}
-
-/** 倍速断点显示文案（去尾零，如 0.75× / 1× / 1.5×）。 */
-function fqSpeedStepLabel(step: number): string {
-  const rounded: number = Math.round(step * 100) / 100;
-  return `${rounded}×`;
-}
 /** 长按临时快进倍速（官方长按 setRate(2)）。 */
 const FQ_BOOST_SPEED: number = 2.0;
 /** 长按识别时长（ms）。 */
@@ -174,8 +171,6 @@ const FQ_EPISODE_SWIPE_BACK_MS: number = 220;
 const FQ_EPISODE_SWIPE_RUBBER: number = 3;
 /** 边看边往后缓存起播延时（fqapp Timer 2s：起播稳定后再排，避免抢起播带宽）。 */
 const FQ_AUTO_CACHE_DELAY_MS: number = 2000;
-/** 边看边往后缓存诊断日志 tag。 */
-const FQ_AUTO_CACHE_LOG_TAG: string = 'FqAutoCache';
 /** 画中画诊断日志 tag。 */
 const FQ_PIP_LOG_TAG: string = 'FqPip';
 
@@ -193,11 +188,6 @@ const PLAYER_FS_QUALITY_ANCHOR_ID: string = 'player_fs_quality_anchor';
 const PLAYER_FS_HWDEC_ANCHOR_ID: string = 'player_fs_hwdec_anchor';
 /** 全屏底部铺满按钮锚点 id（FqMenu 档位菜单挂靠）。 */
 const PLAYER_FS_FILL_ANCHOR_ID: string = 'player_fs_fill_anchor';
-/** 播放设置深色（横屏侧边栏）配色：半透明白卡片/分隔线/滑轨/次级文字。 */
-const FQ_DARK_CARD_BG: string = '#26FFFFFF';
-const FQ_DARK_DIVIDER: string = '#1FFFFFFF';
-const FQ_DARK_TRACK: string = '#33FFFFFF';
-const FQ_DARK_TERTIARY_TEXT: string = '#99FFFFFF';
 /** 离线缓存 sheet/侧边栏分页条粒度（与选集面板 FqStoryPanel 一致 30/段）。 */
 const FQ_CACHE_PAGE_SIZE: number = 30;
 
@@ -205,8 +195,6 @@ const FQ_CACHE_PAGE_SIZE: number = 30;
 const FQ_HONGGUO_MAX_FAILS: number = 2;
 /** 弹幕首批补拉上限（起播时 duration 未知被跳过，时长就绪后心跳限次补拉）。 */
 const FQ_DANMAKU_FIRST_TRIES: number = 3;
-/** 红果取流连续降级集数上限（达到后本场播放不再尝试红果取流，直接走番茄）。 */
-const FQ_HONGGUO_STREAM_FALLBACK_MAX: number = 3;
 /** eof 判定播完的最低进度占比（不足视为播放中断出重试卡，不误跳下一集）。 */
 const FQ_EOF_FINISHED_RATIO: number = 0.97;
 /** 预热下一集提前量（秒；fqapp player_page_preload _warmLead = 30s）。 */
@@ -223,18 +211,6 @@ const FQ_PC_SIDEBAR_CLOSE_STRIP_W: number = 18;
 const FQ_PC_SIDEBAR_CLOSE_STRIP_BG: string = '#FF26262B';
 /** PC 布局非全屏底部组件（选集行/进度等）整体抬高距离（窗口无底部手势区，留出下边距）。 */
 const FQ_PC_BOTTOM_LIFT_VP: number = 12;
-
-/** mm:ss 播放时间。 */
-function fqFormatClock(seconds: number): string {
-  let value: number = seconds;
-  if (!Number.isFinite(value) || value < 0) {
-    value = 0;
-  }
-  const total: number = Math.floor(value);
-  const minutes: number = Math.floor(total / 60);
-  const rest: number = total % 60;
-  return `${minutes}:${rest < 10 ? '0' : ''}${rest}`;
-}
 
 /** 标题季数解析（跨季续播定位用）：「第X季/X季/第X部/X部」→ X，
  *  阿拉伯数字（第2季）与中文数字一~九十九（第二季/第十一部）均支持；无季数返回 -1。 */

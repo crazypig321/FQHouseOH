@@ -9,6 +9,7 @@
  */
 
 import { CommonNav } from '../../view/CommonNav';
+import { CommonBusyRow } from '../../view/CommonCom';
 import { FqTitleBarOptions } from '../../model/FqNavModels';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { DialogManager } from '../../utils/DialogUtils';
@@ -203,17 +204,7 @@ export struct WebdavPage {
 
         if (this.busy.length > 0) {
           ListItem() {
-            Row({ space: 10 }) {
-              LoadingProgress()
-                .width(20)
-                .height(20)
-                .color(appState.accentColor)
-              Text(this.busy)
-                .fontSize(13)
-                .fontColor($r('sys.color.font_secondary'))
-                .layoutWeight(1)
-            }
-            .width('100%')
+            CommonBusyRow({ busyText: this.busy })
           }
         }
 

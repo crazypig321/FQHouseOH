@@ -21,6 +21,8 @@ import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqBackend } from '../../core/FqBackend';
 import { fqParseObject, fqStr, fqNum, fqBool } from '../../core/FqJson';
 import { FqChapter, fqKindToTab } from '../../model/FqModels';
+import { FQ_SHUQI_BOOK_ID_PREFIX } from '../../model/FqShuqiModels';
+import { FQ_QIMAO_BOOK_ID_PREFIX } from '../../model/FqQimaoModels';
 import {
   ReaderNavParams,
   ListenNavParams,
@@ -49,10 +51,6 @@ const FQ_CONTINUE_SCENE_LISTEN = 'listen';
 const FQ_CONTINUE_SCENE_VIDEO = 'video';
 /** 场景：听视频（听剧模式）。 */
 const FQ_CONTINUE_SCENE_LISTEN_VIDEO = 'listenVideo';
-/** 书旗只读来源 id 前缀（目标端按 raw id 拉目录正文，正常接续）。 */
-const FQ_SHUQI_ID_PREFIX = 'shuqi:';
-/** 七猫只读来源 id 前缀（目标端按 raw id 拉目录正文，正常接续）。 */
-const FQ_QIMAO_ID_PREFIX = 'qimao:';
 
 /** 接续载荷（源端采集 → wantParam 序列化 → 目标端解析恢复）。 */
 export class FqContinuePayload {
@@ -384,14 +382,14 @@ export class FqContinueKit {
       FqReaderStore.saveProgress(payload.id, payload.chapterIndex, payload.domPos,
         payload.percent, payload.updatedAt > 0 ? payload.updatedAt : -1);
       // 书旗来源：目标端后端按 raw id 拉目录 + 只读阅读器（进度已落本机，续读生效）
-      if (payload.id.startsWith(FQ_SHUQI_ID_PREFIX)) {
-        await FqShareKit.openShuqiReader(payload.id.substring(FQ_SHUQI_ID_PREFIX.length),
+      if (payload.id.startsWith(FQ_SHUQI_BOOK_ID_PREFIX)) {
+        await FqShareKit.openShuqiReader(payload.id.substring(FQ_SHUQI_BOOK_ID_PREFIX.length),
           payload.title, payload.cover);
         return;
       }
       // 七猫来源：目标端后端按 raw id 拉目录 + 只读阅读器（进度已落本机，续读生效）
-      if (payload.id.startsWith(FQ_QIMAO_ID_PREFIX)) {
-        await FqShareKit.openQimaoReader(payload.id.substring(FQ_QIMAO_ID_PREFIX.length),
+      if (payload.id.startsWith(FQ_QIMAO_BOOK_ID_PREFIX)) {
+        await FqShareKit.openQimaoReader(payload.id.substring(FQ_QIMAO_BOOK_ID_PREFIX.length),
           payload.title, payload.cover);
         return;
       }

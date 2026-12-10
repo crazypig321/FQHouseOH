@@ -13,15 +13,12 @@ import {
 } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
-
-/** 深色宿主卡片底。 */
-const FQ_DARK_CARD_BG: string = '#26FFFFFF';
-/** 深色宿主分隔线。 */
-const FQ_DARK_DIVIDER: string = '#1FFFFFFF';
-/** 深色宿主滑杆轨道。 */
-const FQ_DARK_TRACK: string = '#33FFFFFF';
-/** 深色宿主次级文本。 */
-const FQ_DARK_TERTIARY_TEXT: string = '#99FFFFFF';
+import {
+  FQ_DARK_CARD_BG,
+  FQ_DARK_DIVIDER,
+  FQ_DARK_TERTIARY_TEXT,
+  FQ_DARK_TRACK,
+} from './FqSpeedKit';
 
 @ComponentV2
 export struct FqDanmakuSettingsPanel {

@@ -26,11 +26,11 @@ import {
 } from '../../core/FqAudioDownloader';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
+import { FQ_DANGER_TINT } from '../../view/FqPageConst';
 
 /** 分组图标块配色轮换（对齐项目统计页配色）。 */
 const FQ_AUDIO_TINTS: string[] = ['#FF10B981', '#FF3B82F6', '#FF8B5CF6', '#FFEF5038', '#FF0EA5E9', '#FFF43F5E'];
 const FQ_AUDIO_TINT: string = '#FF10B981';
-const FQ_DANGER_TINT: string = '#FFF43F5E';
 
 @ComponentV2
 export struct CachedAudioPage {

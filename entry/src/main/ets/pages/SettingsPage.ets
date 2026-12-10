@@ -10,6 +10,7 @@
  */
 
 import { CommonNav } from '../view/CommonNav';
+import { FQ_ROW_DIVIDER_INSET, FQ_TITLE_BAR_INSET } from '../view/FqPageConst';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
 import { common, Want } from '@kit.AbilityKit';
 import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS } from '../model/FqNavModels';
@@ -40,7 +41,6 @@ import { FqColorUtils } from '../utils/FqColorUtils';
 import { MENU_CONFIG, fqVisibleTabIndexes } from '../model/FqTabsModels';
 import { appState } from '../entryability/AppState';
 
-const FQ_HOME_TOP_INSET: number = 56;
 /** 滚动内容末尾偏移：悬浮底栏 56 + 底部悬浮边距 28。 */
 const FQ_SETTINGS_BOTTOM_INSET: number = 84;
 const FQ_THEME_ANCHOR_ID: string = 'settings_theme_anchor';
@@ -51,8 +51,6 @@ const FQ_MINE_STYLE_ANCHOR_ID: string = 'settings_mine_style_anchor';
 const FQ_VIDEO_SOURCE_ANCHOR_ID: string = 'settings_video_source_anchor';
 const FQ_HG_SIGN_ANCHOR_ID: string = 'settings_hg_sign_anchor';
 const FQ_DIRECT_READ_ANCHOR_ID: string = 'settings_direct_read_anchor';
-/** 行内分割线左右避让：左侧行 padding 14 + 图标块 34 + 间距 12，右侧对称一致。 */
-const FQ_ROW_DIVIDER_INSET: number = 60;
 /** 深色模式档位文案（下标即档位值）。 */
 const FQ_THEME_LABELS: string[] = ['跟随系统', '浅色', '深色'];
 /** 首页样式档位文案（下标即档位值）。 */
@@ -132,7 +130,7 @@ export struct SettingsPage {
       isHideBackButton: this.isTab,
       scroller: this.scroller,
       doubleTapToTop: this.isTab,
-      scrollToTopYOffset: - appState.topRect - FQ_HOME_TOP_INSET,
+      scrollToTopYOffset: - appState.topRect - FQ_TITLE_BAR_INSET,
     }) {
       Scroll(this.scroller) {
         Column({ space: 12 }) {
@@ -243,7 +241,7 @@ export struct SettingsPage {
       }
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
-      .contentStartOffset(appState.topRect + FQ_HOME_TOP_INSET)
+      .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET)
       .contentEndOffset(appState.bottomRect + FQ_SETTINGS_BOTTOM_INSET)
       .width('100%')
       .height('100%')

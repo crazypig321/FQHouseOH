@@ -26,11 +26,11 @@ import {
 } from '../../core/FqComicDownloader';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
+import { FQ_DANGER_TINT } from '../../view/FqPageConst';
 
 /** 书卡图标块配色轮换（对齐项目统计页配色）。 */
 const FQ_COMIC_TINTS: string[] = ['#FF0EA5E9', '#FF8B5CF6', '#FF10B981', '#FFEF5038', '#FF3B82F6', '#FFF43F5E'];
 const FQ_COMIC_TINT: string = '#FF0EA5E9';
-const FQ_DANGER_TINT: string = '#FFF43F5E';
 
 @ComponentV2
 export struct CachedComicsPage {

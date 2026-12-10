@@ -38,6 +38,7 @@ import { FqBackend, FqRequestError, fqErrorMessage } from '../core/FqBackend';
 import { FqWatchedStore, FqWatchedProgress, FqWatchHistoryRecord } from '../core/FqWatchedStore';
 import { FqShelfStore, FqShelfItem } from '../core/FqShelfStore';
 import { FqShelfAdd } from '../utils/FqShelfAdd';
+import { FQ_AUTO_CACHE_LOG_TAG, FQ_HONGGUO_STREAM_FALLBACK_MAX } from '../core/FqHongguoConst';
 import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
 import { fqHongguoQualityHeight } from '../core/FqParser';
 import { fqPersonalRecommendMode } from '../core/FqPersonalRecommend';
@@ -86,12 +87,6 @@ const FQ_DRAMA_CHROME_FILTER_HEIGHT: number =
 /** 双击标签回顶：滚动距离不超过该值平滑回顶，超过直接跳顶
  *  （对齐目录 sheet 双击标题栏：远距离平滑滚动会逐行扫过中间条目，LazyForEach 反复建/销毁掉帧）。 */
 const FQ_DRAMA_TOP_SMOOTH_MAX: number = 1200;
-
-/** 边看边缓存日志标签（与播放页共用）。 */
-const FQ_AUTO_CACHE_LOG_TAG: string = 'FqAutoCache';
-
-/** 红果内联取流连续降级上限（与播放页 FQ_HONGGUO_STREAM_FALLBACK_MAX 同值）。 */
-const FQ_HONGGUO_STREAM_FALLBACK_MAX: number = 3;
 
 /** 横屏片源 contain 居中后的上移比例（占剩余黑边高度；竖屏片源居中不动）。 */
 const FQ_DRAMA_LANDSCAPE_LIFT: number = 0.15;

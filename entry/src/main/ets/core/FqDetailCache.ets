@@ -14,6 +14,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqBookComment, FqBookDetail, FqChapter } from '../model/FqModels';
 import { fqAsArray, fqAsRecord, fqBool, fqNum, fqParseObject, fqStr } from './FqJson';
+import { FQ_SAFE_ID } from './FqCacheConst';
 
 /** 一份详情页快照。 */
 export class FqDetailCacheEntry {
@@ -36,7 +37,6 @@ export class FqDetailCacheEntry {
 const TAG: string = 'FqDetailCache';
 const MAX_ENTRIES: number = 24;
 const FQ_CACHE_DIR: string = 'detail_cache';
-const FQ_SAFE_ID: RegExp = /^[A-Za-z0-9_-]{1,128}$/;
 
 const cache: Map<string, FqDetailCacheEntry> = new Map<string, FqDetailCacheEntry>();
 /** 插入序（去重）：LRU 淘汰依据。 */

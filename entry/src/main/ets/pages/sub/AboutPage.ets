@@ -23,13 +23,12 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 import { appState } from '../../entryability/AppState';
 import { FqChangelogSheet } from '../../view/sheet/FqChangelogSheet';
 import { FQ_DISCLAIMER_PARAGRAPHS } from '../../view/dialog/DisclaimerDialogContent';
+import { FQ_ROW_DIVIDER_INSET } from '../../view/FqPageConst';
 
 const FQ_ABOUT_TAG: string = 'FqAboutPage';
 const FQ_ABOUT_TOP_INSET: number = 56;
 /** 滚动内容末尾偏移：悬浮底栏 56 + 底部悬浮边距 28。 */
 const FQ_ABOUT_BOTTOM_INSET: number = 84;
-/** 行内分割线左右避让：左侧行 padding 14 + 图标块 34 + 间距 12，右侧对称一致。 */
-const FQ_ROW_DIVIDER_INSET: number = 60;
 const FQ_REPO_URL: string = 'https://github.com/crazypig321/FQHouseOH.git';
 const FQ_ORIG_REPO_URL: string = 'https://github.com/ch6vip/fqapp';
 const FQ_AUTHOR_URL: string = 'https://github.com/crazypig321';

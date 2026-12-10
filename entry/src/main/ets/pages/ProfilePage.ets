@@ -39,10 +39,9 @@ import {
   FQ_MINE_STYLE_SETTINGS_WITH_MINE,
   FQ_DIRECT_READ_GLOBAL,
 } from '../core/FqAppSettingsStore';
+import { FQ_TITLE_BAR_INSET } from '../view/FqPageConst';
 
 const FQ_DAY_MS: number = 86400000;
-/** 列表内容起始偏移：标题栏 56 ） */
-const FQ_HOME_TOP_INSET: number = 56;
 /** 滚动内容末尾偏移：悬浮阅读栏 72 + 底部间距 24 */
 const FQ_DETAIL_BOTTOM_INSET: number = 72;
 /** 热力图：16 周 × 7 天。 */
@@ -584,7 +583,7 @@ export struct ProfilePage {
       isHideBackButton: this.isTab,
       scroller: this.scroller,
       doubleTapToTop: this.isTab,
-      scrollToTopYOffset: - appState.topRect - FQ_HOME_TOP_INSET,
+      scrollToTopYOffset: - appState.topRect - FQ_TITLE_BAR_INSET,
       onShown: (): void => {
         this.rebuild();
       },
@@ -639,7 +638,7 @@ export struct ProfilePage {
         }
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .contentStartOffset(appState.topRect + FQ_HOME_TOP_INSET)
+        .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET)
         .contentEndOffset(appState.bottomRect + FQ_DETAIL_BOTTOM_INSET)
         .width('100%')
         .height('100%')

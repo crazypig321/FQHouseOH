@@ -16,12 +16,11 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { fqNum, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
+import { FQ_CHAPTER_KEY_PREFIX, FQ_SAFE_ID } from './FqCacheConst';
 
 const FQ_COMIC_CACHE_STORE_NAME: string = 'fq_comic_cache';
 const FQ_LIST_KEY_PREFIX: string = 'list.';
-const FQ_CHAPTER_KEY_PREFIX: string = 'ch.';
 const FQ_COMIC_DIR: string = 'offline_comic';
-const FQ_SAFE_ID: RegExp = /^[A-Za-z0-9_-]{1,128}$/;
 /** 图片列表缓存有效期（24h；图片 URL 可能带过期签名，列表过期后重拉）。 */
 const FQ_LIST_TTL_MS: number = 24 * 60 * 60 * 1000;
 

@@ -17,12 +17,10 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { fqNum, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
+import { FQ_CHAPTER_KEY_PREFIX, FQ_PART_SUFFIX, FQ_SAFE_ID } from './FqCacheConst';
 
 const FQ_AUDIO_CACHE_STORE_NAME: string = 'fq_audio_cache';
-const FQ_CHAPTER_KEY_PREFIX: string = 'ch.';
 const FQ_AUDIO_DIR: string = 'offline_audio';
-const FQ_PART_SUFFIX: string = '.part';
-const FQ_SAFE_ID: RegExp = /^[A-Za-z0-9_-]{1,128}$/;
 
 /** 单章音频缓存记录（完成后写入）。 */
 export class FqCachedAudioChapter {

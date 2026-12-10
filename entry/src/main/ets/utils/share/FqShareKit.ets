@@ -34,6 +34,8 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { appState } from '../../entryability/AppState';
 import { fqLogicalIndexOf } from '../../model/FqTabsModels';
+import { FQ_SHUQI_BOOK_ID_PREFIX } from '../../model/FqShuqiModels';
+import { FQ_QIMAO_BOOK_ID_PREFIX } from '../../model/FqQimaoModels';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqBackend } from '../../core/FqBackend';
@@ -78,10 +80,6 @@ const FQ_SHARE_SCENE_VIDEO: string = 'video';
 const FQ_SHARE_SCENE_LISTEN_VIDEO: string = 'listenVideo';
 /** 场景：书架书单（目标端导入书架）。 */
 const FQ_SHARE_SCENE_SHELF: string = 'shelf';
-/** 书旗只读来源 id 前缀（目标端按 raw id 拉目录正文）。 */
-const FQ_SHUQI_ID_PREFIX: string = 'shuqi:';
-/** 七猫只读来源 id 前缀（目标端按 raw id 拉目录正文）。 */
-const FQ_QIMAO_ID_PREFIX: string = 'qimao:';
 /** 分享进度短键：章下标（阅读/漫画/听书目录序，0 起）。 */
 const FQ_SHARE_KEY_CHAPTER: string = 'ci';
 /** 分享进度短键：段定位（阅读 p段:字符 / 漫画 img:N；缺省章首）。 */
@@ -695,9 +693,9 @@ export class FqShareKit {
     const cover: string = fqStr(rec, 'c');
     const shared: FqSharedProgress = FqShareKit.parseProgress(rec);
     if (scene === FQ_SHARE_SCENE_READ) {
-      if (id.startsWith(FQ_SHUQI_ID_PREFIX)) {
+      if (id.startsWith(FQ_SHUQI_BOOK_ID_PREFIX)) {
         // 书旗来源：目标端后端按 raw id 拉目录 + 只读阅读器（只读永不写进度，不弹窗）
-        FqShareKit.openShuqiReader(id.substring(FQ_SHUQI_ID_PREFIX.length), title, cover,
+        FqShareKit.openShuqiReader(id.substring(FQ_SHUQI_BOOK_ID_PREFIX.length), title, cover,
           shared.chapterIndex, shared.domPos)
           .catch((error: BusinessError): void => {
             hilog.error(DOMAIN, 'FqShare', 'shuqi read apply failed: %{public}s',
@@ -705,9 +703,9 @@ export class FqShareKit {
           });
         return;
       }
-      if (id.startsWith(FQ_QIMAO_ID_PREFIX)) {
+      if (id.startsWith(FQ_QIMAO_BOOK_ID_PREFIX)) {
         // 七猫来源：目标端后端按 raw id 拉目录 + 只读阅读器（只读永不写进度，不弹窗）
-        FqShareKit.openQimaoReader(id.substring(FQ_QIMAO_ID_PREFIX.length), title, cover,
+        FqShareKit.openQimaoReader(id.substring(FQ_QIMAO_BOOK_ID_PREFIX.length), title, cover,
           shared.chapterIndex, shared.domPos)
           .catch((error: BusinessError): void => {
             hilog.error(DOMAIN, 'FqShare', 'qimao read apply failed: %{public}s',
@@ -801,7 +799,7 @@ export class FqShareKit {
       hilog.warn(DOMAIN, 'FqShare', '%{public}s', 'shuqi toc empty, skip');
       return;
     }
-    ReaderNavParams.id = `${FQ_SHUQI_ID_PREFIX}${rawId}`;
+    ReaderNavParams.id = `${FQ_SHUQI_BOOK_ID_PREFIX}${rawId}`;
     ReaderNavParams.kind = 'book';
     ReaderNavParams.title = title;
     ReaderNavParams.cover = cover;
@@ -834,7 +832,7 @@ export class FqShareKit {
       hilog.warn(DOMAIN, 'FqShare', '%{public}s', 'qimao toc empty, skip');
       return;
     }
-    ReaderNavParams.id = `${FQ_QIMAO_ID_PREFIX}${rawId}`;
+    ReaderNavParams.id = `${FQ_QIMAO_BOOK_ID_PREFIX}${rawId}`;
     ReaderNavParams.kind = 'book';
     ReaderNavParams.title = title;
     ReaderNavParams.cover = cover;

@@ -22,14 +22,13 @@ import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqColorUtils } from '../../utils/FqColorUtils';
+import { FQ_DANGER_TINT } from '../../view/FqPageConst';
 import { appState } from '../../entryability/AppState';
 
 /** 顶部内容起始偏移（标题栏下方）。 */
 const FQ_CACHE_TOP_INSET: number = 56;
 /** 行图标块配色轮换（对齐项目统计页配色）。 */
 const FQ_BOOK_TINTS: string[] = ['#FF3B82F6', '#FFEF5038', '#FF10B981', '#FF8B5CF6', '#FF0EA5E9', '#FFF43F5E'];
-/** 危险操作（清空/删除）文字色。 */
-const FQ_DANGER_TINT: string = '#FFF43F5E';
 
 /** 书行展示模型（缓存摘要 + 轮换配色）。 */
 class CachedBookRow {

@@ -8,6 +8,7 @@
  */
 
 import { CommonNav } from '../../view/CommonNav';
+import { CommonBusyRow } from '../../view/CommonCom';
 import { FqTitleBarOptions, ROUTE_WEBDAV, ROUTE_FANQIE_IMPORT, ROUTE_HONGGUO_IMPORT } from '../../model/FqNavModels';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqColorUtils } from '../../utils/FqColorUtils';
@@ -193,17 +194,7 @@ export struct BackupPage {
 
         if (this.busy.length > 0) {
           ListItem() {
-            Row({ space: 10 }) {
-              LoadingProgress()
-                .width(20)
-                .height(20)
-                .color(appState.accentColor)
-              Text(this.busy)
-                .fontSize(13)
-                .fontColor($r('sys.color.font_secondary'))
-                .layoutWeight(1)
-            }
-            .width('100%')
+            CommonBusyRow({ busyText: this.busy })
           }
         }
 

@@ -27,11 +27,11 @@ import { fqExportCachedEpisode, fqExportDirName } from '../../core/FqCacheExport
 import { fqDramaDownloader, FqDramaDownloader, FqDramaDownloadTask, DramaDownloadStatus } from '../../core/FqDramaDownloader';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
+import { FQ_DANGER_TINT } from '../../view/FqPageConst';
 
 /** 剧卡图标块配色轮换（对齐项目统计页配色）。 */
 const FQ_DRAMA_TINTS: string[] = ['#FFEF5038', '#FF8B5CF6', '#FF3B82F6', '#FF10B981', '#FF0EA5E9', '#FFF43F5E'];
 const FQ_DRAMA_TINT: string = '#FFEF5038';
-const FQ_DANGER_TINT: string = '#FFF43F5E';
 /** 「边看边缓存」设置条目图标色。 */
 const FQ_AUTO_CACHE_TINT: string = '#FF10B981';
 /** 「仅 Wi-Fi 自动缓存」设置条目图标色。 */

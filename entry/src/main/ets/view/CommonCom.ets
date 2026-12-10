@@ -114,6 +114,26 @@ export struct CommonLoading {
   }
 }
 
+/** 列表 busy 行：转圈 + 进行中文案（备份/恢复等任务状态提示）。 */
+@ComponentV2
+export struct CommonBusyRow {
+  @Param busyText: string = ''
+
+  build() {
+    Row({ space: 10 }) {
+      LoadingProgress()
+        .width(20)
+        .height(20)
+        .color(appState.accentColor)
+      Text(this.busyText)
+        .fontSize(13)
+        .fontColor($r('sys.color.font_secondary'))
+        .layoutWeight(1)
+    }
+    .width('100%')
+  }
+}
+
 /** 手动刷新时的全屏加载覆盖层。 */
 @ComponentV2
 export struct RefreshOverlay {

@@ -8,47 +8,23 @@ import { FqSettingRow } from '../FqSettingRow';
 import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
+import {
+  FQ_DARK_CARD_BG,
+  FQ_DARK_DIVIDER,
+  FQ_DARK_TERTIARY_TEXT,
+  FQ_DARK_TRACK,
+  FQ_SPEED_MATCH_TOLERANCE,
+  FQ_SPEED_SLIDER_MAX,
+  FQ_SPEED_STEPS,
+  fqSpeedIndexOf,
+  fqSpeedStepLabel,
+  fqSpeedSteps,
+} from './FqSpeedKit';
 
 /** 解码方式菜单锚点（右侧当前值 + 箭头触发）。 */
 const FQ_SETTINGS_HWDEC_ANCHOR_ID: string = 'player_settings_hwdec_anchor';
 /** 铺满屏幕菜单锚点（右侧当前值 + 箭头）。 */
 const FQ_SETTINGS_FILL_ANCHOR_ID: string = 'player_settings_fill_anchor';
-/** 播放设置倍速档位（0.5-2.0 步进 0.25 + 3× 直跳；2×-3× 之间不设中间档）。 */
-const FQ_SPEED_STEPS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
-/** 倍速滑杆值 = 档位下标（0..N-1 步进 1；非均匀倍速经下标映射，2× → 3× 直跳）。 */
-const FQ_SPEED_SLIDER_MAX: number = FQ_SPEED_STEPS.length - 1;
-/** 档位命中容差（±；档位标识高亮判定）。 */
-const FQ_SPEED_MATCH_TOLERANCE: number = 0.125;
-/** 深色宿主卡片底/分隔线/滑杆轨道/次级文本。 */
-const FQ_DARK_CARD_BG: string = '#26FFFFFF';
-const FQ_DARK_DIVIDER: string = '#1FFFFFFF';
-const FQ_DARK_TRACK: string = '#33FFFFFF';
-const FQ_DARK_TERTIARY_TEXT: string = '#99FFFFFF';
-
-/** 倍速滑杆断点值（0.5 → 2.0 步进 0.25 + 3× 直跳档）。 */
-function fqSpeedSteps(): number[] {
-  return FQ_SPEED_STEPS;
-}
-
-/** 倍速值最近档位下标（档外值钳到最近档；滑杆取值用）。 */
-function fqSpeedIndexOf(value: number): number {
-  let best: number = 0;
-  let bestDiff: number = Number.MAX_VALUE;
-  for (let i: number = 0; i < FQ_SPEED_STEPS.length; i++) {
-    const diff: number = Math.abs(FQ_SPEED_STEPS[i] - value);
-    if (diff < bestDiff) {
-      bestDiff = diff;
-      best = i;
-    }
-  }
-  return best;
-}
-
-/** 倍速断点显示文案（去尾零，如 0.75× / 1× / 1.5×）。 */
-function fqSpeedStepLabel(step: number): string {
-  const rounded: number = Math.round(step * 100) / 100;
-  return `${rounded}×`;
-}
 
 /** 播放设置行描述（key 决定右侧控件：speed 滑杆 / cache、listen、danmakuSettings 箭头 / danmaku 开关）。 */
 class FqSettingItem {
