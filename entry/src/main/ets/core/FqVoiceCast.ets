@@ -695,9 +695,10 @@ export class FqVoiceAnnotator {
   }
 
   /** 跨段归属（组级）：前置延续——引号组前一段为说话人锚点且以冒号/逗号收尾
-   *  （「林枫说道：」换行接对白），对白延续该角色；后置块——连续未归属对白组
-   *  之后的首个非空纯归属锚点段（不含引号）整块归属；紧邻轮替——对话流内最近
-   *  两个不同角色确立后，未归属对白组在两者间轮替（网文交替对话惯例；
+   *  （「林枫说道：」换行接对白），或句号收尾的短叙述锚点段（≤40 字、无引号、
+   *  不含冒号；「林枫冷笑一声。」换行接独段对白），对白延续该角色；后置块——
+   *  连续未归属对白组之后的首个非空纯归属锚点段（不含引号）整块归属；紧邻轮替——
+   *  对话流内最近两个不同角色确立后，未归属对白组在两者间轮替（网文交替对话惯例；
    *  长旁白（>40 字）断流，防跨场景误归属；复数拦截组跳过且不改轮替状态）。 */
   private static applyContextAttribution(paragraphs: FqVoiceParagraph[],
     groups: FqVoiceGroup[], paraSpeaker: string[], paraDialogueLead: boolean[],
@@ -721,6 +722,13 @@ export class FqVoiceAnnotator {
       const anchor: string = paragraphs[j].content.trim();
       const tail: string = anchor.charAt(anchor.length - 1);
       if (tail === '：' || tail === ':' || tail === '，' || tail === ',') {
+        group.speaker = paraSpeaker[j];
+      } else if (anchor.length <= 40 && !paraHasQuote[j]
+        && (tail === '。' || tail === '！' || tail === '？'
+          || tail === '.' || tail === '!' || tail === '?')
+        && anchor.indexOf('：') < 0 && anchor.indexOf(':') < 0) {
+        // 句号收尾的短叙述锚点段：检出角色必带说话/反应动词（纯动作段不检出），
+        // 中含冒号的解释性叙述不认（防「林枫注意到一件事：天黑了。」误归属）
         group.speaker = paraSpeaker[j];
       }
     }
@@ -1087,7 +1095,8 @@ export class FqVoiceAnnotator {
 
   /** 本地归属：叙述段按段落切 piece——提及扫描（性别追踪，后提及者胜）→
    *  段首代词/名字锚点/复数标记解析说话人；段尾冒号/逗号 → 前置归属下一组，
-   *  否则动词锚点后置归属上一组；复数 → 拦截（blocked）；仅补空且未拦截的组。 */
+   *  否则动词锚点后置归属上一组；段中夹述（同段「“……”林枫皱眉，说：“……”」，
+   *  引导段带说话动词）→ 前一引号组同归；复数 → 拦截（blocked）；仅补空且未拦截的组。 */
   private static localAttribution(text: string, paragraphs: FqVoiceParagraph[],
     segments: FqVoiceSegment[], groups: FqVoiceGroup[], cast: FqVoiceCast,
     trackers: Map<string, string>): void {
@@ -1135,6 +1144,22 @@ export class FqVoiceAnnotator {
                   }
                 } else if (target.speaker === '' && !target.blocked && target.genderHint === '') {
                   target.genderHint = sp.hint;
+                }
+              }
+              // 段中夹述（同段「“……”林枫皱眉，说：“……”」）：冒号/逗号收尾的
+              // 引导段带说话动词时，前一引号组（同段内）同归该角色（只补空组，
+              // 不改已归属；跨段前组不认，防「“对白”\n林枫说道：“对白”」误归属）
+              if (endsLead
+                && new RegExp('(?:' + FqVoiceAnnotator.SPEAK_VERBS + ')').test(trimmed)) {
+                const prev: FqVoiceGroup | null =
+                  FqVoiceAnnotator.prevGroupBefore(groups, pieceStart);
+                if (prev !== null && prev.speaker === '' && !prev.blocked
+                  && prev.end > para.start) {
+                  if (sp.speaker !== '' && sp.speaker !== PLURAL) {
+                    prev.speaker = sp.speaker;
+                  } else if (sp.speaker === '' && sp.hint !== '' && prev.genderHint === '') {
+                    prev.genderHint = sp.hint;
+                  }
                 }
               }
             }
