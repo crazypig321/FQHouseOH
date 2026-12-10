@@ -398,7 +398,7 @@ export struct ShelfPage {
                 this.onRowLongPress(row);
               }))
           }, (row: ShelfRow, index: number): string =>
-            `${row.id}_${row.cover.length > 0 ? 'c' : 'n'}_${this.layout}_${row.percent}_${row.serial}`)
+            `${row.id}_${row.cover.length > 0 ? 'c' : 'n'}_${this.layout}_${row.percent}_${row.serial}_${row.hasUpdate}`)
         }
         .width('100%')
         .height('100%')
@@ -2799,11 +2799,24 @@ export struct ShelfPage {
           .fontColor($r('sys.color.font_primary'))
           .maxLines(2)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-        Text(row.sub)
-          .fontSize(12)
-          .fontColor($r('sys.color.font_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 5 }) {
+          Text(row.sub)
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .flexShrink(1)
+          if (!appState.isBatchMode && row.hasUpdate) {
+            // 更新红点：类目小字后（同设置「关于」条目红点样式）
+            Row()
+              .width(8)
+              .height(8)
+              .borderRadius(4)
+              .backgroundColor('#FFE5484D')
+              .transition(TransitionEffect.OPACITY)
+          }
+        }
+        .width('100%')
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)

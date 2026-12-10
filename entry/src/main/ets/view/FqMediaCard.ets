@@ -224,13 +224,24 @@ export struct FqMediaCard {
         .textAlign(TextAlign.Start)
         .width('100%')
 
-      Text(this.subLabel())
-        .fontSize(11)
-        .fontColor($r('sys.color.font_secondary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .textAlign(TextAlign.Start)
-        .width('100%')
+      Row({ space: 4 }) {
+        Text(this.subLabel())
+          .fontSize(11)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (!this.batchMode && this.hasUpdate) {
+          // 更新红点：类目小字后（同设置「关于」条目红点样式）
+          Row()
+            .width(8)
+            .height(8)
+            .borderRadius(4)
+            .backgroundColor('#FFE5484D')
+            .transition(TransitionEffect.OPACITY)
+        }
+      }
+      .width('100%')
     }
     .width('100%')
     .alignItems(HorizontalAlign.Start)
