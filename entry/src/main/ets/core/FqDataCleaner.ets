@@ -13,7 +13,9 @@
  * - 沙箱 cacheDir 临时缓存（更新包中转等）。
  *
  * 保留（白名单式删除，未列入一律不动）：
- * - 公共导出目录 Download/<包名>/（沙箱外，用户可见的导出文件，任何情况不做清除）；
+ * - 公共导出目录 Download/<包名>/ 下的导出文件（沙箱外，用户可见，任何情况不做清除；
+ *   唯一例外：models 子目录为端侧识别模型（2.3GB 可重下资产），经
+ *   FqLlmModel.clearAllForDataClean 显式清理）；
  * - 沙箱导出回退目录 filesDir/export（resolveDownloadRoot 失败时的导出落点，同样保留）；
  * - 后端运行时（backend）、阅读器字体、设备池密钥（Asset Store Kit，非应用数据）。
  *
@@ -28,6 +30,7 @@ import { common } from '@kit.AbilityKit';
 import preferences from '@ohos.data.preferences';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { FqLlmModel } from './FqLlmModel';
 
 const FQ_DATA_CLEAN_TAG: string = 'FqDataCleaner';
 
@@ -100,6 +103,14 @@ export class FqDataCleaner {
       if (!FqDataCleaner.removeFile(`${context.filesDir}/${fileName}`)) {
         ok = false;
       }
+    }
+    try {
+      if (!(await FqLlmModel.clearAllForDataClean(context))) {
+        ok = false;
+      }
+    } catch (error) {
+      ok = false;
+      hilog.error(0x0000, FQ_DATA_CLEAN_TAG, `clear llm models failed: ${JSON.stringify(error)}`);
     }
     try {
       webview.WebCookieManager.clearAllCookiesSync();

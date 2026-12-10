@@ -5,15 +5,18 @@
  *   长按弹菜单重命名/分享配置/导出配置/删除；
  * - 批量管理：右上角按钮进入批量模式，勾选后底部操作栏全选/分享/导出/删除；
  * - 右上角「+」菜单：新建方案 / 本地导入配置文件；
- * - AI 说话人识别：OpenAI 兼容接口地址/模型/密钥配置（全局共享）；
+ * - AI 说话人识别：端侧识别（Qwen3-4B 模型下载/管理入口）与
+ *   在线识别（OpenAI 兼容接口地址/模型/密钥，全局共享）；
  * - 说明卡片。
  */
 
 import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav } from '../../view/CommonNav';
-import { FqTitleBarTwoMenusOptions } from '../../model/FqNavModels';
+import { FqTitleBarTwoMenusOptions, ROUTE_LLM_MODEL } from '../../model/FqNavModels';
+import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession } from '../../core/FqAudioSession';
+import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
@@ -79,11 +82,14 @@ export struct VoiceCastsPage {
   @Local batchMode: boolean = false;
   /** 批量模式已勾选的方案 id。 */
   @Local selectedCastIds: string[] = [];
+  /** 端侧识别模型已下载（AI 说话人识别-端侧行状态）。 */
+  @Local llmInstalled: boolean = false;
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
 
   aboutToAppear(): void {
     this.selectedCastId = FqAppSettingsStore.getTtsCastId();
     this.refresh();
+    this.refreshLlmInstalled();
   }
 
   aboutToDisappear(): void {
@@ -108,6 +114,10 @@ export struct VoiceCastsPage {
           this.toggleBatchMode();
         }),
       scroller: this.scroller,
+      // 从端侧识别模型页返回时刷新下载状态
+      onShown: (): void => {
+        this.refreshLlmInstalled();
+      },
       // 批量模式中返回先退出批量，再次返回才退出页面
       backPressed: (): boolean => {
         if (this.batchMode) {
@@ -509,10 +519,75 @@ export struct VoiceCastsPage {
     .width('100%')
   }
 
-  /** AI 配置卡片：接口地址 / 模型 / 密钥。 */
+  /** AI 配置卡片：端侧识别（模型下载入口）+ 在线识别（接口地址 / 模型 / 密钥）。 */
   @Builder
   private AiCard() {
     Column() {
+      // 端侧识别：Qwen3-4B 模型下载/管理入口（跳转端侧识别模型页）
+      Row({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.wand_and_stars'))
+          .fontSize(20)
+          .fontColor([appState.accentColor])
+        Column({ space: 3 }) {
+          Text('端侧识别')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text(this.llmInstalled
+            ? 'Qwen3-4B · 已下载，本机离线识别'
+            : 'Qwen3-4B · 未下载（约 2.3GB）')
+            .fontSize(11.5)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        NavPathUtils.push(ROUTE_LLM_MODEL);
+      })
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
+
+      // 在线识别：OpenAI 兼容接口配置（联网调用大模型）
+      Row({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.AI_wand_stars_and_cloud'))
+          .fontSize(20)
+          .fontColor([appState.accentColor])
+
+        Column({ space: 3 }) {
+          Text('在线识别')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text('联网调用大模型，识别更准')
+            .fontSize(11.5)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+
       Row({ space: 10 }) {
         Text('接口地址')
           .fontSize(13)
@@ -529,7 +604,7 @@ export struct VoiceCastsPage {
           .fontColor([$r('sys.color.icon_tertiary')])
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.editAiField('baseUrl');
@@ -538,7 +613,7 @@ export struct VoiceCastsPage {
       Divider()
         .strokeWidth(0.6)
         .color($r('sys.color.comp_divider'))
-        .margin({ left: 14, right: 12 })
+        .margin({ left: 46, right: 12 })
 
       Row({ space: 10 }) {
         Text('模型')
@@ -556,7 +631,7 @@ export struct VoiceCastsPage {
           .fontColor([$r('sys.color.icon_tertiary')])
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.editAiField('model');
@@ -565,7 +640,7 @@ export struct VoiceCastsPage {
       Divider()
         .strokeWidth(0.6)
         .color($r('sys.color.comp_divider'))
-        .margin({ left: 14, right: 12 })
+        .margin({ left: 46, right: 12 })
 
       Row({ space: 10 }) {
         Text('密钥')
@@ -582,7 +657,7 @@ export struct VoiceCastsPage {
           .fontColor([$r('sys.color.icon_tertiary')])
       }
       .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.editAiField('apiKey');
@@ -605,7 +680,7 @@ export struct VoiceCastsPage {
       this.NoteText('角色性别：长按角色设置性别后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
       this.NoteText('未指定角色随机音色：展开方案配置音色池后，未识别到角色的对白从池内引擎随机挑选音色朗读；引擎可设男/女标签，按「他说/她说」性别提示就近匹配。')
       this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
-      this.NoteText('AI 说话人识别（可选）：配置 OpenAI 兼容接口后逐段识别对白说话人，对话密集的小说识别更准；未配置或识别失败自动回退规则匹配。接口地址填到 /v1 层级，如 https://api.example.com/v1。')
+      this.NoteText('AI 说话人识别（可选）：分端侧与在线两档。端侧识别在本机运行 Qwen3-4B 识别模型，不联网、不上传正文，需先下载约 2.3GB 模型（进入端侧识别页下载）；在线识别配置 OpenAI 兼容接口后逐段识别对白说话人，联网调用大模型，识别更准。未配置或识别失败自动回退规则匹配；接口地址填到 /v1 层级，如 https://api.example.com/v1。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -668,6 +743,13 @@ export struct VoiceCastsPage {
       }
       this.selectedCastIds = alive;
     }
+  }
+
+  /** 刷新端侧识别模型下载状态（进入页面/从模型页返回时）。 */
+  private refreshLlmInstalled(): void {
+    FqLlmModel.isInstalled(getContext(this), FQ_LLM_MODEL_QWEN3_4B).then((ok: boolean): void => {
+      this.llmInstalled = ok;
+    });
   }
 
   /** 方案行 ForEach key：字段摘要 + 选中/展开态（任一变化重建行）。 */

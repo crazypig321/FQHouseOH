@@ -100,6 +100,8 @@ export const ROUTE_TTS_SETTINGS: string = 'ttsSettings';
 export const ROUTE_TTS_ENGINES: string = 'ttsEngines';
 /** 分角色朗读方案页（离线朗读-分角色朗读，角色方案/绑定引擎/AI 说话人识别）。 */
 export const ROUTE_VOICE_CASTS: string = 'voiceCasts';
+/** 端侧识别模型页（设置-阅读与播放-端侧识别模型，Qwen3-4B 模型下载/性能测试）。 */
+export const ROUTE_LLM_MODEL: string = 'llmModel';
 /** 本地接口页（设置-服务-本地接口，接口地址/局域网共享/可用端点，对齐 fqapp ApiServicePage）。 */
 export const ROUTE_API_SERVICE: string = 'apiService';
 /** 使用技巧页（设置-关于-使用技巧，常用操作图文说明）。 */

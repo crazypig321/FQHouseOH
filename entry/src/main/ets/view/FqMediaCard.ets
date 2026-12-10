@@ -224,13 +224,13 @@ export struct FqMediaCard {
         .textAlign(TextAlign.Start)
         .width('100%')
 
-      Row({ space: 4 }) {
+      Row({ space: 5 }) {
         Text(this.subLabel())
           .fontSize(11)
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
+          .flexShrink(1)
         if (!this.batchMode && this.hasUpdate) {
           // 更新红点：类目小字后（同设置「关于」条目红点样式）
           Row()
