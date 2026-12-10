@@ -38,6 +38,7 @@ import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqChapterCacheStore, FqCachedCatalog } from '../../core/FqChapterCacheStore';
+import { FqShelfUpdateStore } from '../../core/FqShelfUpdateStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
@@ -4081,6 +4082,10 @@ export struct ReaderPage {
         this.totalChapters = this.chapters.length;
         FqChapterCacheStore.saveCatalog(this.bookId, this.bookTitle, this.readerCover, this.kind,
           this.chapters, false);
+        // 阅读即基线：本次见到的总章数记入书架更新检测基准，并清「有更新」角标
+        // （直接读不开详情页，详情缓存无种子，靠这里补基线）
+        FqShelfUpdateStore.init(getContext(this));
+        FqShelfUpdateStore.put(this.kind, this.bookId, this.chapters.length, false);
         this.buildChapterEstimates();
         // 续读：未指定起始章时按本机进度恢复（进度键同库，shuqi: 前缀隔离）
         const progress: FqReaderProgress = FqReaderStore.getProgress(this.bookId);
@@ -4142,6 +4147,10 @@ export struct ReaderPage {
       this.totalChapters = chapters.length;
       // 阅读即缓存：目录加载成功后写缓存目录（离线打开缓存书/管理页展示兜底）
       FqChapterCacheStore.saveCatalog(this.bookId, this.bookTitle, '', this.kind, chapters, false);
+      // 阅读即基线：本次见到的总章数记入书架更新检测基准，并清「有更新」角标
+      // （直接读不开详情页，详情缓存无种子，靠这里补基线）
+      FqShelfUpdateStore.init(getContext(this));
+      FqShelfUpdateStore.put(this.kind, this.bookId, chapters.length, false);
       this.buildChapterEstimates();
       const progress: FqReaderProgress = FqReaderStore.getProgress(this.bookId);
       let index: number = this.startChapterIndex;

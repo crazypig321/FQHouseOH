@@ -25,6 +25,7 @@ import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { fqStoreBus } from '../../core/FqStoreBus';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
+import { FqShelfUpdateStore } from '../../core/FqShelfUpdateStore';
 import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { ComicNavParams, ROUTE_CACHED_COMICS, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
@@ -1790,6 +1791,10 @@ export struct ComicPage {
       }
       this.chapters = chapters;
       this.totalChapters = chapters.length;
+      // 阅读即基线：本次见到的总话数记入书架更新检测基准，并清「有更新」角标
+      // （直接读不开详情页，详情缓存无种子，靠这里补基线）
+      FqShelfUpdateStore.init(getContext(this));
+      FqShelfUpdateStore.put('manga', this.bookId, chapters.length, false);
       const progress: FqReaderProgress = FqReaderStore.getProgress(this.bookId);
       let index: number = this.startChapterIndex;
       let domPos: string = '';

@@ -51,6 +51,8 @@ export struct FqMediaCard {
   @Param badgePercent: number = -1;
   /** 连载状态（0 完结 / 1 连载 / 4 停更；-1 未知不显示）：封面右下角角标（书架封面用）。 */
   @Param serialStatus: number = -1;
+  /** 检测到新章节（封面左下角半透红「有更新」角标；书架更新检测用）。 */
+  @Param hasUpdate: boolean = false;
 
   build() {
     Column({ space: 6 }) {
@@ -167,6 +169,25 @@ export struct FqMediaCard {
           .height('100%')
           .justifyContent(FlexAlign.End)
           .alignItems(HorizontalAlign.End)
+          .padding(MARGIN_LABEL)
+          .transition(TransitionEffect.OPACITY)
+        }
+        if (!this.batchMode && this.hasUpdate) {
+          // 更新角标：封面左下角（半透红，检测到新章节）
+          Column() {
+            Text('有更新')
+              .fontSize(9)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(Color.White)
+              .maxLines(1)
+              .padding({ left: 5, right: 5, top: 2, bottom: 2 })
+              .borderRadius(5)
+              .backgroundColor('#B3EF4444')
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.End)
+          .alignItems(HorizontalAlign.Start)
           .padding(MARGIN_LABEL)
           .transition(TransitionEffect.OPACITY)
         }

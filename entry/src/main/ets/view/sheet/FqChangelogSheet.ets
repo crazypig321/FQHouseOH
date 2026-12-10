@@ -23,6 +23,9 @@ export class FqChangelogEntry {
 
 /** 全部版本更新日志（新版本在前）。 */
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
+  new FqChangelogEntry('1.3.9', '2026-12-10', [
+    '书架新增更新检测：进入书架自动检测一次，更多菜单可手动「检测更新」，有新章节的书和漫画封面左下角显示「有更新」角标，进度角标同步刷新',
+  ]),
   new FqChangelogEntry('1.3.8', '2026-12-09', [
     '听书新增「分角色朗读」：为旁白和每个角色绑定不同朗读引擎，对白与旁白自动切换音色；未认出的角色可从音色池随机挑音色读',
     '支持 AI 说话人识别：自配 OpenAI 兼容接口（OpenAI、DeepSeek、Kimi、通义千问等均可直连），未配置时按「角色名 + 说道」等规则离线识别，开箱即用',

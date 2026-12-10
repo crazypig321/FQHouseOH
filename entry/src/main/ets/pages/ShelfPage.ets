@@ -17,7 +17,7 @@ import { FqShelfGroupStore, FqShelfGroup } from '../core/FqShelfGroupStore';
 import { FqGroupLockStore } from '../core/FqGroupLockStore';
 import { FqGroupLock } from '../utils/FqGroupLock';
 import { FqBrowseStore } from '../core/FqBrowseStore';
-import { FqReaderStore } from '../core/FqReaderStore';
+import { FqReaderStore, FqReaderProgress } from '../core/FqReaderStore';
 import { FqWatchedProgress, FqWatchedStore } from '../core/FqWatchedStore';
 import { FqAudioHistory, FqListenRecord } from '../core/FqAudioHistory';
 import { fqStoreBus, FqStoreBus } from '../core/FqStoreBus';
@@ -32,6 +32,7 @@ import { FqQimaoBook, fqQimaoBookToDetail } from '../model/FqQimaoModels';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
 import { FqDetailCacheEntry, fqDetailCacheGet } from '../core/FqDetailCache';
 import { FqSerialStatusStore } from '../core/FqSerialStatusStore';
+import { FqShelfUpdateStore } from '../core/FqShelfUpdateStore';
 import { FqMediaCard, fqSerialStatusLabel, fqSerialStatusColor } from '../view/FqMediaCard';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { appState, AppState } from '../entryability/AppState';
@@ -40,6 +41,7 @@ import { shelfColumns, useSidebarLayout } from '../utils/BreakpointUtils';
 import { HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqColorUtils } from '../utils/FqColorUtils';
 
 /** 书架页「更多」菜单锚点 id */
@@ -61,6 +63,8 @@ const SHELF_FILTER_SERIAL_LABELS: string[] = ['全部', '连载中', '已完结'
 const SHELF_SHUQI_CACHE_KIND: string = 'shuqi_book';
 /** 七猫详情缓存虚拟 kind（对齐 DetailPage FQ_QIMAO_CACHE_KIND：raw id 防与番茄纯数字 bookId 撞号）。 */
 const SHELF_QIMAO_CACHE_KIND: string = 'qimao_book';
+/** 更新检测日志 tag。 */
+const SHELF_LOG_TAG: string = 'FqShelfPage';
 /** 书架筛选偏好：来源（0=全部 1=本地 2=在线）。 */
 const SHELF_PREF_FILTER_SOURCE: string = 'filter_source';
 /** 书架筛选偏好：类目（0=全部 1=小说 2=短剧 3=漫剧 4=漫画 5=听书）。 */
@@ -85,6 +89,8 @@ const SHELF_CAPSULE_ROW_HEIGHT: number = 44;
 const SHELF_SEARCH_ROW_HEIGHT: number = 50;
 /** HdsTitleBar MINI 模式标题行高。 */
 const SHELF_TITLE_BAR_HEIGHT: number = 56;
+/** 本次启动是否已自动检测过书架更新（首次进书架页静默检测一次）。 */
+let shelfAutoUpdateChecked: boolean = false;
 
 /** 书架/浏览历史统一展示行（勾选态由 batchSelected 实时派生，不随行快照，避免批量操作整表重载闪烁）。 */
 class ShelfRow {
@@ -96,11 +102,13 @@ class ShelfRow {
   readonly sub: string;
   /** 整书阅读百分比 0..100（封面右上角角标）；-1 = 无进度。 */
   readonly percent: number;
-  /** 连载状态（0 完结 / 1 连载中 / 4 停更；-1 未知）：封面右下角角标与连载筛选共用。 */
+  /** 连载状态（0 完结 / 1 连载 / 4 停更；-1 未知）：封面右下角角标与连载筛选共用。 */
   readonly serial: number;
+  /** 检测到新章节（封面左下角半透红「有更新」角标）。 */
+  readonly hasUpdate: boolean;
 
   constructor(id: string, kind: string, title: string, cover: string, sub: string,
-    percent: number = -1, serial: number = -1) {
+    percent: number = -1, serial: number = -1, hasUpdate: boolean = false) {
     this.id = id;
     this.kind = kind;
     this.title = title;
@@ -108,6 +116,7 @@ class ShelfRow {
     this.sub = sub;
     this.percent = percent;
     this.serial = serial;
+    this.hasUpdate = hasUpdate;
   }
 }
 
@@ -185,6 +194,8 @@ export struct ShelfPage {
   private serialFetching: boolean = false;
   /** 会话内已尝试联网补状态的条目（成功失败都记，避免反复重试）。 */
   private serialFetchTried: Set<string> = new Set<string>();
+  /** 书架更新检测进行中（防重入）。 */
+  private updateChecking: boolean = false;
   /** 书架筛选：来源（0=全部 1=本地 2=在线，持久化，仅书架 tab）。 */
   @Local filterSource: number = 0;
   /** 书架筛选：类目（0=全部 1=小说 2=短剧 3=漫剧 4=漫画 5=听书，持久化，仅书架 tab）。 */
@@ -275,6 +286,7 @@ export struct ShelfPage {
     FqReadStatsStore.init(getContext(this));
     FqLocalBookStore.init(getContext(this));
     FqSerialStatusStore.init(getContext(this));
+    FqShelfUpdateStore.init(getContext(this));
     try {
       this.layoutPref = preferences.getPreferencesSync(getContext(this), { name: SHELF_PREF_NAME });
       const raw: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_LAYOUT, 0);
@@ -315,6 +327,11 @@ export struct ShelfPage {
     this.tagsVisibleBefore = this.groupTagsVisible();
     this.refreshData();
     this.matchUncoveredLocalBooks();
+    // 首次进书架页静默检测一次书架更新（每次启动仅一次）
+    if (!shelfAutoUpdateChecked) {
+      shelfAutoUpdateChecked = true;
+      this.checkShelfUpdates(false);
+    }
   }
 
   aboutToDisappear(): void {
@@ -367,6 +384,7 @@ export struct ShelfPage {
                   chipText: this.rowChip(row),
                   badgePercent: row.percent,
                   serialStatus: row.serial,
+                  hasUpdate: row.hasUpdate,
                   onItemClick: (clicked: FqMediaItem): void => {
                     this.onRowTap(row);
                   },
@@ -581,7 +599,7 @@ export struct ShelfPage {
           if (this.rowMatchesFilter(entry.id, entry.kind, percent, creationStatus)) {
             entries.push(new ShelfSortEntry(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
               FqLocalBookStore.isLocalBookId(entry.id) ? '本地书籍' : fqKindLabel(entry.kind),
-              percent, creationStatus), addedIndex,
+              percent, creationStatus, FqShelfUpdateStore.hasUpdate(entry.kind, entry.id)), addedIndex,
               this.lastUsedAt(entry.id, entry.kind, visitedAtMap.get(entry.id) ?? 0, watchAtMap)));
           }
         }
@@ -1005,6 +1023,137 @@ export struct ShelfPage {
     FqSerialStatusStore.put(kind, id, status);
     this.serialStatusMemo.set(`${kind}:${id}`, status);
     this.rebuildRows();
+  }
+
+  /** 是否参与更新检测：章节类在线作品（番茄小说/漫画 + 书旗/七猫书籍）；
+   *  本地导入书与剧集类（短剧/漫剧，集为单位）无章节更新概念，跳过。 */
+  private isUpdateCheckable(entry: FqShelfItem): boolean {
+    if (FqLocalBookStore.isLocalBookId(entry.id)) {
+      return false;
+    }
+    return entry.id.startsWith('shuqi:') || entry.id.startsWith('qimao:')
+      || entry.kind === 'book' || entry.kind === 'manga';
+  }
+
+  /** 检测书架更新：逐条拉最新章节总数，与上次检测基线比较，有增长打「有更新」角标
+   *  （粘性：打开作品前不消失）；总数变化时进度角标按新总数重算。
+   *  manual=菜单手动入口（带提示）；首次进书架页静默跑一次。 */
+  private checkShelfUpdates(manual: boolean): void {
+    if (this.updateChecking) {
+      if (manual) {
+        this.showToast('正在检测更新，请稍候');
+      }
+      return;
+    }
+    const targets: FqShelfItem[] = [];
+    for (const entry of FqShelfStore.all()) {
+      if (this.isUpdateCheckable(entry)) {
+        targets.push(entry);
+      }
+    }
+    if (targets.length === 0) {
+      if (manual) {
+        this.showToast('书架暂无可检测的作品');
+      }
+      return;
+    }
+    this.updateChecking = true;
+    if (manual) {
+      this.showToast('正在检测更新…');
+    }
+    this.runUpdateCheck(targets)
+      .then((flagged: number): void => {
+        this.updateChecking = false;
+        if (manual) {
+          this.showToast(flagged > 0 ? `检测完成：${flagged} 个作品有更新` : '检测完成：暂无更新');
+          this.refreshData();
+        }
+      })
+      .catch((_error: BusinessError): void => {
+        this.updateChecking = false;
+      });
+  }
+
+  /** 逐条检测（返回检测后仍有更新角标的作品数）。 */
+  private async runUpdateCheck(targets: FqShelfItem[]): Promise<number> {
+    let flagged: number = 0;
+    for (const entry of targets) {
+      const count: number = await this.fetchChapterCount(entry);
+      if (count <= 0) {
+        hilog.warn(0x0001, SHELF_LOG_TAG, `update check fetch empty: ${entry.kind}:${entry.id}`);
+        continue;
+      }
+      const known: number = FqShelfUpdateStore.getCount(entry.kind, entry.id);
+      const sticky: boolean = FqShelfUpdateStore.hasUpdate(entry.kind, entry.id);
+      // 首次检测无基线时，用详情缓存（上次打开详情页时的章节数）作种子：
+      // 书在功能上线前就更新过的场景也能比出增长打角标，而不是把新章节直接吞进基线
+      const seed: number = known > 0 ? known : this.cachedChapterCountSeed(entry);
+      const hasUpdate: boolean = sticky || (seed > 0 && count > seed);
+      FqShelfUpdateStore.put(entry.kind, entry.id, count, hasUpdate);
+      if (hasUpdate) {
+        flagged++;
+      }
+      hilog.info(0x0001, SHELF_LOG_TAG,
+        `update check ${entry.kind}:${entry.id} count=${count} seed=${seed} update=${hasUpdate}`);
+      if (seed > 0 && count !== seed) {
+        // 总章数变化：封面右上角进度角标按新总数重算
+        this.refreshProgressPercent(entry.id, count);
+        this.refreshData();
+      }
+    }
+    hilog.info(0x0001, SHELF_LOG_TAG,
+      `update check done: targets=${targets.length} flagged=${flagged}`);
+    return flagged;
+  }
+
+  /** 首次检测的基线种子：详情缓存里的章节数（上次打开详情页时见到的总数；无缓存返回 0）。 */
+  private cachedChapterCountSeed(entry: FqShelfItem): number {
+    const shuqi: boolean = entry.id.startsWith('shuqi:');
+    const qimao: boolean = entry.id.startsWith('qimao:');
+    const rawId: string = shuqi ? entry.id.substring('shuqi:'.length)
+      : qimao ? entry.id.substring('qimao:'.length) : entry.id;
+    const cacheKind: string = shuqi ? SHELF_SHUQI_CACHE_KIND
+      : qimao ? SHELF_QIMAO_CACHE_KIND : entry.kind;
+    const cached: FqDetailCacheEntry | null = fqDetailCacheGet(cacheKind, rawId);
+    return cached !== null ? cached.detail.serialCount : 0;
+  }
+
+  /** 拉取作品当前章节总数（失败返回 0）：书旗/七猫走各自书籍接口，
+   *  番茄小说/漫画走 bookDetail（serial_count 即章节数）。 */
+  private async fetchChapterCount(entry: FqShelfItem): Promise<number> {
+    try {
+      await FqBackend.get().start(getContext(this));
+      if (entry.id.startsWith('shuqi:')) {
+        const book: FqShuqiBook = await FqBackend.get().shuqiBook(entry.id.substring('shuqi:'.length));
+        return book.chapterTotalNum;
+      }
+      if (entry.id.startsWith('qimao:')) {
+        const book: FqQimaoBook = await FqBackend.get().qimaoBook(entry.id.substring('qimao:'.length));
+        return book.chapterTotalNum;
+      }
+      const detail: FqBookDetail = await FqBackend.get().bookDetail(entry.id, fqKindToTab(entry.kind));
+      return detail.serialCount;
+    } catch (error) {
+      // 单条失败跳过，不阻断队列
+      return 0;
+    }
+  }
+
+  /** 章节总数变化后重算整书百分比（进度角标同步刷新）：
+   *  （章序 / 总章数）×100 取整，保留 updatedAt 不扰动「最近观看」排序；
+   *  章内比例部分下次真实阅读时由阅读页补正。 */
+  private refreshProgressPercent(id: string, totalChapters: number): void {
+    if (totalChapters <= 0) {
+      return;
+    }
+    const progress: FqReaderProgress = FqReaderStore.getProgress(id);
+    if (progress.chapterIndex < 0) {
+      return;
+    }
+    const percent: number = Math.min(100, Math.max(0,
+      Math.round((progress.chapterIndex / totalChapters) * 100)));
+    FqReaderStore.saveProgress(id, progress.chapterIndex, progress.domPos, percent,
+      progress.updatedAt > 0 ? progress.updatedAt : 0);
   }
 
   private setFilterKind(mode: number): void {
@@ -1900,6 +2049,18 @@ export struct ShelfPage {
     };
     items.push(offlineItem);
 
+    // 检测更新（仅书架 tab）：检测书内/漫画有没有新章节
+    if (this.currentTab === 0) {
+      const updateItem = new FqMenuItem();
+      updateItem.icon = $r('sys.symbol.arrow_2_circlepath');
+      updateItem.label = '检测更新';
+      updateItem.onAction = (): void => {
+        FqMenu.dismiss();
+        this.checkShelfUpdates(true);
+      };
+      items.push(updateItem);
+    }
+
     // 整架分享：当前书架全量作品生成书单链接（目标端打开直接导入书架）
     if (this.currentTab === 0) {
       const shareItem = new FqMenuItem();
@@ -2159,6 +2320,11 @@ export struct ShelfPage {
     if (appState.isBatchMode) {
       this.toggleSelected(row.id);
       return;
+    }
+    // 打开作品即视为已查看更新：清除「有更新」角标（章节基线保留）
+    if (FqShelfUpdateStore.hasUpdate(row.kind, row.id)) {
+      FqShelfUpdateStore.clearUpdate(row.kind, row.id);
+      this.rebuildRows();
     }
     this.openDetail(row);
   }
@@ -2593,6 +2759,24 @@ export struct ShelfPage {
             .height('100%')
             .justifyContent(FlexAlign.End)
             .alignItems(HorizontalAlign.End)
+          }
+          if (!appState.isBatchMode && row.hasUpdate) {
+            // 更新角标：封面左下角（半透红，检测到新章节）
+            Column() {
+              Text('有更新')
+                .fontSize(8)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(Color.White)
+                .maxLines(1)
+                .padding({ left: 3, right: 3, top: 1, bottom: 1 })
+                .borderRadius(3)
+                .backgroundColor('#B3EF4444')
+                .margin(2)
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.End)
+            .alignItems(HorizontalAlign.Start)
           }
         }
         .width(60)
