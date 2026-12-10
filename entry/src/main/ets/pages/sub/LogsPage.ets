@@ -484,10 +484,7 @@ export struct LogsPage {
         },
         click: (): void => {
         },
-      })
-        .height(36)
-        .padding({ right: 20, left: 20, bottom: 10 })
-        .width('100%')
+      }).width('100%')
 
       Row({ space: 6 }) {
         Text(`${this.visibleCount}/${this.totalCount} 条`)
