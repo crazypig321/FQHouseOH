@@ -1,8 +1,10 @@
 /**
  * 分角色朗读方案页（离线朗读-分角色朗读入口）：
  * - 方案列表：点选全局生效（radio），右侧箭头展开手风琴编辑区
- *   （旁白引擎、未指定角色随机音色、角色绑定引擎、添加角色），长按弹菜单重命名/删除；
- * - 批量管理：右上角按钮进入批量模式，勾选后底部操作栏全选/删除；
+ *   （旁白引擎、未指定角色随机音色、角色绑定引擎、添加角色），
+ *   长按弹菜单重命名/分享配置/导出配置/删除；
+ * - 批量管理：右上角按钮进入批量模式，勾选后底部操作栏全选/分享/导出/删除；
+ * - 右上角「+」菜单：新建方案 / 本地导入配置文件；
  * - AI 说话人识别：OpenAI 兼容接口地址/模型/密钥配置（全局共享）；
  * - 说明卡片。
  */
@@ -19,6 +21,9 @@ import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoicePoolItem, FqVoiceRole,
   FQ_VOICE_CAST_MAX, FQ_VOICE_POOL_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_NAME_MAX } from '../../core/FqVoiceCast';
 import { DialogManager } from '../../utils/DialogUtils';
+import { FqShareKit } from '../../utils/share/FqShareKit';
+import { FqVoiceCastImportResult, exportVoiceCastFile,
+  importVoiceCastFile, voiceCastsSuspectSecret } from '../../utils/FqVoiceCastConfig';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { CommonBlur } from '../../view/CommonCom';
@@ -30,6 +35,8 @@ import { FqTtsPreviewPlayer } from './TtsEnginesPage';
 const FQ_CASTS_TOP_INSET: number = 56;
 /** 行内分割线左侧避让：行 padding 14 + 头像 34 + 间距 12。 */
 const FQ_CASTS_ROW_DIVIDER_INSET: number = 60;
+/** 右上角「+」菜单锚点（新建 / 本地导入）。 */
+const FQ_CASTS_ADD_ANCHOR_ID: string = 'casts_add_title_anchor';
 
 /** 随机音色池 sheet 行快照（引擎 + 池内状态）。 */
 class FqVoicePoolRow {
@@ -95,7 +102,7 @@ export struct VoiceCastsPage {
       titleBarOp: FqTitleBarTwoMenusOptions(
         this.batchMode ? `已选 ${this.selectedCastIds.length} 项` : '分角色朗读',
         $r('sys.symbol.plus'), 'add', (): void => {
-          this.createCast();
+          this.openAddMenu();
         },
         $r('sys.symbol.list_bullet'), 'batch', (): void => {
           this.toggleBatchMode();
@@ -110,7 +117,7 @@ export struct VoiceCastsPage {
         return false;
       },
     }) {
-      Stack() {
+      Stack({ alignContent: Alignment.Top }) {
         List({ space: 12 }) {
           ListItem() {
             this.SectionHeader('朗读方案')
@@ -168,7 +175,7 @@ export struct VoiceCastsPage {
                   .layoutWeight(1)
                   .height(36)
                   .fontSize(13)
-                  .padding({ left: 8, right: 8 })
+                  .padding({ left: 4, right: 4 })
                   .fontWeight(FontWeight.Medium)
                   .borderRadius(10)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -176,11 +183,35 @@ export struct VoiceCastsPage {
                   .onClick((): void => {
                     this.toggleSelectAllCasts();
                   })
+                Button('分享')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 4, right: 4 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.batchShareSelected();
+                  })
+                Button('导出')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 4, right: 4 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.batchExportSelected();
+                  })
                 Button('删除')
                   .layoutWeight(1)
                   .height(36)
                   .fontSize(13)
-                  .padding({ left: 8, right: 8 })
+                  .padding({ left: 4, right: 4 })
                   .fontWeight(FontWeight.Medium)
                   .borderRadius(10)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -206,6 +237,18 @@ export struct VoiceCastsPage {
           .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
             .animation({ duration: 300, curve: Curve.EaseOut }))
         }
+
+        // 「+」菜单锚点（对齐标题栏 + 按钮：+ 在批量按钮左侧，右缘偏移一个菜单位 48 + 16）
+        Row() {
+          Column()
+            .id(FQ_CASTS_ADD_ANCHOR_ID)
+            .width(24)
+            .height(24)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .padding({ right: 64 })
+        .margin({ top: appState.topRect + 16 })
       }
     }
   }
@@ -739,7 +782,7 @@ export struct VoiceCastsPage {
     }
   }
 
-  /** 长按方案：重命名 / 删除菜单。 */
+  /** 长按方案：重命名 / 分享 / 导出 / 删除菜单。 */
   private openCastMenu(cast: FqVoiceCast): void {
     const items: FqMenuItem[] = [];
     const renameItem: FqMenuItem = new FqMenuItem();
@@ -749,6 +792,20 @@ export struct VoiceCastsPage {
       this.renameCast(cast);
     };
     items.push(renameItem);
+    const shareItem: FqMenuItem = new FqMenuItem();
+    shareItem.label = '分享配置';
+    shareItem.icon = $r('sys.symbol.share');
+    shareItem.onAction = (): void => {
+      this.shareCasts([cast]);
+    };
+    items.push(shareItem);
+    const exportItem: FqMenuItem = new FqMenuItem();
+    exportItem.label = '导出配置';
+    exportItem.icon = $r('sys.symbol.square_and_arrow_down');
+    exportItem.onAction = (): void => {
+      this.exportCasts([cast]);
+    };
+    items.push(exportItem);
     const deleteItem: FqMenuItem = new FqMenuItem();
     deleteItem.label = '删除';
     deleteItem.icon = $r('sys.symbol.trash');
@@ -855,6 +912,138 @@ export struct VoiceCastsPage {
         this.getUIContext().getPromptAction()
           .showToast({ message: `已删除 ${count} 个方案`, duration: 1000 });
       });
+  }
+
+  /** 右上角「+」菜单：新建方案 / 本地导入配置文件。 */
+  private openAddMenu(): void {
+    const items: FqMenuItem[] = [];
+    const createItem: FqMenuItem = new FqMenuItem();
+    createItem.label = '新建方案';
+    createItem.icon = $r('sys.symbol.plus');
+    createItem.onAction = (): void => {
+      this.createCast();
+    };
+    items.push(createItem);
+    const importItem: FqMenuItem = new FqMenuItem();
+    importItem.label = '本地导入（配置文件）';
+    importItem.icon = $r('sys.symbol.doc_plaintext');
+    importItem.onAction = (): void => {
+      this.importCastsFromFile();
+    };
+    items.push(importItem);
+    FqMenu.open(this.getUIContext(), FQ_CASTS_ADD_ANCHOR_ID, items);
+  }
+
+  /** 批量分享勾选的方案（配置链接，不含引擎密钥）。 */
+  private batchShareSelected(): void {
+    if (this.selectedCastIds.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要分享的方案', duration: 1500 });
+      return;
+    }
+    this.shareCasts(this.selectedCasts());
+  }
+
+  /** 批量导出勾选的方案（单文件保存，含所选方案与引用引擎）。 */
+  private batchExportSelected(): void {
+    if (this.selectedCastIds.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要导出的方案', duration: 1500 });
+      return;
+    }
+    this.exportCasts(this.selectedCasts());
+  }
+
+  /** 勾选中的方案实体快照。 */
+  private selectedCasts(): FqVoiceCast[] {
+    const casts: FqVoiceCast[] = [];
+    for (const id of this.selectedCastIds) {
+      const cast: FqVoiceCast | null = FqVoiceCastStore.byId(id);
+      if (cast !== null) {
+        casts.push(cast);
+      }
+    }
+    return casts;
+  }
+
+  /** 分享方案配置链接（引擎疑似写死密钥先确认；面板拉起失败提示）。 */
+  private shareCasts(casts: FqVoiceCast[]): void {
+    if (casts.length === 0) {
+      return;
+    }
+    this.confirmIfSuspectSecret(casts, (): void => {
+      if (!FqShareKit.shareVoiceCasts(casts)) {
+        this.getUIContext().getPromptAction()
+          .showToast({ message: '分享面板拉起失败', duration: 1500 });
+      }
+    });
+  }
+
+  /** 导出方案配置文件（引擎疑似写死密钥先确认；取消静默，成功/失败提示）。 */
+  private exportCasts(casts: FqVoiceCast[]): void {
+    if (casts.length === 0) {
+      return;
+    }
+    this.confirmIfSuspectSecret(casts, (): void => {
+      exportVoiceCastFile(getContext(this), casts)
+        .then((fileName: string | null): void => {
+          if (fileName === null) {
+            return;
+          }
+          this.getUIContext().getPromptAction()
+            .showToast({ message: `已导出「${fileName}」`, duration: 1500 });
+        })
+        .catch((error: BusinessError): void => {
+          this.getUIContext().getPromptAction().showToast({
+            message: error.message.length > 0 ? error.message : '导出失败，请重试',
+            duration: 2000,
+          });
+        });
+    });
+  }
+
+  /** 引擎地址/请求头/请求体疑似写死密钥时弹确认（声明密钥已置空，只拦写死值）。 */
+  private confirmIfSuspectSecret(casts: FqVoiceCast[], proceed: () => void): void {
+    if (!voiceCastsSuspectSecret(casts)) {
+      proceed();
+      return;
+    }
+    DialogManager.ShowConfirm('引擎疑似携带密钥',
+      '所选方案引用的引擎在地址、请求头或请求体中疑似写死了密钥，'
+      + '分享/导出会随配置一并带出，存在泄露风险。确定继续吗？',
+      '仍然继续', proceed);
+  }
+
+  /** 本地导入方案配置文件（选择器；取消静默，导入结果/失败提示）。 */
+  private importCastsFromFile(): void {
+    importVoiceCastFile(getContext(this))
+      .then((result: FqVoiceCastImportResult | null): void => {
+        if (result === null) {
+          return;
+        }
+        this.toastImportResult(result);
+      })
+      .catch((error: BusinessError): void => {
+        this.getUIContext().getPromptAction().showToast({
+          message: error.message.length > 0 ? error.message : '导入失败，请重试',
+          duration: 2000,
+        });
+      });
+  }
+
+  /** 导入结果提示（方案数 + 新增引擎数；同 id 方案重复导入为覆盖更新）。 */
+  private toastImportResult(result: FqVoiceCastImportResult): void {
+    let message: string;
+    if (result.castCount > 0) {
+      message = `已导入 ${result.castCount} 个方案`;
+      if (result.engineCount > 0) {
+        message += `，新增 ${result.engineCount} 个朗读引擎`;
+      }
+    } else {
+      message = '方案已在列表或数量已达上限';
+    }
+    this.getUIContext().getPromptAction()
+      .showToast({ message: message, duration: 1800 });
   }
 
   /** 随机音色池配置半模态（引擎多选 + 性别标签，改动即存实时生效）。 */

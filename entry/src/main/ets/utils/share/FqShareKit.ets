@@ -43,6 +43,9 @@ import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
+import { FqVoiceCast } from '../../core/FqVoiceCast';
+import { FQ_VOICECAST_SHARE_SCENE, FqVoiceCastImportResult,
+  buildVoiceCastPayload, importVoiceCastPayload } from '../FqVoiceCastConfig';
 import { DialogManager } from '../DialogUtils';
 import { fqParseObject, fqStr, fqAsArray, fqAsRecord, fqEmptyRecord,
   fqShallowMergeInto } from '../../core/FqJson';
@@ -202,6 +205,24 @@ export class FqShareKit {
     return FqShareKit.showRecords(records);
   }
 
+  /**
+   * 分角色朗读方案分享（单 / 批量）：构建配置链接（方案 + 引用引擎记录，
+   * 不含引擎密钥）拉起系统分享面板；目标端打开链接幂等导入。
+   */
+  public static shareVoiceCasts(casts: FqVoiceCast[]): boolean {
+    if (casts.length === 0) {
+      return false;
+    }
+    const payload: Record<string, Object> = buildVoiceCastPayload(casts);
+    const record: systemShare.SharedRecord = {
+      utd: utd.UniformDataType.HYPERLINK,
+      content: FqShareKit.buildUri(payload),
+      title: casts.length === 1 ? casts[0].name : `分角色朗读方案·${casts.length} 个`,
+      description: '番茄之家',
+    };
+    return FqShareKit.showRecord(record);
+  }
+
   /** 书架分享记录集：在线作品书单链接 + 本地导入书正文文件（各自上限截断）。 */
   private static buildShelfRecords(items: FqShelfItem[],
     title: string): systemShare.SharedRecord[] {
@@ -331,6 +352,10 @@ export class FqShareKit {
     const scene: string = fqStr(rec, 's');
     if (scene === FQ_SHARE_SCENE_SHELF) {
       FqShareKit.applyShelf(rec);
+      return;
+    }
+    if (scene === FQ_VOICECAST_SHARE_SCENE) {
+      FqShareKit.applyVoiceCastPayload(rec);
       return;
     }
     FqShareKit.applyContent(rec, scene);
@@ -1182,6 +1207,25 @@ export class FqShareKit {
       }
     }
     FqShareKit.toast(added > 0 ? `已导入 ${added} 部作品到书架` : '分享的作品已在书架');
+  }
+
+  /** 分角色朗读方案配置导入：引擎按 id 幂等补齐、方案覆盖/追加后提示。 */
+  private static applyVoiceCastPayload(rec: Record<string, Object>): void {
+    const context: common.UIAbilityContext | null = appState.abilityContext;
+    if (context === null) {
+      return;
+    }
+    const result: FqVoiceCastImportResult = importVoiceCastPayload(context, rec);
+    let message: string;
+    if (result.castCount > 0) {
+      message = `已导入 ${result.castCount} 个朗读方案`;
+      if (result.engineCount > 0) {
+        message += `，新增 ${result.engineCount} 个朗读引擎`;
+      }
+    } else {
+      message = '方案导入失败：方案已在列表或数量已达上限';
+    }
+    FqShareKit.toast(message);
   }
 
   /** 静态上下文 Toast（经主窗口 UIContext 弹出）。 */

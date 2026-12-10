@@ -5,7 +5,7 @@
  * - 系统朗读：系统朗读引擎（小艺语音），始终可用；
  * - 导入：右上角 + 按钮打开菜单——粘贴/手动输入、导入本地 JSON 文件、
  *   网络导入（输入网址）、恢复内置 Edge 引擎；
- * - 批量管理：右上角按钮进入批量模式，勾选后底部操作栏全选/删除。
+ * - 批量管理：右上角按钮进入批量模式，勾选后底部操作栏全选/启停/删除。
  */
 
 import audio from '@ohos.multimedia.audio';
@@ -253,7 +253,7 @@ export struct TtsEnginesPage {
                   .layoutWeight(1)
                   .height(36)
                   .fontSize(13)
-                  .padding({ left: 8, right: 8 })
+                  .padding({ left: 4, right: 4 })
                   .fontWeight(FontWeight.Medium)
                   .borderRadius(10)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -261,11 +261,35 @@ export struct TtsEnginesPage {
                   .onClick((): void => {
                     this.toggleSelectAllEngines();
                   })
+                Button('启用')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 4, right: 4 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.batchSetSelectedEnabled(true);
+                  })
+                Button('停用')
+                  .layoutWeight(1)
+                  .height(36)
+                  .fontSize(13)
+                  .padding({ left: 4, right: 4 })
+                  .fontWeight(FontWeight.Medium)
+                  .borderRadius(10)
+                  .backgroundColor($r('sys.color.comp_background_tertiary'))
+                  .fontColor($r('sys.color.font_primary'))
+                  .onClick((): void => {
+                    this.batchSetSelectedEnabled(false);
+                  })
                 Button('删除')
                   .layoutWeight(1)
                   .height(36)
                   .fontSize(13)
-                  .padding({ left: 8, right: 8 })
+                  .padding({ left: 4, right: 4 })
                   .fontWeight(FontWeight.Medium)
                   .borderRadius(10)
                   .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -823,6 +847,41 @@ export struct TtsEnginesPage {
       return;
     }
     this.selectedEngineIds = this.engines.map((engine: FqHttpTtsEngine): string => engine.id);
+  }
+
+  /** 批量启停勾选的引擎（状态不变跳过；停用使用中的引擎自动回退系统朗读；留在批量模式便于继续操作）。 */
+  private batchSetSelectedEnabled(enabled: boolean): void {
+    if (this.selectedEngineIds.length === 0) {
+      this.getUIContext().getPromptAction().showToast({
+        message: enabled ? '请先勾选要启用的引擎' : '请先勾选要停用的引擎',
+        duration: 1500,
+      });
+      return;
+    }
+    const ids: string[] = this.selectedEngineIds.slice();
+    const currentId: string = FqAppSettingsStore.getTtsEngineId();
+    let changed: number = 0;
+    let fallback: boolean = false;
+    for (const id of ids) {
+      const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(id);
+      if (engine === null || engine.enabled === enabled) {
+        continue;
+      }
+      if (!enabled && engine.id === currentId) {
+        fallback = true;
+      }
+      FqTtsEngineStore.setEnabled(id, enabled);
+      changed++;
+    }
+    if (fallback) {
+      fqAudioSession.selectTtsEngine(FQ_TTS_SYSTEM_ENGINE_ID);
+    }
+    if (changed > 0) {
+      this.getUIContext().getPromptAction().showToast({
+        message: enabled ? `已启用 ${changed} 个引擎` : `已停用 ${changed} 个引擎`,
+        duration: 1000,
+      });
+    }
   }
 
   /** 批量删除勾选的引擎（确认弹窗；删除使用中的引擎自动回退系统朗读）。 */
