@@ -29,6 +29,8 @@ import {
 const FQ_WEBDAV_TOP_INSET: number = 56;
 /** 滚动内容末尾偏移。 */
 const FQ_WEBDAV_BOTTOM_INSET: number = 40;
+/** 操作卡分割线左侧避让（图标块内沿对齐，同备份页 FQ_BACKUP_ROW_DIVIDER_INSET）。 */
+const FQ_WEBDAV_OP_DIVIDER_INSET: number = 60;
 
 @Builder
 function fqWebDavEmptyContent() {
@@ -96,6 +98,8 @@ export struct WebdavPage {
   @Local username: string = FqWebDavConfigStore.getUsername();
   @Local password: string = FqWebDavConfigStore.getPassword();
   @Local autoBackupOnExit: boolean = FqWebDavConfigStore.isAutoBackupOnExit();
+  /** 跳过 HTTPS 证书校验（自签名证书服务器）。 */
+  @Local skipCertVerify: boolean = FqWebDavConfigStore.isSkipCertVerify();
   /** 备份保留数量展示文本。 */
   @Local maxBackupCountText: string = `${FqWebDavConfigStore.getMaxBackupCount()} 个`;
   /** 非空 = 进行中（备份/列表/恢复），期间禁用全部操作。 */
@@ -174,16 +178,18 @@ export struct WebdavPage {
               '生成独立备份文件，不覆盖历史备份', (): void => {
                 this.runBackup();
               })
-            this.RowDivider()
+            this.OpRowDivider()
             this.ActionRow($r('sys.symbol.arrow_down_circle'), '#FF10B981', '从 WebDAV 恢复',
               '选择远端备份文件，合并恢复到本机', (): void => {
                 this.runRestoreSelect();
               })
-            this.RowDivider()
+            this.OpRowDivider()
             this.ToggleRow('退出时自动备份',
               '彻底退出应用时自动上传一次备份（需服务器可达）')
-            this.RowDivider()
+            this.OpRowDivider()
             this.CountRow()
+            this.OpRowDivider()
+            this.SkipCertRow()
           }
         }
 
@@ -447,6 +453,15 @@ export struct WebdavPage {
       .margin({ left: 14, right: 14 })
   }
 
+  /** 操作卡条目分割线（同备份页：左侧避让图标块，右侧 12）。 */
+  @Builder
+  private OpRowDivider() {
+    Divider()
+      .strokeWidth(0.6)
+      .color($r('sys.color.comp_divider'))
+      .margin({ left: FQ_WEBDAV_OP_DIVIDER_INSET, right: 12 })
+  }
+
   /** 操作行（彩色图标块 + 标题/副标题 + 箭头；busy 期间禁用）。 */
   @Builder
   private ActionRow(icon: Resource, tint: string, title: string, subtitle: string, onTap: () => void) {
@@ -518,6 +533,44 @@ export struct WebdavPage {
         .onChange((isOn: boolean): void => {
           this.autoBackupOnExit = isOn;
           FqWebDavConfigStore.setAutoBackupOnExit(isOn);
+        })
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+  }
+
+  /** 跳过 HTTPS 证书校验开关行（自签名证书服务器）。 */
+  @Builder
+  private SkipCertRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.lock'))
+          .fontSize(17)
+          .fontColor(['#FFEF4444'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FFEF4444', 0.12))
+
+      Column({ space: 3 }) {
+        Text('跳过 HTTPS 证书校验')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('服务器使用自签名证书时开启，有被拦截的风险')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: this.skipCertVerify })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          this.skipCertVerify = isOn;
+          FqWebDavConfigStore.setSkipCertVerify(isOn);
+          this.scheduleConnCheck();
         })
     }
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })

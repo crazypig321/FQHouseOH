@@ -347,7 +347,11 @@ export class FqWebDav {
         reqHeaders[key] = headers[key];
       }
       const config: rcp.Configuration = {
-        transfer: { timeout: { connectMs: timeoutMs, transferMs: timeoutMs } }
+        transfer: { timeout: { connectMs: timeoutMs, transferMs: timeoutMs } },
+        // 自签名证书服务器：跳过服务端证书校验（默认走系统校验）
+        security: FqWebDavConfigStore.isSkipCertVerify()
+          ? { remoteValidation: 'skip' }
+          : undefined
       };
       const req: rcp.Request = body === null
         ? new rcp.Request(url, method, reqHeaders, undefined, undefined, undefined, config)

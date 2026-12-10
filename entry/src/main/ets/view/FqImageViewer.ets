@@ -5,6 +5,8 @@
  * - FqCommentImages：配图九宫行（76x76 缩略，最多 3 张），点击缩略图
  *   geometryTransition 一镜到底展开 FqImageViewer（缩略图与全屏图同 id 配对，
  *   ModalTransition.NONE 由共享元素转场接管动画），关闭时反向飞回。
+ *   长按缩略图弹「保存图片」菜单、全屏查看器右上角保存按钮（FqImageSaver
+ *   原始字节直存图库，GIF/动画 WebP 原样保留）。
  *   全屏图节点按图片真实宽高比 contain-fit 定尺寸（缩略图 onComplete 测得），
  *   节点比例与内容一致，转场全程贴合、消除「铺满全屏→跳回正常比例」闪变。
  *   官方模态范式约束：cover builder 内容不做显隐 if 守卫（显隐完全由
@@ -14,6 +16,8 @@
 
 import { display } from '@kit.ArkUI';
 import { appState } from '../entryability/AppState';
+import { FqImageSaver } from '../utils/FqImageSaver';
+import { FqMenu, FqMenuItem } from './CommonMenu';
 
 /** 图片查看器内容组件（宿主经 bindContentCover 全屏承载）。 */
 @ComponentV2
@@ -127,6 +131,24 @@ export struct FqImageViewer {
               }),
           ),
         )
+
+      // 保存到图库按钮（右下角，避开底部手势区；点击不触发单击关闭手势）
+      Row() {
+        SymbolGlyph($r('sys.symbol.download'))
+          .fontSize(18)
+          .fontColor([Color.White])
+          .opacity(0.95)
+      }
+      .width(38)
+      .height(38)
+      .borderRadius(19)
+      .backgroundColor('#1AFFFFFF')
+      .justifyContent(FlexAlign.Center)
+      .layoutGravity(LocalizedAlignment.BOTTOM_END)
+      .margin({ bottom: appState.bottomRect + 24, right: 24 })
+      .onClick((): void => {
+        FqImageSaver.saveToGallery(this.imageUrl);
+      })
     }
     .width('100%')
     .height('100%')
@@ -155,8 +177,8 @@ export struct FqImageViewer {
   }
 }
 
-/** 评论配图行：缩略图 + 点击一镜到底全屏放大（书评/章评/漫评/段评/回复共用）。 */
-/** 评论配图行：缩略图 + 点击一镜到底全屏放大（书评/章评/漫评/段评/回复共用）。 */
+/** 评论配图行：缩略图 + 点击一镜到底全屏放大（书评/章评/漫评/段评/回复共用）。
+ *  长按缩略图弹「保存图片」菜单；全屏查看器右上角保存按钮（均走 FqImageSaver）。 */
 @ComponentV2
 export struct FqCommentImages {
   /** 配图 URL（最多展示 3 张）。 */
@@ -194,6 +216,23 @@ export struct FqCommentImages {
     return this.zoomIndex >= 0 && this.zoomIndex < this.imageUrls.length ? this.zoomIndex : 0;
   }
 
+  /** 长按菜单锚点 id（每缩略图唯一）。 */
+  private static saveMenuAnchorId(prefix: string, index: number): string {
+    return `fqCommentImgMenu_${prefix}_${index}`;
+  }
+
+  /** 长按缩略图：弹「保存图片」菜单（FqMenu 公共菜单）。 */
+  private openSaveMenu(index: number): void {
+    const saveItem: FqMenuItem = new FqMenuItem();
+    saveItem.icon = $r('sys.symbol.download');
+    saveItem.label = '保存图片';
+    saveItem.onAction = (): void => {
+      const url: string = index >= 0 && index < this.imageUrls.length ? this.imageUrls[index] : '';
+      FqImageSaver.saveToGallery(url);
+    };
+    FqMenu.open(this.getUIContext(), FqCommentImages.saveMenuAnchorId(this.geometryPrefix, index), [saveItem]);
+  }
+
   build() {
     Row({ space: 6 }) {
       ForEach(this.imageUrls.slice(0, 3), (url: string, index: number) => {
@@ -205,6 +244,7 @@ export struct FqCommentImages {
           .draggable(false)
           .geometryTransition(`${this.geometryPrefix}_${index}`, { follow: true })
           .transition(TransitionEffect.opacity(0.99))
+          .id(FqCommentImages.saveMenuAnchorId(this.geometryPrefix, index))
           .onComplete((result: ImageLoadResult): void => {
             if (result.width > 0 && result.height > 0) {
               this.imageRatios[index] = result.width / result.height;
@@ -213,6 +253,12 @@ export struct FqCommentImages {
           .onClick((): void => {
             this.openZoom(index);
           })
+          .gesture(
+            LongPressGesture({ duration: 400 })
+              .onAction((_event: GestureEvent): void => {
+                this.openSaveMenu(index);
+              })
+          )
       }, (url: string, index: number): string => `${index}-${url}`)
     }
     .alignItems(VerticalAlign.Top)

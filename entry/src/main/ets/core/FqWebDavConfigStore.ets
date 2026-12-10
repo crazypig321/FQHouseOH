@@ -5,7 +5,8 @@
  * - path：备份路径（可选，如 /backups）；
  * - username / password：Basic Auth 凭据（可留空）；
  * - maxBackupCount：备份保留数量（1-50，默认 10，超出时自动删除最老备份）；
- * - autoBackupOnExit：退出应用前自动备份开关（EntryAbility onDestroy 触发，静默执行）。
+ * - autoBackupOnExit：退出应用前自动备份开关（EntryAbility onDestroy 触发，静默执行）；
+ * - skipCertVerify：跳过 HTTPS 证书校验开关（自签名证书服务器用，默认关闭）。
  */
 
 import preferences from '@ohos.data.preferences';
@@ -19,6 +20,7 @@ const FQ_WEBDAV_KEY_USERNAME: string = 'username';
 const FQ_WEBDAV_KEY_PASSWORD: string = 'password';
 const FQ_WEBDAV_KEY_MAX_COUNT: string = 'maxBackupCount';
 const FQ_WEBDAV_KEY_AUTO_EXIT: string = 'autoBackupOnExit';
+const FQ_WEBDAV_KEY_SKIP_CERT: string = 'skipCertVerify';
 
 export class FqWebDavConfigStore {
   private static pref: preferences.Preferences | null = null;
@@ -28,6 +30,7 @@ export class FqWebDavConfigStore {
   private static password: string = '';
   private static maxBackupCount: number = 10;
   private static autoBackupOnExit: boolean = false;
+  private static skipCertVerify: boolean = false;
 
   public static init(context: common.Context): void {
     if (FqWebDavConfigStore.pref !== null) {
@@ -65,6 +68,10 @@ export class FqWebDavConfigStore {
       const rawAuto: preferences.ValueType = pref.getSync(FQ_WEBDAV_KEY_AUTO_EXIT, false);
       if (typeof rawAuto === 'boolean') {
         FqWebDavConfigStore.autoBackupOnExit = rawAuto;
+      }
+      const rawSkipCert: preferences.ValueType = pref.getSync(FQ_WEBDAV_KEY_SKIP_CERT, false);
+      if (typeof rawSkipCert === 'boolean') {
+        FqWebDavConfigStore.skipCertVerify = rawSkipCert;
       }
     } catch (error) {
       // 损坏数据按默认值处理
@@ -140,5 +147,14 @@ export class FqWebDavConfigStore {
   public static setAutoBackupOnExit(enabled: boolean): void {
     FqWebDavConfigStore.autoBackupOnExit = enabled;
     FqWebDavConfigStore.persist(FQ_WEBDAV_KEY_AUTO_EXIT, enabled);
+  }
+
+  public static isSkipCertVerify(): boolean {
+    return FqWebDavConfigStore.skipCertVerify;
+  }
+
+  public static setSkipCertVerify(enabled: boolean): void {
+    FqWebDavConfigStore.skipCertVerify = enabled;
+    FqWebDavConfigStore.persist(FQ_WEBDAV_KEY_SKIP_CERT, enabled);
   }
 }

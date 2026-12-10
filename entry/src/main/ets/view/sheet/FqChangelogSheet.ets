@@ -25,6 +25,8 @@ export class FqChangelogEntry {
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
   new FqChangelogEntry('1.3.9', '2026-12-10', [
     '书架新增更新检测：进入书架自动检测一次，更多菜单可手动「检测更新」，有新章节的书和漫画封面左下角显示「有更新」角标，进度角标同步刷新',
+    '评论配图支持保存到图库：长按配图或全屏查看时点右上角按钮均可保存，动态图原样保存',
+    'WebDAV 备份支持自签名证书服务器：设置页新增「跳过 HTTPS 证书校验」开关',
     '日志页搜索框统一为通用搜索组件样式，与目录搜索一致',
   ]),
   new FqChangelogEntry('1.3.8', '2026-12-09', [
