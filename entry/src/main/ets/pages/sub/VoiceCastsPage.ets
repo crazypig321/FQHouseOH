@@ -21,8 +21,8 @@ import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
-import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoicePoolItem, FqVoiceRole,
-  FqVoiceAnnotator, FQ_VOICE_CAST_MAX, FQ_VOICE_POOL_MAX, FQ_VOICE_ROLE_MAX,
+import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAiAnalyzer, FqVoicePoolItem,
+  FqVoiceRole, FqVoiceAnnotator, FQ_VOICE_CAST_MAX, FQ_VOICE_POOL_MAX, FQ_VOICE_ROLE_MAX,
   FQ_VOICE_NAME_MAX } from '../../core/FqVoiceCast';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqShareKit } from '../../utils/share/FqShareKit';
@@ -43,6 +43,8 @@ const FQ_CASTS_ROW_DIVIDER_INSET: number = 60;
 const FQ_CASTS_ADD_ANCHOR_ID: string = 'casts_add_title_anchor';
 /** AI 识别方式行菜单锚点。 */
 const FQ_AI_MODE_ANCHOR_ID: string = 'voice_ai_mode_anchor';
+/** AI 识别模型行菜单锚点（本地模型服务拉取列表选择）。 */
+const FQ_AI_MODEL_ANCHOR_ID: string = 'voice_ai_model_anchor';
 
 /** 随机音色池 sheet 行快照（引擎 + 池内状态）。 */
 class FqVoicePoolRow {
@@ -89,6 +91,8 @@ export struct VoiceCastsPage {
   @Local llmInstalled: boolean = false;
   /** AI 识别方式快照（auto/llm/cloud/off，菜单选择后刷新行显示）。 */
   @Local aiMode: string = 'auto';
+  /** 在线识别配置快照（store 版本变化时刷新，驱动接口地址/模型/密钥行显示）。 */
+  @Local aiConfig: FqVoiceAiConfig = new FqVoiceAiConfig();
   /** 在线识别配置区展开态（接口地址/模型/密钥三行，默认收起）。 */
   @Local aiConfigExpanded: boolean = false;
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
@@ -653,88 +657,91 @@ export struct VoiceCastsPage {
     .width('100%')
   }
 
-  /** 在线识别展开配置区：接口地址 / 模型 / 密钥三行（点在线识别行展开/收起，默认收起）。 */
+  /** 在线识别展开配置区：接口地址 / 模型 / 密钥行（点在线识别行展开/收起）。 */
   @Builder
   private AiCloudConfigArea() {
     Divider()
-      .strokeWidth(0.6)
-      .color($r('sys.color.comp_divider'))
-      .margin({ left: 46, right: 12 })
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
 
-    Row({ space: 10 }) {
-      Text('接口地址')
-        .fontSize(13)
-        .fontColor($r('sys.color.font_primary'))
-      Blank()
-      Text(this.aiFieldText('baseUrl'))
-        .fontSize(12)
-        .fontColor($r('sys.color.font_secondary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: '55%' })
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(12)
-        .fontColor([$r('sys.color.icon_tertiary')])
-    }
-    .width('100%')
-    .padding({ left: 46, right: 14, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-    .onClick((): void => {
-      this.editAiField('baseUrl');
-    })
+      Row({ space: 10 }) {
+        Text('接口地址')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(this.aiFieldText('baseUrl'))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '55%' })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.editAiField('baseUrl');
+      })
 
-    Divider()
-      .strokeWidth(0.6)
-      .color($r('sys.color.comp_divider'))
-      .margin({ left: 46, right: 12 })
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
 
-    Row({ space: 10 }) {
-      Text('模型')
-        .fontSize(13)
-        .fontColor($r('sys.color.font_primary'))
-      Blank()
-      Text(this.aiFieldText('model'))
-        .fontSize(12)
-        .fontColor($r('sys.color.font_secondary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-        .constraintSize({ maxWidth: '55%' })
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(12)
-        .fontColor([$r('sys.color.icon_tertiary')])
-    }
-    .width('100%')
-    .padding({ left: 46, right: 14, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-    .onClick((): void => {
-      this.editAiField('model');
-    })
+      Row({ space: 10 }) {
+        Text('模型')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(this.aiFieldText('model'))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .constraintSize({ maxWidth: '55%' })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .id(FQ_AI_MODEL_ANCHOR_ID)
+      .onClick((): void => {
+        this.openAiModelPicker();
+      })
 
-    Divider()
-      .strokeWidth(0.6)
-      .color($r('sys.color.comp_divider'))
-      .margin({ left: 46, right: 12 })
+      if (!this.aiIsLocalServer()) {
+        Divider()
+          .strokeWidth(0.6)
+          .color($r('sys.color.comp_divider'))
+          .margin({ left: 46, right: 12 })
 
-    Row({ space: 10 }) {
-      Text('密钥')
-        .fontSize(13)
-        .fontColor($r('sys.color.font_primary'))
-      Blank()
-      Text(this.aiFieldText('apiKey'))
-        .fontSize(12)
-        .fontColor($r('sys.color.font_secondary'))
-        .maxLines(1)
-        .textOverflow({ overflow: TextOverflow.Ellipsis })
-      SymbolGlyph($r('sys.symbol.chevron_right'))
-        .fontSize(12)
-        .fontColor([$r('sys.color.icon_tertiary')])
-    }
-    .width('100%')
-    .padding({ left: 46, right: 14, top: 12, bottom: 12 })
-    .alignItems(VerticalAlign.Center)
-    .onClick((): void => {
-      this.editAiField('apiKey');
-    })
+        Row({ space: 10 }) {
+          Text('密钥')
+            .fontSize(13)
+            .fontColor($r('sys.color.font_primary'))
+          Blank()
+          Text(this.aiFieldText('apiKey'))
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(12)
+            .fontColor([$r('sys.color.icon_tertiary')])
+        }
+        .width('100%')
+        .padding({ left: 46, right: 14, top: 12, bottom: 12 })
+        .alignItems(VerticalAlign.Center)
+        .onClick((): void => {
+          this.editAiField('apiKey');
+        })
+      }
   }
 
   /** 说明卡片。 */
@@ -745,7 +752,7 @@ export struct VoiceCastsPage {
       this.NoteText('角色性别：长按角色设置性别后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「女子说道」「老者叹道」等性别泛称引导语会为对白就近匹配同性别音色；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
       this.NoteText('未指定角色随机音色：展开方案配置音色池后，未识别到角色的对白从池内引擎随机挑选音色朗读；引擎可设男/女标签，按「他说/她说」性别提示就近匹配；AI 识别出说话人时按其性别匹配，未配置角色的同一人物同章内保持同一音色。')
       this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
-      this.NoteText('AI 说话人识别（可选）：识别方式选自动时在线优先（未配置接口走端侧）、端侧优先仅本机识别不上传正文、在线优先仅调云端接口、关闭则只用规则匹配。端侧识别在本机运行 Qwen3-4B 识别模型，不联网、不上传正文，需先下载约 2.3GB 模型（进入端侧识别页下载）；在线识别配置 OpenAI 兼容接口后逐段识别对白说话人，联网调用大模型，识别更准。未配置或识别失败自动回退规则匹配；接口地址填到 /v1 层级，如 https://api.example.com/v1。')
+      this.NoteText('AI 说话人识别（可选）：识别方式选自动时在线优先（未配置接口走端侧）、端侧优先仅本机识别不上传正文、在线优先仅调云端接口、关闭则只用规则匹配。端侧识别在本机运行 Qwen3-4B 识别模型，不联网、不上传正文，需先下载约 2.3GB 模型（进入端侧识别页下载）；在线识别配置 OpenAI 兼容接口后逐段识别对白说话人，联网调用大模型，识别更准。未配置或识别失败自动回退规则匹配；接口地址填到 /v1 层级，如 https://api.example.com/v1。填本机/局域网模型服务（如电脑上的 LM Studio、Ollama，形如 http://ip:端口/v1）时无需密钥，模型列表自动获取直接选择。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -795,6 +802,7 @@ export struct VoiceCastsPage {
   private refresh(): void {
     this.casts = FqVoiceCastStore.all().slice();
     this.selectedCastId = FqAppSettingsStore.getTtsCastId();
+    this.aiConfig = FqVoiceCastStore.getAiConfig();
     if (this.expandedCastId.length > 0 && FqVoiceCastStore.byId(this.expandedCastId) === null) {
       this.expandedCastId = '';
     }
@@ -855,16 +863,20 @@ export struct VoiceCastsPage {
     return engine.enabled ? engine.name : `${engine.name}（停用）`;
   }
 
-  /** AI 配置行显示文案。 */
+  /** AI 配置行显示文案（读快照，store 版本变化时刷新）。 */
   private aiFieldText(field: string): string {
-    const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     if (field === 'baseUrl') {
-      return config.baseUrl.length > 0 ? config.baseUrl : '未配置';
+      return this.aiConfig.baseUrl.length > 0 ? this.aiConfig.baseUrl : '未配置';
     }
     if (field === 'model') {
-      return config.model.length > 0 ? config.model : '未配置';
+      return this.aiConfig.model.length > 0 ? this.aiConfig.model : '未配置';
     }
-    return config.apiKey.length > 0 ? '已设置' : '未设置';
+    return this.aiConfig.apiKey.length > 0 ? '已设置' : '未设置';
+  }
+
+  /** 在线识别接口是否本机/局域网模型服务（ip:端口 形式；隐藏密钥行，模型改为列表选择）。 */
+  private aiIsLocalServer(): boolean {
+    return FqVoiceAiConfig.isLocalBaseUrl(this.aiConfig.baseUrl);
   }
 
   /** 识别方式显示名（mode → 菜单/行标签）。 */
@@ -921,6 +933,7 @@ export struct VoiceCastsPage {
     const next: FqVoiceAiConfig =
       new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, mode);
     FqVoiceCastStore.setAiConfig(next);
+    this.aiConfig = next;
     this.aiMode = mode;
     fqAudioSession.refreshTtsCast();
     this.getUIContext().getPromptAction()
@@ -1729,7 +1742,7 @@ export struct VoiceCastsPage {
     let title: string = '接口地址';
     let initial: string = config.baseUrl;
     let placeholder: string = 'https://api.example.com/v1';
-    let hint: string = '支持 OpenAI、DeepSeek、Kimi、通义千问、智谱、豆包等 OpenAI 兼容接口，地址填到 /v1 层级即可';
+    let hint: string = '支持 OpenAI、DeepSeek、Kimi、通义千问、智谱、豆包等 OpenAI 兼容接口，地址填到 /v1 层级即可；填本机/局域网模型服务（如电脑上的 LM Studio、Ollama，形如 http://ip:端口/v1）时无需密钥，模型列表可自动获取';
     if (field === 'model') {
       title = '识别模型';
       initial = config.model;
@@ -1752,8 +1765,70 @@ export struct VoiceCastsPage {
         next.apiKey = value;
       }
       FqVoiceCastStore.setAiConfig(next);
+      this.aiConfig = next;
       this.getUIContext().getPromptAction()
         .showToast({ message: '已保存', duration: 1000 });
     });
+  }
+
+  /** 模型行点击：本机/局域网模型服务 → 拉取模型列表菜单选择；云端接口 → 手动输入。 */
+  private openAiModelPicker(): void {
+    if (!this.aiIsLocalServer()) {
+      this.editAiField('model');
+      return;
+    }
+    this.getUIContext().getPromptAction()
+      .showToast({ message: '正在获取模型列表…', duration: 1500 });
+    FqVoiceAiAnalyzer.listModels(this.aiConfig)
+      .then((models: string[]): void => {
+        if (models.length === 0) {
+          this.getUIContext().getPromptAction().showToast({
+            message: '未获取到模型，请手动填写', duration: 1800 });
+          this.editAiField('model');
+          return;
+        }
+        this.openAiModelMenu(models);
+      })
+      .catch((error: BusinessError): void => {
+        this.getUIContext().getPromptAction().showToast({
+          message: `获取模型列表失败：${error.message}`, duration: 2000 });
+        this.editAiField('model');
+      });
+  }
+
+  /** 本地模型列表菜单（当前模型高亮，末项「手动输入」兜底）。 */
+  private openAiModelMenu(models: string[]): void {
+    const items: FqMenuItem[] = [];
+    for (const model of models) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = model;
+      item.selected = this.aiConfig.model === model;
+      const picked: string = model;
+      item.onAction = (): void => {
+        this.saveAiModel(picked);
+      };
+      items.push(item);
+    }
+    const manual: FqMenuItem = new FqMenuItem();
+    manual.label = '手动输入模型名';
+    manual.onAction = (): void => {
+      this.editAiField('model');
+    };
+    items.push(manual);
+    FqMenu.open(this.getUIContext(), FQ_AI_MODEL_ANCHOR_ID, items);
+  }
+
+  /** 保存识别模型（本地模型菜单选择）。 */
+  private saveAiModel(model: string): void {
+    if (this.aiConfig.model === model) {
+      return;
+    }
+    const next: FqVoiceAiConfig =
+      new FqVoiceAiConfig(this.aiConfig.baseUrl, this.aiConfig.apiKey, model,
+        this.aiConfig.mode);
+    FqVoiceCastStore.setAiConfig(next);
+    this.aiConfig = next;
+    this.getUIContext().getPromptAction()
+      .showToast({ message: '已保存', duration: 1000 });
   }
 }

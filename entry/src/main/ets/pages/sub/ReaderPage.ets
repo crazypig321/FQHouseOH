@@ -366,6 +366,8 @@ export struct ReaderPage {
   private lastTtsCue: string = '';
   /** 去空白段落数组（字幕文本匹配用，与 curLayout.paragraphs 同步重建）。 */
   private normParas: string[] = [];
+  /** 手动翻离朗读章时的锚点 cue 键（首个 cue 只记录，cue 推进后才跳回朗读章）。 */
+  private awayAnchorCueKey: string = '';
   /** 上下滚动模式列表窗口全局横向偏移（vp，onAreaChange 捕获；边听边读段落单击转发坐标换算用）。 */
   private verticalListGlobalXVp: number = 0;
   private bookId: string = '';
@@ -1963,6 +1965,7 @@ export struct ReaderPage {
     if (!fqAudioSession.wantPlay) {
       this.highlightParaIndex = -1;
       this.lastCueIndex = -2;
+      this.awayAnchorCueKey = '';
     } else {
       this.syncListenHighlight();
     }
@@ -1974,9 +1977,22 @@ export struct ReaderPage {
     if (!this.listenAlong || this.chapters.length === 0) {
       return;
     }
+    const target: number = this.audioChapterTarget();
+    if (target >= 0 && target !== this.chapterIndex) {
+      this.openChapter(target, '');
+    } else {
+      this.syncListenHighlight();
+    }
+  }
+
+  /** 朗读章在本书目录中的下标（itemId 优先、标题次之、下标兜底；-1 未命中）。 */
+  private audioChapterTarget(): number {
+    if (this.chapters.length === 0) {
+      return -1;
+    }
     const chapter: FqChapter | undefined = fqAudioSession.chapters[fqAudioSession.index];
     if (chapter === undefined) {
-      return;
+      return -1;
     }
     let target: number = -1;
     for (let i: number = 0; i < this.chapters.length; i++) {
@@ -1996,11 +2012,27 @@ export struct ReaderPage {
     if (target < 0 && fqAudioSession.index < this.chapters.length) {
       target = fqAudioSession.index;
     }
-    if (target >= 0 && target !== this.chapterIndex) {
-      this.openChapter(target, '');
-    } else {
-      this.syncListenHighlight();
+    return target;
+  }
+
+  /** 当前展示章与朗读章是否同一章（itemId 对齐；任一侧缺失视为同章走原逻辑）。 */
+  private sameChapterAsAudio(): boolean {
+    const curChapter: FqChapter | undefined = this.chapters[this.chapterIndex];
+    const audioChapter: FqChapter | undefined = fqAudioSession.chapters[fqAudioSession.index];
+    if (curChapter === undefined || audioChapter === undefined) {
+      return true;
     }
+    return curChapter.itemId === audioChapter.itemId;
+  }
+
+  /** 朗读 cue 键（离线朗读取片段原文、在线听书取字幕行下标，均带朗读章下标）。 */
+  private audioCueKey(): string {
+    if (fqAudioSession.ttsMode) {
+      return `${fqAudioSession.index}:${fqAudioSession.ttsCueText}`;
+    }
+    const track: FqSubtitleTrack = fqAudioSession.subtitleTrack;
+    const cueIndex: number = track.isEmpty ? -1 : track.indexAt(fqAudioSession.positionSec * 1000);
+    return `${fqAudioSession.index}:${cueIndex}`;
   }
 
   /** 播放位置推进：刷新段落高亮与跟读翻页。 */
@@ -2032,12 +2064,27 @@ export struct ReaderPage {
       this.highlightParaIndex = -1;
       this.lastCueIndex = -2;
       this.lastTtsCue = '';
+      this.awayAnchorCueKey = '';
       return;
     }
     const layout: FqChapterLayout | null = this.curLayout;
     if (layout === null || this.loadingState) {
       return;
     }
+    if (!this.sameChapterAsAudio()) {
+      // 手动翻离朗读章：cue 匹配的是朗读章段落、对不上当前章，直接返回会永久断跟；
+      // 锚定翻离时的 cue，朗读推进到下一 cue 再跳回朗读章续跟（对齐章内翻页拉回语义）
+      const key: string = this.audioCueKey();
+      if (key !== this.awayAnchorCueKey) {
+        this.awayAnchorCueKey = key;
+        const target: number = this.audioChapterTarget();
+        if (target >= 0 && target !== this.chapterIndex) {
+          this.openChapter(target, '');
+        }
+      }
+      return;
+    }
+    this.awayAnchorCueKey = '';
     if (fqAudioSession.ttsMode) {
       // 离线朗读：无字幕轨，当前朗读片段原文即 cue
       const cue: string = fqAudioSession.ttsCueText;
@@ -2193,6 +2240,7 @@ export struct ReaderPage {
     this.paraCursor = 0;
     this.highlightParaIndex = -1;
     this.lastTtsCue = '';
+    this.awayAnchorCueKey = this.listenAlong ? this.audioCueKey() : '';
     const layout: FqChapterLayout | null = this.curLayout;
     this.normParas = layout === null ? [] : layout.paragraphs.map(
       (p: string): string => ReaderPage.normText(p));

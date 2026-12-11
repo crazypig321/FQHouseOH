@@ -51,6 +51,8 @@ export const FQ_VOICE_AI_KEY_MAX: number = 512;
 export const FQ_VOICE_AI_MODEL_MAX: number = 128;
 /** AI 识别方式：auto = 在线优先（未配置走端侧）/ llm = 端侧优先 / cloud = 仅在线 / off = 关闭。 */
 export const FQ_VOICE_AI_MODES: string[] = ['auto', 'llm', 'cloud', 'off'];
+/** 本机/局域网模型服务 host 判定（IPv4 / 裸 IPv6 / localhost；域名视为云端接口）。 */
+const FQ_VOICE_AI_LOCAL_HOST_RE: RegExp = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]+|localhost)$/;
 /** AI 识别提示词内单段落截断长度（控制 token 消耗）。 */
 const FQ_VOICE_AI_PARAGRAPH_MAX: number = 160;
 /** AI 识别单批段落数上限（超长章分批请求）。 */
@@ -256,6 +258,31 @@ export class FqVoiceAiConfig {
     return this.baseUrl.trim().length > 0 && this.model.trim().length > 0;
   }
 
+  /** 接口地址是否本机/局域网模型服务（host 为 IP、[IPv6] 或 localhost，如 LM Studio/Ollama）。
+   *  判定用于 UI：隐藏密钥行、模型改为列表选择。 */
+  static isLocalBaseUrl(baseUrl: string): boolean {
+    let rest: string = baseUrl.trim();
+    const schemeIndex: number = rest.indexOf('://');
+    if (schemeIndex >= 0) {
+      rest = rest.substring(schemeIndex + 3);
+    }
+    const slashIndex: number = rest.indexOf('/');
+    if (slashIndex >= 0) {
+      rest = rest.substring(0, slashIndex);
+    }
+    let host: string = rest;
+    if (host.startsWith('[')) {
+      const closeIndex: number = host.indexOf(']');
+      host = closeIndex >= 0 ? host.substring(1, closeIndex) : host.substring(1);
+    } else {
+      const colonIndex: number = host.indexOf(':');
+      if (colonIndex >= 0) {
+        host = host.substring(0, colonIndex);
+      }
+    }
+    return FQ_VOICE_AI_LOCAL_HOST_RE.test(host);
+  }
+
   toRecord(): Record<string, Object> {
     const record: Record<string, Object> = {
       'baseUrl': this.baseUrl,
@@ -339,6 +366,10 @@ class FqVoiceGroup {
   narratorForced: boolean = false;
   /** 端侧 AI 识别但未命中方案角色的说话人称呼（随机池同名一致、按性别匹配）。 */
   llmName: string = '';
+
+  /** 随机池准入：所在段以本章对白引号开头、或同段引导语（冒号/逗号收尾 +
+   *  说话动词）标记；非对白段强调性引号（如 他要的“东西”）不进池恒旁白。 */
+  poolEligible: boolean = false;
 
   constructor(family: string, start: number, end: number, openPara: number,
     closePara: number, speaker: string, blocked: boolean, genderHint: string = '') {
@@ -964,7 +995,8 @@ export class FqVoiceAnnotator {
 
   /** 未指定角色随机音色：未归属对白组从池内随机挑引擎（roleId = 前缀 + 引擎 id）；
    *  性别提示（genderHint）就近匹配池内同性别引擎，无匹配/无提示全池随机；
-   *  相邻池组避免连续同引擎（有多选时）；blocked/narratorForced/已归属组不进池。 */
+   *  相邻池组避免连续同引擎（有多选时）；blocked/narratorForced/已归属组不进池；
+   *  非对白段引号（poolEligible=false 且无性别提示，强调/指代词如 他要的“东西”）恒旁白。 */
   public static applyRandomPool(groups: FqVoiceGroup[], cast: FqVoiceCast): void {
     const pool: FqVoicePoolItem[] = cast.pool;
     if (pool.length === 0) {
@@ -973,6 +1005,11 @@ export class FqVoiceAnnotator {
     let lastEngineId: string = '';
     for (const group of groups) {
       if (group.blocked || group.narratorForced || group.speaker !== '') {
+        continue;
+      }
+      // 非对白段引号（强调/指代词，如 他要的“东西”）不进池恒旁白；
+      // 有性别提示（段中泛称引导，如 一个女子开口道：“住手！”）仍进池就近匹配
+      if (!group.poolEligible && group.genderHint === '') {
         continue;
       }
       let candidates: FqVoicePoolItem[] = pool;
@@ -1053,9 +1090,10 @@ export class FqVoiceAnnotator {
       return FqVoiceAnnotator.runsFromSegments(tokenized.segments, tokenized.groups);
     }
     // 超长章分批识别，结果按批拼回
+    const batchMax: number = FQ_VOICE_AI_BATCH_MAX;
     let cursor: number = 0;
     while (cursor < contents.length) {
-      const batchEnd: number = Math.min(contents.length, cursor + FQ_VOICE_AI_BATCH_MAX);
+      const batchEnd: number = Math.min(contents.length, cursor + batchMax);
       const batch: string[] = contents.slice(cursor, batchEnd);
       const names: string[] = await FqVoiceAiAnalyzer.detectSpeakers(cast, batch, ai);
       for (let k: number = 0; k < batch.length && k < names.length; k++) {
@@ -1244,6 +1282,13 @@ export class FqVoiceAnnotator {
     if (segStart < n) {
       segments.push(new FqVoiceSegment(segStart, n, false, -1));
     }
+    // 随机池准入标记：组所在段以本章对白引号开头才默认可进池——非对白段的
+    // 强调/指代引号（如 他要的“东西”）不进池恒旁白（跨段归属三件套同闸）
+    const cornerStyle: boolean = FqVoiceAnnotator.detectCornerStyle(paragraphs);
+    for (const group of groups) {
+      group.poolEligible = FqVoiceAnnotator.isDialogueLead(
+        paragraphs[group.openPara].content, cornerStyle);
+    }
     return new FqVoiceTokenized(segments, groups);
   }
 
@@ -1316,6 +1361,16 @@ export class FqVoiceAnnotator {
             }
             for (const m of mentions) {
               trackers.set(m.gender, m.id);
+            }
+            // 同段对白引导语（冒号/逗号收尾 + 说话动词）：后续同段引号组视为
+            // 对白、保住随机池资格——说话人未配置角色时 sp 为空仍需打标
+            // （如 「林深说道：」「他放下杯子，她说道：」）
+            if (/[：,，:]$/.test(trimmed) && FqVoiceAnnotator.VERBS_TEST_RE.test(trimmed)) {
+              const leadTarget: FqVoiceGroup | null =
+                FqVoiceAnnotator.nextGroupAfter(groups, pieceEnd);
+              if (leadTarget !== null && leadTarget.start < para.contentEnd) {
+                leadTarget.poolEligible = true;
+              }
             }
             const sp: FqVoiceSpeakerResult =
               FqVoiceAnnotator.segmentSpeaker(trimmed, cast, trackers);
@@ -1712,6 +1767,59 @@ export class FqVoiceAiAnalyzer {
     return `${trimmed}/chat/completions`;
   }
 
+  /** 拉取 OpenAI 兼容模型列表（{base}/models → data[].id，去重保序；本地模型服务选择用）。 */
+  public static async listModels(ai: FqVoiceAiConfig): Promise<string[]> {
+    const base: string = ai.baseUrl.trim().replace(/\/+$/, '')
+      .replace(/\/chat\/completions$/, '');
+    const url: string = `${base}/models`;
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const response: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.GET,
+        header: {
+          'Authorization': `Bearer ${ai.apiKey.trim()}`,
+        },
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 8000,
+        readTimeout: 15000,
+      });
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error(`模型接口返回 ${response.responseCode}`);
+      }
+      const text: string = typeof response.result === 'string' ? response.result : '';
+      if (text.length === 0) {
+        throw new Error('模型接口返回为空');
+      }
+      let root: Record<string, Object> | null = null;
+      try {
+        root = fqAsRecord(JSON.parse(text));
+      } catch (parseError) {
+        root = null;
+      }
+      if (root === null) {
+        throw new Error('模型接口返回不是有效 JSON');
+      }
+      const data: Object[] | null = fqAsArray(root['data']);
+      if (data === null) {
+        throw new Error('模型接口返回缺少模型列表');
+      }
+      const models: string[] = [];
+      for (const item of data) {
+        const rec: Record<string, Object> | null = fqAsRecord(item);
+        if (rec === null) {
+          continue;
+        }
+        const id: string = fqStr(rec, 'id').trim();
+        if (id.length > 0 && models.indexOf(id) < 0) {
+          models.push(id);
+        }
+      }
+      return models;
+    } finally {
+      client.destroy();
+    }
+  }
+
   /** 解析严格 JSON 回复 → 角色名数组（越界/未识别/非法一律 '旁白'）。 */
   private static parseSpeakerNames(content: string, total: number,
     roleNames: string[]): string[] {
@@ -1760,10 +1868,14 @@ export class FqVoiceAiAnalyzer {
 }
 
 /** 端侧说话人识别引擎（Qwen3-4B via libfqllm_napi）常量。 */
-/** 每批引号组数上限。 */
-const FQ_VOICE_LLM_BATCH_MAX: number = 10;
-/** 单批输出 token 上限（10 条 JSON 记录余量）。 */
-const FQ_VOICE_LLM_MAX_NEW_TOKENS: number = 512;
+/** 每批基础组数（滑窗合并的起步切片，对齐旧固定 10 组切片）。 */
+const FQ_VOICE_LLM_BATCH_BASE: number = 10;
+/** 滑窗合并后单批组数上限。 */
+const FQ_VOICE_LLM_BATCH_MAX: number = 16;
+/** 单批输出 token 基线（10 条 JSON 记录余量）。 */
+const FQ_VOICE_LLM_MAX_NEW_TOKENS: number = 256;
+/** 单批输出 token 上限（合并批随组数线性放大封顶）。 */
+const FQ_VOICE_LLM_MAX_NEW_TOKENS_CAP: number = 512;
 /** 上下文窗口：首批组前段数。 */
 const FQ_VOICE_LLM_WINDOW_BEFORE: number = 6;
 /** 上下文窗口：末批组后段数（不含）。 */
@@ -1777,10 +1889,11 @@ const FQ_VOICE_LLM_IDLE_DESTROY_MS: number = 3 * 60 * 1000;
 
 /**
  * 端侧说话人识别引擎：L1 规则先出结果（同步开播），仅对规则未归属的
- * 引号组分批（≤10 组/批 + 前后段落窗口）喂 Qwen3-4B 批处理 JSON 模式归属，
- * 输出 [{"id":N,"speaker":"名或旁白"}]；名字命中方案角色 → 归属，
- * 「旁白」（音效/系统音等）→ narratorForced 恒旁白（防随机池误配音色），
- * 未命中/解析失败保持 L1；会话惰性创建 + 批间 reset + 空闲 3 分钟自动销毁。
+ * 引号组分批（基础 10 组/批，相邻窗口重叠时滑窗合并至 ≤16 组/批 + 前后段落窗口）
+ * 喂 Qwen3-4B 批处理 JSON 模式归属，输出 [{"id":N,"speaker":"名或旁白"}]；
+ * 名字命中方案角色 → 归属，「旁白」（音效/系统音等）→ narratorForced 恒旁白
+ * （防随机池误配音色），未命中/解析失败保持 L1；会话惰性创建 + 批间 reset +
+ * 空闲 3 分钟自动销毁。
  */
 export class FqVoiceLlmAttributor {
   private static sessionId: number = -1;
@@ -1827,20 +1940,39 @@ export class FqVoiceLlmAttributor {
     try {
       const sessionId: number = await FqVoiceLlmAttributor.ensureSession(context);
       const t0: number = Date.now();
-      for (let b: number = 0; b < pending.length; b += FQ_VOICE_LLM_BATCH_MAX) {
-        const batch: FqVoiceGroup[] = pending.slice(b, b + FQ_VOICE_LLM_BATCH_MAX);
+      let batches: number = 0;
+      let prefillTok: number = 0;
+      let prefillMs: number = 0;
+      let decodeTok: number = 0;
+      let decodeMs: number = 0;
+      let index: number = 0;
+      while (index < pending.length) {
+        const batch: FqVoiceGroup[] =
+          FqVoiceLlmAttributor.packBatch(paragraphs, pending, index);
         const prompt: string =
           FqVoiceLlmAttributor.buildPrompt(text, paragraphs, batch, roleNames);
         reset(sessionId);
-        const result: FqLlmResult =
-          await submit(sessionId, prompt, FQ_VOICE_LLM_MAX_NEW_TOKENS);
+        const result: FqLlmResult = await submit(sessionId, prompt,
+          FqVoiceLlmAttributor.maxTokensFor(batch.length));
         if (result.status === 4) {
           throw new Error('端侧识别推理失败');
         }
+        if (result.status === 2) {
+          hilog.warn(0x0001, TAG,
+            `voice llm batch hit max new tokens: ${batch.length} groups`);
+        }
+        batches += 1;
+        prefillTok += result.promptLen;
+        prefillMs += Math.round(result.prefillUs / 1000);
+        decodeTok += result.genLen;
+        decodeMs += Math.round(result.decodeUs / 1000);
         applied += FqVoiceLlmAttributor.applyBatch(batch, result.text, cast);
+        index += batch.length;
       }
       hilog.info(0x0001, TAG,
-        `voice llm attributed: ${applied}/${pending.length} groups, ${Date.now() - t0}ms`);
+        `voice llm attributed: ${applied}/${pending.length} groups, batches=${batches}, `
+        + `prefill=${prefillTok}tok/${prefillMs}ms, decode=${decodeTok}tok/${decodeMs}ms, `
+        + `${Date.now() - t0}ms`);
     } catch (error) {
       // 失败释放会话（多为加载/内存问题），调用方回退 L1 结果
       FqVoiceLlmAttributor.destroySessionNow();
@@ -1921,21 +2053,60 @@ export class FqVoiceLlmAttributor {
     return sessionId;
   }
 
+  /** 滑窗合并打包：起步切 FQ_VOICE_LLM_BATCH_BASE 组（对齐旧固定切片，允许窗口
+   *  裁尾），随后逐组扩展——合并窗口不超上限才并入（相邻批窗口高度重叠时合并，
+   *  少喂重复上下文省 prefill），单批组数封顶 FQ_VOICE_LLM_BATCH_MAX。 */
+  private static packBatch(paragraphs: FqVoiceParagraph[], pending: FqVoiceGroup[],
+    from: number): FqVoiceGroup[] {
+    const end: number = Math.min(pending.length, from + FQ_VOICE_LLM_BATCH_BASE);
+    const batch: FqVoiceGroup[] = pending.slice(from, end);
+    let next: number = end;
+    while (next < pending.length && batch.length < FQ_VOICE_LLM_BATCH_MAX) {
+      const candidate: FqVoiceGroup = pending[next];
+      const merged: string = FqVoiceLlmAttributor.windowText(paragraphs,
+        batch[0].openPara - FQ_VOICE_LLM_WINDOW_BEFORE,
+        candidate.closePara + FQ_VOICE_LLM_WINDOW_AFTER);
+      if (merged.length > FQ_VOICE_LLM_WINDOW_CHARS) {
+        break;
+      }
+      batch.push(candidate);
+      next += 1;
+    }
+    return batch;
+  }
+
+  /** 单批输出 token 上限：10 组基线 256，随合并批组数线性放大，封顶 512。 */
+  private static maxTokensFor(count: number): number {
+    const scaled: number =
+      Math.round(FQ_VOICE_LLM_MAX_NEW_TOKENS * count / FQ_VOICE_LLM_BATCH_BASE);
+    return Math.min(FQ_VOICE_LLM_MAX_NEW_TOKENS_CAP,
+      Math.max(FQ_VOICE_LLM_MAX_NEW_TOKENS, scaled));
+  }
+
+  /** 窗口文本：段落 [from, to) trim 后空格连接（buildPrompt/packBatch 共用）。 */
+  private static windowText(paragraphs: FqVoiceParagraph[], from: number,
+    to: number): string {
+    const start: number = Math.max(0, from);
+    const stop: number = Math.min(paragraphs.length, to);
+    const parts: string[] = [];
+    for (let p: number = start; p < stop; p++) {
+      const content: string = paragraphs[p].content.trim();
+      if (content.length > 0) {
+        parts.push(content);
+      }
+    }
+    return parts.join(' ');
+  }
+
   /** 批处理 prompt：单行指令 + 已知角色 + 命名/旁白规则 + 窗口片段 + 编号对白列表。 */
   private static buildPrompt(text: string, paragraphs: FqVoiceParagraph[],
     batch: FqVoiceGroup[], roleNames: string[]): string {
     const first: FqVoiceGroup = batch[0];
     const last: FqVoiceGroup = batch[batch.length - 1];
-    const from: number = Math.max(0, first.openPara - FQ_VOICE_LLM_WINDOW_BEFORE);
-    const to: number = Math.min(paragraphs.length, last.closePara + FQ_VOICE_LLM_WINDOW_AFTER);
-    const windowParts: string[] = [];
-    for (let p: number = from; p < to; p++) {
-      const content: string = paragraphs[p].content.trim();
-      if (content.length > 0) {
-        windowParts.push(content);
-      }
-    }
-    let windowText: string = windowParts.join(' ');
+    const fullWindow: string = FqVoiceLlmAttributor.windowText(paragraphs,
+      first.openPara - FQ_VOICE_LLM_WINDOW_BEFORE,
+      last.closePara + FQ_VOICE_LLM_WINDOW_AFTER);
+    let windowText: string = fullWindow;
     if (windowText.length > FQ_VOICE_LLM_WINDOW_CHARS) {
       windowText = windowText.substring(windowText.length - FQ_VOICE_LLM_WINDOW_CHARS);
     }
