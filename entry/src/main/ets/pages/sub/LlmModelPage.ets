@@ -210,6 +210,10 @@ export struct LlmModelPage {
         .fontSize(13.5)
         .fontColor($r('sys.color.font_secondary'))
         .lineHeight(21)
+      Text('注意，使用端侧识别模型，可能会造成发热现象，如不喜欢，可以停用端侧识别')
+        .fontSize(13.5)
+        .fontColor($r('sys.color.font_secondary'))
+        .lineHeight(21)
     }
     .padding(14)
     .borderRadius(16)

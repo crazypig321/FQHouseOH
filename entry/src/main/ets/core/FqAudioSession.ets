@@ -54,7 +54,8 @@ import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../model/FqQimaoM
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAnnotator,
-  FqVoiceRole, FqSpeakerRun, FQ_VOICE_POOL_PREFIX } from './FqVoiceCast';
+  FqVoiceLlmAttributor, FqVoiceRole, FqSpeakerRun, FQ_VOICE_POOL_PREFIX } from './FqVoiceCast';
+import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from './FqLlmModel';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 
 const TAG: string = 'FqAudioSession';
@@ -1399,15 +1400,16 @@ export class FqAudioSession {
   }
 
   /** 装载/标注当前章说话人区间（缓存 → L1 规则 → AI 异步热替换）。
-   *  缓存键含方案签名：同章换方案/改角色不命中旧标注（脏缓存）。 */
+   *  缓存键含方案签名与识别方式：同章换方案/改角色/切识别方式不命中旧标注。 */
   private loadOrAnnotateRuns(): void {
     const cast: FqVoiceCast | null = this.ttsCast;
     if (cast === null || this.ttsText.length === 0) {
       this.ttsCastRuns = [];
       return;
     }
+    const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const cacheKey: string = `${this.bookId}:${this.itemId}:${this.ttsText.length}`
-      + `:${FqVoiceAnnotator.castSignature(cast)}`;
+      + `:${FqVoiceAnnotator.castSignature(cast)}:${ai.mode}`;
     const cached: FqSpeakerRun[] | undefined = this.ttsAnnotateCache.get(cacheKey);
     if (cached !== undefined) {
       this.ttsCastRuns = cached;
@@ -1426,29 +1428,59 @@ export class FqAudioSession {
     this.loadOrAnnotateRuns();
   }
 
-  /** AI 增强标注（配置完整才跑）：结果热替换区间表（在途片段照旧），失败保留 L1。 */
+  /** AI 增强标注（按识别方式分流）：auto = 在线优先（未配置走端侧）、
+   *  llm = 仅端侧（不上传正文）、cloud = 仅在线、off = 关闭；
+   *  L1 结果先行生效，AI 结果热替换（在途片段照旧），失败保留 L1。 */
   private maybeAiEnhanceRuns(cacheKey: string): void {
     const cast: FqVoiceCast | null = this.ttsCast;
     const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
-    if (cast === null || !ai.configured() || this.ttsText.length === 0) {
+    if (cast === null || this.ttsText.length === 0 || ai.mode === 'off') {
+      return;
+    }
+    const context: common.Context | null = this.context;
+    if (context === null) {
       return;
     }
     const text: string = this.ttsText;
+    const cloudReady: boolean = ai.configured();
+    if (cloudReady && (ai.mode === 'auto' || ai.mode === 'cloud')) {
+      this.runAiEnhance(FqVoiceAnnotator.enhanceRuns(text, cast, ai), cacheKey, text, 'cloud');
+      return;
+    }
+    if (ai.mode === 'llm' || (ai.mode === 'auto' && !cloudReady)) {
+      FqLlmModel.isInstalled(context, FQ_LLM_MODEL_QWEN3_4B)
+        .then((installed: boolean): void => {
+          if (!installed) {
+            return;
+          }
+          this.runAiEnhance(FqVoiceLlmAttributor.enhanceRuns(text, cast, context),
+            cacheKey, text, 'llm');
+        })
+        .catch((_error: BusinessError): void => {
+          // 模型状态查询失败保持 L1
+        });
+    }
+  }
+
+  /** AI 增强结果热替换（同章守卫：切章/切书/方案/识别方式变化后结果作废），
+   *  失败保留 L1。 */
+  private runAiEnhance(task: Promise<FqSpeakerRun[]>, cacheKey: string, text: string,
+    engine: string): void {
+    const cast: FqVoiceCast | null = this.ttsCast;
     const bookId: string = this.bookId;
     const itemId: string = this.itemId;
-    FqVoiceAnnotator.enhanceRuns(text, cast, ai)
+    task
       .then((runs: FqSpeakerRun[]): void => {
-        // 同章守卫：切章/切书/方案变化后结果作废
         if (this.ttsCast !== cast || this.bookId !== bookId || this.itemId !== itemId
           || this.ttsText !== text) {
           return;
         }
         this.ttsCastRuns = runs;
         this.cacheAnnotateRuns(cacheKey, runs);
-        hilog.info(0x0001, TAG, `voice cast ai runs ready: ${runs.length}`);
+        hilog.info(0x0001, TAG, `voice cast ai(${engine}) runs ready: ${runs.length}`);
       })
       .catch((error: BusinessError): void => {
-        hilog.warn(0x0001, TAG, `voice cast ai enhance failed: ${error.message}`);
+        hilog.warn(0x0001, TAG, `voice cast ai(${engine}) enhance failed: ${error.message}`);
       });
   }
 

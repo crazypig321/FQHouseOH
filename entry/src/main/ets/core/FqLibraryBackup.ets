@@ -269,7 +269,9 @@ function fqBackupParseVoiceAi(rec: Record<string, Object>): FqVoiceAiConfig | nu
   if (baseUrl.length > 0 && !(baseUrl.startsWith('http://') || baseUrl.startsWith('https://'))) {
     return null;
   }
-  return new FqVoiceAiConfig(baseUrl, apiKey, model);
+  // 识别方式白名单校验（旧备份缺省 auto；非法值按 auto，不整段拒绝）
+  const mode: string = FqVoiceAiConfig.clampMode(fqStr(rec, 'mode'));
+  return new FqVoiceAiConfig(baseUrl, apiKey, model, mode);
 }
 
 /** 已看剧集续播进度内的整剧百分比（书架角标）：旧备份缺省 -1；非法值报错。 */
