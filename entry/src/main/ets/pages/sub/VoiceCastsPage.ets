@@ -95,6 +95,12 @@ export struct VoiceCastsPage {
   @Local aiConfig: FqVoiceAiConfig = new FqVoiceAiConfig();
   /** 在线识别配置区展开态（接口地址/模型/密钥三行，默认收起）。 */
   @Local aiConfigExpanded: boolean = false;
+  /** 在线识别连通状态：''=未检测 / 'testing' / 'ok' / 'fail'（驱动状态点与测试行）。 */
+  @Local aiLinkStatus: string = '';
+  /** 连通测试失败原因（手动测试 toast 展示）。 */
+  @Local aiLinkError: string = '';
+  /** 连通测试序号（配置变更/重复点击后丢弃过期回调）。 */
+  private aiLinkSeq: number = 0;
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
 
   aboutToAppear(): void {
@@ -102,6 +108,7 @@ export struct VoiceCastsPage {
     this.aiMode = FqVoiceCastStore.getAiConfig().mode;
     this.refresh();
     this.refreshLlmInstalled();
+    this.testAiLink(true);
   }
 
   aboutToDisappear(): void {
@@ -632,6 +639,18 @@ export struct VoiceCastsPage {
         .alignItems(HorizontalAlign.Start)
         .layoutWeight(1)
 
+        if (this.aiConfig.configured()) {
+          // 连通性状态点：绿 = 接口可用，红 = 未连通，灰 = 检测中/未检测
+          Row({ space: 5 }) {
+            Circle({ width: 7, height: 7 })
+              .fill(this.aiLinkColor())
+            Text(this.aiLinkText())
+              .fontSize(11.5)
+              .fontColor(this.aiLinkColor())
+          }
+          .alignItems(VerticalAlign.Center)
+        }
+
         SymbolGlyph(this.aiConfigExpanded
           ? $r('sys.symbol.chevron_down') : $r('sys.symbol.chevron_right'))
           .fontSize(12)
@@ -742,6 +761,33 @@ export struct VoiceCastsPage {
           this.editAiField('apiKey');
         })
       }
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
+
+      // 连接测试：发一条极小对话请求验证接口/密钥/模型可用
+      Row({ space: 10 }) {
+        Text('连接测试')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Row({ space: 5 }) {
+          Circle({ width: 7, height: 7 })
+            .fill(this.aiLinkColor())
+          Text(this.aiLinkText())
+            .fontSize(11.5)
+            .fontColor(this.aiLinkColor())
+        }
+        .alignItems(VerticalAlign.Center)
+      }
+      .width('100%')
+      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.testAiLink(false);
+      })
   }
 
   /** 说明卡片。 */
@@ -877,6 +923,31 @@ export struct VoiceCastsPage {
   /** 在线识别接口是否本机/局域网模型服务（ip:端口 形式；隐藏密钥行，模型改为列表选择）。 */
   private aiIsLocalServer(): boolean {
     return FqVoiceAiConfig.isLocalBaseUrl(this.aiConfig.baseUrl);
+  }
+
+  /** 连通状态显示名。 */
+  private aiLinkText(): string {
+    if (this.aiLinkStatus === 'testing') {
+      return '检测中';
+    }
+    if (this.aiLinkStatus === 'ok') {
+      return '已连通';
+    }
+    if (this.aiLinkStatus === 'fail') {
+      return '未连通';
+    }
+    return '未检测';
+  }
+
+  /** 连通状态颜色：绿 = 接口可用，红 = 未连通，灰 = 检测中/未检测。 */
+  private aiLinkColor(): ResourceColor {
+    if (this.aiLinkStatus === 'ok') {
+      return '#FF10B981';
+    }
+    if (this.aiLinkStatus === 'fail') {
+      return '#FFF43F5E';
+    }
+    return $r('sys.color.font_tertiary');
   }
 
   /** 识别方式显示名（mode → 菜单/行标签）。 */
@@ -1766,6 +1837,7 @@ export struct VoiceCastsPage {
       }
       FqVoiceCastStore.setAiConfig(next);
       this.aiConfig = next;
+      this.testAiLink(true);
       this.getUIContext().getPromptAction()
         .showToast({ message: '已保存', duration: 1000 });
     });
@@ -1828,7 +1900,51 @@ export struct VoiceCastsPage {
         this.aiConfig.mode);
     FqVoiceCastStore.setAiConfig(next);
     this.aiConfig = next;
+    this.testAiLink(true);
     this.getUIContext().getPromptAction()
       .showToast({ message: '已保存', duration: 1000 });
+  }
+
+  /** 测试在线识别连通性（silent=true 进入页面/保存后静默检测，不弹结果 toast）。 */
+  private testAiLink(silent: boolean): void {
+    if (!this.aiConfig.configured()) {
+      this.aiLinkStatus = '';
+      this.aiLinkError = '';
+      if (!silent) {
+        this.getUIContext().getPromptAction().showToast({
+          message: '请先填写接口地址与模型', duration: 1500 });
+      }
+      return;
+    }
+    if (this.aiLinkStatus === 'testing') {
+      return;
+    }
+    this.aiLinkSeq += 1;
+    const seq: number = this.aiLinkSeq;
+    this.aiLinkStatus = 'testing';
+    this.aiLinkError = '';
+    const config: FqVoiceAiConfig = this.aiConfig;
+    FqVoiceAiAnalyzer.testConnection(config)
+      .then((): void => {
+        if (seq !== this.aiLinkSeq) {
+          return;
+        }
+        this.aiLinkStatus = 'ok';
+        if (!silent) {
+          this.getUIContext().getPromptAction().showToast({
+            message: '连接成功，识别接口可用', duration: 1500 });
+        }
+      })
+      .catch((error: BusinessError): void => {
+        if (seq !== this.aiLinkSeq) {
+          return;
+        }
+        this.aiLinkStatus = 'fail';
+        this.aiLinkError = error.message;
+        if (!silent) {
+          this.getUIContext().getPromptAction().showToast({
+            message: `连接失败：${this.aiLinkError}`, duration: 2500 });
+        }
+      });
   }
 }

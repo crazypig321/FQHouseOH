@@ -115,6 +115,8 @@ export struct ListenPage {
   private toneChipScroller: Scroller = new Scroller();
   /** store 版本总线（分角色方案增删改/选中变化驱动声音面板刷新）。 */
   @Local storeBus: FqStoreBus = fqStoreBus;
+  /** AI 识别角标闪烁透明度（识别中由无限交替动画驱动，空闲不绑定）。 */
+  @Local aiBadgeOpacity: number = 1;
 
   aboutToAppear(): void {
     FqShelfStore.init(getContext(this));
@@ -374,6 +376,38 @@ export struct ListenPage {
         .height('100%')
         .padding({ top: 8, right: 8 })
         .alignItems(HorizontalAlign.End)
+
+        // AI 说话人识别角标（左上角）：识别中闪烁主题色，空闲白色常显
+        Row() {
+          if (fqAudioSession.ttsAiRunning.length > 0) {
+            SymbolGlyph(fqAudioSession.ttsAiRunning === 'llm'
+              ? $r('sys.symbol.wand_and_stars') : $r('sys.symbol.AI_wand_stars_and_cloud'))
+              .fontSize(14)
+              .fontColor([appState.accentColor])
+              .opacity(this.aiBadgeOpacity)
+              .onAppear((): void => {
+                this.getUIContext().animateTo({
+                  duration: 500,
+                  curve: Curve.EaseInOut,
+                  iterations: -1,
+                  playMode: PlayMode.Alternate,
+                }, (): void => {
+                  this.aiBadgeOpacity = 0.2;
+                });
+              })
+          } else {
+            SymbolGlyph($r('sys.symbol.wand_and_stars'))
+              .fontSize(14)
+              .fontColor([Color.White])
+          }
+        }
+        .width(26)
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('rgba(0,0,0,0.28)')
+        .borderRadius(13)
+        .layoutGravity(LocalizedAlignment.TOP_START)
+        .margin({ top: 8, left: 8 })
       }
       .width('100%')
       .aspectRatio(0.75)

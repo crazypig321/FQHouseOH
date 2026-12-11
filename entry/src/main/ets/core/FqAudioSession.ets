@@ -246,6 +246,10 @@ export class FqAudioSession {
   private ttsCast: FqVoiceCast | null = null;
   /** 当前章说话人区间（cast 激活时非空，覆盖全文；片段切分按区间收上界、按区间路由引擎）。 */
   private ttsCastRuns: FqSpeakerRun[] = [];
+  /** AI 说话人识别运行态（''=空闲 / 'llm'=端侧 / 'cloud'=在线；听书页封面角标用）。 */
+  @Trace ttsAiRunning: string = '';
+  /** AI 识别在途任务计数（归零清运行态）。 */
+  private ttsAiRunningCount: number = 0;
   /** 在途片段使用的 http 引擎 id（退避重试原引擎重发用）。 */
   private ttsPieceEngineId: string = '';
   /** 说话人标注结果缓存（bookId:itemId:正文长度 → 区间表；容量 12 章，最旧先清）。 */
@@ -1469,8 +1473,11 @@ export class FqAudioSession {
     const cast: FqVoiceCast | null = this.ttsCast;
     const bookId: string = this.bookId;
     const itemId: string = this.itemId;
+    this.ttsAiRunningCount += 1;
+    this.ttsAiRunning = engine;
     task
       .then((runs: FqSpeakerRun[]): void => {
+        this.settleAiEnhance();
         if (this.ttsCast !== cast || this.bookId !== bookId || this.itemId !== itemId
           || this.ttsText !== text) {
           return;
@@ -1480,8 +1487,17 @@ export class FqAudioSession {
         hilog.info(0x0001, TAG, `voice cast ai(${engine}) runs ready: ${runs.length}`);
       })
       .catch((error: BusinessError): void => {
+        this.settleAiEnhance();
         hilog.warn(0x0001, TAG, `voice cast ai(${engine}) enhance failed: ${error.message}`);
       });
+  }
+
+  /** AI 识别任务结束（计数归零清运行态角标）。 */
+  private settleAiEnhance(): void {
+    this.ttsAiRunningCount = Math.max(0, this.ttsAiRunningCount - 1);
+    if (this.ttsAiRunningCount === 0) {
+      this.ttsAiRunning = '';
+    }
   }
 
   /** 标注结果缓存（容量 12 章，最旧先清）。 */

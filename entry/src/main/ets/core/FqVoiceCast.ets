@@ -1693,6 +1693,15 @@ export class FqVoiceAiAnalyzer {
     throw lastError;
   }
 
+  /** 在线识别连通性测试：发一条极小对话请求，验证接口地址/密钥/模型可用。 */
+  public static async testConnection(ai: FqVoiceAiConfig): Promise<void> {
+    const content: string = await FqVoiceAiAnalyzer.chatCompletion(ai,
+      '你是接口连通性测试。', '请只回复：ok');
+    if (content.trim().length === 0) {
+      throw new Error('AI 接口返回为空');
+    }
+  }
+
   private static async requestOnce(ai: FqVoiceAiConfig, systemPrompt: string,
     userPrompt: string): Promise<string> {
     const url: string = FqVoiceAiAnalyzer.completionsUrl(ai.baseUrl);
