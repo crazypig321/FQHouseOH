@@ -408,10 +408,11 @@ interface FqSpeakerMatchInfo {
 }
 
 /** 心想类动词：段首代词 + 这些动词不是说话，回落名字锚点。 */
-const THINK_VERBS: string = '心想|暗想|心道|暗道|寻思|思忖|暗忖|琢磨';
-/** 复数主语标记（他们/众人等 → 拦截归属）。 */
+const THINK_VERBS: string = '心想|暗想|心道|暗道|寻思|思忖|暗忖|琢磨|盘算|回忆|想起|心念|忆起';
+/** 复数主语标记（他们/众人等 → 拦截归属；末项泛化「X们」，如「弟子们齐声应道」）。 */
 const PLURAL_MARKERS: string =
-  '他们|她们|它们|两人|众人|大伙|大家|几人|齐声|异口同声|七嘴八舌';
+  '他们|她们|它们|两人|众人|大伙|大家|几人|齐声|异口同声|七嘴八舌|咱们|你们|一群'
+  + '|[^\\n。！？；，、："“”「」『』]{1,4}们';
 /** 性别泛称·女（段首 + 说话动词/段尾冒号 → 女性提示，如「女子说道：」「少女开口道」）。
  *  含古代/宫廷称呼（太子妃/娘娘/嬷嬷/老鸨等）与亲属称呼；太子妃/王妃/老板娘
  *  必须在本表（女表先于男表匹配，防被男表太子/王爷/老板前缀误染）。 */
@@ -443,6 +444,11 @@ const MALE_NOUNS: string =
   + '丞相|宰相|士兵|老兵|士卒|兵卒|亲兵|卫兵|将军|侍卫|军爷|官爷|捕快|捕头|'
   + '衙役|差役|镖师|车夫|轿夫|船夫|马夫|挑夫|脚夫|樵夫|更夫|屠夫|屠户|猎户|'
   + '猎人|渔夫|渔翁|小厮|书童|小子';
+/** 单字说话动词（道/说/问）前的假动词二字词：命中则跳过该锚点
+ *  （「林枫知道，」「林枫翻着小说」不作说话锚点）。 */
+const FALSE_VERB_PAIRS: string[] = ['知道', '味道', '大道', '通道', '古道', '绕道',
+  '河道', '渠道', '门道', '地道', '一道', '难道', '剑道', '武道', '医道', '茶道',
+  '小说', '传说', '学说', '演说', '学问', '访问'];
 /** 未闭合引号跨段续读的换行数上限。 */
 const MAX_SPAN_PARAGRAPHS: number = 8;
 /** 复数归属哨兵（拦截标记，非角色 id）。 */
@@ -690,8 +696,49 @@ export class FqVoiceAnnotator {
     + '沉声道|冷声道|低声道|轻声道|高声道|大声道|朗声道|低语道|缓缓道|悠悠道|幽幽道|淡淡道|'
     + '惊呼道|惊叫道|惊道|失声道|追问|质问|喝问|笑问|急问|低问|呵斥|训斥|斥责|嗔道|娇嗔道|'
     + '埋怨道|抱怨道|感叹道|赞叹道|怒吼|咆哮|嘶吼|低吼|嗤笑|冷笑|轻笑|苦笑|低笑|失笑|'
+    + '怒喝道|大喝道|急声道|颤声道|大笑道|怒喝|大喝|冷哼|轻哼|哼道|嘲笑|讥笑|嘲讽|'
+    + '念叨|咕哝|吆喝|搭腔|答话|回嘴|顶嘴|出声|打断|'
     + '一笑|微笑|告辞|'
     + '笑着说|哭着说|低语|轻语|呢喃|嘟哝|开口|接口|插嘴|嘀咕|嘟囔|喃喃|自语|道|说|问)';
+
+  /** 预编译正则（泛称/动词词表大，逐段重编译开销可观；一次编译全章复用）。 */
+  private static readonly THINK_GUARD_RE: RegExp =
+    new RegExp('^[^。！？\\n]{0,8}(?:' + THINK_VERBS + ')');
+  private static readonly PRONOUN_THINK_RE: RegExp =
+    new RegExp('^[他她它][^。！？\\n]{0,4}(?:' + THINK_VERBS + ')');
+  private static readonly PRONOUN_VERB_RE: RegExp =
+    new RegExp('^[他她它]' + FqVoiceAnnotator.SPEAK_GAP + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly PRONOUN_COMMA_RE: RegExp =
+    new RegExp('^[他她它]' + FqVoiceAnnotator.SPEAK_GAP_COMMA + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly FEMALE_START_RE: RegExp = new RegExp('^(?:' + FEMALE_NOUNS + ')');
+  private static readonly MALE_START_RE: RegExp = new RegExp('^(?:' + MALE_NOUNS + ')');
+  private static readonly FEMALE_VERB_RE: RegExp =
+    new RegExp('^(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly FEMALE_COMMA_RE: RegExp =
+    new RegExp('^(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly MALE_VERB_RE: RegExp =
+    new RegExp('^(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly MALE_COMMA_RE: RegExp =
+    new RegExp('^(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly FEMALE_MID_RE: RegExp =
+    new RegExp('(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly FEMALE_MID_COMMA_RE: RegExp =
+    new RegExp('(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly MALE_MID_RE: RegExp =
+    new RegExp('(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly MALE_MID_COMMA_RE: RegExp =
+    new RegExp('(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
+      + FqVoiceAnnotator.SPEAK_VERBS);
+  private static readonly PLURAL_START_RE: RegExp = new RegExp('^(?:' + PLURAL_MARKERS + ')');
+  private static readonly VERBS_TEST_RE: RegExp =
+    new RegExp('(?:' + FqVoiceAnnotator.SPEAK_VERBS + ')');
 
   /** L1 规则标注：引号段级——tokenize 切引号段/叙述段（引号内归角色、引导语/
    *  叙述恒旁白），本地归属（性别代词追踪 + 名字锚点 + 复数拦截）+ 跨段归属
@@ -1261,6 +1308,12 @@ export class FqVoiceAnnotator {
               }
             }
             mentions.sort((a: FqVoiceMention, b: FqVoiceMention): number => a.idx - b.idx);
+            // 长纯旁白（无提及、无引号、>40 字）清空代词追踪：场景切换后
+            // 「他」不再指上个场景的角色（对齐紧邻轮替的断流规则）
+            if (mentions.length === 0 && trimmed.length > 40
+              && !FqVoiceAnnotator.containsAnyQuote(trimmed)) {
+              trackers.clear();
+            }
             for (const m of mentions) {
               trackers.set(m.gender, m.id);
             }
@@ -1285,8 +1338,7 @@ export class FqVoiceAnnotator {
               // 段中夹述（同段「“……”林枫皱眉，说：“……”」）：冒号/逗号收尾的
               // 引导段带说话动词时，前一引号组（同段内）同归该角色（只补空组，
               // 不改已归属；跨段前组不认，防「“对白”\n林枫说道：“对白”」误归属）
-              if (endsLead
-                && new RegExp('(?:' + FqVoiceAnnotator.SPEAK_VERBS + ')').test(trimmed)) {
+              if (endsLead && FqVoiceAnnotator.VERBS_TEST_RE.test(trimmed)) {
                 const prev: FqVoiceGroup | null =
                   FqVoiceAnnotator.prevGroupBefore(groups, pieceStart);
                 if (prev !== null && prev.speaker === '' && !prev.blocked
@@ -1313,16 +1365,11 @@ export class FqVoiceAnnotator {
     trackers: Map<string, string>): FqVoiceSpeakerResult {
     const c0: string = s.charAt(0);
     if ((c0 === '他' || c0 === '她' || c0 === '它') && s.charAt(1) !== '们') {
-      const thinkGuard: RegExp =
-        new RegExp('^[他她它][^。！？\\n]{0,4}(?:' + THINK_VERBS + ')');
-      if (!thinkGuard.test(s)) {
+      if (!FqVoiceAnnotator.PRONOUN_THINK_RE.test(s)) {
         const whatGuard: RegExp = /(?:说|问|道|答|喊|叫)(了)?什么/;
         if (!whatGuard.test(s)) {
-          const hasVerb: boolean =
-            new RegExp('^[他她它]' + FqVoiceAnnotator.SPEAK_GAP
-              + FqVoiceAnnotator.SPEAK_VERBS).test(s)
-            || new RegExp('^[他她它]' + FqVoiceAnnotator.SPEAK_GAP_COMMA
-              + FqVoiceAnnotator.SPEAK_VERBS).test(s);
+          const hasVerb: boolean = FqVoiceAnnotator.PRONOUN_VERB_RE.test(s)
+            || FqVoiceAnnotator.PRONOUN_COMMA_RE.test(s);
           const endsColon: boolean = /[:：]$/.test(s);
           if (hasVerb || endsColon) {
             const key: string = c0 === '他' ? 'male' : (c0 === '她' ? 'female' : '');
@@ -1347,8 +1394,8 @@ export class FqVoiceAnnotator {
     if (genericGender !== '') {
       return new FqVoiceSpeakerResult('', genericGender);
     }
-    if (new RegExp('^(?:' + PLURAL_MARKERS + ')').test(s)) {
-      const hasVerb: boolean = new RegExp('(?:' + FqVoiceAnnotator.SPEAK_VERBS + ')').test(s);
+    if (FqVoiceAnnotator.PLURAL_START_RE.test(s)) {
+      const hasVerb: boolean = FqVoiceAnnotator.VERBS_TEST_RE.test(s);
       const endsColonComma: boolean = /[:：,，]$/.test(s);
       if (hasVerb || endsColonComma) {
         return new FqVoiceSpeakerResult(PLURAL, '');
@@ -1363,41 +1410,29 @@ export class FqVoiceAnnotator {
    *  一个女子开口道：」），仅要求泛称+说话动词；仍无命中返回 ''。
    *  命中仅作性别提示（不归属角色），随机音色池就近匹配同性别引擎。 */
   private static genericGenderHint(s: string): string {
-    if (new RegExp('^(?:' + FEMALE_NOUNS + ')').test(s)) {
-      if (!new RegExp('^[^。！？\\n]{0,8}(?:' + THINK_VERBS + ')').test(s)) {
-        const hasVerb: boolean =
-          new RegExp('^(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
-            + FqVoiceAnnotator.SPEAK_VERBS).test(s)
-          || new RegExp('^(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
-            + FqVoiceAnnotator.SPEAK_VERBS).test(s);
-        if (hasVerb || /[:：]$/.test(s)) {
+    if (FqVoiceAnnotator.FEMALE_START_RE.test(s)) {
+      if (!FqVoiceAnnotator.THINK_GUARD_RE.test(s)) {
+        if (FqVoiceAnnotator.FEMALE_VERB_RE.test(s)
+          || FqVoiceAnnotator.FEMALE_COMMA_RE.test(s) || /[:：]$/.test(s)) {
           return 'female';
         }
       }
     }
-    if (new RegExp('^(?:' + MALE_NOUNS + ')').test(s)) {
-      if (!new RegExp('^[^。！？\\n]{0,8}(?:' + THINK_VERBS + ')').test(s)) {
-        const hasVerb: boolean =
-          new RegExp('^(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
-            + FqVoiceAnnotator.SPEAK_VERBS).test(s)
-          || new RegExp('^(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
-            + FqVoiceAnnotator.SPEAK_VERBS).test(s);
-        if (hasVerb || /[:：]$/.test(s)) {
+    if (FqVoiceAnnotator.MALE_START_RE.test(s)) {
+      if (!FqVoiceAnnotator.THINK_GUARD_RE.test(s)) {
+        if (FqVoiceAnnotator.MALE_VERB_RE.test(s)
+          || FqVoiceAnnotator.MALE_COMMA_RE.test(s) || /[:：]$/.test(s)) {
           return 'male';
         }
       }
     }
     // 段中泛称（「门外传来脚步声，一个女子开口道：」）：泛称 + 说话动词
-    if (new RegExp('(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
-        + FqVoiceAnnotator.SPEAK_VERBS).test(s)
-      || new RegExp('(?:' + FEMALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
-        + FqVoiceAnnotator.SPEAK_VERBS).test(s)) {
+    if (FqVoiceAnnotator.FEMALE_MID_RE.test(s)
+      || FqVoiceAnnotator.FEMALE_MID_COMMA_RE.test(s)) {
       return 'female';
     }
-    if (new RegExp('(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP
-        + FqVoiceAnnotator.SPEAK_VERBS).test(s)
-      || new RegExp('(?:' + MALE_NOUNS + ')' + FqVoiceAnnotator.SPEAK_GAP_COMMA
-        + FqVoiceAnnotator.SPEAK_VERBS).test(s)) {
+    if (FqVoiceAnnotator.MALE_MID_RE.test(s)
+      || FqVoiceAnnotator.MALE_MID_COMMA_RE.test(s)) {
       return 'male';
     }
     return '';
@@ -1464,19 +1499,21 @@ export class FqVoiceAnnotator {
   }
 
   /** 角色名锚点分级匹配：rank0 = 名字+动词直连 / 「X的声音」「说话的是X」弱锚点；
-   *  rank1 = 名字+动作(≥1字)+逗号+动词（「苏晴推门进来，说道：」，防呼语「苏晴，你说」）；
-   *  rank2 = 名字+短语(≤12字)+冒号（「林枫挣扎着坐起身：」）。未命中 index = -1。 */
+   *  rank1 = 名字+动作(≥1字)+逗号+动词（「苏晴推门进来，说道：」；防呼语「苏晴，你说」）；
+   *  rank2 = 名字+短语(≤12字)+冒号（「林枫挣扎着坐起身：」）。未命中 index = -1。
+   *  动词直连/逗号变体经 firstValidMatch 跳过假命中：名字后紧跟「的」
+   *  （「林枫的师傅说道」不归林枫）、单字动词前的假动词二字词（「林枫知道，」）。 */
   private static speakerMatchInfo(paragraph: string, name: string): FqSpeakerMatchInfo {
     const escaped: string = FqVoiceAnnotator.escapeRegExp(name);
-    const verbMatch: RegExpMatchArray | null =
-      paragraph.match(new RegExp(escaped + FqVoiceAnnotator.SPEAK_GAP
-        + FqVoiceAnnotator.SPEAK_VERBS));
+    const verbIdx: number = FqVoiceAnnotator.firstValidMatch(paragraph,
+      escaped + FqVoiceAnnotator.SPEAK_GAP + '(' + FqVoiceAnnotator.SPEAK_VERBS + ')',
+      name.length);
     const voiceMatch: RegExpMatchArray | null =
       paragraph.match(new RegExp(escaped + '的声音'));
     const referMatch: RegExpMatchArray | null =
       paragraph.match(new RegExp('(说话|开口|回答|应答|接话|搭话)的是' + escaped));
-    let rank0Index: number = -1;
-    const rank0Matches: (RegExpMatchArray | null)[] = [verbMatch, voiceMatch, referMatch];
+    let rank0Index: number = verbIdx;
+    const rank0Matches: (RegExpMatchArray | null)[] = [voiceMatch, referMatch];
     for (const match of rank0Matches) {
       const index: number = match === null || match.index === undefined ? -1 : match.index;
       if (index >= 0 && (rank0Index < 0 || index < rank0Index)) {
@@ -1486,18 +1523,43 @@ export class FqVoiceAnnotator {
     if (rank0Index >= 0) {
       return { rank: 0, index: rank0Index };
     }
-    const commaMatch: RegExpMatchArray | null =
-      paragraph.match(new RegExp(escaped + FqVoiceAnnotator.SPEAK_GAP_COMMA
-        + FqVoiceAnnotator.SPEAK_VERBS));
-    if (commaMatch !== null && commaMatch.index !== undefined) {
-      return { rank: 1, index: commaMatch.index };
+    const commaIdx: number = FqVoiceAnnotator.firstValidMatch(paragraph,
+      escaped + FqVoiceAnnotator.SPEAK_GAP_COMMA + '(' + FqVoiceAnnotator.SPEAK_VERBS + ')',
+      name.length);
+    if (commaIdx >= 0) {
+      return { rank: 1, index: commaIdx };
     }
-    const colonMatch: RegExpMatchArray | null =
-      paragraph.match(new RegExp(escaped + FqVoiceAnnotator.SPEAK_COLON_GAP + '[:：]'));
-    if (colonMatch !== null && colonMatch.index !== undefined) {
-      return { rank: 2, index: colonMatch.index };
+    const colonIdx: number = FqVoiceAnnotator.firstValidMatch(paragraph,
+      escaped + FqVoiceAnnotator.SPEAK_COLON_GAP + '[:：]', name.length);
+    if (colonIdx >= 0) {
+      return { rank: 2, index: colonIdx };
     }
     return { rank: 99, index: -1 };
+  }
+
+  /** 全局匹配取首个有效命中位置：跳过 alias 后紧跟「的」的命中
+   *  （「X的师傅说道」不归 X）与捕获组单字动词的假动词二字词命中
+   *  （「X知道，」「X提到小说」）；无捕获组的模式只查「的」。 */
+  private static firstValidMatch(paragraph: string, pattern: string,
+    aliasLen: number): number {
+    const re: RegExp = new RegExp(pattern, 'g');
+    let m: RegExpExecArray | null = re.exec(paragraph);
+    while (m !== null) {
+      const idx: number = m.index;
+      if (idx >= 0 && paragraph.charAt(idx + aliasLen) !== '的') {
+        const groups: string[] = m.slice(1);
+        const verb: string = groups.length > 0 ? groups[0] : '';
+        if (verb.length !== 1) {
+          return idx;
+        }
+        const prevChar: string = paragraph.charAt(idx + m[0].length - 2);
+        if (prevChar.length === 0 || FALSE_VERB_PAIRS.indexOf(prevChar + verb) < 0) {
+          return idx;
+        }
+      }
+      m = re.exec(paragraph);
+    }
+    return -1;
   }
 
   /** 剥掉对白引号内内容（两族引号都剥；未闭合剥到段尾）——
