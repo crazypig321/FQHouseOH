@@ -51,6 +51,7 @@ const FQ_MINE_STYLE_ANCHOR_ID: string = 'settings_mine_style_anchor';
 const FQ_VIDEO_SOURCE_ANCHOR_ID: string = 'settings_video_source_anchor';
 const FQ_HG_SIGN_ANCHOR_ID: string = 'settings_hg_sign_anchor';
 const FQ_DIRECT_READ_ANCHOR_ID: string = 'settings_direct_read_anchor';
+const FQ_LISTEN_CONTROL_ANCHOR_ID: string = 'settings_listen_control_anchor';
 /** 深色模式档位文案（下标即档位值）。 */
 const FQ_THEME_LABELS: string[] = ['跟随系统', '浅色', '深色'];
 /** 首页样式档位文案（下标即档位值）。 */
@@ -64,6 +65,9 @@ const FQ_VIDEO_SOURCE_LABELS: string[] = ['自动切换', '默认源'];
 const FQ_HG_SIGN_LABELS: string[] = ['默认', '特殊'];
 /** 点击书籍直接进入阅读档位文案（下标即档位值：0 关闭 / 1 仅书架 / 2 全局）。 */
 const FQ_DIRECT_READ_LABELS: string[] = ['关闭', '仅作用于书架', '全局生效'];
+/** 听书播控样式档位文案（'ball' 播控球 / 'bottom' 阅读页底部播放键）。 */
+const FQ_LISTEN_CONTROL_STYLE_OPTIONS: string[] = ['ball', 'bottom'];
+const FQ_LISTEN_CONTROL_LABELS: string[] = ['播控球', '底部播放键'];
 
 @Builder
 function fqSettingsEmptyContent() {
@@ -105,6 +109,8 @@ export struct SettingsPage {
   @Local directReadMode: number = FQ_DIRECT_READ_OFF;
   /** 加入书架时可选分组（开 = 加入书架前弹分组选择；关 = 直接加入书架「全部」）。 */
   @Local addShelfPickGroup: boolean = false;
+  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部播放键；仅影响阅读页）。 */
+  @Local listenControlStyle: string = 'ball';
 
   aboutToAppear(): void {
     this.themeMode = FqAppSettingsStore.getThemeMode();
@@ -118,6 +124,7 @@ export struct SettingsPage {
     this.mineSettingsStyle = FqAppSettingsStore.getMineSettingsStyle();
     this.directReadMode = FqAppSettingsStore.getDirectReadMode();
     this.addShelfPickGroup = FqAppSettingsStore.isAddShelfPickGroupEnabled();
+    this.listenControlStyle = FqAppSettingsStore.getListenControlStyle();
     // 进入设置页静默检查更新（会话内节流，与关于页共用）：
     // 发现新版本时「关于」条目显示红点，无新版本时清空红点
     FqUpdateChecker.checkLatestSilently();
@@ -171,6 +178,8 @@ export struct SettingsPage {
             this.AddShelfPickGroupRow()
             this.RowDivider()
             this.BackgroundAudioRow()
+            this.RowDivider()
+            this.ListenControlRow()
             this.RowDivider()
             this.PipVideoRow()
             this.RowDivider()
@@ -1136,6 +1145,67 @@ export struct SettingsPage {
       items.push(item);
     }
     FqMenu.open(this.getUIContext(), FQ_VIDEO_SOURCE_ANCHOR_ID, items);
+  }
+
+  /** 听书播控样式行（锚点 FqMenu：播控球 = 全局悬浮球；底部播放键 = 阅读页底部中间
+   *  悬浮播放/暂停键，播控球在阅读页隐藏；仅影响阅读页（含边读边听），其他页面始终播控球）。 */
+  @Builder
+  private ListenControlRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.waveform_headphones'))
+          .fontSize(17)
+          .fontColor(['#FF10B981'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FF10B981', 0.12))
+
+      Column({ space: 3 }) {
+        Text('听书播控样式')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('听书时阅读页的播放控制样式：悬浮播控球或底部播放键，其他页面不受影响')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text(FQ_LISTEN_CONTROL_LABELS[this.listenControlStyle === 'bottom' ? 1 : 0])
+        .fontSize(12.5)
+        .fontColor($r('sys.color.font_secondary'))
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.font_tertiary')])
+    }
+    .id(FQ_LISTEN_CONTROL_ANCHOR_ID)
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+    .onClick((): void => {
+      this.openListenControlMenu();
+    })
+  }
+
+  /** 听书播控样式菜单：播控球/底部播放键 两选项（当前档尾勾，点击即时生效）。 */
+  private openListenControlMenu(): void {
+    const items: FqMenuItem[] = [];
+    for (const option of FQ_LISTEN_CONTROL_STYLE_OPTIONS) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = FQ_LISTEN_CONTROL_LABELS[FQ_LISTEN_CONTROL_STYLE_OPTIONS.indexOf(option)];
+      if (option === this.listenControlStyle) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: string = option;
+      item.onAction = (): void => {
+        this.listenControlStyle = picked;
+        FqAppSettingsStore.setListenControlStyle(picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_LISTEN_CONTROL_ANCHOR_ID, items);
   }
 
   /** 取密方式行（锚点 FqMenu：默认签名速度快、常规线路失败后 SDK 实时签名兜底；

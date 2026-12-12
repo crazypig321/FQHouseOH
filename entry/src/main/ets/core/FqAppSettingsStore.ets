@@ -55,6 +55,9 @@
  *   无黑边不变形；全屏底部「铺满」菜单切换）。
  * - addShelfPickGroup：加入书架时可选分组（默认关）：开 = 各「加入书架」入口先弹分组选择
  *   弹窗（不分组 + 全部分组单选），确认后加入书架并归入选中分组；关 = 直接加入书架（未分组）。
+ * - listenControlStyle：听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部播放键；
+ *   仅影响阅读页（含边读边听）：ball = 全局悬浮播控球，bottom = 隐藏球、阅读底部中间
+ *   悬浮播放/暂停键；其他页面始终播控球不受影响；设置页「阅读与播放」切换）。
  */
 
 import preferences from '@ohos.data.preferences';
@@ -106,6 +109,7 @@ const FQ_SETTINGS_KEY_VIDEO_CROSS_SEASON: string = 'videoCrossSeasonNext';
 const FQ_SETTINGS_KEY_PERSONAL_RECOMMEND: string = 'personalRecommend';
 const FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT: string = 'personalRecommendAccount';
 const FQ_SETTINGS_KEY_ADD_SHELF_PICK_GROUP: string = 'addShelfPickGroup';
+const FQ_SETTINGS_KEY_LISTEN_CONTROL_STYLE: string = 'listenControlStyle';
 
 /** 章节自动缓存大小上限默认值（MB）。 */
 export const FQ_CHAPTER_CACHE_LIMIT_DEFAULT_MB: number = 80;
@@ -150,6 +154,11 @@ export const FQ_VIDEO_QUALITY_PREF_WHITELIST: string[] =
  * decode 校验与 store 钳制共用；白名单外值按 'auto' 处理。
  */
 export const FQ_PERSONAL_REC_ACCOUNT_WHITELIST: string[] = ['auto', 'fanqie', 'hongguo'];
+/**
+ * 听书播控样式白名单（'ball' = 播控球（默认）/ 'bottom' = 阅读页底部播放键）。
+ * decode 校验与 store 钳制共用；白名单外值按 'ball' 处理。
+ */
+export const FQ_LISTEN_CONTROL_STYLE_WHITELIST: string[] = ['ball', 'bottom'];
 
 /** 深色模式档位：跟随系统。 */
 export const FQ_THEME_FOLLOW: number = 0;
@@ -258,6 +267,8 @@ export class FqAppSettingsStore {
   private static personalRecommendAccount: string = 'auto';
   /** 加入书架时可选分组（开=加入前弹分组选择；关=直接加入书架「全部」）。 */
   private static addShelfPickGroup: boolean = false;
+  /** 听书播控样式（'ball' 播控球 / 'bottom' 阅读页底部播放键；白名单外回退 'ball'）。 */
+  private static listenControlStyle: string = 'ball';
 
   public static init(context: common.Context): void {
     if (FqAppSettingsStore.pref !== null) {
@@ -471,6 +482,12 @@ export class FqAppSettingsStore {
         pref.getSync(FQ_SETTINGS_KEY_ADD_SHELF_PICK_GROUP, false);
       if (typeof rawAddShelfPickGroup === 'boolean') {
         FqAppSettingsStore.addShelfPickGroup = rawAddShelfPickGroup;
+      }
+      const rawListenControlStyle: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_LISTEN_CONTROL_STYLE, 'ball');
+      if (typeof rawListenControlStyle === 'string'
+        && FQ_LISTEN_CONTROL_STYLE_WHITELIST.indexOf(rawListenControlStyle) >= 0) {
+        FqAppSettingsStore.listenControlStyle = rawListenControlStyle;
       }
     } catch (error) {
       // 损坏数据按默认值处理
@@ -1216,6 +1233,30 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_VIDEO_CROSS_SEASON, enabled);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部播放键；白名单外回退 'ball'）。 */
+  public static getListenControlStyle(): string {
+    return FqAppSettingsStore.listenControlStyle;
+  }
+
+  public static setListenControlStyle(style: string): void {
+    if (FQ_LISTEN_CONTROL_STYLE_WHITELIST.indexOf(style) < 0) {
+      return;
+    }
+    FqAppSettingsStore.listenControlStyle = style;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_LISTEN_CONTROL_STYLE, style);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

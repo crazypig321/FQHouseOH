@@ -19,6 +19,7 @@ fqDecodeReadRanges, fqEncodeReadRanges, fqNormalizeThemeFontColor, fqNormalizeDi
 import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_DANMAKU_ALPHA_MIN_PERCENT, FQ_DANMAKU_ALPHA_MAX_PERCENT,
   FQ_VIDEO_QUALITY_PREF_WHITELIST, FQ_PERSONAL_REC_ACCOUNT_WHITELIST,
+  FQ_LISTEN_CONTROL_STYLE_WHITELIST,
   FQ_VIDEO_PLAYBACK_RATE_MIN, FQ_VIDEO_PLAYBACK_RATE_MAX } from './FqAppSettingsStore';
 import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
@@ -528,6 +529,8 @@ export class FqBackupPlaybackSettings {
   readonly videoFillScreen: boolean | null;
   /** 跨季续播（null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly videoCrossSeasonNext: boolean | null;
+  /** 听书播控样式（'ball' 播控球 / 'bottom' 阅读页底部播放键；null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  readonly listenControlStyle: string | null;
   /** 朗读引擎 id（'system' 或引擎 id；null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly ttsEngineId: string | null;
   /** 分角色朗读方案 id（'' = 关闭分角色朗读；null = 旧备份缺省，恢复时跳过不重置本机）。 */
@@ -540,7 +543,8 @@ export class FqBackupPlaybackSettings {
     videoFanqieOnly: boolean | null = null, videoHgSignSdk: boolean | null = null,
     videoDanmakuOn: boolean | null = null, videoPlaybackRate: number | null = null,
     videoFillScreen: boolean | null = null, videoCrossSeasonNext: boolean | null = null,
-    ttsEngineId: string | null = null, ttsCastId: string | null = null) {
+    ttsEngineId: string | null = null, ttsCastId: string | null = null,
+    listenControlStyle: string | null = null) {
     this.danmakuAlphaPercent = danmakuAlphaPercent;
     this.danmakuSpeedTier = danmakuSpeedTier;
     this.danmakuLineCount = danmakuLineCount;
@@ -560,6 +564,7 @@ export class FqBackupPlaybackSettings {
     this.videoPlaybackRate = videoPlaybackRate;
     this.videoFillScreen = videoFillScreen;
     this.videoCrossSeasonNext = videoCrossSeasonNext;
+    this.listenControlStyle = listenControlStyle;
     this.ttsEngineId = ttsEngineId;
     this.ttsCastId = ttsCastId;
   }
@@ -923,7 +928,8 @@ export class FqLibraryBackup {
       FqAppSettingsStore.isVideoFillScreen(),
       FqAppSettingsStore.isVideoCrossSeasonNext(),
       FqAppSettingsStore.getTtsEngineId(),
-      FqAppSettingsStore.getTtsCastId());
+      FqAppSettingsStore.getTtsCastId(),
+      FqAppSettingsStore.getListenControlStyle());
     const settings: FqBackupAppSettings = new FqBackupAppSettings(
       FqAppSettingsStore.getThemeMode(),
       FqAppSettingsStore.getThemeColor(),
@@ -1300,6 +1306,10 @@ export class FqLibraryBackup {
         // 分角色朗读方案（旧备份无此字段跳过；'' = 关闭分角色朗读）
         if (data.settings.playback.ttsCastId !== null) {
           playback['ttsCastId'] = data.settings.playback.ttsCastId;
+        }
+        // 听书播控样式（旧备份无此字段跳过）
+        if (data.settings.playback.listenControlStyle !== null) {
+          playback['listenControlStyle'] = data.settings.playback.listenControlStyle;
         }
         settings['playback'] = playback;
       }
@@ -1933,6 +1943,15 @@ export class FqLibraryBackup {
           }
           pbTtsCastId = pbCastId;
         }
+        // 听书播控样式（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）
+        let pbListenControlStyle: string | null = null;
+        if (pbRec['listenControlStyle'] !== undefined) {
+          const pbListenStyle: string = fqBackupCheckText(pbRec, 'listenControlStyle');
+          if (FQ_LISTEN_CONTROL_STYLE_WHITELIST.indexOf(pbListenStyle) < 0) {
+            throw new Error('备份字段 listenControlStyle 无效');
+          }
+          pbListenControlStyle = pbListenStyle;
+        }
         playback = new FqBackupPlaybackSettings(pbAlpha, pbSpeed, pbLines, pbSpace, pbSize,
           fqBackupCheckBool(pbRec, 'danmakuBgTransparent'),
           fqBackupCheckBool(pbRec, 'videoHwdec'),
@@ -1949,7 +1968,8 @@ export class FqLibraryBackup {
           pbFillScreen,
           pbCrossSeason,
           pbTtsEngineId,
-          pbTtsCastId);
+          pbTtsCastId,
+          pbListenControlStyle);
       }
       // 旧备份（v1/v2）主题档位迁移：2=夜间→3，3=自定义→4；v3 备份已是新档位。
       let readerThemeIndex: number =
@@ -2226,6 +2246,10 @@ export class FqLibraryBackup {
             || FqVoiceCastStore.byId(playback.ttsCastId) !== null) {
             FqAppSettingsStore.setTtsCastId(playback.ttsCastId);
           }
+        }
+        // 听书播控样式（旧备份无此字段为 null，跳过不重置本机已有设置）
+        if (playback.listenControlStyle !== null) {
+          FqAppSettingsStore.setListenControlStyle(playback.listenControlStyle);
         }
         playbackApplied = true;
       }

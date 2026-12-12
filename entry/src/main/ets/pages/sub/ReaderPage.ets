@@ -354,6 +354,10 @@ export struct ReaderPage {
   @Local highlightParaIndex: number = -1;
   /** 边听边读模式（进入时消费 ReaderNavParams.listenAlong）。 */
   private listenAlong: boolean = false;
+  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 底部播放键；仅阅读页生效，其他页面始终播控球）。 */
+  @Local listenControlStyle: string = 'ball';
+  /** 本页因播控样式手动隐藏过播控球（onHidden/覆盖跳转前按标记复位，不干扰其他隐藏球页面）。 */
+  private ballHidByReader: boolean = false;
   /** 只读来源（书旗）：旁路番茄网络请求/段评/听书/阅读时长统计；进度与章节缓存照常落本机（shuqi: 前缀键隔离）。 */
   private readOnly: boolean = false;
   /** 只读模式正文加载器（章节正文由来源页注入，null 时章节正文为空）。 */
@@ -472,6 +476,8 @@ export struct ReaderPage {
     ReaderNavParams.listenAlong = false;
     // 跟读标记同步全局：播控球据此把进入听书页改为覆盖进入（跟读↔听书 循环不叠栈）
     appState.listenAlongReading = this.listenAlong;
+    // 听书播控样式：'bottom' = 阅读页隐藏播控球、底部中间显示播放/暂停键（onShown 应用）
+    this.listenControlStyle = FqAppSettingsStore.getListenControlStyle();
     FqReaderStore.init(getContext(this));
     FqLocalBookStore.init(getContext(this));
     FqReadStatsStore.init(getContext(this));
@@ -743,6 +749,11 @@ export struct ReaderPage {
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = this.chapterIndex;
     ListenNavParams.startCueText = this.currentReadingParaText();
+    // 覆盖跳转前复位本页手动隐藏的播控球（听书页自身经 CommonNav 隐藏球，先复位不冲突）
+    if (this.ballHidByReader) {
+      this.ballHidByReader = false;
+      appState.hidePlaybackBall = false;
+    }
     NavPathUtils.replace(ROUTE_LISTEN);
   }
 
@@ -792,6 +803,10 @@ export struct ReaderPage {
         appState.hidePcSideNav = true;
         // 上层普通阅读页 pop 回跟读页时恢复全局跟读标记（上层页 aboutToAppear 曾覆盖为 false）
         appState.listenAlongReading = this.listenAlong;
+        // 听书播控样式 = 底部播放键：隐藏播控球（CommonNav onShown 刚按默认参数复位，此处覆盖安全）
+        this.listenControlStyle = FqAppSettingsStore.getListenControlStyle();
+        this.ballHidByReader = this.listenControlStyle === 'bottom';
+        appState.hidePlaybackBall = this.ballHidByReader;
         // 重新接管沉浸系统栏仲裁（onShown 在转场早期即触发，先于上层页销毁）
         this.immersiveToken = fqAcquireImmersiveBar();
         // 返回本页的转场同样不在中途隐藏状态栏（onShown 在转场早期即触发，重挂延迟窗口）
@@ -806,6 +821,11 @@ export struct ReaderPage {
         this.cancelSystemBarHide();
         // PC 布局：被压栈隐藏时恢复左侧主导航，覆盖页正常展示
         appState.hidePcSideNav = false;
+        // 本页因播控样式隐藏的播控球按标记恢复（不影响其他隐藏球页面）
+        if (this.ballHidByReader) {
+          this.ballHidByReader = false;
+          appState.hidePlaybackBall = false;
+        }
       },
     }) {
       Stack() {
@@ -864,6 +884,34 @@ export struct ReaderPage {
         // 当前页书签标识（上下滚动模式页面外右上角；仿真/覆盖在 pageOf 槽位页内）
         if (this.flipIndex === 2 && this.currentPageBookmarked()) {
           FqBookmarkRibbon({ color: appState.accentColor })
+        }
+
+        // 听书播控样式 = 底部播放键：听书会话活跃且菜单收起时，底部中间悬浮药丸播放/暂停
+        if (this.listenControlStyle === 'bottom' && fqAudioSession.hasSession && !this.menuVisible) {
+          Row({ space: 7 }) {
+            SymbolGlyph(fqAudioSession.wantPlay && !fqAudioSession.completed
+              ? $r('sys.symbol.pause') : $r('sys.symbol.play_fill'))
+              .fontSize(20)
+              .fontColor([this.effFontColor()])
+            Text(fqAudioSession.wantPlay && !fqAudioSession.completed ? '暂停播放' : '继续播放')
+              .fontSize(13.5)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(this.effFontColor())
+              .fontFamily(this.readerFontFamily)
+          }
+          .padding({ left: 16, right: 18 })
+          .height(32)
+          .borderRadius(22)
+          .backdropBlur(30)
+          .borderWidth(1)
+          .borderColor($r('sys.color.comp_background_list_card'))
+          //.backgroundColor(this.theme().background)
+          .shadow({ radius: 12, color: 'rgba(0,0,0,0.25)', offsetY: 3 })
+          .layoutGravity(LocalizedAlignment.BOTTOM)
+          .margin({ bottom: this.readingBottomRect > 0 ? this.readingBottomRect + 18 : 18 })
+          .onClick((): void => {
+            fqAudioSession.togglePlayPause();
+          })
         }
 
         // 章评半模态宿主（0 尺寸稳定节点，与翻页模式无关）
@@ -1406,9 +1454,10 @@ export struct ReaderPage {
     return fqDialogueSegments(paragraph, 0, fqDialogueRanges(paragraph));
   }
 
-  /** 上下滚动跟读段落高亮（仅当前章生效，邻章不串高亮）。 */
+  /** 上下滚动跟读段落高亮（仅当前章生效，邻章不串高亮；暂停保留，
+   *  手动翻离朗读章时同章守卫隐藏旧高亮，回章恢复）。 */
   private verticalParaHighlighted(item: FqVerticalTextItem): boolean {
-    return this.listenAlong && this.highlightParaIndex >= 0
+    return this.listenAlong && this.highlightParaIndex >= 0 && this.sameChapterAsAudio()
       && item.chapterIndex === this.chapterIndex && item.paraIndex === this.highlightParaIndex;
   }
 
@@ -1956,16 +2005,21 @@ export struct ReaderPage {
     this.syncListenHighlight();
   }
 
-  /** 播放停止：清跟读高亮（听书停下阅读页不再有高亮段落）；恢复播放：重同步高亮。 */
+  /** 播放停止/恢复：暂停保留跟读高亮（对齐 fqapp：官方暂停时朗读标记仍留在正文上，
+   *  据此显示「继续播放」；恢复播放 cue 未变沿用旧高亮，读到下一段自然切换）；
+   *  会话关闭（整本停播）才清高亮。 */
   @Monitor('audioWantPlay')
   onAudioWantPlayChange(): void {
     if (!this.listenAlong) {
       return;
     }
     if (!fqAudioSession.wantPlay) {
-      this.highlightParaIndex = -1;
-      this.lastCueIndex = -2;
-      this.awayAnchorCueKey = '';
+      if (!fqAudioSession.hasSession) {
+        this.highlightParaIndex = -1;
+        this.lastCueIndex = -2;
+        this.lastTtsCue = '';
+        this.awayAnchorCueKey = '';
+      }
     } else {
       this.syncListenHighlight();
     }
@@ -2041,9 +2095,10 @@ export struct ReaderPage {
     this.syncListenHighlight();
   }
 
-  /** 槽位页高亮段（仅当前章页生效，邻章越界页不串高亮）。 */
+  /** 槽位页高亮段（仅当前章页生效，邻章越界页不串高亮；暂停保留，
+   *  手动翻离朗读章时同章守卫隐藏旧高亮，回章恢复）。 */
   private slotHighlightPara(slot: number): number {
-    if (!this.listenAlong || this.highlightParaIndex < 0) {
+    if (!this.listenAlong || this.highlightParaIndex < 0 || !this.sameChapterAsAudio()) {
       return -1;
     }
     const layout: FqChapterLayout | null = this.layoutForSlot(slot);
@@ -2055,16 +2110,21 @@ export struct ReaderPage {
   }
 
   /** 跟读高亮同步：cue 变化才重算；段落匹配失败保留旧高亮；
-   *  播放停止（wantPlay=false）一律清高亮——听书停下阅读页不留高亮段落。 */
+   *  暂停保留高亮（对齐 fqapp：官方暂停时朗读标记仍留在正文上），
+   *  仅会话关闭（整本停播）清高亮——听书停下阅读页不留高亮段落。 */
   private syncListenHighlight(): void {
     if (!this.listenAlong) {
       return;
     }
     if (!fqAudioSession.wantPlay) {
-      this.highlightParaIndex = -1;
-      this.lastCueIndex = -2;
-      this.lastTtsCue = '';
-      this.awayAnchorCueKey = '';
+      // 暂停保留高亮（对齐 fqapp：官方暂停时朗读标记仍留在正文上）；
+      // 仅会话关闭（整本停播）清高亮——听书停下阅读页不留高亮段落
+      if (!fqAudioSession.hasSession) {
+        this.highlightParaIndex = -1;
+        this.lastCueIndex = -2;
+        this.lastTtsCue = '';
+        this.awayAnchorCueKey = '';
+      }
       return;
     }
     const layout: FqChapterLayout | null = this.curLayout;
@@ -2800,7 +2860,6 @@ export struct ReaderPage {
         return index === 4
           ? (this.usingDarkVariant() ? entry.darkSystemFontFamily : entry.lightSystemFontFamily) : '';
       }
-      return '';
     }
     return this.fontIndex === 4 ? this.systemFontFamily : '';
   }
@@ -4459,6 +4518,11 @@ export struct ReaderPage {
     DetailNavParams.cover = this.readerCover;
     DetailNavParams.shuqi = shuqi;
     DetailNavParams.qimao = qimao;
+    // 覆盖跳转前复位本页手动隐藏的播控球（详情页正常显示播控球）
+    if (this.ballHidByReader) {
+      this.ballHidByReader = false;
+      appState.hidePlaybackBall = false;
+    }
     NavPathUtils.replace(ROUTE_DETAIL);
   }
 
