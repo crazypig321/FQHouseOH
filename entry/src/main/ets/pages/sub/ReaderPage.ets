@@ -354,7 +354,7 @@ export struct ReaderPage {
   @Local highlightParaIndex: number = -1;
   /** 边听边读模式（进入时消费 ReaderNavParams.listenAlong）。 */
   private listenAlong: boolean = false;
-  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 底部播放键；仅阅读页生效，其他页面始终播控球）。 */
+  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 底部胶囊；仅阅读页生效，其他页面始终播控球）。 */
   @Local listenControlStyle: string = 'ball';
   /** 本页因播控样式手动隐藏过播控球（onHidden/覆盖跳转前按标记复位，不干扰其他隐藏球页面）。 */
   private ballHidByReader: boolean = false;
@@ -803,7 +803,7 @@ export struct ReaderPage {
         appState.hidePcSideNav = true;
         // 上层普通阅读页 pop 回跟读页时恢复全局跟读标记（上层页 aboutToAppear 曾覆盖为 false）
         appState.listenAlongReading = this.listenAlong;
-        // 听书播控样式 = 底部播放键：隐藏播控球（CommonNav onShown 刚按默认参数复位，此处覆盖安全）
+        // 听书播控样式 = 底部胶囊：隐藏播控球（CommonNav onShown 刚按默认参数复位，此处覆盖安全）
         this.listenControlStyle = FqAppSettingsStore.getListenControlStyle();
         this.ballHidByReader = this.listenControlStyle === 'bottom';
         appState.hidePlaybackBall = this.ballHidByReader;
@@ -886,32 +886,76 @@ export struct ReaderPage {
           FqBookmarkRibbon({ color: appState.accentColor })
         }
 
-        // 听书播控样式 = 底部播放键：听书会话活跃且菜单收起时，底部中间悬浮药丸播放/暂停
+        // 听书播控样式 = 底部胶囊：听书会话活跃且菜单收起时，底部中间悬浮胶囊播放/暂停
+        // + 右侧封面进度球（尺寸同胶囊高，环形进度参考播控球封面组件）
         if (this.listenControlStyle === 'bottom' && fqAudioSession.hasSession && !this.menuVisible) {
-          Row({ space: 7 }) {
-            SymbolGlyph(fqAudioSession.wantPlay && !fqAudioSession.completed
-              ? $r('sys.symbol.pause') : $r('sys.symbol.play_fill'))
-              .fontSize(20)
-              .fontColor([this.effFontColor()])
-            Text(fqAudioSession.wantPlay && !fqAudioSession.completed ? '暂停播放' : '继续播放')
-              .fontSize(13.5)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(this.effFontColor())
-              .fontFamily(this.readerFontFamily)
+          Row({ space: 5 }) {
+            Row({ space: 7 }) {
+              SymbolGlyph(fqAudioSession.wantPlay && !fqAudioSession.completed
+                ? $r('sys.symbol.pause') : $r('sys.symbol.play_fill'))
+                .fontSize(20)
+                .fontColor([this.effFontColor()])
+              Text(fqAudioSession.wantPlay && !fqAudioSession.completed ? '暂停播放' : '继续播放')
+                .fontSize(13.5)
+                .fontWeight(FontWeight.Medium)
+                .fontColor(this.effFontColor())
+                .fontFamily(this.readerFontFamily)
+            }
+            .padding({ left: 16, right: 18 })
+            .height(32)
+            .borderRadius(22)
+            .backdropBlur(30)
+            .borderWidth(1)
+            .borderColor($r('sys.color.comp_background_list_card'))
+            //.backgroundColor(this.theme().background)
+            .shadow({ radius: 12, color: 'rgba(0,0,0,0.25)', offsetY: 3 })
+            .onClick((): void => {
+              fqAudioSession.togglePlayPause();
+            })
+            // 封面进度球：外缘环形进度（当前章播放比例）+ 圆形封面/耳机占位
+            Stack() {
+              Progress({
+                value: this.listenProgressValue(),
+                total: this.listenProgressTotal(),
+                type: ProgressType.Ring,
+              })
+                .style({ strokeWidth: 2 })
+                .color(appState.accentColor)
+                .backgroundColor(Color.Transparent)
+                .width(30)
+                .height(30)
+              if (fqAudioSession.cover.length > 0) {
+                Image(fqAudioSession.cover)
+                  .width(24)
+                  .height(24)
+                  .borderRadius(100)
+                  .objectFit(ImageFit.Cover)
+                  .draggable(false)
+              } else {
+                Stack() {
+                  SymbolGlyph($r('sys.symbol.headphones'))
+                    .fontSize(12)
+                    .fontColor([$r('sys.color.icon_primary')])
+                }
+                .width(24)
+                .height(24)
+                .borderRadius(100)
+                .backgroundColor($r('sys.color.comp_background_tertiary'))
+              }
+            }
+            .width(32)
+            .height(32)
+            .borderRadius(100)
+            .backdropBlur(30)
+            .borderWidth(1)
+            .borderColor($r('sys.color.comp_background_list_card'))
+            .shadow({ radius: 12, color: 'rgba(0,0,0,0.25)', offsetY: 3 })
+            .onClick(()=>{
+              NavPathUtils.replace(ROUTE_LISTEN)
+            })
           }
-          .padding({ left: 16, right: 18 })
-          .height(32)
-          .borderRadius(22)
-          .backdropBlur(30)
-          .borderWidth(1)
-          .borderColor($r('sys.color.comp_background_list_card'))
-          //.backgroundColor(this.theme().background)
-          .shadow({ radius: 12, color: 'rgba(0,0,0,0.25)', offsetY: 3 })
           .layoutGravity(LocalizedAlignment.BOTTOM)
           .margin({ bottom: this.readingBottomRect > 0 ? this.readingBottomRect + 18 : 18 })
-          .onClick((): void => {
-            fqAudioSession.togglePlayPause();
-          })
         }
 
         // 章评半模态宿主（0 尺寸稳定节点，与翻页模式无关）
@@ -1985,6 +2029,21 @@ export struct ReaderPage {
   @Computed
   get audioPositionMs(): number {
     return Math.round(fqAudioSession.positionSec * 1000);
+  }
+
+  /** 底部胶囊封面球的环形进度总时长（秒，无效回退 1 防除零）。 */
+  private listenProgressTotal(): number {
+    return fqAudioSession.durationSec > 0 ? fqAudioSession.durationSec : 1;
+  }
+
+  /** 底部胶囊封面球的环形进度当前值（秒，钳制 0..total）。 */
+  private listenProgressValue(): number {
+    const total: number = this.listenProgressTotal();
+    const position: number = fqAudioSession.positionSec;
+    if (position < 0) {
+      return 0;
+    }
+    return position > total ? total : position;
   }
 
   /** 播放会话起播意图（供 @Monitor 监听播放停止/恢复；停止即清跟读高亮）。 */

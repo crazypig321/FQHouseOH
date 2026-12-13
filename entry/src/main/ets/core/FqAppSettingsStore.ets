@@ -55,7 +55,7 @@
  *   无黑边不变形；全屏底部「铺满」菜单切换）。
  * - addShelfPickGroup：加入书架时可选分组（默认关）：开 = 各「加入书架」入口先弹分组选择
  *   弹窗（不分组 + 全部分组单选），确认后加入书架并归入选中分组；关 = 直接加入书架（未分组）。
- * - listenControlStyle：听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部播放键；
+ * - listenControlStyle：听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部胶囊；
  *   仅影响阅读页（含边读边听）：ball = 全局悬浮播控球，bottom = 隐藏球、阅读底部中间
  *   悬浮播放/暂停键；其他页面始终播控球不受影响；设置页「阅读与播放」切换）。
  */
@@ -155,7 +155,7 @@ export const FQ_VIDEO_QUALITY_PREF_WHITELIST: string[] =
  */
 export const FQ_PERSONAL_REC_ACCOUNT_WHITELIST: string[] = ['auto', 'fanqie', 'hongguo'];
 /**
- * 听书播控样式白名单（'ball' = 播控球（默认）/ 'bottom' = 阅读页底部播放键）。
+ * 听书播控样式白名单（'ball' = 播控球（默认）/ 'bottom' = 阅读页底部胶囊）。
  * decode 校验与 store 钳制共用；白名单外值按 'ball' 处理。
  */
 export const FQ_LISTEN_CONTROL_STYLE_WHITELIST: string[] = ['ball', 'bottom'];
@@ -267,7 +267,7 @@ export class FqAppSettingsStore {
   private static personalRecommendAccount: string = 'auto';
   /** 加入书架时可选分组（开=加入前弹分组选择；关=直接加入书架「全部」）。 */
   private static addShelfPickGroup: boolean = false;
-  /** 听书播控样式（'ball' 播控球 / 'bottom' 阅读页底部播放键；白名单外回退 'ball'）。 */
+  /** 听书播控样式（'ball' 播控球 / 'bottom' 阅读页底部胶囊；白名单外回退 'ball'）。 */
   private static listenControlStyle: string = 'ball';
 
   public static init(context: common.Context): void {
@@ -1241,7 +1241,7 @@ export class FqAppSettingsStore {
     }
   }
 
-  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部播放键；白名单外回退 'ball'）。 */
+  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部胶囊；白名单外回退 'ball'）。 */
   public static getListenControlStyle(): string {
     return FqAppSettingsStore.listenControlStyle;
   }

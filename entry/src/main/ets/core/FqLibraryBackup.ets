@@ -529,7 +529,7 @@ export class FqBackupPlaybackSettings {
   readonly videoFillScreen: boolean | null;
   /** 跨季续播（null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly videoCrossSeasonNext: boolean | null;
-  /** 听书播控样式（'ball' 播控球 / 'bottom' 阅读页底部播放键；null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  /** 听书播控样式（'ball' 播控球 / 'bottom' 阅读页底部胶囊；null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly listenControlStyle: string | null;
   /** 朗读引擎 id（'system' 或引擎 id；null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly ttsEngineId: string | null;

@@ -65,9 +65,9 @@ const FQ_VIDEO_SOURCE_LABELS: string[] = ['自动切换', '默认源'];
 const FQ_HG_SIGN_LABELS: string[] = ['默认', '特殊'];
 /** 点击书籍直接进入阅读档位文案（下标即档位值：0 关闭 / 1 仅书架 / 2 全局）。 */
 const FQ_DIRECT_READ_LABELS: string[] = ['关闭', '仅作用于书架', '全局生效'];
-/** 听书播控样式档位文案（'ball' 播控球 / 'bottom' 阅读页底部播放键）。 */
+/** 听书播控样式档位文案（'ball' 播控球 / 'bottom' 阅读页底部胶囊）。 */
 const FQ_LISTEN_CONTROL_STYLE_OPTIONS: string[] = ['ball', 'bottom'];
-const FQ_LISTEN_CONTROL_LABELS: string[] = ['播控球', '底部播放键'];
+const FQ_LISTEN_CONTROL_LABELS: string[] = ['播控球', '底部胶囊'];
 
 @Builder
 function fqSettingsEmptyContent() {
@@ -109,7 +109,7 @@ export struct SettingsPage {
   @Local directReadMode: number = FQ_DIRECT_READ_OFF;
   /** 加入书架时可选分组（开 = 加入书架前弹分组选择；关 = 直接加入书架「全部」）。 */
   @Local addShelfPickGroup: boolean = false;
-  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部播放键；仅影响阅读页）。 */
+  /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部胶囊；仅影响阅读页）。 */
   @Local listenControlStyle: string = 'ball';
 
   aboutToAppear(): void {
@@ -1147,8 +1147,8 @@ export struct SettingsPage {
     FqMenu.open(this.getUIContext(), FQ_VIDEO_SOURCE_ANCHOR_ID, items);
   }
 
-  /** 听书播控样式行（锚点 FqMenu：播控球 = 全局悬浮球；底部播放键 = 阅读页底部中间
-   *  悬浮播放/暂停键，播控球在阅读页隐藏；仅影响阅读页（含边读边听），其他页面始终播控球）。 */
+  /** 听书播控样式行（锚点 FqMenu：播控球 = 全局悬浮球；底部胶囊 = 阅读页底部中间
+   *  悬浮播放/暂停胶囊 + 封面进度球，播控球在阅读页隐藏；仅影响阅读页（含边读边听），其他页面始终播控球）。 */
   @Builder
   private ListenControlRow() {
     Row({ space: 12 }) {
@@ -1167,7 +1167,7 @@ export struct SettingsPage {
           .fontSize(14.5)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
-        Text('听书时阅读页的播放控制样式：悬浮播控球或底部播放键，其他页面不受影响')
+        Text('听书时阅读页的播放控制样式：悬浮播控球或底部胶囊，其他页面不受影响')
           .fontSize(11.5)
           .fontColor($r('sys.color.font_secondary'))
       }
@@ -1189,7 +1189,7 @@ export struct SettingsPage {
     })
   }
 
-  /** 听书播控样式菜单：播控球/底部播放键 两选项（当前档尾勾，点击即时生效）。 */
+  /** 听书播控样式菜单：播控球/底部胶囊 两选项（当前档尾勾，点击即时生效）。 */
   private openListenControlMenu(): void {
     const items: FqMenuItem[] = [];
     for (const option of FQ_LISTEN_CONTROL_STYLE_OPTIONS) {
