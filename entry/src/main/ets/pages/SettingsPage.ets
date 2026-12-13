@@ -1153,7 +1153,7 @@ export struct SettingsPage {
   private ListenControlRow() {
     Row({ space: 12 }) {
       Stack() {
-        SymbolGlyph($r('sys.symbol.waveform_headphones'))
+        SymbolGlyph($r('sys.symbol.play_circle'))
           .fontSize(17)
           .fontColor(['#FF10B981'])
       }

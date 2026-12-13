@@ -18,6 +18,8 @@ import {
   fqPushBookOrDetail,
   ListenNavParams,
   ReaderNavParams,
+  DetailNavParams,
+  ROUTE_DETAIL,
   ROUTE_READER2,
   ROUTE_CACHED_AUDIO,
   ROUTE_TTS_ENGINES,
@@ -351,31 +353,32 @@ export struct ListenPage {
           .width('100%')
           .height(35)
           .padding({ left: 14, right: 14 })
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.4))
+          .onClick((): void => {
+            this.openDetailFromTitle();
+          })
         }
         .width('100%')
         .height('100%')
         .alignItems(HorizontalAlign.Start)
 
-        Column() {
-          Row() {
-            SymbolGlyph($r('sys.symbol.waveform_headphones'))
-              .fontSize(14)
-              .fontColor([Color.White])
-          }
-          .width(26)
-          .height(26)
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor('rgba(0,0,0,0.28)')
-          .borderRadius(13)
-          .onClick((): void => {
-            this.openVoices();
-          })
+        // 切音色按钮：直接 TOP_END 定位（不包全尺寸容器，透明容器会拦截命中测试，
+        // 之前把书名行的点击全抢去冒泡成开目录）
+        Row() {
+          SymbolGlyph($r('sys.symbol.waveform_headphones'))
+            .fontSize(14)
+            .fontColor([Color.White])
         }
-        .width('100%')
-        .height('100%')
-        .padding({ top: 8, right: 8 })
-        .alignItems(HorizontalAlign.End)
+        .width(26)
+        .height(26)
+        .justifyContent(FlexAlign.Center)
+        .backgroundColor('rgba(0,0,0,0.28)')
+        .borderRadius(13)
+        .layoutGravity(LocalizedAlignment.TOP_END)
+        .margin({ top: 8, right: 8 })
+        .onClick((): void => {
+          this.openVoices();
+        })
 
         // AI 说话人识别角标（左上角）：识别中闪烁主题色，空闲白色常显
         Row() {
@@ -421,6 +424,32 @@ export struct ListenPage {
     .width('100%')
     .alignItems(HorizontalAlign.Center)
     .padding({ left: 16, right: 16, top: 10 })
+  }
+
+  /** 封面底部书名行点击：覆盖进入本书详情页（听书页跳转一律 replace 不叠栈；
+   *  本地导入书无详情不响应；书旗/七猫剥前缀走对应详情链路；
+   *  栈顶下一层已是同书详情页时直接返回，避免重复压栈）。 */
+  private openDetailFromTitle(): void {
+    if (FqLocalBookStore.isLocalBookId(fqAudioSession.bookId)) {
+      return;
+    }
+    const shuqi: boolean = fqIsShuqiBookId(fqAudioSession.bookId);
+    const qimao: boolean = fqIsQimaoBookId(fqAudioSession.bookId);
+    const detailId: string = shuqi ? fqShuqiRawBookId(fqAudioSession.bookId)
+      : qimao ? fqQimaoRawBookId(fqAudioSession.bookId) : fqAudioSession.bookId;
+    const names: string[] = appState.pageInfos.getAllPathName();
+    if (names.length >= 2 && names[names.length - 2] === ROUTE_DETAIL && DetailNavParams.id === detailId) {
+      NavPathUtils.pop();
+      return;
+    }
+    DetailNavParams.id = detailId;
+    DetailNavParams.kind = shuqi || qimao ? 'book'
+      : (fqAudioSession.tab === '听书' ? 'audio' : 'book');
+    DetailNavParams.title = fqAudioSession.title;
+    DetailNavParams.cover = fqAudioSession.cover;
+    DetailNavParams.shuqi = shuqi;
+    DetailNavParams.qimao = qimao;
+    NavPathUtils.replace(ROUTE_DETAIL);
   }
 
   /** 章节试读（两行，点击看全文）。 */
