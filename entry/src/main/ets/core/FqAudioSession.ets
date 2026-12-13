@@ -154,6 +154,25 @@ export class FqAudioSession {
   @Trace errorMessage: string = '';
   @Trace positionSec: number = 0;
   @Trace durationSec: number = 0;
+  /** 当前章播放进度比（0~1）：离线朗读取字符进度 ttsProgress，在线听书取 positionSec/durationSec；
+   *  供播控球 / 阅读页底部胶囊的环形进度统一取用（离线朗读 positionSec 不推进，须走 ttsProgress）。 */
+  @Computed
+  get progressFraction(): number {
+    if (this.ttsMode) {
+      return this.completed ? 1 : this.ttsProgress;
+    }
+    if (this.durationSec > 0) {
+      let position: number = this.positionSec;
+      if (position < 0) {
+        position = 0;
+      }
+      if (position > this.durationSec) {
+        position = this.durationSec;
+      }
+      return position / this.durationSec;
+    }
+    return 0;
+  }
   @Trace rate: number = 1;
   @Trace toneId: string = '0';
   /** 用户所选音色（与实际播放 toneId 分离：某章音源回退只改实际播放，不丢用户选择；切章仍按本值取源）。 */

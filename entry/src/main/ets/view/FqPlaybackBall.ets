@@ -291,8 +291,8 @@ export struct FqPlaybackBall {
     Stack() {
       Stack() {
         Progress({
-          value: this.progressValue(),
-          total: this.progressTotal(),
+          value: fqAudioSession.progressFraction * 1000,
+          total: 1000,
           type: ProgressType.Ring,
         })
           .style({ strokeWidth: 6 })
@@ -501,18 +501,5 @@ export struct FqPlaybackBall {
       left = FQ_BALL_SIDE_MARGIN;
     }
     return { bottom: bottom, left: left };
-  }
-
-  private progressTotal(): number {
-    return fqAudioSession.durationSec > 0 ? fqAudioSession.durationSec : 1;
-  }
-
-  private progressValue(): number {
-    const total: number = this.progressTotal();
-    const position: number = fqAudioSession.positionSec;
-    if (position < 0) {
-      return 0;
-    }
-    return position > total ? total : position;
   }
 }

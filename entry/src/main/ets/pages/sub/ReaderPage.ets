@@ -915,8 +915,8 @@ export struct ReaderPage {
             // 封面进度球：外缘环形进度（当前章播放比例）+ 圆形封面/耳机占位
             Stack() {
               Progress({
-                value: this.listenProgressValue(),
-                total: this.listenProgressTotal(),
+                value: fqAudioSession.progressFraction * 1000,
+                total: 1000,
                 type: ProgressType.Ring,
               })
                 .style({ strokeWidth: 2 })
@@ -2029,21 +2029,6 @@ export struct ReaderPage {
   @Computed
   get audioPositionMs(): number {
     return Math.round(fqAudioSession.positionSec * 1000);
-  }
-
-  /** 底部胶囊封面球的环形进度总时长（秒，无效回退 1 防除零）。 */
-  private listenProgressTotal(): number {
-    return fqAudioSession.durationSec > 0 ? fqAudioSession.durationSec : 1;
-  }
-
-  /** 底部胶囊封面球的环形进度当前值（秒，钳制 0..total）。 */
-  private listenProgressValue(): number {
-    const total: number = this.listenProgressTotal();
-    const position: number = fqAudioSession.positionSec;
-    if (position < 0) {
-      return 0;
-    }
-    return position > total ? total : position;
   }
 
   /** 播放会话起播意图（供 @Monitor 监听播放停止/恢复；停止即清跟读高亮）。 */
