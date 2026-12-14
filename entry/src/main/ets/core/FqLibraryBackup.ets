@@ -28,6 +28,8 @@ import { FqTtsEngineStore } from './FqTtsEngineStore';
 import { FqVoiceAiConfig, FqVoiceCast, FqVoiceCastStore, FQ_VOICE_AI_URL_MAX,
   FQ_VOICE_AI_KEY_MAX, FQ_VOICE_AI_MODEL_MAX, FQ_VOICE_CAST_MAX, FQ_VOICE_ID_MAX,
   FQ_VOICE_NAME_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_POOL_MAX } from './FqVoiceCast';
+import { FqLegadoSourceEntry, FQ_LEGADO_MAX_SOURCES, fqLegadoSources } from './FqLegadoSources';
+import { FqLegadoShelfRecord, FQ_LEGADO_MAX_SHELF_BOOKS, fqLegadoShelf } from './FqLegadoShelf';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
 /** 备份格式版本：v2 起包含应用设置段（外观/阅读偏好）；decode 兼容 v1（无设置段）。 */
@@ -41,7 +43,7 @@ const FQ_BACKUP_MAX_THEMES: number = 50;
 const FQ_BACKUP_MAX_GROUPS: number = 50;
 const FQ_BACKUP_MAX_TIME: number = 8640000000000000;
 const FQ_BACKUP_MAX_TEXT: number = 8192;
-const FQ_BACKUP_KINDS: string[] = ['book', 'audio', 'manga', 'video', 'manju'];
+const FQ_BACKUP_KINDS: string[] = ['book', 'audio', 'manga', 'video', 'manju', 'legado'];
 /** 作品标识白名单（含 ':' 允许 shuqi: 前缀命名空间，与 FqChapterCacheStore 一致）。 */
 const FQ_BACKUP_ID_PATTERN: RegExp = /^[A-Za-z0-9_:-]{1,128}$/;
 const FQ_BACKUP_HTTPS_PREFIX: RegExp = /^https?:\/\/[^/\s]+/;
@@ -723,6 +725,10 @@ export class FqLibraryBackupData {
   readonly voiceCasts: FqVoiceCast[] | null;
   /** AI 说话人识别配置段（旧备份无此段时为 null，恢复时整体应用）。 */
   readonly voiceCastAi: FqVoiceAiConfig | null;
+  /** Legado 书源段（旧备份无此段时为 null，恢复时按地址合并）。 */
+  readonly legadoSources: FqLegadoSourceEntry[] | null;
+  /** Legado 书源书收藏段（旧备份无此段时为 null，恢复时按 id 合并）。 */
+  readonly legadoShelf: FqLegadoShelfRecord[] | null;
 
   constructor(createdAt: number, appVersion: string, shelf: FqShelfItem[],
     browse: FqBrowseItem[], listen: FqListenRecord[], watched: FqBackupWatched[],
@@ -732,7 +738,9 @@ export class FqLibraryBackupData {
     bookmarks: FqBackupBookmark[] | null = null,
     ttsEngines: FqHttpTtsEngine[] | null = null,
     voiceCasts: FqVoiceCast[] | null = null,
-    voiceCastAi: FqVoiceAiConfig | null = null) {
+    voiceCastAi: FqVoiceAiConfig | null = null,
+    legadoSources: FqLegadoSourceEntry[] | null = null,
+    legadoShelf: FqLegadoShelfRecord[] | null = null) {
     this.createdAt = createdAt;
     this.appVersion = appVersion;
     this.shelf = shelf;
@@ -748,6 +756,8 @@ export class FqLibraryBackupData {
     this.ttsEngines = ttsEngines;
     this.voiceCasts = voiceCasts;
     this.voiceCastAi = voiceCastAi;
+    this.legadoSources = legadoSources;
+    this.legadoShelf = legadoShelf;
   }
 
   /** 已看集总数（预览统计用）。 */
@@ -1019,9 +1029,19 @@ export class FqLibraryBackup {
     }
     // AI 说话人识别配置段（全局共享；随方案段一起备份）。
     const voiceCastAi: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    // Legado 书源段：全量书源（含停用项；恢复按 bookSourceUrl 合并）。
+    const legadoSources: FqLegadoSourceEntry[] = [];
+    for (const entry of fqLegadoSources().all()) {
+      legadoSources.push(entry);
+    }
+    // Legado 书源书收藏段：全量记录（恢复按 id 合并）。
+    const legadoShelf: FqLegadoShelfRecord[] = [];
+    for (const record of fqLegadoShelf().all()) {
+      legadoShelf.push(record);
+    }
     return new FqLibraryBackupData(Date.now(), FqLibraryBackup.appVersion(),
       shelf, browse, listen, watched, reader, excluded, settings, groups, watchHistory,
-      bookmarks, ttsEngines, voiceCasts, voiceCastAi);
+      bookmarks, ttsEngines, voiceCasts, voiceCastAi, legadoSources, legadoShelf);
   }
 
   /** 序列化为备份 JSON 文本（体积超限抛错）。 */
@@ -1334,6 +1354,22 @@ export class FqLibraryBackup {
     // AI 说话人识别配置段（旧备份无此段）
     if (data.voiceCastAi !== null) {
       root['voiceCastAi'] = data.voiceCastAi.toRecord();
+    }
+    // Legado 书源段（旧备份无此段）
+    if (data.legadoSources !== null) {
+      const legadoSources: Object[] = [];
+      for (const entry of data.legadoSources) {
+        legadoSources.push(entry.toRecord());
+      }
+      root['legadoSources'] = legadoSources;
+    }
+    // Legado 书源书收藏段（旧备份无此段）
+    if (data.legadoShelf !== null) {
+      const legadoShelf: Object[] = [];
+      for (const record of data.legadoShelf) {
+        legadoShelf.push(record.toRecord());
+      }
+      root['legadoShelf'] = legadoShelf;
     }
     const text: string = JSON.stringify(root);
     if (fqBackupUtf8Length(text) > FQ_BACKUP_MAX_BYTES) {
@@ -2074,9 +2110,55 @@ export class FqLibraryBackup {
         voiceCastAi = fqBackupParseVoiceAi(aiRec);
       }
     }
+    // Legado 书源段（旧备份无此段为 null；无效条目跳过不阻断，重复地址保留首条）
+    let legadoSources: FqLegadoSourceEntry[] | null = null;
+    if (root['legadoSources'] !== undefined) {
+      const sourceRecs: Object[] = fqBackupCheckList(root['legadoSources']);
+      if (sourceRecs.length > FQ_LEGADO_MAX_SOURCES) {
+        throw new Error('备份 Legado 书源数量超限');
+      }
+      const sources: FqLegadoSourceEntry[] = [];
+      const seenSourceUrls: Set<string> = new Set<string>();
+      for (const value of sourceRecs) {
+        const rec: Record<string, Object> | null = fqAsRecord(value);
+        if (rec === null) {
+          continue;
+        }
+        const entry: FqLegadoSourceEntry | null = FqLegadoSourceEntry.fromRecord(rec);
+        if (entry === null || seenSourceUrls.has(entry.sourceUrl)) {
+          continue;
+        }
+        seenSourceUrls.add(entry.sourceUrl);
+        sources.push(entry);
+      }
+      legadoSources = sources;
+    }
+    // Legado 书源书收藏段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
+    let legadoShelf: FqLegadoShelfRecord[] | null = null;
+    if (root['legadoShelf'] !== undefined) {
+      const shelfRecs: Object[] = fqBackupCheckList(root['legadoShelf']);
+      if (shelfRecs.length > FQ_LEGADO_MAX_SHELF_BOOKS) {
+        throw new Error('备份 Legado 书源书收藏数量超限');
+      }
+      const records: FqLegadoShelfRecord[] = [];
+      const seenIds: Set<string> = new Set<string>();
+      for (const value of shelfRecs) {
+        const rec: Record<string, Object> | null = fqAsRecord(value);
+        if (rec === null) {
+          continue;
+        }
+        const record: FqLegadoShelfRecord | null = FqLegadoShelfRecord.fromRecord(rec);
+        if (record === null || seenIds.has(record.id)) {
+          continue;
+        }
+        seenIds.add(record.id);
+        records.push(record);
+      }
+      legadoShelf = records;
+    }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks, ttsEngines,
-      voiceCasts, voiceCastAi);
+      voiceCasts, voiceCastAi, legadoSources, legadoShelf);
   }
 
   /** 合并恢复到本机（只补缺失，绝不覆盖本机已有记录）。 */
@@ -2171,6 +2253,26 @@ export class FqLibraryBackup {
     // AI 说话人识别配置段（旧备份无此段跳过；无效段解码时已置 null，不重置本机配置）。
     if (data.voiceCastAi !== null) {
       FqVoiceCastStore.setAiConfig(data.voiceCastAi);
+    }
+    // Legado 书源段（旧备份无此段跳过）：按 bookSourceUrl 合并
+    // （已存在的覆盖更新，新书源追加；达上限静默停止）。
+    if (data.legadoSources !== null && data.legadoSources.length > 0) {
+      const records: Record<string, Object>[] = [];
+      for (const entry of data.legadoSources) {
+        records.push(entry.toRecord());
+      }
+      fqLegadoSources().importRecords(records);
+    }
+    // Legado 书源书收藏段（旧备份无此段跳过）：按 id 合并，只补本机缺失的
+    // （本机已有记录不覆盖，保持合并语义）。
+    if (data.legadoShelf !== null && data.legadoShelf.length > 0) {
+      const records: Record<string, Object>[] = [];
+      for (const record of data.legadoShelf) {
+        if (fqLegadoShelf().byId(record.id) === null) {
+          records.push(record.toRecord());
+        }
+      }
+      fqLegadoShelf().importRecords(records);
     }
     let settingsApplied: boolean = false;
     let playbackApplied: boolean = false;

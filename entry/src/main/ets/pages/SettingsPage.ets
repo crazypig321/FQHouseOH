@@ -13,7 +13,7 @@ import { CommonNav } from '../view/CommonNav';
 import { FQ_ROW_DIVIDER_INSET, FQ_TITLE_BAR_INSET } from '../view/FqPageConst';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
 import { common, Want } from '@kit.AbilityKit';
-import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS } from '../model/FqNavModels';
+import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS, ROUTE_LEGADO_SOURCES } from '../model/FqNavModels';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import {
   FQ_THEME_DARK,
@@ -217,6 +217,15 @@ export struct SettingsPage {
             this.SettingRow($r('sys.symbol.trash'), '#FFF43F5E', '清除所有数据', '清空全部记录、缓存与设置，完成后重启应用', '', true,
               (): void => {
                 this.confirmClearAllData();
+              })
+          }
+
+          this.SectionHeader('Legado 书源')
+          FqSettingsCard() {
+            this.SettingRow($r('sys.symbol.book'), '#FF3B82F6', '书源管理',
+              '导入并管理 Legado（开源阅读）书源', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_LEGADO_SOURCES);
               })
           }
 

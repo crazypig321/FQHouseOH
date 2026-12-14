@@ -106,6 +106,28 @@ export const ROUTE_LLM_MODEL: string = 'llmModel';
 export const ROUTE_API_SERVICE: string = 'apiService';
 /** 使用技巧页（设置-关于-使用技巧，常用操作图文说明）。 */
 export const ROUTE_TIPS: string = 'tips';
+/** Legado 书源管理页（设置-服务-Legado 书源，书源导入/启停/删除）。 */
+export const ROUTE_LEGADO_SOURCES: string = 'legadoSources';
+
+/** 单书源搜索/发现页路由。 */
+export const ROUTE_LEGADO_SOURCE: string = 'legadoSource';
+
+/** 书源书详情（信息 + 目录）页路由。 */
+export const ROUTE_LEGADO_BOOK: string = 'legadoBook';
+
+/** 单书源页跳转参数（push 前由来源页赋值，页面 aboutToAppear 读取）。 */
+export class LegadoSourceNavParams {
+  static sourceUrl: string = '';
+  static sourceName: string = '';
+}
+
+/** 书源书详情页跳转参数；bookJson 为该书搜索结果 JSON（详情/目录请求上下文）。 */
+export class LegadoBookNavParams {
+  static sourceUrl: string = '';
+  static bookJson: string = '';
+  static title: string = '';
+  static cover: string = '';
+}
 
 /** 详情页跳转参数（push 前由来源页赋值，详情页 aboutToAppear 读取）。 */
 export class DetailNavParams {

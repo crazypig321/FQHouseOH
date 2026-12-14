@@ -10,7 +10,7 @@
 #   scripts/build_rust_ohos.ps1
 [workspace]
 resolver = "2"
-members = ["rust", "crates/fqapi_napi"]
+members = ["rust", "crates/fqapi_napi", "crates/fq_legado"]
 
 [profile.release]
 opt-level = "s"

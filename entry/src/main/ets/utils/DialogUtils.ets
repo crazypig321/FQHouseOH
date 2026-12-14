@@ -205,6 +205,22 @@ export class DialogManager {
   /** 通用文本输入确认回调（回传 trim 后输入；取消/关闭不触发）。 */
   private static textInputConfirm: ((value: string) => void) | null = null;
 
+  // ===== 通用多行文本输入弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
+  /** 通用多行文本输入弹窗标题。 */
+  public static multiTextInputTitle: string = '';
+  /** 通用多行文本输入弹窗文本域当前值。 */
+  public static multiTextInputValue: string = '';
+  /** 通用多行文本输入弹窗文本域占位文本。 */
+  public static multiTextInputPlaceholder: string = '';
+  /** 通用多行文本输入弹窗说明小字（空串不显示）。 */
+  public static multiTextInputHint: string = '';
+  /** 通用多行文本输入弹窗文本域长度上限。 */
+  public static multiTextInputMaxLength: number = 20000;
+  /** 通用多行文本输入弹窗确认按钮文案（默认「导入」）。 */
+  public static multiTextInputConfirmLabel: string = '导入';
+  /** 通用多行文本输入确认回调（回传 trim 后文本；取消/关闭不触发）。 */
+  private static multiTextInputConfirm: ((text: string) => void) | null = null;
+
   // ===== 宿主注册动作（由持有 CustomDialogController 的页面注入） =====
   private static opener: (() => void) | null = null;
   private static toaster: ((message: string) => void) | null = null;
@@ -449,6 +465,22 @@ export class DialogManager {
     DialogManager.OpenDialog('文本输入');
   }
 
+  /** 通用多行文本输入弹窗：title 标题、initial 预填、placeholder 占位文本、
+   * hint 说明小字（空串不显示）、maxLength 文本域长度上限、confirmLabel 确认
+   * 按钮文案（默认「导入」），onConfirm 确认后回传 trim 后文本（取消/关闭不触发）。 */
+  public static InputMultiTextField(title: string, initial: string, placeholder: string,
+    hint: string, maxLength: number, onConfirm: (text: string) => void,
+    confirmLabel: string = '导入'): void {
+    DialogManager.multiTextInputTitle = title;
+    DialogManager.multiTextInputValue = initial;
+    DialogManager.multiTextInputPlaceholder = placeholder;
+    DialogManager.multiTextInputHint = hint;
+    DialogManager.multiTextInputMaxLength = maxLength > 0 ? maxLength : 20000;
+    DialogManager.multiTextInputConfirmLabel = confirmLabel;
+    DialogManager.multiTextInputConfirm = onConfirm;
+    DialogManager.OpenDialog('多行文本输入');
+  }
+
   /** 自定义阅读主题编辑弹窗：initial 为待编辑主题（null = 新建模式，无删除行），
    *  onSave 保存回调（回传双模式草稿，id 为空 = 新建），onDelete 删除回调（仅编辑模式），
    *  onNameLive 名称实时回调（仅编辑模式，输入即写回主题行标签）。 */
@@ -654,6 +686,9 @@ export class DialogManager {
     if (key === '文本输入') {
       return DialogManager.textInputTitle;
     }
+    if (key === '多行文本输入') {
+      return DialogManager.multiTextInputTitle;
+    }
     return '';
   }
 
@@ -684,7 +719,7 @@ export class DialogManager {
       key === '选择WebDAV备份' || key === '备份保留数量' || key === '自定义主题编辑' ||
       key === '章节缓存限制' || key === '分组命名' || key === '跳转排序' || key === '分组密码' ||
       key === 'TTS引擎导入' || key === 'TTS网络导入' || key === 'TTS引擎密钥' ||
-      key === '文本输入') {
+      key === '文本输入' || key === '多行文本输入') {
       // 通用确认弹窗支持自定义取消文案与取消回调（分享进度「保持我的进度」等二选一场景）
       let cancelLabel: string = '取消';
       let cancelAction: (() => void) | null = null;
@@ -727,6 +762,8 @@ export class DialogManager {
         confirmLabel = '保存';
       } else if (key === '文本输入') {
         confirmLabel = DialogManager.textInputConfirmLabel;
+      } else if (key === '多行文本输入') {
+        confirmLabel = DialogManager.multiTextInputConfirmLabel;
       }
       const confirm: ButtonOptions = {
         value: confirmLabel,
@@ -873,6 +910,17 @@ export class DialogManager {
         cb(value);
       }
     }
+    if (key === '多行文本输入') {
+      const text: string = DialogManager.multiTextInputValue.trim();
+      if (text.length === 0) {
+        DialogManager.Toast('请输入内容');
+        return;
+      }
+      const cb: ((text: string) => void) | null = DialogManager.multiTextInputConfirm;
+      if (cb !== null) {
+        cb(text);
+      }
+    }
   }
 
   /** 弹窗消失清理（宿主 onWillDisappear 调用）：清标识、触发一次性关闭回调。 */
@@ -979,6 +1027,16 @@ export class DialogManager {
       DialogManager.textInputHint = '';
       DialogManager.textInputConfirmLabel = '保存';
       DialogManager.textInputConfirm = null;
+    }
+    // 通用多行文本输入弹窗参数一次性，关闭后清理
+    if (key === '多行文本输入') {
+      DialogManager.multiTextInputTitle = '';
+      DialogManager.multiTextInputValue = '';
+      DialogManager.multiTextInputPlaceholder = '';
+      DialogManager.multiTextInputHint = '';
+      DialogManager.multiTextInputMaxLength = 20000;
+      DialogManager.multiTextInputConfirmLabel = '导入';
+      DialogManager.multiTextInputConfirm = null;
     }
     const cb: (() => void) | null = DialogManager.onDialogClosed;
     DialogManager.onDialogClosed = null;

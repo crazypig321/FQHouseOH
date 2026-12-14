@@ -44,6 +44,8 @@ import { FqComicCacheStore } from '../core/FqComicCacheStore';
 import { fqComicDownloader } from '../core/FqComicDownloader';
 import { FqWebDavConfigStore } from '../core/FqWebDavConfigStore';
 import { FqWebDav } from '../core/FqWebDav';
+import { FqLegadoSourcesStore } from '../core/FqLegadoSources';
+import { fqLegadoShelf } from '../core/FqLegadoShelf';
 import { appState } from './AppState';
 import { themeUtils } from '../utils/ThemeUtils';
 import { FqSmartReach } from '../utils/FqSmartReach';
@@ -100,6 +102,10 @@ export default class EntryAbility extends UIAbility {
     fqComicDownloader.init(this.context);
     // WebDAV 备份配置（备份与恢复-WebDAV）初始化
     FqWebDavConfigStore.init(this.context);
+    // Legado 书源库（filesDir/legado/sources.json）：启动即初始化（备份导出需枚举全量书源）
+    FqLegadoSourcesStore.get().init(this.context);
+    // Legado 书源书收藏库（filesDir/legado/shelf.json）：书架 legado 条目的详情请求上下文
+    fqLegadoShelf().init(this.context);
     FqBackend.get().start(this.context).catch((error: Object): void => {
       hilog.error(DOMAIN, 'FqBackend', 'backend start failed: %{public}s', `${error}`);
     });

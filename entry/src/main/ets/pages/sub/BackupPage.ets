@@ -211,7 +211,8 @@ export struct BackupPage {
                 .width('100%')
               Text(`包含书架收藏（含自定义分组）、浏览记录、收听进度、阅读进度、阅读书签、已看剧集（含续播进度）、短剧观看历史与外观、阅读设置（含账号个性化推荐开关与推荐账号），` +
                 '以及播放设置（弹幕样式、清晰度偏好、解码方式、取密方式、边看边缓存、画中画、跨季续播、朗读音色语速）、' +
-                'TTS 在线朗读引擎（含选中引擎）与分角色朗读方案（含选中方案与 AI 说话人识别配置）。\n\n' +
+                'TTS 在线朗读引擎（含选中引擎）与分角色朗读方案（含选中方案与 AI 说话人识别配置）、' +
+                'Legado 书源与书源书收藏（书架「书源」角标条目）。\n\n' +
                 '不含本地 TXT 书籍、下载缓存、阅读时长统计与搜索历史，这些需要另行保留。\n\n' +
                 `导出的备份保存在 ${FQ_BACKUP_DIR_TEXT} 目录，可跨设备传输；` +
                 '恢复采用合并方式，只补充缺失记录，不会覆盖本机已有数据，可重复导入。')
@@ -347,6 +348,12 @@ export struct BackupPage {
       }
       if (data.voiceCasts !== null && data.voiceCasts.length > 0) {
         summary += '\n分角色朗读方案已同步（同配置覆盖，选中方案随播放设置恢复）。';
+      }
+      if (data.legadoSources !== null && data.legadoSources.length > 0) {
+        summary += '\nLegado 书源已同步（相同书源覆盖更新，新书源追加）。';
+      }
+      if (data.legadoShelf !== null && data.legadoShelf.length > 0) {
+        summary += '\n书源书收藏已同步（只补缺失，本机已有收藏保持不变）。';
       }
       if (data.bookmarks !== null) {
         summary += '\n阅读书签已同步（已有书签保持不变）。';

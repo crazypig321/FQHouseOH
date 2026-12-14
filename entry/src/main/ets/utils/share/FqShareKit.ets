@@ -38,6 +38,7 @@ import { FQ_SHUQI_BOOK_ID_PREFIX } from '../../model/FqShuqiModels';
 import { FQ_QIMAO_BOOK_ID_PREFIX } from '../../model/FqQimaoModels';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
+import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
@@ -237,6 +238,10 @@ export class FqShareKit {
         if (localIds.length < FQ_SHARE_MAX_LOCAL_BOOKS) {
           localIds.push(item.id);
         }
+        continue;
+      }
+      // Legado 书源书无跨端分享链路（目标端无书源记录），跳过
+      if (fqIsLegadoShelfId(item.id)) {
         continue;
       }
       if (books.length >= FQ_SHARE_MAX_BOOKS) {

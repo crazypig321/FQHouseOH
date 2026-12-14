@@ -672,6 +672,9 @@ export function fqKindToTab(kind: string): string {
   if (kind === 'audio') {
     return '听书';
   }
+  if (kind === 'legado') {
+    return '书源';
+  }
   return '小说';
 }
 

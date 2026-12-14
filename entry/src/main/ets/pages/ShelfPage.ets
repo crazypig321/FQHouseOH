@@ -6,7 +6,7 @@
  * 批量多选以 appState.isBatchMode 为单一数据源（Index 返回手势退出多选、主 TabBar 显隐共享）。
  */
 
-import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, DetailNavParams, fqPushBookOrDetail, ReaderNavParams } from '../model/FqNavModels';
+import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, ROUTE_LEGADO_BOOK, LegadoBookNavParams, DetailNavParams, fqPushBookOrDetail, ReaderNavParams } from '../model/FqNavModels';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { CommonSearch, CommonBlur } from '../view/CommonCom';
 import { CommonSheet, FqSheetOptions } from '../view/sheet/CommonSheet';
@@ -33,6 +33,7 @@ import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettin
 import { FqDetailCacheEntry, fqDetailCacheGet } from '../core/FqDetailCache';
 import { FqSerialStatusStore } from '../core/FqSerialStatusStore';
 import { FqShelfUpdateStore } from '../core/FqShelfUpdateStore';
+import { fqLegadoShelf, fqIsLegadoShelfId, FqLegadoShelfRecord } from '../core/FqLegadoShelf';
 import { FqMediaCard, fqSerialStatusLabel, fqSerialStatusColor } from '../view/FqMediaCard';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { appState, AppState } from '../entryability/AppState';
@@ -591,8 +592,10 @@ export struct ShelfPage {
           const percent: number = this.entryPercent(entry.id, entry.kind);
           // 连载状态：会话缓存 → 持久缓存（内存级，零读盘开销）；角标与筛选共用
           const creationStatus: number = this.serialStatusOf(entry.kind, entry.id);
-          // 无本地状态的在线条目进后台补全队列（本地书无连载概念，跳过；书旗走 shuqiBook 链路）
-          if (creationStatus === -1 && !FqLocalBookStore.isLocalBookId(entry.id)) {
+          // 无本地状态的在线条目进后台补全队列（本地书无连载概念，跳过；
+          // 书旗走 shuqiBook 链路；Legado 书源书无番茄连载状态，跳过）
+          if (creationStatus === -1 && !FqLocalBookStore.isLocalBookId(entry.id)
+            && !fqIsLegadoShelfId(entry.id)) {
             serialUnknowns.push(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
               '', percent, -1));
           }
@@ -694,7 +697,7 @@ export struct ShelfPage {
     return new FqMediaItem(row.id, row.title, row.cover, '', '', '', row.kind, 0, '', '', '', 0);
   }
 
-  /** 封面角标文案：本地导入书 / 书旗 / 七猫来源；其余空。 */
+  /** 封面角标文案：本地导入书 / 书旗 / 七猫 / Legado 书源来源；其余空。 */
   private rowChip(row: ShelfRow): string {
     if (FqLocalBookStore.isLocalBookId(row.id)) {
       return '本地书籍';
@@ -704,6 +707,9 @@ export struct ShelfPage {
     }
     if (row.id.startsWith('qimao:')) {
       return '七猫';
+    }
+    if (fqIsLegadoShelfId(row.id)) {
+      return '书源';
     }
     return '';
   }
@@ -2260,6 +2266,7 @@ export struct ShelfPage {
           }
           FqLocalBookStore.deleteBooks(ids);
           FqShelfStore.removeByIds(ids);
+          fqLegadoShelf().removeByIds(ids);
           FqShelfGroupStore.removeAssignments(ids);
         } else {
           FqBrowseStore.clear();
@@ -2437,6 +2444,7 @@ export struct ShelfPage {
         if (isShelf) {
           FqLocalBookStore.deleteBooks(ids);
           FqShelfStore.removeByIds(ids);
+          fqLegadoShelf().removeByIds(ids);
           FqShelfGroupStore.removeAssignments(ids);
           this.showToast(`已移出 ${count} 本`);
         } else {
@@ -2459,6 +2467,22 @@ export struct ShelfPage {
       ReaderNavParams.chapterIndex = -1;
       ReaderNavParams.listenAlong = false;
       NavPathUtils.push(ROUTE_READER2);
+      return;
+    }
+    // Legado 书源书（legado: 前缀 id）：进书源书详情页（记录缺失 = 数据异常，容错移出书架）
+    if (fqIsLegadoShelfId(row.id)) {
+      const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(row.id);
+      if (record === null) {
+        FqShelfStore.removeByIds([row.id]);
+        this.showToast('书源书记录缺失，已移出书架');
+        this.refreshData();
+        return;
+      }
+      LegadoBookNavParams.sourceUrl = row.id;
+      LegadoBookNavParams.bookJson = record.bookJson;
+      LegadoBookNavParams.title = row.title;
+      LegadoBookNavParams.cover = row.cover;
+      NavPathUtils.push(ROUTE_LEGADO_BOOK);
       return;
     }
     // 书旗来源（shuqi: 前缀 id）：「点击书籍直接进入阅读」生效时直达阅读页
