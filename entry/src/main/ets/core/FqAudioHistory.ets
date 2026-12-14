@@ -119,12 +119,16 @@ export class FqAudioHistory {
     return FqAudioHistory.records.get(bookId) ?? null;
   }
 
-  /** 写入（内存即时 + 落盘异步；版本总线 +1 驱动书架「最近观看」排序刷新）。 */
-  public static put(record: FqListenRecord): void {
+  /** 写入（内存即时 + 落盘异步）；notify 时版本总线 +1 驱动书架「最近观看」排序刷新。
+   *  播放中的周期性进度落盘传 false：每 5s 一次的 +1 会让书架列表高频全量重建，
+   *  滑到深处时 LazyForEach 锚点丢失跳回顶部（2026-12-14 修复）。 */
+  public static put(record: FqListenRecord, notify: boolean = true): void {
     FqAudioHistory.records.delete(record.bookId);
     FqAudioHistory.records.set(record.bookId, record);
     FqAudioHistory.persist();
-    fqStoreBus.listenVersion++;
+    if (notify) {
+      fqStoreBus.listenVersion++;
+    }
   }
 
   /** 全部收听记录（备份导出用）。 */
