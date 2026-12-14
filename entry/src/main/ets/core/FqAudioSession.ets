@@ -3001,7 +3001,7 @@ export class FqAudioSession {
     }
     if ((this.engine.isPlaying || ttsActive) && now - this.lastHistorySaveAt >= 5000) {
       this.lastHistorySaveAt = now;
-      this.persistHistory();
+      this.persistHistory(false);
     }
     // 播放中累计今日已读时长（每 10 次 tick = 5 秒落一次）
     if (this.engine.isPlaying || ttsActive) {
@@ -3037,7 +3037,7 @@ export class FqAudioSession {
     }
   }
 
-  private persistHistory(): void {
+  private persistHistory(notify: boolean = true): void {
     if (this.noPersist) {
       return;
     }
@@ -3051,7 +3051,7 @@ export class FqAudioSession {
     FqAudioHistory.put(new FqListenRecord(this.bookId, this.index, positionSec,
       durationSec, this.requestedToneId, this.rate, this.completed, this.title, this.cover,
       this.ttsMode ? 'tts' : 'online', Date.now(), this.currentListenCueText(),
-      chapter !== undefined ? chapter.itemId : ''));
+      chapter !== undefined ? chapter.itemId : ''), notify);
   }
 
   /** 听书→阅读同步锚点：当前播放/朗读位置附近的正文片段（≤40 字符）。 */
