@@ -4,3 +4,6 @@
 [submodule "rust"]
 	path = rust
 	url = ssh://git@gitea.dyyhome.fun:37261/crazypig321/FQHouseOH_Core.git
+[submodule "crates/fq_legado"]
+	path = crates/fq_legado
+	url = ssh://git@gitea.dyyhome.fun:37261/crazypig321/FQHouseOH_Legado.git
