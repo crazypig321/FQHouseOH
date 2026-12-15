@@ -11,6 +11,7 @@ import { fqCancelPendingShelfRefresh, fqImmersiveExitDelayMs } from '../utils/Fq
 import { FqChapter } from './FqModels';
 import { appState } from '../entryability/AppState';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
+import { FqLegadoReaderContext } from '../core/FqLegadoReader';
 
 export const ROUTE_SEARCH: string = 'search';
 
@@ -153,6 +154,8 @@ export class ReaderNavParams {
   static presetChapters: FqChapter[] = [];
   /** 只读模式正文加载器（null 时章节正文为空）。 */
   static chapterLoader: ((chapter: FqChapter) => Promise<string>) | null = null;
+  /** 书源书阅读上下文（详情页注入，阅读页消费后复位；null 非书源书）。 */
+  static legadoCtx: FqLegadoReaderContext | null = null;
   /** 定位段（domPos，如 p2:12:340；分享链接带入，进入时由阅读页消费并复位）。 */
   static initialDomPos: string = '';
   /** 预览模式（分享链接「保持我的进度」进入）：本次会话跳过全部进度写入（消费后由阅读页复位）。 */

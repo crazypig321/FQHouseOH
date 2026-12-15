@@ -43,6 +43,8 @@ import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
+import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
+import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
@@ -416,6 +418,8 @@ export struct ReaderPage {
   private verticalMaxChapter: number = -1;
   /** 封面（跳转参数透传，阅读页→听书页显示用）。 */
   private readerCover: string = '';
+  /** 书源书阅读上下文（legado:{hash} 只读链路：正文加载/目录自拉）。 */
+  private legadoCtx: FqLegadoReaderContext | null = null;
   /** 页面当前可见（NavDestination onShown/onHidden 维护；被压栈隐藏时注销音量键拦截）。 */
   private pageShown: boolean = true;
   /** 状态栏隐藏延迟定时器：push/返回转场（~400ms）进行中不隐藏状态栏，
@@ -437,6 +441,8 @@ export struct ReaderPage {
     ReaderNavParams.presetChapters = [];
     this.chapterLoader = ReaderNavParams.chapterLoader;
     ReaderNavParams.chapterLoader = null;
+    this.legadoCtx = ReaderNavParams.legadoCtx;
+    ReaderNavParams.legadoCtx = null;
     // 书旗统一键（shuqi: 前缀）：无论来源一律走只读链路（旁路番茄请求/段评/统计）；
     // 未注入正文加载器的入口（书架/历史/搜索「点击书籍直接进入阅读」）补默认书旗加载器，
     // 目录由 load() 自拉（成功写章节缓存，离线回退缓存目录/正文续读）
@@ -457,6 +463,22 @@ export struct ReaderPage {
         this.chapterLoader = (chapter: FqChapter): Promise<string> => {
           return FqBackend.get().qimaoChapterText(rawQimaoBookId, chapter.itemId, chapter.title);
         };
+      }
+    }
+    // 书源书统一键（legado:{hash} 书架 id）：同书旗只读链路（旁路番茄请求/段评/统计）；
+    // 未注入上下文/加载器的入口（分享直达等）按书架记录重建上下文并补默认加载器，
+    // 目录由 load() 自拉（成功写章节缓存，离线回退缓存目录/正文续读）
+    if (fqIsLegadoShelfId(this.bookId)) {
+      this.readOnly = true;
+      if (this.chapterLoader === null) {
+        const ctx: FqLegadoReaderContext | null = this.legadoCtx !== null
+          ? this.legadoCtx : FqLegadoReaderContext.fromShelfId(this.bookId);
+        if (ctx !== null) {
+          this.legadoCtx = ctx;
+          this.chapterLoader = (chapter: FqChapter): Promise<string> => {
+            return ctx.loadText(chapter);
+          };
+        }
       }
     }
     // 预载本书书签：右上角色带标识（已收藏页）渲染依赖 bookmarkItems
@@ -565,17 +587,20 @@ export struct ReaderPage {
     // 书旗只读来源无番茄书评：隐藏段评；听书走离线朗读，照常显示
     const isLocalBook: boolean = FqLocalBookStore.isLocalBookId(this.bookId);
     if (this.readOnly) {
-      // 书旗只读来源：听书（离线朗读）+ 书签 + 分享（链接直达）+ 应用流转接续
+      // 只读来源：书签 + 分享（链接直达）+ 应用流转接续；听书走离线朗读
+      // （书源书听书未接入：听书页无书源书链路，菜单项隐藏）
       const roMenus: Array<HdsNavigationMenuItemOptions> = [];
-      roMenus.push({
-        content: {
-          icon: $r('sys.symbol.waveform_headphones'),
-          label: '听书',
-          action: (): void => {
-            this.openListenFromReader();
+      if (!fqIsLegadoShelfId(this.bookId)) {
+        roMenus.push({
+          content: {
+            icon: $r('sys.symbol.waveform_headphones'),
+            label: '听书',
+            action: (): void => {
+              this.openListenFromReader();
+            },
           },
-        },
-      });
+        });
+      }
       roMenus.push({
         content: {
           icon: $r('sys.symbol.bookmark'),
@@ -4225,6 +4250,28 @@ export struct ReaderPage {
           }
           this.chapters = toc.toReaderChapters();
         }
+        if (this.chapters.length === 0 && fqIsLegadoShelfId(this.bookId)) {
+          // 书源书直达（未预载目录的入口）：按书架记录重建上下文自拉目录后照常续读
+          const ctx: FqLegadoReaderContext | null = this.legadoCtx !== null
+            ? this.legadoCtx : FqLegadoReaderContext.fromShelfId(this.bookId);
+          if (ctx === null) {
+            this.errorMsg = '书源书记录缺失，请重新从书源进入';
+            this.loadingState = false;
+            return;
+          }
+          this.legadoCtx = ctx;
+          if (this.chapterLoader === null) {
+            this.chapterLoader = (chapter: FqChapter): Promise<string> => {
+              return ctx.loadText(chapter);
+            };
+          }
+          await FqBackend.get().start(getContext(this));
+          const tocChapters: FqChapter[] = await ctx.loadChapters();
+          if (token !== this.loadToken) {
+            return;
+          }
+          this.chapters = tocChapters;
+        }
         if (this.chapters.length === 0) {
           this.errorMsg = '未获取到目录章节';
           this.loadingState = false;
@@ -4542,13 +4589,14 @@ export struct ReaderPage {
   }
 
   /** 标题栏单击：进本书详情页（覆盖进入，阅读↔详情来回切换不叠栈；本地导入书无详情不响应；
-   *  书旗/七猫剥前缀走对应详情链路；栈顶下一层已是同书详情页时直接返回，避免重复压栈）。 */
+   *  书旗/七猫/书源书走对应详情链路；栈顶下一层已是同书详情页时直接返回，避免重复压栈）。 */
   private openDetailFromTitle(): void {
     if (FqLocalBookStore.isLocalBookId(this.bookId)) {
       return;
     }
     const shuqi: boolean = fqIsShuqiBookId(this.bookId);
     const qimao: boolean = fqIsQimaoBookId(this.bookId);
+    const legado: boolean = fqIsLegadoShelfId(this.bookId);
     const detailId: string = shuqi ? fqShuqiRawBookId(this.bookId)
       : qimao ? fqQimaoRawBookId(this.bookId) : this.bookId;
     const names: string[] = appState.pageInfos.getAllPathName();
@@ -4557,11 +4605,12 @@ export struct ReaderPage {
       return;
     }
     DetailNavParams.id = detailId;
-    DetailNavParams.kind = shuqi || qimao ? 'book' : this.kind;
+    DetailNavParams.kind = shuqi || qimao || legado ? 'book' : this.kind;
     DetailNavParams.title = this.bookTitle;
     DetailNavParams.cover = this.readerCover;
     DetailNavParams.shuqi = shuqi;
     DetailNavParams.qimao = qimao;
+    DetailNavParams.legado = legado;
     // 覆盖跳转前复位本页手动隐藏的播控球（详情页正常显示播控球）
     if (this.ballHidByReader) {
       this.ballHidByReader = false;

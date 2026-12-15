@@ -39,6 +39,7 @@ import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQima
 import { FqLegadoBook, FqLegadoToc, fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters } from '../../model/FqLegadoModels';
 import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
+import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav } from '../../view/CommonNav';
 import { CommonLoading } from '../../view/CommonCom';
@@ -113,6 +114,8 @@ export struct DetailPage {
   private legadoBookRawJson: string = '';
   /** 来源书源名（来源行展示）。 */
   private legadoSourceName: string = '';
+  /** 书源书阅读上下文（详情拉取成功后构建，进阅读页注入；目录随行登记）。 */
+  private legadoReaderCtx: FqLegadoReaderContext | null = null;
   private loadToken: number = 0;
   private scroller: Scroller = new Scroller();
   /** 剧评游标（/api/v1/series/{id}/comments 不透明续拉串；重开由加载器重置）。 */
@@ -1075,10 +1078,10 @@ export struct DetailPage {
   }
 
   /** 目录点击按类型分流：小说/漫画 → 阅读页对应章；短剧/漫剧 → 播放页播对应集；
-   *  听书 → 听书页播对应章；书源书正文阅读后续版本接入，当前提示。 */
+   *  听书 → 听书页播对应章；书源书 → 只读阅读页对应章。 */
   private openCatalogChapter(index: number): void {
     if (this.legadoMode) {
-      promptAction.showToast({ message: '书源书正文阅读即将上线，敬请期待', duration: 1500 });
+      this.openLegadoReader(index);
       return;
     }
     if (this.itemKind === 'video' || this.itemKind === 'manju') {
@@ -1281,9 +1284,13 @@ export struct DetailPage {
   /** 底部操作栏：小说"阅读"进阅读器、"听书"/听书详情"收听"进听书页、
    *  短剧/漫剧"观看"进播放页；小说"下载"整本缓存，其余下载占位。 */
   private onReadBarAction(key: string): void {
-    // 书源书：正文阅读后续版本接入，当前操作统一提示
+    // 书源书：阅读进只读阅读器；听书/缓存等功能后续版本接入
     if (this.legadoMode) {
-      promptAction.showToast({ message: '书源书正文阅读即将上线，敬请期待', duration: 1500 });
+      if (key === '阅读') {
+        this.openLegadoReader(-1);
+        return;
+      }
+      promptAction.showToast({ message: '书源书该功能即将上线，敬请期待', duration: 1500 });
       return;
     }
     // 书旗只读来源：阅读进只读阅读器，听书走离线朗读，下载整本缓存；其余功能toast提示
@@ -1523,6 +1530,30 @@ export struct DetailPage {
     NavPathUtils.push(ROUTE_READER2);
   }
 
+  /** 书源书进阅读器（只读模式）：legado:{hash} 书架 id + 预载目录 + 注入阅读上下文，
+   *  阅读器旁路番茄网络请求/段评/统计；进度与章节缓存照常落本机（legado: 前缀键隔离），
+   *  chapterIndex -1 未指定时阅读页按本机进度续读。 */
+  private openLegadoReader(chapterIndex: number): void {
+    const ctx: FqLegadoReaderContext | null = this.legadoReaderCtx;
+    if (this.chapters.length === 0 || ctx === null) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
+    ReaderNavParams.id = this.itemId;
+    ReaderNavParams.kind = 'book';
+    ReaderNavParams.title = this.detail.title;
+    ReaderNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    ReaderNavParams.chapterIndex = chapterIndex;
+    ReaderNavParams.listenAlong = false;
+    ReaderNavParams.readOnly = true;
+    ReaderNavParams.presetChapters = this.chapters;
+    ReaderNavParams.legadoCtx = ctx;
+    ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
+      return ctx.loadText(chapter);
+    };
+    NavPathUtils.push(ROUTE_READER2);
+  }
+
   /** 七猫进听书页（离线朗读）：qimao 前缀 id + 预载目录，听书页强制 TTS，
    *  正文 qimaoChapterText + 章节缓存回退（'qimao:' 键与阅读页共享）。 */
   private openQimaoListen(): void {
@@ -1637,6 +1668,7 @@ export struct DetailPage {
         return;
       }
       this.legadoBookRawJson = book.rawJson;
+      this.legadoReaderCtx = new FqLegadoReaderContext(entry.sourceJson, book.rawJson);
       this.detail = fqLegadoBookToDetail(book);
       this.refreshShelfState();
       let chapters: FqChapter[] = [];
@@ -1645,6 +1677,7 @@ export struct DetailPage {
         if (token !== this.loadToken) {
           return;
         }
+        this.legadoReaderCtx.setChapters(toc.chapters);
         chapters = fqLegadoChaptersToReaderChapters(toc.chapters);
       } catch (error) {
         // 目录失败不阻断详情展示
