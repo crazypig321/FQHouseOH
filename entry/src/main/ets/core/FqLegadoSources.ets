@@ -5,6 +5,8 @@
  * {version:1, sources:[{sourceUrl,name,group,enabled,addedAtMs,sourceJson}]}。
  * sourceJson 为书源原始 JSON 的规范化串（JSON.stringify 重排），请求后端时
  * 随行携带原样回传；按 bookSourceUrl 去重，重复导入 = 覆盖更新（保留启停态）。
+ * 启动注册只记路径不加载（init），整文件读取 + JSON.parse 延迟到首次访问
+ * （ensureLoaded），大书源包不拖累冷启动；byUrl Map 索引保证去重/查找 O(1)。
  * 引擎运行时状态（cookie/会话/jsLib 缓存）由 rust 侧落 filesDir/legado/ 其余
  * 子目录，「清除所有数据」按目录整体删除（FqDataCleaner 的 legado 条目）。
  */
@@ -62,6 +64,9 @@ export class FqLegadoSourcesStore {
   private static readonly instance: FqLegadoSourcesStore = new FqLegadoSourcesStore();
 
   private entries: FqLegadoSourceEntry[] = [];
+  /** sourceUrl → 条目索引（与 entries 同步维护，去重/查找 O(1)）。 */
+  private byUrl: Map<string, FqLegadoSourceEntry> = new Map<string, FqLegadoSourceEntry>();
+  private initialized: boolean = false;
   private loaded: boolean = false;
   private filePath: string = '';
 
@@ -72,30 +77,36 @@ export class FqLegadoSourcesStore {
     return FqLegadoSourcesStore.instance;
   }
 
-  /** 启动加载（EntryAbility init 序列调用；幂等）。 */
+  /** 启动注册（EntryAbility init 序列调用；幂等）：只登记落盘路径，
+   *  实际加载延迟到首次访问（ensureLoaded），大书源包不拖冷启动。 */
   public init(context: common.Context): void {
-    if (this.loaded) {
+    if (this.initialized) {
+      return;
+    }
+    this.initialized = true;
+    this.filePath = `${context.filesDir}/legado/sources.json`;
+  }
+
+  /** 懒加载（首次访问触发；未注册路径或已加载为空操作）。 */
+  private ensureLoaded(): void {
+    if (!this.initialized || this.loaded) {
       return;
     }
     this.loaded = true;
-    this.filePath = `${context.filesDir}/legado/sources.json`;
     this.load();
   }
 
   /** 全部书源（入库序；页面侧自行过滤与排序）。 */
   public all(): FqLegadoSourceEntry[] {
+    this.ensureLoaded();
     return this.entries;
   }
 
   /** 按 bookSourceUrl 查找。 */
   public bySourceUrl(sourceUrl: string): FqLegadoSourceEntry | null {
-    const key: string = sourceUrl.trim();
-    for (const entry of this.entries) {
-      if (entry.sourceUrl === key) {
-        return entry;
-      }
-    }
-    return null;
+    this.ensureLoaded();
+    const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(sourceUrl.trim());
+    return entry === undefined ? null : entry;
   }
 
   /**
@@ -104,6 +115,7 @@ export class FqLegadoSourcesStore {
    * （保留启停态与入库时间）。返回新增条数；内容无效抛错。
    */
   public importText(text: string): number {
+    this.ensureLoaded();
     const trimmed: string = this.stripBom(text).trim();
     if (trimmed.length === 0) {
       throw new Error('导入内容为空');
@@ -147,8 +159,8 @@ export class FqLegadoSourcesStore {
       }
       const name: string = fqStr(rec, 'bookSourceName').trim();
       const group: string = fqStr(rec, 'bookSourceGroup').trim();
-      const existing: FqLegadoSourceEntry | null = this.bySourceUrl(sourceUrl);
-      if (existing !== null) {
+      const existing: FqLegadoSourceEntry | undefined = this.byUrl.get(sourceUrl);
+      if (existing !== undefined) {
         existing.sourceJson = sourceJson;
         if (name.length > 0) {
           existing.name = name;
@@ -164,6 +176,7 @@ export class FqLegadoSourcesStore {
       entry.addedAtMs = Date.now();
       entry.sourceJson = sourceJson;
       this.entries.push(entry);
+      this.byUrl.set(sourceUrl, entry);
       added++;
     }
     this.save();
@@ -173,8 +186,9 @@ export class FqLegadoSourcesStore {
 
   /** 启停书源；不存在返回 false。 */
   public setEnabled(sourceUrl: string, enabled: boolean): boolean {
-    const entry: FqLegadoSourceEntry | null = this.bySourceUrl(sourceUrl);
-    if (entry === null || entry.enabled === enabled) {
+    this.ensureLoaded();
+    const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(sourceUrl.trim());
+    if (entry === undefined || entry.enabled === enabled) {
       return false;
     }
     entry.enabled = enabled;
@@ -185,23 +199,25 @@ export class FqLegadoSourcesStore {
 
   /** 删除书源；不存在返回 false。 */
   public remove(sourceUrl: string): boolean {
+    this.ensureLoaded();
     const key: string = sourceUrl.trim();
-    let removed: boolean = false;
-    for (let index: number = this.entries.length - 1; index >= 0; index--) {
-      if (this.entries[index].sourceUrl === key) {
-        this.entries.splice(index, 1);
-        removed = true;
-      }
+    const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(key);
+    if (entry === undefined) {
+      return false;
     }
-    if (removed) {
-      this.save();
-      fqStoreBus.legadoSourceVersion++;
+    const index: number = this.entries.indexOf(entry);
+    if (index >= 0) {
+      this.entries.splice(index, 1);
     }
-    return removed;
+    this.byUrl.delete(key);
+    this.save();
+    fqStoreBus.legadoSourceVersion++;
+    return true;
   }
 
   /** 备份恢复：批量合并条目记录（importText 的记录版，导入文本解析后共用）。 */
   public importRecords(records: Record<string, Object>[]): number {
+    this.ensureLoaded();
     let added: number = 0;
     for (const rec of records) {
       const sourceUrl: string = fqStr(rec, 'sourceUrl').trim();
@@ -209,8 +225,8 @@ export class FqLegadoSourcesStore {
       if (sourceUrl.length === 0 || sourceJson.length === 0) {
         continue;
       }
-      const existing: FqLegadoSourceEntry | null = this.bySourceUrl(sourceUrl);
-      if (existing !== null) {
+      const existing: FqLegadoSourceEntry | undefined = this.byUrl.get(sourceUrl);
+      if (existing !== undefined) {
         existing.sourceJson = sourceJson;
         existing.name = fqStr(rec, 'name');
         existing.group = fqStr(rec, 'group');
@@ -221,6 +237,7 @@ export class FqLegadoSourcesStore {
         continue;
       }
       this.entries.push(entry);
+      this.byUrl.set(entry.sourceUrl, entry);
       added++;
     }
     this.save();
@@ -235,6 +252,7 @@ export class FqLegadoSourcesStore {
 
   private load(): void {
     this.entries = [];
+    this.byUrl.clear();
     if (this.filePath.length === 0) {
       return;
     }
@@ -266,13 +284,15 @@ export class FqLegadoSourcesStore {
           continue;
         }
         const entry: FqLegadoSourceEntry | null = FqLegadoSourceEntry.fromRecord(rec);
-        if (entry !== null && this.bySourceUrl(entry.sourceUrl) === null) {
+        if (entry !== null && !this.byUrl.has(entry.sourceUrl)) {
           this.entries.push(entry);
+          this.byUrl.set(entry.sourceUrl, entry);
         }
       }
     } catch (error) {
       // 损坏文件不阻断启动：按空库继续，下次保存覆盖
       this.entries = [];
+      this.byUrl.clear();
     }
   }
 
