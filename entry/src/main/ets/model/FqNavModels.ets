@@ -119,6 +119,11 @@ export class LegadoSourceNavParams {
   static sourceName: string = '';
 }
 
+/** 书源发现页签跳转参数（书源管理页点击书源行、页签开启时预选该书源；发现页消费后复位）。 */
+export class LegadoExploreTabParams {
+  static pendingSourceUrl: string = '';
+}
+
 /** 详情页跳转参数（push 前由来源页赋值，详情页 aboutToAppear 读取）。 */
 export class DetailNavParams {
   static id: string = '';
@@ -357,7 +362,7 @@ export function FqTitleBarMenuOptions(mainTitle: ResourceStr, menuIcon: Resource
 export function FqTitleBarTwoMenusOptions(mainTitle: ResourceStr,
   firstIcon: Resource, firstLabel: string, firstAction: () => void,
   secondIcon: Resource, secondLabel: string, secondAction: () => void,
-  subTitle?: ResourceStr): TitleBarContentOptions {
+  subTitle?: ResourceStr, bottomBuilder?: BottomBuilderParams): TitleBarContentOptions {
   const title: HdsNavigationTitle = {
     mainTitle: mainTitle,
   };
@@ -381,6 +386,9 @@ export function FqTitleBarTwoMenusOptions(mainTitle: ResourceStr,
     title: title,
     menu: { value: fqWrapHdsMenuActions(menus) },
   };
+  if (bottomBuilder !== undefined) {
+    content.bottomBuilder = bottomBuilder;
+  }
   return content;
 }
 

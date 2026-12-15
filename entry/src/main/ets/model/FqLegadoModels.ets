@@ -4,7 +4,7 @@
  * 这里只做类型包装，不再重做字段兜底。
  */
 
-import { fqAsArray, fqAsInt, fqAsRecord, fqBool, fqStr } from '../core/FqJson';
+import { fqAsArray, fqAsInt, fqFirstString, fqParseObject, fqAsRecord, fqBool, fqStr } from '../core/FqJson';
 import { FqBookDetail, FqChapter } from './FqModels';
 
 /** 常用 HTML 命名实体（书源抓取文本常残留未解码实体；lrm/rlm/zwj/zwnj 等控制类置空）。 */
@@ -116,10 +116,15 @@ export class FqLegadoSearchBook {
   readonly updateTime: string;
   readonly wordCount: string;
   readonly rawJson: string;
+  /** 0-10 评分，0 表示未知（从书源原始条目提取，发现页筛选用）。 */
+  readonly score: number;
+  /** 连载状态：0 完结 / 1 连载 / -1 未知（对齐 FqMediaItem.creationStatus，发现页筛选用）。 */
+  readonly creationStatus: number;
 
   constructor(name: string, author: string, bookUrl: string, origin: string,
     coverUrl: string, intro: string, kind: string, lastChapter: string,
-    updateTime: string, wordCount: string, rawJson: string) {
+    updateTime: string, wordCount: string, rawJson: string,
+    score: number, creationStatus: number) {
     this.name = name;
     this.author = author;
     this.bookUrl = bookUrl;
@@ -131,7 +136,77 @@ export class FqLegadoSearchBook {
     this.updateTime = updateTime;
     this.wordCount = wordCount;
     this.rawJson = rawJson;
+    this.score = score;
+    this.creationStatus = creationStatus;
   }
+}
+
+/** 评分候选键（书源原始条目常见命名；七猫为字符串 "9.4"）。 */
+const FQ_LEGADO_SCORE_KEYS: string[] = ['score', 'rating', 'star', 'grade'];
+
+/** 状态文本候选键（值形如「已完结/连载中」；数字键语义因源而异，不猜数字只认文本）。 */
+const FQ_LEGADO_STATUS_TEXT_KEYS: string[] = ['status', 'serialization', 'bookStatus'];
+
+/** 书源原始条目评分（0-10 分制，一位小数；>10 且 ≤100 视为百分制折算，无法解析返回 0）。 */
+function fqLegadoRawScore(rawRec: Record<string, Object> | null): number {
+  if (rawRec === null) {
+    return 0;
+  }
+  const text: string = fqFirstString(rawRec, FQ_LEGADO_SCORE_KEYS);
+  if (text.length === 0) {
+    return 0;
+  }
+  const value: number = Number.parseFloat(text);
+  if (Number.isNaN(value) || value <= 0) {
+    return 0;
+  }
+  const score: number = value > 10 ? (value <= 100 ? value / 10 : 0) : value;
+  return Math.round(score * 10) / 10;
+}
+
+/** 连载状态（0 完结 / 1 连载 / -1 未知）：优先书源原始条目的显式字段（is_over/creationStatus），
+ *  再看文本状态键，最后兜底 kind 分类文本里的「完结/连载」标记。 */
+function fqLegadoRawStatus(rawRec: Record<string, Object> | null, kind: string): number {
+  if (rawRec !== null) {
+    // is_over："1"=已完结、"0"=连载中（七猫等源）
+    const isOver: string = fqFirstString(rawRec, ['is_over', 'isOver']);
+    if (isOver === '1') {
+      return 0;
+    }
+    if (isOver === '0') {
+      return 1;
+    }
+    // creationStatus：0=已完结、1=连载中（番茄系约定；0 会被 fqFirstString 跳过，须直读）
+    const creationRaw: Object | undefined = rawRec['creationStatus'] !== undefined
+      ? rawRec['creationStatus'] : rawRec['creation_status'];
+    const creation: number = fqAsInt(creationRaw, -1);
+    if (creation === 0) {
+      return 0;
+    }
+    if (creation === 1) {
+      return 1;
+    }
+    const statusText: string = fqFirstString(rawRec, FQ_LEGADO_STATUS_TEXT_KEYS);
+    if (statusText.includes('未完结')) {
+      return 1;
+    }
+    if (statusText.includes('完结')) {
+      return 0;
+    }
+    if (statusText.includes('连载')) {
+      return 1;
+    }
+  }
+  if (kind.includes('未完结')) {
+    return 1;
+  }
+  if (kind.includes('完结')) {
+    return 0;
+  }
+  if (kind.includes('连载')) {
+    return 1;
+  }
+  return -1;
 }
 
 /** 目录里的一章（BookChapter）；rawJson 为原始记录串（正文请求上下文）。 */
@@ -233,6 +308,10 @@ export function fqParseLegadoSearchBooks(payload: Record<string, Object>): FqLeg
     if (rec === null) {
       continue;
     }
+    const kind: string = fqLegadoCleanText(fqStr(rec, 'kind'));
+    // 引擎透传的书源原始条目 JSON（JSON 规则源才有）：评分/连载状态从这里提取
+    const engineRaw: string = fqStr(rec, 'rawJson');
+    const rawRec: Record<string, Object> | null = engineRaw.length > 0 ? fqParseObject(engineRaw) : null;
     const book: FqLegadoSearchBook = new FqLegadoSearchBook(
       fqStr(rec, 'name'),
       fqStr(rec, 'author'),
@@ -240,11 +319,13 @@ export function fqParseLegadoSearchBooks(payload: Record<string, Object>): FqLeg
       fqStr(rec, 'origin'),
       fqStr(rec, 'coverUrl'),
       fqLegadoCleanText(fqStr(rec, 'intro')),
-      fqLegadoCleanText(fqStr(rec, 'kind')),
+      kind,
       fqLegadoCleanText(fqStr(rec, 'lastChapter')),
       fqStr(rec, 'updateTime'),
       fqStr(rec, 'wordCount'),
       JSON.stringify(rec),
+      fqLegadoRawScore(rawRec),
+      fqLegadoRawStatus(rawRec, kind),
     );
     if (book.bookUrl.length === 0) {
       continue;

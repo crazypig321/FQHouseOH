@@ -11,6 +11,7 @@ import { fileIo } from '@kit.CoreFileKit';
 import { appState } from '../entryability/AppState';
 import { FqWebDavBackupEntry } from '../core/FqWebDav';
 import { FqCustomReaderTheme, FqThemeDialogueConfig } from '../core/FqReaderStore';
+import { FqLegadoExploreKind } from '../model/FqLegadoModels';
 
 /** 公共弹窗管理器：弹窗标识/宿主动作/生命周期回调的静态集散地。 */
 export class DialogManager {
@@ -106,6 +107,14 @@ export class DialogManager {
   /** 选词回调（点三级词或「全部」后触发；取消/关闭不触发）。 */
   private static homeCategoryPick:
     ((channel: number, l1: number, group: number, word: number, source: number) => void) | null = null;
+
+  // ===== 发现页分类弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
+  /** 发现页当前书源分类列表。 */
+  public static exploreCategoryKinds: FqLegadoExploreKind[] = [];
+  /** 发现页当前分类下标。 */
+  public static exploreCategoryIndex: number = 0;
+  /** 选分类回调（点分类词后触发；取消/关闭不触发）。 */
+  private static exploreCategoryPick: ((index: number) => void) | null = null;
 
   // ===== 免责声明弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
   /** 免责声明同意回调（点「同意」后执行；不同意/关闭不触发）。 */
@@ -370,6 +379,25 @@ export class DialogManager {
     DialogManager.CloseDialog();
     if (cb !== null) {
       cb(channel, l1, group, word, source);
+    }
+  }
+
+  /** 发现页分类弹窗（右上角「分类」按钮）：kinds 当前书源分类列表，
+   *  index 当前分类下标，onPick 选分类回调（回传分类下标；取消/关闭不触发）。 */
+  public static ShowExploreCategory(kinds: FqLegadoExploreKind[], index: number,
+    onPick: (index: number) => void): void {
+    DialogManager.exploreCategoryKinds = kinds;
+    DialogManager.exploreCategoryIndex = index;
+    DialogManager.exploreCategoryPick = onPick;
+    DialogManager.OpenDialog('发现分类');
+  }
+
+  /** 发现页分类弹窗选分类（弹窗内点分类词触发）：先关弹窗再回调。 */
+  public static PickExploreCategory(index: number): void {
+    const cb: ((index: number) => void) | null = DialogManager.exploreCategoryPick;
+    DialogManager.CloseDialog();
+    if (cb !== null) {
+      cb(index);
     }
   }
 
@@ -989,6 +1017,12 @@ export class DialogManager {
       DialogManager.homeCategoryWord = 0;
       DialogManager.homeCategorySource = 1;
       DialogManager.homeCategoryPick = null;
+    }
+    // 发现页分类弹窗参数一次性，关闭后清理
+    if (key === '发现分类') {
+      DialogManager.exploreCategoryKinds = [];
+      DialogManager.exploreCategoryIndex = 0;
+      DialogManager.exploreCategoryPick = null;
     }
     // 免责声明弹窗参数一次性，关闭后清理（按钮动作已触发对应回调）
     if (key === '免责声明') {

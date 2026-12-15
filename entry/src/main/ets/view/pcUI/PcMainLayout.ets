@@ -65,6 +65,22 @@ export struct PcMainLayout {
     this.tabsController.changeIndex(physical);
   }
 
+  /** 「书源发现页签」变化：关闭时正处发现页签则回首页，否则保持原页签逻辑位置重映射物理下标。 */
+  @Monitor('appStateUse.legadoExploreTabEnabled')
+  onLegadoExploreTabEnabledChange(): void {
+    const style: number = appState.mineSettingsStyle;
+    const visible: number[] = fqVisibleTabIndexes(style);
+    let target: number = this.currentLogicalTab;
+    if (visible.indexOf(target) < 0) {
+      target = 0; // 发现页签被隐藏 → 回首页
+    }
+    this.currentLogicalTab = target;
+    const physical: number = fqPhysicalIndexOf(target, style);
+    this.pcTabIndex = physical;
+    appState.currTabsIndex = physical;
+    this.tabsController.changeIndex(physical);
+  }
+
   @Builder
   pageMap(name: string) {
     PageMapBuilder(name)

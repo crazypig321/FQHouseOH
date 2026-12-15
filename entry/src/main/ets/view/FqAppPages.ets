@@ -19,6 +19,7 @@ import { ListenPage } from '../pages/sub/ListenPage';
 import { ListenVideoPage } from '../pages/sub/ListenVideoPage';
 import { PlayerPage } from '../pages/sub/PlayerPage';
 import { DramaPage } from '../pages/DramaPage';
+import { LegadoExplorePage } from '../pages/LegadoExplorePage';
 import { SettingsPage } from '../pages/SettingsPage';
 import { AboutPage } from '../pages/sub/AboutPage';
 import { CachedBooksPage } from '../pages/sub/CachedBooksPage';
@@ -65,6 +66,8 @@ export function MainTabPagesBuilder() {
         ShelfPage()
       } else if (logicalIndex === 3) {
         ProfilePage({ isTab: true })
+      } else if (logicalIndex === 5) {
+        LegadoExplorePage()
       } else {
         SettingsPage({ isTab: true })
       }

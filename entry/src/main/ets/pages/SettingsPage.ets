@@ -227,6 +227,8 @@ export struct SettingsPage {
               (): void => {
                 NavPathUtils.push(ROUTE_LEGADO_SOURCES);
               })
+            this.RowDivider()
+            this.LegadoExploreTabRow()
           }
 
           this.SectionHeader('服务')
@@ -862,6 +864,42 @@ export struct SettingsPage {
         .selectedColor(appState.accentColor)
         .onChange((isOn: boolean): void => {
           FqAppSettingsStore.setDramaPageEnabled(isOn);
+        })
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+  }
+
+  /** 开启书源发现页签行（Toggle：开=底部新增「发现」页签，按书源浏览发现页，即时生效）。 */
+  @Builder
+  private LegadoExploreTabRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.rectangle_stack'))
+          .fontSize(17)
+          .fontColor(['#FF3B82F6'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FF3B82F6', 0.12))
+
+      Column({ space: 3 }) {
+        Text('开启书源发现页签')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('开启后底部新增「发现」页签，按书源浏览发现页内容')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: appState.legadoExploreTabEnabled })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          FqAppSettingsStore.setLegadoExploreTabEnabled(isOn);
         })
     }
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })

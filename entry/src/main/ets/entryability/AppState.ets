@@ -124,6 +124,10 @@ export class AppState {
    *  持久化于 FqAppSettingsStore，写入统一走 FqAppSettingsStore.setDramaPageEnabled）。 */
   @Trace dramaPageEnabled: boolean = true;
 
+  /** 开启书源发现页签（开=底部在首页与短剧之间新增「发现」页签，主 Tab 可见列表据此响应式切换；
+   *  持久化于 FqAppSettingsStore，写入统一走 FqAppSettingsStore.setLegadoExploreTabEnabled）。 */
+  @Trace legadoExploreTabEnabled: boolean = false;
+
   /** 按账号个性化推荐开关（开=携带本机已登录红果/番茄 Cookie 走纯 ArkTS 签名直连上游推荐流；
    *  关或未登录时回退匿名流；持久化于 FqAppSettingsStore）。 */
   @Trace personalRecommend: boolean = false;

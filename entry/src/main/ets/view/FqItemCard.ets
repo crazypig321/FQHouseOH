@@ -38,13 +38,13 @@ export struct FqItemCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Row({ space: 8 }) {
-          if (this.item.badge.length > 0) {
-            Text(this.item.badge)
+          ForEach(this.badgeTags(), (tag: string) => {
+            Text(tag)
               .fontSize(11)
               .padding({ left: 6, right: 6, top: 2, bottom: 2 })
               .borderRadius(4)
               .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.1))
-          }
+          }, (tag: string): string => tag)
           if (this.item.score > 0) {
             Text(this.scoreLabel())
               .fontSize(12)
@@ -82,5 +82,18 @@ export struct FqItemCard {
 
   private scoreLabel(): string {
     return `${this.item.score.toFixed(1)}分`;
+  }
+
+  /** badge 拆分为独立标签词（逗号/顿号分隔，最多 4 个，一标签一底色不连块）。 */
+  private badgeTags(): string[] {
+    const tags: string[] = [];
+    const parts: string[] = this.item.badge.replace(/，/g, ',').replace(/、/g, ',').split(',');
+    for (const part of parts) {
+      const tag: string = part.trim();
+      if (tag.length > 0 && tags.length < 4) {
+        tags.push(tag);
+      }
+    }
+    return tags;
   }
 }

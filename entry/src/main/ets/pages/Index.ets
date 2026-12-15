@@ -22,6 +22,7 @@ import { GroupNameDialogContent } from '../view/dialog/GroupNameDialogContent';
 import { GroupPasswordDialogContent } from '../view/dialog/GroupPasswordDialogContent';
 import { SortJumpDialogContent } from '../view/dialog/SortJumpDialogContent';
 import { HomeCategoryDialogContent } from '../view/dialog/HomeCategoryDialogContent';
+import { LegadoExploreCategoryContent } from '../view/dialog/LegadoExploreCategoryContent';
 import { DisclaimerDialogContent } from '../view/dialog/DisclaimerDialogContent';
 import { HongguoQrDialogContent } from '../view/dialog/HongguoQrDialogContent';
 import { HongguoSmsLoginDialogContent } from '../view/dialog/HongguoSmsLoginDialogContent';
@@ -103,6 +104,24 @@ struct Index {
     appState.currTabsIndex = physical;
   }
 
+  /** 「书源发现页签」变化：关闭时正处发现页签则回首页，否则保持原页签逻辑位置重映射物理下标。 */
+  @Monitor('appStateUse.legadoExploreTabEnabled')
+  onLegadoExploreTabEnabledChange(): void {
+    if (this.isPcLayout) {
+      return; // PC 布局由 PcMainLayout 同步 pcTabIndex
+    }
+    const style: number = appState.mineSettingsStyle;
+    const visible: number[] = fqVisibleTabIndexes(style);
+    let target: number = this.currentLogicalTab;
+    if (visible.indexOf(target) < 0) {
+      target = 0; // 发现页签被隐藏 → 回首页
+    }
+    this.currentLogicalTab = target;
+    const physical: number = fqPhysicalIndexOf(target, style);
+    this.mainTabIndex = physical;
+    appState.currTabsIndex = physical;
+  }
+
   /** 监听 tabbar的显示和消失 */
   @Monitor('appStateUse.isBatchMode')
   isShowTabBar(){
@@ -160,6 +179,8 @@ struct Index {
         this.readerThemeEditorDialog.open()
       } else if (DialogManager.dialogChangeKey === '首页分类') {
         this.homeCategoryDialog.open()
+      } else if (DialogManager.dialogChangeKey === '发现分类') {
+        this.exploreCategoryDialog.open()
       } else if (DialogManager.dialogChangeKey === '免责声明') {
         this.disclaimerDialog.open()
       } else {
@@ -174,6 +195,8 @@ struct Index {
         this.readerThemeEditorDialog.close()
       } else if (DialogManager.dialogChangeKey === '首页分类') {
         this.homeCategoryDialog.close()
+      } else if (DialogManager.dialogChangeKey === '发现分类') {
+        this.exploreCategoryDialog.close()
       } else if (DialogManager.dialogChangeKey === '免责声明') {
         this.disclaimerDialog.close()
       } else {
@@ -517,6 +540,27 @@ struct Index {
     },
   });
 
+  /** 「发现分类」弹窗（发现页右上角分类按钮）：当前书源分类词三列网格。 */
+  private exploreCategoryDialog: CustomDialogController = new CustomDialogController({
+    builder: CustomContentDialog({
+      primaryTitle: '分类',
+      contentBuilder: (): void => {
+        this.DialogContentBuilder('发现分类')
+      },
+      contentAreaPadding: { top: 6, bottom: 10, left: 12, right: 12 },
+    }),
+    onWillDismiss: (dialog: DismissDialogAction): void => {
+      dialog.dismiss()
+    },
+    onWillAppear: (): void => {
+      appState.pushForegroundBlur()
+    },
+    onWillDisappear: (): void => {
+      appState.popForegroundBlur()
+      DialogManager.DisappearDialog('发现分类')
+    },
+  });
+
   /** 「免责声明」弹窗（首次启动）：同意/不同意二选一，点外部/返回不关闭；
    *  不同意走退出确认链路（confirmExitAfterDisagree）。 */
   private disclaimerDialog: CustomDialogController = new CustomDialogController({
@@ -551,6 +595,8 @@ struct Index {
         .width('100%')
     } else if (key === '首页分类') {
       HomeCategoryDialogContent()
+    } else if (key === '发现分类') {
+      LegadoExploreCategoryContent()
     } else if (key === '免责声明') {
       DisclaimerDialogContent()
     } else if (key === '阅读设置') {

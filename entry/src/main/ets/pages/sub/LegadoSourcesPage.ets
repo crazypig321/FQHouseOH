@@ -4,9 +4,11 @@
  *   长按弹菜单启停/查看 JSON/删除；大列表 LazyForEach 懒加载，
  *   显示条目 ≥30 时右缘出 AlphabetIndexer 首字索引条（选块滚动到块起点，
  *   列表滚动反向同步选中块；首字分组超上限退化为等距块，标签取块起点首字）；
- * - 搜索：右上角搜索按钮展开过滤行，按名称/分组/地址过滤书源；
+ * - 搜索：右上角搜索按钮书架式动画展开标题栏搜索行，按名称/分组/地址过滤书源；
  * - 导入：右上角 + 按钮打开菜单——粘贴/手动输入、导入本地 JSON 文件、
  *   网络导入（输入书源订阅网址自动下载）；
+ * - 点击书源行：「书源发现页签」开启时预选该书源并切换到「发现」页签，
+ *   未开启时进入单书源搜索/发现页；
  * - 说明：书源格式与去重规则说明。
  */
 
@@ -17,7 +19,8 @@ import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
 import { FqTitleBarTwoMenusOptions } from '../../model/FqNavModels';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
-import { LegadoSourceNavParams, ROUTE_LEGADO_SOURCE } from '../../model/FqNavModels';
+import { LegadoExploreTabParams, LegadoSourceNavParams, ROUTE_LEGADO_SOURCE } from '../../model/FqNavModels';
+import { EXPLORE_TAB_INDEX } from '../../model/FqTabsModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
@@ -30,6 +33,8 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 
 /** 标题栏下方内容起始偏移。 */
 const FQ_LEGADO_TOP_INSET: number = 56;
+/** 标题栏搜索行高：CommonSearch 36 + 底部留白 10（与插槽声明高一致）。 */
+const FQ_LEGADO_SEARCH_ROW_HEIGHT: number = 46;
 /** 导入菜单锚点（标题栏右上角按钮，菜单位置跟随按钮）。 */
 const LEGADO_IMPORT_TITLE_ANCHOR_ID: string = 'legado_import_title_anchor';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
@@ -140,23 +145,27 @@ export struct LegadoSourcesPage {
   build() {
     CommonNav({
       titleBarOp: FqTitleBarTwoMenusOptions('Legado 书源',
+        $r('sys.symbol.plus'), 'import', (): void => {
+          this.openImportMenu(LEGADO_IMPORT_TITLE_ANCHOR_ID);
+        },
         $r('sys.symbol.magnifyingglass'), '搜索书源', (): void => {
           this.toggleSearch();
         },
-        $r('sys.symbol.plus'), 'import', (): void => {
-          this.openImportMenu(LEGADO_IMPORT_TITLE_ANCHOR_ID);
+        undefined,
+        {
+          builder: (): void => {
+            this.SearchRow();
+          },
+          height: this.searchVisible ? FQ_LEGADO_SEARCH_ROW_HEIGHT : 0,
         }),
       scroller: this.scroller,
+      // 搜索行常驻标题栏下方，不随滚动隐藏
+      isSearchBarScroller: false,
     }) {
       Stack({ alignContent: Alignment.Top }) {
         // Row 布局：索引条与列表/滚动条互不重叠（间隔由 space 保证）
         Row({ space: 4 }) {
           List({ space: 10, scroller: this.scroller }) {
-            if (this.searchVisible) {
-              ListItem() {
-                this.SearchRow()
-              }
-            }
             ListItem() {
               this.SectionHeader(this.sourcesHeaderTitle())
             }
@@ -184,7 +193,7 @@ export struct LegadoSourcesPage {
           .cachedCount(12)
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
-          .contentStartOffset(appState.topRect + FQ_LEGADO_TOP_INSET)
+          .contentStartOffset(this.listTopInset())
           // 底部避让统一走 contentEndOffset，沉浸模式底部无内容色块
           .contentEndOffset(appState.bottomRect + 24)
           .onScrollIndex((topIndex: number, _endIndex: number): void => {
@@ -215,7 +224,7 @@ export struct LegadoSourcesPage {
         .height('100%')
         .alignItems(VerticalAlign.Center)
 
-        // 导入菜单锚点（对齐标题栏右上角 + 按钮：双菜单右缘偏移 16）
+        // 导入菜单锚点（对齐标题栏右上角 + 按钮：+ 在搜索左侧，右缘偏移 64 = 一个菜单位 48 + 16）
         Row() {
           Column()
             .id(LEGADO_IMPORT_TITLE_ANCHOR_ID)
@@ -224,7 +233,7 @@ export struct LegadoSourcesPage {
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
-        .padding({ right: 16 })
+        .padding({ right: 64 })
         .margin({ top: appState.topRect + 16 })
       }
       .bindSheet(this.jsonSheetVisible, this.JsonSheetBuilder(),
@@ -295,9 +304,15 @@ export struct LegadoSourcesPage {
     this.indexerPositions = positions;
   }
 
-  /** LazyForEach 前的固定条目数（搜索行 + 分节头），滚动定位的行偏移。 */
+  /** LazyForEach 前的固定条目数（分节头），滚动定位的行偏移。 */
   private leadingCount(): number {
-    return (this.searchVisible ? 1 : 0) + 1;
+    return 1;
+  }
+
+  /** 列表顶部避让：状态栏 + 标题行 56 + 展开中的标题栏搜索行（与插槽声明高同源）。 */
+  private listTopInset(): number {
+    return appState.topRect + FQ_LEGADO_TOP_INSET
+      + (this.searchVisible ? FQ_LEGADO_SEARCH_ROW_HEIGHT : 0);
   }
 
   /** 显示行位置 → 索引块下标（取起点不超前的最近块；无索引返回 0）。 */
@@ -323,12 +338,33 @@ export struct LegadoSourcesPage {
     this.scroller.scrollToIndex(this.leadingCount() + pos, false);
   }
 
-  /** 标题栏搜索按钮：展开/收起过滤行（收起时清关键字）。 */
+  /** 标题栏搜索按钮：书架式动画展开/收标题栏搜索行（收起时清关键字恢复全部）。 */
   private toggleSearch(): void {
-    this.searchVisible = !this.searchVisible;
-    if (!this.searchVisible && this.keyword.length > 0) {
-      this.keyword = '';
-      this.refreshDisplayed();
+    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
+      this.searchVisible = !this.searchVisible;
+    });
+    if (!this.searchVisible) {
+      if (this.keyword.length > 0) {
+        this.keyword = '';
+        this.refreshDisplayed();
+      }
+      return;
+    }
+    // 展开后请求焦点呼出软键盘（延时等待插槽挂载与展开过渡完成）
+    const focusController = this.getUIContext().getFocusController();
+    setTimeout((): void => {
+      try {
+        focusController.requestFocus('legado_sources_search');
+      } catch (e) {
+        // 组件未挂载时忽略
+      }
+    }, 320);
+    if (this.scroller.currentOffset().yOffset !== 0) {
+      this.scroller.scrollTo({
+        xOffset: 0,
+        yOffset: -this.listTopInset(),
+        animation: { duration: 250, curve: Curve.EaseOut }
+      });
     }
   }
 
@@ -339,32 +375,37 @@ export struct LegadoSourcesPage {
       : `书源（${this.sources.length}）`;
   }
 
-  /** 搜索过滤行（CommonSearch，按名称/分组/地址过滤）。 */
+  /** 标题栏搜索过滤行（CommonSearch，按名称/分组/地址过滤；书架式展开动画）。 */
   @Builder
   private SearchRow() {
-    CommonSearch({
-      searchValue: this.keyword,
-      isDefaultFocus: true,
-      placeholderValue: '搜索书源名称、分组或地址',
-      focusId: 'legado_sources_search',
-      bgColor: $r('sys.color.comp_background_tertiary'),
-      change: (value: string): void => {
-        this.keyword = value;
-        this.refreshDisplayed();
-      },
-      submit: (value: string, _event: SubmitEvent): void => {
-        this.keyword = value;
-        this.refreshDisplayed();
-      },
-      didDelete: (): void => {
-        this.keyword = '';
-        this.refreshDisplayed();
-      },
-      click: (): void => {
-      },
-    })
-      .height(36)
-      .padding(0)
+    if (this.searchVisible) {
+      CommonSearch({
+        searchValue: this.keyword,
+        isDefaultFocus: true,
+        placeholderValue: '搜索书源名称、分组或地址',
+        focusId: 'legado_sources_search',
+        bgColor: $r('sys.color.comp_background_tertiary'),
+        change: (value: string): void => {
+          this.keyword = value;
+          this.refreshDisplayed();
+        },
+        submit: (value: string, _event: SubmitEvent): void => {
+          this.keyword = value;
+          this.refreshDisplayed();
+        },
+        didDelete: (): void => {
+          this.keyword = '';
+          this.refreshDisplayed();
+        },
+        click: (): void => {
+        },
+      })
+        .height(36)
+        .padding({ right: 14, left: 14 })
+        .width('100%')
+        .margin({ bottom: 10 })
+        .transition(TransitionEffect.move(TransitionEdge.TOP))
+    }
   }
 
   /** 列表空态：无书源引导导入 / 过滤无命中提示换词。 */
@@ -445,13 +486,23 @@ export struct LegadoSourcesPage {
     )
   }
 
-  /** 点击书源行：进入单书源搜索/发现页（停用书源提示先启用）。 */
+  /** 点击书源行：「发现页签」开启时预选该书源并切到发现页签（覆盖返回），
+   *  未开启时进入单书源搜索/发现页（停用书源提示先启用）。 */
   private openSourcePage(entry: FqLegadoSourceEntry): void {
     if (!entry.enabled) {
       this.getUIContext().getPromptAction().showToast({
         message: '书源已停用，长按行可启用',
         duration: 1500,
       });
+      return;
+    }
+    if (appState.legadoExploreTabEnabled) {
+      LegadoExploreTabParams.pendingSourceUrl = entry.sourceUrl;
+      NavPathUtils.pop();
+      const switchMainTab: ((index: number) => void) | null = appState.switchMainTab;
+      if (switchMainTab !== null) {
+        switchMainTab(EXPLORE_TAB_INDEX);
+      }
       return;
     }
     LegadoSourceNavParams.sourceUrl = entry.sourceUrl;
@@ -495,7 +546,7 @@ export struct LegadoSourcesPage {
     Column({ space: 8 }) {
       this.NoteText('书源兼容 Legado（开源阅读）书源 JSON 格式（bookSourceUrl、bookSourceName 必填），支持单个对象或数组批量导入；相同地址的书源重复导入时覆盖更新，并保留启停状态。')
       this.NoteText('导入方式：右上角 + 菜单支持粘贴/手动输入、本地 JSON 文件（json/txt，2 MB 以内）与网络导入（输入书源订阅网址自动下载）。')
-      this.NoteText('点击书源进入搜索/发现页；右上角搜索按钮可按名称、分组或地址过滤书源；长按书源可启用/停用、查看 JSON 或删除；停用的书源不参与搜索与发现。')
+      this.NoteText('点击书源进入搜索/发现页（开启「发现页签」后点击直达发现页签）；右上角搜索按钮可按名称、分组或地址过滤书源；长按书源可启用/停用、查看 JSON 或删除；停用的书源不参与搜索与发现。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
