@@ -545,7 +545,7 @@ export struct LegadoSourcesPage {
   private NoteCard() {
     Column({ space: 8 }) {
       this.NoteText('书源兼容 Legado（开源阅读）书源 JSON 格式（bookSourceUrl、bookSourceName 必填），支持单个对象或数组批量导入；相同地址的书源重复导入时覆盖更新，并保留启停状态。')
-      this.NoteText('导入方式：右上角 + 菜单支持粘贴/手动输入、本地 JSON 文件（json/txt，2 MB 以内）与网络导入（输入书源订阅网址自动下载）。')
+      this.NoteText('导入方式：右上角 + 菜单支持粘贴/手动输入、导入本地 JSON 文件（json/txt）与网络导入（输入书源订阅网址自动下载）。')
       this.NoteText('点击书源进入搜索/发现页（开启「发现页签」后点击直达发现页签）；右上角搜索按钮可按名称、分组或地址过滤书源；长按书源可启用/停用、查看 JSON 或删除；停用的书源不参与搜索与发现。')
     }
     .alignItems(HorizontalAlign.Start)
@@ -701,7 +701,7 @@ export struct LegadoSourcesPage {
   /** 网络导入弹窗：输入书源订阅网址，确认后下载并解析导入。 */
   private openNetImportDialog(): void {
     DialogManager.InputTextField('网络导入书源', '', 'https://…',
-      '输入书源订阅网址，下载后自动导入（2 MB 以内）',
+      '输入书源订阅网址，下载后自动导入',
       (url: string): void => {
         this.importFromNet(url);
       }, '下载');
@@ -729,13 +729,13 @@ export struct LegadoSourcesPage {
     }
   }
 
-  /** 读取导入文件（≤2MB），UTF-8 解码为文本。 */
+  /** 读取导入文件，UTF-8 解码为文本。 */
   private readImportFile(uri: string): string {
     const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
     try {
       const stat: fileIo.Stat = fileIo.statSync(file.fd);
-      if (stat.size <= 0 || stat.size > 2 * 1024 * 1024) {
-        throw new Error('书源文件超过 2 MB 或不可读');
+      if (stat.size <= 0) {
+        throw new Error('书源文件不可读');
       }
       const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
       fileIo.readSync(file.fd, buffer);
@@ -771,9 +771,6 @@ export struct LegadoSourcesPage {
       const text: string = typeof response.result === 'string' ? response.result : '';
       if (text.trim().length === 0) {
         throw new Error('书源内容为空');
-      }
-      if (text.length > 2 * 1024 * 1024) {
-        throw new Error('书源内容超过 2 MB');
       }
       this.importFromText(text);
     } catch (error) {

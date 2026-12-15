@@ -2,12 +2,15 @@
  * 发现 Tab 页（书源发现页签，设置「开启书源发现页签」后在首页与短剧之间挂载）：
  * - 右上角三按钮：分类（当前书源分类弹窗，分组头 tab + 词网格，「:」层级兜底）、搜索
  *   （当前书源搜书，书架式动画展开标题栏搜索行）、布局（结果网格/列表样式切换，toast 反馈）；
- * - 顶部筛选行（搜索页同款自绘 Select，弃用系统 Filter——其内部选中数组仅 aboutToAppear
- *   按当时 multiFilters 构建一次，异步数据场景必崩）：书源 Select（多书源时）+ 状态 Select
+ * - 标题栏 bottomBuilder 插槽（TitleStrips）：搜索行（展开时）+ 筛选行（搜索页同款
+ *   自绘 Select，弃用系统 Filter——其内部选中数组仅 aboutToAppear 按当时 multiFilters
+ *   构建一次，异步数据场景必崩）：书源 Select（多书源时）+ 状态 Select
  *   （默认/未完结/已完结）+ 评分 Select（默认/高分排序/8分以上/9分以上）；
- *   完结状态与评分从书源原始条目提取（fq_legado 引擎透传 rawJson，ArkTS 侧启发式解析
- *   is_over/creationStatus/score 等字段），仅作用于已加载结果的视图重投影；
- *   高分排序自动链式拉完全部分页再全局降序（上限 FQ_EXPLORE_SCORE_SORT_MAX）；
+ *   发现流筛选走服务端：应用把 fq_over/fq_sort 追加到分类请求 URL，书源 JS 识别后
+ *   映射为源站参数（七猫源 over=完结状态 / sort=2=按评分排序；需导入新版书源），
+ *   筛选变化整流重拉；搜索流仅客户端重投影（完结状态未知放行，只剔除已知不符；
+ *   评分阈值严格过滤），高分排序自动链式拉完全部分页再全局降序（上限
+ *   FQ_EXPLORE_SCORE_SORT_MAX）；
  * - 内容：网格 = lanes 列 FqMediaCard 封面（列数/边距/间距对齐首页）/ 列表 = FqItemCard 行
  *   （搜索页结果样式）；LazyForEach 直接挂 List 懒加载（严禁嵌套内层 List——嵌套会让
  *   LazyForEach 失去视口约束全量建卡，滑动严重卡顿），选中分类/搜索提交即时刷新，触底翻页；
@@ -41,6 +44,8 @@ import { appState, AppState } from '../entryability/AppState';
 const FQ_LEGADO_EXPLORE_TITLE_BAR: number = 56;
 /** 标题栏搜索行高：CommonSearch 36 + 底部留白 10（与插槽声明高一致）。 */
 const FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT: number = 46;
+/** 标题栏筛选行高：Select 36 + 上留白 2 + 下留白 8（与 FilterBar 声明一致）。 */
+const FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT: number = 46;
 /** 搜索行稳定焦点 id。 */
 const LEGADO_EXPLORE_SEARCH_FOCUS_ID: string = 'legado_explore_search';
 /** 完结状态筛选选项（对齐搜索页）。 */
@@ -213,7 +218,7 @@ export struct LegadoExplorePage {
       // 搜索行常驻标题栏下方，不随滚动隐藏
       isSearchBarScroller: false,
       doubleTapToTop: true,
-      scrollToTopYOffset: 0,
+      scrollToTopYOffset: -this.listTopInset(),
     }) {
       if (this.sources.length === 0) {
         FqCacheEmptyView({
@@ -232,11 +237,11 @@ export struct LegadoExplorePage {
     }
   }
 
-  /** 筛选行 + 内容区（书源/状态/评分 Select，选中即时重投影结果视图）。 */
+  /** 内容区（筛选行在标题栏插槽，内容随搜索/发现流切换；List 全出血，
+   *  顶部避让走 List 的 contentStartOffset，滚动时内容滑入标题栏下方）。 */
   @Builder
   private ContentPane() {
     Column() {
-      this.FilterBar()
       if (this.searched) {
         this.SearchFlowList()
       } else {
@@ -245,7 +250,6 @@ export struct LegadoExplorePage {
     }
     .width('100%')
     .height('100%')
-    .padding({ top: this.listTopInset() })
   }
 
   /** 顶部筛选行：书源（多书源时）+ 完结状态 + 评分，搜索页同款 Select 样式。 */
@@ -392,136 +396,91 @@ export struct LegadoExplorePage {
     .padding({ top: this.listTopInset() })
   }
 
-  /** 发现结果滚动流（LazyForEach 直接挂 List：列表行 / lanes 网格，触底翻页）。 */
+  /** 发现结果滚动流（单一 List：LazyForEach 列表行 / lanes 网格 + 加载/空态 ListItem，
+   *  触底翻页；空态时 lanes 收 1，防整宽空态被网格挤成单格）。 */
   @Builder
   private ExploreFlowList() {
-    if (this.listLayout) {
-      List({ space: 0, scroller: this.scroller }) {
+    List({ space: this.listLayout ? 0 : 14, scroller: this.scroller }) {
+      if (this.listLayout) {
         this.ExploreListItems()
-        if (this.exploring) {
-          ListItem() {
-            this.BusyRow('正在加载…')
-          }
-        } else if (this.resultCount === 0) {
-          ListItem() {
-            FqCacheEmptyView({
-              icon: $r('sys.symbol.rectangle_stack'),
-              tint: '#FF3B82F6',
-              title: this.exploreEmptyTitle(),
-              subtitle: this.exploreEmptySubtitle(),
-            })
-          }
-        }
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .cachedCount(3)
-      .contentEndOffset(appState.bottomRect + 12)
-      .onReachEnd((): void => {
-        this.loadMore();
-      })
-    } else if (this.resultCount === 0) {
-      // 网格首屏加载/空态整宽展示（进 List 会被 lanes 挤成单格）
-      if (this.exploring) {
-        this.BusyRow('正在加载…')
       } else {
-        FqCacheEmptyView({
-          icon: $r('sys.symbol.rectangle_stack'),
-          tint: '#FF3B82F6',
-          title: this.exploreEmptyTitle(),
-          subtitle: this.exploreEmptySubtitle(),
-        })
-          .layoutWeight(1)
-      }
-    } else {
-      List({ space: 14, scroller: this.scroller }) {
         this.ExploreGridItems()
-        if (this.exploring) {
-          ListItem() {
-            this.BusyRow('正在加载…')
-          }
+      }
+      if (this.exploring) {
+        ListItem() {
+          this.BusyRow('正在加载…')
+        }
+      } else if (this.resultCount === 0) {
+        ListItem() {
+          FqCacheEmptyView({
+            icon: $r('sys.symbol.rectangle_stack'),
+            tint: '#FF3B82F6',
+            title: this.exploreEmptyTitle(),
+            subtitle: this.exploreEmptySubtitle(),
+            heightValue: 340,
+          })
         }
       }
-      .width('100%')
-      .lanes(feedColumns(appState.WidthBp), 20)
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .cachedCount(3)
-      .padding({ left: 20, right: 20, top: 12 })
-      .contentEndOffset(appState.bottomRect + 12)
-      .onReachEnd((): void => {
-        this.loadMore();
-      })
     }
+    .width('100%')
+    .layoutWeight(1)
+    .lanes(this.resultCount === 0 || this.listLayout ? 1 : feedColumns(appState.WidthBp), 20)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .cachedCount(3)
+    .padding(this.flowListPadding())
+    .contentStartOffset(this.listTopInset())
+    .contentEndOffset(appState.bottomRect + 12)
+    .onReachEnd((): void => {
+      this.loadMore();
+    })
   }
 
-  /** 搜索结果滚动流（同发现结果双布局，触底翻页）。 */
+  /** 搜索结果滚动流（同发现结果单一 List 双布局，触底翻页）。 */
   @Builder
   private SearchFlowList() {
-    if (this.listLayout) {
-      List({ space: 0, scroller: this.scroller }) {
+    List({ space: this.listLayout ? 0 : 14, scroller: this.scroller }) {
+      if (this.listLayout) {
         this.SearchListItems()
-        if (this.searching) {
-          ListItem() {
-            this.BusyRow('正在搜索…')
-          }
-        } else if (this.searchCount === 0) {
-          ListItem() {
-            FqCacheEmptyView({
-              icon: $r('sys.symbol.magnifyingglass'),
-              tint: '#FF3B82F6',
-              title: this.searchEmptyTitle(),
-              subtitle: this.searchEmptySubtitle(),
-            })
-          }
-        }
-      }
-      .width('100%')
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .cachedCount(3)
-      .contentEndOffset(appState.bottomRect + 12)
-      .onReachEnd((): void => {
-        this.loadMore();
-      })
-    } else if (this.searchCount === 0) {
-      // 网格搜索加载/空态整宽展示（进 List 会被 lanes 挤成单格）
-      if (this.searching) {
-        this.BusyRow('正在搜索…')
       } else {
-        FqCacheEmptyView({
-          icon: $r('sys.symbol.magnifyingglass'),
-          tint: '#FF3B82F6',
-          title: this.searchEmptyTitle(),
-          subtitle: this.searchEmptySubtitle(),
-        })
-          .layoutWeight(1)
-      }
-    } else {
-      List({ space: 14, scroller: this.scroller }) {
         this.SearchGridItems()
-        if (this.searching) {
-          ListItem() {
-            this.BusyRow('正在搜索…')
-          }
+      }
+      if (this.searching) {
+        ListItem() {
+          this.BusyRow('正在搜索…')
+        }
+      } else if (this.searchCount === 0) {
+        ListItem() {
+          FqCacheEmptyView({
+            icon: $r('sys.symbol.magnifyingglass'),
+            tint: '#FF3B82F6',
+            title: this.searchEmptyTitle(),
+            subtitle: this.searchEmptySubtitle(),
+            heightValue: 340,
+          })
         }
       }
-      .width('100%')
-      .lanes(feedColumns(appState.WidthBp), 20)
-      .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .cachedCount(3)
-      .padding({ left: 20, right: 20, top: 12 })
-      .contentEndOffset(appState.bottomRect + 12)
-      .onReachEnd((): void => {
-        this.loadMore();
-      })
     }
+    .width('100%')
+    .layoutWeight(1)
+    .lanes(this.searchCount === 0 || this.listLayout ? 1 : feedColumns(appState.WidthBp), 20)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .cachedCount(3)
+    .padding(this.flowListPadding())
+    .contentStartOffset(this.listTopInset())
+    .contentEndOffset(appState.bottomRect + 12)
+    .onReachEnd((): void => {
+      this.loadMore();
+    })
+  }
+
+  /** 结果 List 内边距：列表行全宽（FqItemCard 自带留白）；网格左右 20/顶 12（对齐首页）。 */
+  private flowListPadding(): Padding {
+    if (this.listLayout) {
+      return { top: 0 };
+    }
+    return { left: 20, right: 20, top: 12 };
   }
 
   /** 标题栏右侧菜单（HDS 挂载期冻结：图标静态，布局切换走 toast 反馈）。 */
@@ -557,16 +516,18 @@ export struct LegadoExplorePage {
     return menus;
   }
 
-  /** 标题栏下方插槽：搜索行（展开时）。 */
+  /** 标题栏下方插槽：搜索行（展开时，仿搜索页置顶）+ 筛选行（分类就绪后）。 */
   @Builder
   private TitleStrips() {
     Column() {
+      if (this.filterBarVisible()) {
+      this.FilterBar()
+    }
       if (this.searchVisible) {
         this.SearchRow()
       }
     }
     .width('100%')
-    .height('100%')
   }
 
   /** 标题栏搜索行（CommonSearch，当前书源内搜索；书架式展开动画）。 */
@@ -675,12 +636,25 @@ export struct LegadoExplorePage {
     .padding({ top: 18, bottom: 18 })
   }
 
-  /** 标题栏 bottomBuilder 插槽高（与 TitleStrips 实际内容严格一致：搜索行 46，无尾部余量）。 */
-  private titleExtraHeight(): number {
-    return this.searchVisible ? FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT : 0;
+  /** 筛选行是否展示：有可用书源且分类已就绪（有可加载分类）才出现（插槽高度随动）。 */
+  private filterBarVisible(): boolean {
+    return this.sources.length > 0 && this.kindsLoaded && firstLeafKindIndex(this.kinds) >= 0;
   }
 
-  /** 列表顶部避让：状态栏 + 标题栏 + bottomBuilder 插槽。 */
+  /** 标题栏 bottomBuilder 插槽高（与 TitleStrips 实际内容严格一致：筛选行 46 + 搜索行 46）。 */
+  private titleExtraHeight(): number {
+    let height: number = 0;
+    if (this.filterBarVisible()) {
+      height += FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT;
+    }
+    if (this.searchVisible) {
+      height += FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT;
+    }
+    return height;
+  }
+
+  /** 列表顶部避让（List contentStartOffset / 双击回顶负偏移用）：
+   *  状态栏 + 标题栏 + bottomBuilder 插槽（筛选行/搜索行随展开计入）。 */
   private listTopInset(): number {
     return appState.topRect + FQ_LEGADO_EXPLORE_TITLE_BAR + this.titleExtraHeight();
   }
@@ -707,19 +681,27 @@ export struct LegadoExplorePage {
     return word.length > 0 ? `当前分类：${word}` : undefined;
   }
 
-  // ----- 筛选/排序（视图层重投影，对齐搜索页：筛选只作用于已加载结果） -----
+  // ----- 筛选/排序（服务端筛选优先：fq_over/fq_sort 透传书源 JS；无能力书源走客户端重投影） -----
+
+  /** 当前书源是否支持服务端筛选（书源 JSON 声明识别 fq_over/fq_sort，
+   *  如 docs 下新版七猫源；未声明的书源不追加参数，筛选退回客户端重投影）。 */
+  private serverFilterSupported(): boolean {
+    const source: FqLegadoSourceEntry | null = this.currentSource();
+    return source !== null && source.sourceJson.includes('fq_over');
+  }
 
   /** 筛选是否生效（空态文案切换用）。 */
   private filtersActive(): boolean {
     return this.statusFilterIndex > 0 || this.scoreFilterIndex > 0;
   }
 
-  /** 条目是否匹配当前状态/评分筛选（未知状态不计入状态筛选，未评分不计入评分阈值）。 */
+  /** 条目是否匹配当前状态/评分筛选：完结状态未知（源站不给 is_over 等）不剔除——
+   *  服务端已滤（fq_over）或源无状态数据时列表不被清空，只剔除已知不符；评分阈值严格。 */
   private matchesFilters(book: FqLegadoSearchBook): boolean {
-    if (this.statusFilterIndex === 1 && book.creationStatus !== 1) {
+    if (this.statusFilterIndex === 1 && book.creationStatus === 0) {
       return false;
     }
-    if (this.statusFilterIndex === 2 && book.creationStatus !== 0) {
+    if (this.statusFilterIndex === 2 && book.creationStatus === 1) {
       return false;
     }
     if (this.scoreFilterIndex === 2 && book.score < 8) {
@@ -757,27 +739,74 @@ export struct LegadoExplorePage {
     this.searchCount = this.searchData.totalCount();
   }
 
-  /** 状态筛选选择（发现/搜索视图同步重投影）。 */
+  /** 状态筛选选择：服务端筛选书源整流带新参数重拉；其余书源客户端重投影（搜索流始终重投影）。 */
   private selectStatusFilter(index: number): void {
     if (this.statusFilterIndex === index) {
       return;
     }
     this.statusFilterIndex = index;
-    this.applyExploreFilters();
     this.applySearchFilters();
+    if (this.serverFilterSupported()) {
+      this.rerunExplore();
+    } else {
+      this.applyExploreFilters();
+    }
   }
 
-  /** 评分筛选选择（发现/搜索视图同步重投影；高分排序自动链式拉完全部分页）。 */
+  /** 评分筛选选择：服务端筛选书源发现流带 fq_sort=2 重拉（源站按评分排序，无需链式）；
+   *  其余书源发现流客户端重投影；搜索流与无能力书源的高分排序走客户端链式拉取。 */
   private selectScoreFilter(index: number): void {
     if (this.scoreFilterIndex === index) {
       return;
     }
     this.scoreFilterIndex = index;
-    this.applyExploreFilters();
     this.applySearchFilters();
+    if (this.serverFilterSupported()) {
+      this.rerunExplore();
+    } else {
+      this.applyExploreFilters();
+    }
     if (index === 1 && !this.scoreChainRunning) {
       this.loadAllForScoreSort();
     }
+  }
+
+  /** 发现页请求 URL：当前分类 URL + 服务端筛选参数（仅能力书源追加：
+   *  fq_over 0=未完结/1=已完结、fq_sort 2=按评分排序，书源 JS 映射为源站参数）。 */
+  private exploreRequestUrl(): string {
+    const kind: FqLegadoExploreKind | null = this.currentKind();
+    if (kind === null) {
+      return '';
+    }
+    if (!this.serverFilterSupported()) {
+      return kind.url;
+    }
+    let url: string = kind.url;
+    const joiner: string = url.includes('?') ? '&' : '?';
+    if (this.statusFilterIndex === 1) {
+      url += `${joiner}fq_over=0`;
+    } else if (this.statusFilterIndex === 2) {
+      url += `${joiner}fq_over=1`;
+    }
+    if (this.scoreFilterIndex === 1) {
+      url += `${joiner}fq_sort=2`;
+    }
+    return url;
+  }
+
+  /** 服务端筛选变化：清空发现流 master、复位分页、代数失效在途请求，带新参数重拉第一页。 */
+  private rerunExplore(): void {
+    this.exploreBooks = [];
+    this.applyExploreFilters();
+    this.explorePage = 1;
+    this.exploreHasMore = false;
+    this.exploreToken++;
+    this.exploring = false;
+    // contentStartOffset 避让下「顶部」是负偏移（对齐 CommonNav 双击回顶写法）
+    if (this.scroller.currentOffset().yOffset !== -this.listTopInset()) {
+      this.scroller.scrollTo({ xOffset: 0, yOffset: -this.listTopInset() });
+    }
+    this.runExplore(1);
   }
 
   /** 发现空态文案（筛选过滤致空时提示调整筛选）。 */
@@ -803,9 +832,13 @@ export struct LegadoExplorePage {
     return '换个关键字试试';
   }
 
-  /** 高分排序链式拉取：逐页拉完当前流（发现/搜索）直到拉完（或达上限/出错/被切换中断）。 */
+  /** 高分排序链式拉取：逐页拉完当前流（发现/搜索）直到拉完（或达上限/出错/被切换中断）。
+   *  发现流服务端筛选书源已由源站按评分排序（fq_sort=2），不链式。 */
   private async loadAllForScoreSort(): Promise<void> {
     if (this.scoreChainRunning || this.scoreFilterIndex !== 1) {
+      return;
+    }
+    if (!this.searched && this.serverFilterSupported()) {
       return;
     }
     this.scoreChainRunning = true;
@@ -1004,10 +1037,10 @@ export struct LegadoExplorePage {
         // 组件未挂载时忽略
       }
     }, 320);
-    if (this.scroller.currentOffset().yOffset !== 0) {
+    if (this.scroller.currentOffset().yOffset !== -this.listTopInset()) {
       this.scroller.scrollTo({
         xOffset: 0,
-        yOffset: 0,
+        yOffset: -this.listTopInset(),
         animation: { duration: 250, curve: Curve.EaseOut }
       });
     }
@@ -1141,7 +1174,7 @@ export struct LegadoExplorePage {
     try {
       await FqBackend.get().start(getContext(this));
       const books: FqLegadoSearchBook[] =
-        await FqBackend.get().legadoExplore(source.sourceJson, kind.url, page);
+        await FqBackend.get().legadoExplore(source.sourceJson, this.exploreRequestUrl(), page);
       if (token !== this.exploreToken) {
         return;
       }

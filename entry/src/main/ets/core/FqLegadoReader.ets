@@ -12,6 +12,7 @@
 import { FqBackend } from './FqBackend';
 import { FqChapter } from '../model/FqModels';
 import { FqLegadoChapter, FqLegadoToc, fqLegadoChaptersToReaderChapters } from '../model/FqLegadoModels';
+import { fqNormalizeChapterText } from './FqParser';
 import { fqLegadoShelf } from './FqLegadoShelf';
 import { fqLegadoSources } from './FqLegadoSources';
 
@@ -55,12 +56,16 @@ export class FqLegadoReaderContext {
   }
 
   /** 加载章节正文：章节原始 JSON 缺失（目录未拉/章节不在目录）显式报错，
-   *  防止后端收到空上下文静默返回空文。 */
+   *  防止后端收到空上下文静默返回空文。
+   *  部分书源 content 规则返回原始 HTML：与七猫/书旗同链归一化
+   *  （剥隐藏块/标签/实体解码 + 章名占首行），章节缓存/TTS 落的即净文本。 */
   async loadText(chapter: FqChapter): Promise<string> {
     const chapterJson: string | undefined = this.chapterJsons.get(chapter.itemId);
     if (chapterJson === undefined) {
       throw new Error('章节正文上下文缺失，请重新进入本书');
     }
-    return FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
+    const raw: string =
+      await FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
+    return fqNormalizeChapterText(raw, chapter.title);
   }
 }

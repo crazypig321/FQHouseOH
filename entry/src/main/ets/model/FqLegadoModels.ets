@@ -209,6 +209,47 @@ function fqLegadoRawStatus(rawRec: Record<string, Object> | null, kind: string):
   return -1;
 }
 
+/** 源站原始条目标签候选键（七猫为 ptags 数组）。 */
+const FQ_LEGADO_TAG_KEYS: string[] = ['ptags', 'tags', 'labels', 'cats'];
+
+/** 源站原始条目标签（ptags 等键：字符串数组或逗号分隔字符串），清洗去重，上限 12 个。 */
+function fqLegadoRawTags(rawRec: Record<string, Object> | null): string[] {
+  const tags: string[] = [];
+  if (rawRec === null) {
+    return tags;
+  }
+  const seen: Set<string> = new Set<string>();
+  for (const key of FQ_LEGADO_TAG_KEYS) {
+    const raw: Object | undefined = rawRec[key];
+    if (raw === undefined) {
+      continue;
+    }
+    const rows: Object[] | null = fqAsArray(raw);
+    if (rows !== null) {
+      for (const row of rows) {
+        const text: string = typeof row === 'string' ? fqLegadoCleanText(row).trim()
+          : (typeof row === 'number' ? row.toString() : '');
+        if (text.length > 0 && text.length <= 20 && !seen.has(text)) {
+          seen.add(text);
+          tags.push(text);
+        }
+      }
+      continue;
+    }
+    if (typeof raw === 'string') {
+      const parts: string[] = raw.split(',');
+      for (const part of parts) {
+        const text: string = fqLegadoCleanText(part).trim();
+        if (text.length > 0 && text.length <= 20 && !seen.has(text)) {
+          seen.add(text);
+          tags.push(text);
+        }
+      }
+    }
+  }
+  return tags.length > 12 ? tags.slice(0, 12) : tags;
+}
+
 /** 目录里的一章（BookChapter）；rawJson 为原始记录串（正文请求上下文）。 */
 export class FqLegadoChapter {
   readonly title: string;
@@ -423,11 +464,48 @@ export function fqParseLegadoContent(payload: Record<string, Object>): string {
   return fqStr(data, 'content');
 }
 
+/** 书源书额外信息：从随行条目 JSON 的嵌套 rawJson 提取的源站字段
+ *  （条目 id、标签、评分、连载状态），供详情页作品 ID 行/标签药丸/评分卡/状态展示。 */
+export class FqLegadoRawExtras {
+  readonly bookId: string;
+  readonly tags: string[];
+  readonly score: number;
+  readonly creationStatus: number;
+
+  constructor(bookId: string, tags: string[], score: number, creationStatus: number) {
+    this.bookId = bookId;
+    this.tags = tags;
+    this.score = score;
+    this.creationStatus = creationStatus;
+  }
+}
+
+/** 书源条目随行 JSON（引擎 SearchBook 行，含嵌套 rawJson）→ 源站额外信息；
+ *  无嵌套原始条目（非 JSON 规则源）返回 null。 */
+export function fqLegadoRawExtrasOf(bookJson: string): FqLegadoRawExtras | null {
+  const rec: Record<string, Object> | null = bookJson.length > 0 ? fqParseObject(bookJson) : null;
+  if (rec === null) {
+    return null;
+  }
+  const rawRec: Record<string, Object> | null = fqParseObject(fqStr(rec, 'rawJson'));
+  if (rawRec === null) {
+    return null;
+  }
+  const kind: string = fqLegadoCleanText(fqStr(rec, 'kind'));
+  return new FqLegadoRawExtras(
+    fqFirstString(rawRec, ['id', 'bookId', 'book_id']),
+    fqLegadoRawTags(rawRec),
+    fqLegadoRawScore(rawRec),
+    fqLegadoRawStatus(rawRec, kind),
+  );
+}
+
 /** legado 书籍详情 → 统一详情页 FqBookDetail（书源书走番茄详情壳）：
- *  kind 按逗号拆分类目标签（首项作主分类），无评分/在读人数（数据卡隐藏）。 */
-export function fqLegadoBookToDetail(book: FqLegadoBook): FqBookDetail {
-  const tags: string[] = [];
-  if (book.kind.length > 0) {
+ *  额外信息（随行条目 JSON 提取）优先：作品 ID/评分/状态直接采用，标签优先源站原始
+ *  标签（ptags 等），无则按 kind 逗号拆分类目标签（首项作主分类）。 */
+export function fqLegadoBookToDetail(book: FqLegadoBook, extras: FqLegadoRawExtras | null): FqBookDetail {
+  let tags: string[] = extras !== null ? extras.tags : [];
+  if (tags.length === 0 && book.kind.length > 0) {
     const parts: string[] = book.kind.split(',');
     for (const part of parts) {
       const tag: string = part.trim();
@@ -436,8 +514,13 @@ export function fqLegadoBookToDetail(book: FqLegadoBook): FqBookDetail {
       }
     }
   }
-  return new FqBookDetail('', book.name, book.author, book.intro, book.coverUrl,
-    tags.length > 0 ? tags[0] : '', -1, 0, 0, '', '', tags, false, '', '', '', '');
+  const scoreText: string = extras !== null && extras.score > 0 ? extras.score.toFixed(1) : '';
+  const creationStatus: number = extras !== null ? extras.creationStatus : -1;
+  return new FqBookDetail(
+    extras !== null ? extras.bookId : '',
+    book.name, book.author, book.intro, book.coverUrl,
+    tags.length > 0 ? tags[0] : '',
+    creationStatus, 0, 0, '', scoreText, tags, false, '', '', '', '');
 }
 
 /** legado 目录章节 → 统一目录 FqChapter（itemId 用章节地址；阅读接入后作正文定位键）。 */

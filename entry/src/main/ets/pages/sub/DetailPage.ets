@@ -36,7 +36,8 @@ import { DialogManager } from '../../utils/DialogUtils';
 import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
-import { FqLegadoBook, FqLegadoToc, fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters } from '../../model/FqLegadoModels';
+import { FqLegadoBook, FqLegadoToc, FqLegadoRawExtras, fqLegadoRawExtrasOf,
+  fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters } from '../../model/FqLegadoModels';
 import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
@@ -269,6 +270,12 @@ export struct DetailPage {
             if (this.legadoMode) {
               ListItem(){
                 this.SourceRow()
+              }
+              // 源站条目带 id（如七猫 id 字段）时展示作品 ID 行（点击复制），无则仅来源行
+              if (this.detail.bookId.length > 0) {
+                ListItem(){
+                  this.IdRow()
+                }
               }
             } else {
               ListItem(){
@@ -624,7 +631,7 @@ export struct DetailPage {
     .onClick(() => this.copyId())
   }
 
-  /** 书源书来源行：标注来源书源名（书源书无作品 ID，替换作品 ID 行）。 */
+  /** 书源书来源行：标注来源书源名（源站条目带 id 时另配作品 ID 行）。 */
   @Builder
   private SourceRow() {
     Row({ space: 8 }) {
@@ -1669,7 +1676,9 @@ export struct DetailPage {
       }
       this.legadoBookRawJson = book.rawJson;
       this.legadoReaderCtx = new FqLegadoReaderContext(entry.sourceJson, book.rawJson);
-      this.detail = fqLegadoBookToDetail(book);
+      // 随行条目 JSON（搜索/书架）嵌套 rawJson 里有源站字段：id/标签/评分/连载状态
+      const extras: FqLegadoRawExtras | null = fqLegadoRawExtrasOf(this.legadoBookJson);
+      this.detail = fqLegadoBookToDetail(book, extras);
       this.refreshShelfState();
       let chapters: FqChapter[] = [];
       try {
