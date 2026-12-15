@@ -434,7 +434,8 @@ export struct DetailPage {
     .onClick(() => this.openAuthor())
   }
 
-  /** 打开作者主页；书旗/七猫来源走作者名搜索聚合主页；书源书跳回搜索页用书源聚合搜该作者；
+  /** 打开作者主页；书旗/七猫来源走作者名搜索聚合主页；书源书覆盖进入搜索页
+   *  用书源聚合搜该作者（详情页常经搜索/书架覆盖进入，push 会层层叠页）；
    *  无作者 ID（漫画/漫剧 1_ 前缀等）时不响应。 */
   private openAuthor(): void {
     if (this.legadoMode) {
@@ -444,7 +445,7 @@ export struct DetailPage {
       }
       SearchNavParams.initialKeyword = author;
       SearchNavParams.initialSourceKind = 'legado';
-      NavPathUtils.push(ROUTE_SEARCH);
+      NavPathUtils.replace(ROUTE_SEARCH);
       return;
     }
     if (this.shuqiMode) {

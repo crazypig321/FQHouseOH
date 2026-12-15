@@ -15,9 +15,6 @@ import { fileIo } from '@kit.CoreFileKit';
 import { fqAsArray, fqAsInt, fqAsRecord, fqBool, fqStr, fqParseObject } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 
-/** 书源条数上限（对齐书旗/七猫第三方源体量，防超大书源包拖垮启动加载）。 */
-export const FQ_LEGADO_MAX_SOURCES: number = 200;
-
 /** 书源条目：展示元信息 + 原始 JSON（sourceJson 请求时随行回传后端）。 */
 export class FqLegadoSourceEntry {
   public sourceUrl: string = '';
@@ -85,7 +82,7 @@ export class FqLegadoSourcesStore {
     this.load();
   }
 
-  /** 全部书源（展示序：按名称排序，稳定不重排）。 */
+  /** 全部书源（入库序；页面侧自行过滤与排序）。 */
   public all(): FqLegadoSourceEntry[] {
     return this.entries;
   }
@@ -159,9 +156,6 @@ export class FqLegadoSourcesStore {
         existing.group = group;
         continue;
       }
-      if (this.entries.length >= FQ_LEGADO_MAX_SOURCES) {
-        break;
-      }
       const entry: FqLegadoSourceEntry = new FqLegadoSourceEntry();
       entry.sourceUrl = sourceUrl;
       entry.name = name.length > 0 ? name : sourceUrl;
@@ -221,9 +215,6 @@ export class FqLegadoSourcesStore {
         existing.name = fqStr(rec, 'name');
         existing.group = fqStr(rec, 'group');
         continue;
-      }
-      if (this.entries.length >= FQ_LEGADO_MAX_SOURCES) {
-        break;
       }
       const entry: FqLegadoSourceEntry | null = FqLegadoSourceEntry.fromRecord(rec);
       if (entry === null) {

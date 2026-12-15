@@ -28,7 +28,7 @@ import { FqTtsEngineStore } from './FqTtsEngineStore';
 import { FqVoiceAiConfig, FqVoiceCast, FqVoiceCastStore, FQ_VOICE_AI_URL_MAX,
   FQ_VOICE_AI_KEY_MAX, FQ_VOICE_AI_MODEL_MAX, FQ_VOICE_CAST_MAX, FQ_VOICE_ID_MAX,
   FQ_VOICE_NAME_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_POOL_MAX } from './FqVoiceCast';
-import { FqLegadoSourceEntry, FQ_LEGADO_MAX_SOURCES, fqLegadoSources } from './FqLegadoSources';
+import { FqLegadoSourceEntry, fqLegadoSources } from './FqLegadoSources';
 import { FqLegadoShelfRecord, FQ_LEGADO_MAX_SHELF_BOOKS, fqLegadoShelf } from './FqLegadoShelf';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
@@ -2114,9 +2114,6 @@ export class FqLibraryBackup {
     let legadoSources: FqLegadoSourceEntry[] | null = null;
     if (root['legadoSources'] !== undefined) {
       const sourceRecs: Object[] = fqBackupCheckList(root['legadoSources']);
-      if (sourceRecs.length > FQ_LEGADO_MAX_SOURCES) {
-        throw new Error('备份 Legado 书源数量超限');
-      }
       const sources: FqLegadoSourceEntry[] = [];
       const seenSourceUrls: Set<string> = new Set<string>();
       for (const value of sourceRecs) {
