@@ -1,0 +1,369 @@
+/**
+ * Legado 书源引擎的模型与解析（对齐 rust/src/endpoints/legado + crates/fq_legado）。
+ * 后端 /api/v1/legado/* 已把引擎结果序列化成 camelCase 稳定形状（serde rename_all），
+ * 这里只做类型包装，不再重做字段兜底。
+ */
+
+import { fqAsArray, fqAsInt, fqAsRecord, fqBool, fqStr } from '../core/FqJson';
+import { FqBookDetail, FqChapter } from './FqModels';
+
+/** 常用 HTML 命名实体（书源抓取文本常残留未解码实体；lrm/rlm/zwj/zwnj 等控制类置空）。 */
+const FQ_LEGADO_HTML_ENTITIES: Record<string, string> = {
+  'nbsp': ' ',
+  'ensp': ' ',
+  'emsp': ' ',
+  'amp': '&',
+  'lt': '<',
+  'gt': '>',
+  'quot': '"',
+  'apos': "'",
+  'hellip': '…',
+  'mdash': '—',
+  'ndash': '–',
+  'middot': '·',
+  'bull': '•',
+  'times': '×',
+  'ldquo': '\u201C',
+  'rdquo': '\u201D',
+  'lsquo': '\u2018',
+  'rsquo': '\u2019',
+  'lrm': '',
+  'rlm': '',
+  'zwnj': '',
+  'zwj': '',
+};
+
+/** 已知命名实体集合（区分「映射为空」与「未知实体原样保留」）。 */
+const FQ_LEGADO_KNOWN_ENTITIES: Set<string> = new Set<string>([
+  'nbsp', 'ensp', 'emsp', 'amp', 'lt', 'gt', 'quot', 'apos', 'hellip', 'mdash',
+  'ndash', 'middot', 'bull', 'times', 'ldquo', 'rdquo', 'lsquo', 'rsquo',
+  'lrm', 'rlm', 'zwnj', 'zwj',
+]);
+
+/** HTML 实体（命名 / 十进制 / 十六进制）。 */
+const FQ_LEGADO_ENTITY_RE: RegExp = /&(#[0-9]+|#x[0-9A-Fa-f]+|[a-zA-Z][a-zA-Z0-9]*);/g;
+
+/** 零宽 / 双向控制字符（含已解码的 \u200E 等）。 */
+const FQ_LEGADO_CTRL_RE: RegExp = /[\u200B-\u200F\u202A-\u202E\u2060\uFEFF]/g;
+
+/** Unicode 码点 → 字符（含增补平面代理对；非法码点返回空串）。 */
+function fqLegadoCodePoint(code: number): string {
+  if (Number.isNaN(code) || code <= 0 || code > 0x10FFFF) {
+    return '';
+  }
+  if (code <= 0xFFFF) {
+    return String.fromCharCode(code);
+  }
+  const offset: number = code - 0x10000;
+  return String.fromCharCode(Math.floor(offset / 0x400) + 0xD800, (offset % 0x400) + 0xDC00);
+}
+
+/** 书源抓取文本清洗：块级标签转换行、剥离其余 HTML 标签、解码 HTML 实体（&nbsp;/&lrm; 等，
+ *  命名/十进制/十六进制）、去零宽与双向控制字符、逐行去首尾空白并压缩连续空行。
+ *  只清符号，文字内容（含「更新时间：2024-08-28 22:04」等元信息）原样保留。 */
+export function fqLegadoCleanText(raw: string): string {
+  if (raw.length === 0) {
+    return '';
+  }
+  let text: string = raw.replace(/<br\s*\/?>/gi, '\n')
+    .replace(/<\/(p|div|h[1-6]|li|tr|blockquote)>/gi, '\n')
+    .replace(/<[^>]*>/g, '');
+  text = text.replace(FQ_LEGADO_ENTITY_RE, (entity: string, body: string): string => {
+    if (body.startsWith('#x') || body.startsWith('#X')) {
+      return fqLegadoCodePoint(parseInt(body.substring(2), 16));
+    }
+    if (body.startsWith('#')) {
+      return fqLegadoCodePoint(parseInt(body.substring(1), 10));
+    }
+    if (FQ_LEGADO_KNOWN_ENTITIES.has(body)) {
+      return FQ_LEGADO_HTML_ENTITIES[body];
+    }
+    return entity;
+  });
+  text = text.replace(/\u00A0/g, ' ').replace(FQ_LEGADO_CTRL_RE, '');
+  return fqLegadoJoinLines(text);
+}
+
+/** 逐行去首尾空白、压缩连续空行、去首尾空行。 */
+function fqLegadoJoinLines(text: string): string {
+  const kept: string[] = [];
+  for (const line of text.split('\n')) {
+    const trimmed: string = line.trim();
+    if (trimmed.length === 0) {
+      if (kept.length > 0) {
+        kept.push('');
+      }
+      continue;
+    }
+    kept.push(trimmed);
+  }
+  while (kept.length > 0 && kept[kept.length - 1].length === 0) {
+    kept.pop();
+  }
+  return kept.join('\n');
+}
+
+/** 搜索/发现结果条目（SearchBook）；rawJson 为后端返回的原始记录串（详情/目录请求上下文、书架收藏入库）。 */
+export class FqLegadoSearchBook {
+  readonly name: string;
+  readonly author: string;
+  readonly bookUrl: string;
+  readonly origin: string;
+  readonly coverUrl: string;
+  readonly intro: string;
+  readonly kind: string;
+  readonly lastChapter: string;
+  readonly updateTime: string;
+  readonly wordCount: string;
+  readonly rawJson: string;
+
+  constructor(name: string, author: string, bookUrl: string, origin: string,
+    coverUrl: string, intro: string, kind: string, lastChapter: string,
+    updateTime: string, wordCount: string, rawJson: string) {
+    this.name = name;
+    this.author = author;
+    this.bookUrl = bookUrl;
+    this.origin = origin;
+    this.coverUrl = coverUrl;
+    this.intro = intro;
+    this.kind = kind;
+    this.lastChapter = lastChapter;
+    this.updateTime = updateTime;
+    this.wordCount = wordCount;
+    this.rawJson = rawJson;
+  }
+}
+
+/** 目录里的一章（BookChapter）；rawJson 为原始记录串（正文请求上下文）。 */
+export class FqLegadoChapter {
+  readonly title: string;
+  readonly url: string;
+  readonly index: number;
+  readonly tag: string;
+  readonly isVip: boolean;
+  readonly isPay: boolean;
+  readonly isVolume: boolean;
+  readonly rawJson: string;
+
+  constructor(title: string, url: string, index: number, tag: string,
+    isVip: boolean, isPay: boolean, isVolume: boolean, rawJson: string) {
+    this.title = title;
+    this.url = url;
+    this.index = index;
+    this.tag = tag;
+    this.isVip = isVip;
+    this.isPay = isPay;
+    this.isVolume = isVolume;
+    this.rawJson = rawJson;
+  }
+}
+
+/** 目录响应（{chapters:[...]}）。 */
+export class FqLegadoToc {
+  readonly chapters: FqLegadoChapter[];
+
+  constructor(chapters: FqLegadoChapter[]) {
+    this.chapters = chapters;
+  }
+}
+
+/** 书籍详情（Book，字段按需取用）；rawJson 为后端返回的原始记录串（目录/正文请求上下文）。 */
+export class FqLegadoBook {
+  readonly name: string;
+  readonly author: string;
+  readonly bookUrl: string;
+  readonly origin: string;
+  readonly coverUrl: string;
+  readonly tocUrl: string;
+  readonly intro: string;
+  readonly kind: string;
+  readonly lastChapter: string;
+  readonly wordCount: string;
+  readonly updateTime: string;
+  readonly rawJson: string;
+
+  constructor(name: string, author: string, bookUrl: string, origin: string,
+    coverUrl: string, tocUrl: string, intro: string, kind: string,
+    lastChapter: string, wordCount: string, updateTime: string, rawJson: string) {
+    this.name = name;
+    this.author = author;
+    this.bookUrl = bookUrl;
+    this.origin = origin;
+    this.coverUrl = coverUrl;
+    this.tocUrl = tocUrl;
+    this.intro = intro;
+    this.kind = kind;
+    this.lastChapter = lastChapter;
+    this.wordCount = wordCount;
+    this.updateTime = updateTime;
+    this.rawJson = rawJson;
+  }
+}
+
+/** 发现页分类项（ExploreKind：title/url/type/action/chars/default/viewName/style）。 */
+export class FqLegadoExploreKind {
+  readonly title: string;
+  readonly url: string;
+  readonly kindType: string;
+  readonly action: string;
+  /** JSON 键 default（保留字，属性名用 defaultFlag）。 */
+  readonly defaultFlag: string;
+  readonly viewName: string;
+
+  constructor(title: string, url: string, kindType: string, action: string,
+    defaultFlag: string, viewName: string) {
+    this.title = title;
+    this.url = url;
+    this.kindType = kindType;
+    this.action = action;
+    this.defaultFlag = defaultFlag;
+    this.viewName = viewName;
+  }
+}
+
+/** 搜索/发现响应（data = SearchBook[]）→ 条目列表；缺失返回空列表。 */
+export function fqParseLegadoSearchBooks(payload: Record<string, Object>): FqLegadoSearchBook[] {
+  const books: FqLegadoSearchBook[] = [];
+  const rows: Object[] | null = fqAsArray(payload['data']);
+  if (rows === null) {
+    return books;
+  }
+  for (const row of rows) {
+    const rec: Record<string, Object> | null = fqAsRecord(row);
+    if (rec === null) {
+      continue;
+    }
+    const book: FqLegadoSearchBook = new FqLegadoSearchBook(
+      fqStr(rec, 'name'),
+      fqStr(rec, 'author'),
+      fqStr(rec, 'bookUrl'),
+      fqStr(rec, 'origin'),
+      fqStr(rec, 'coverUrl'),
+      fqLegadoCleanText(fqStr(rec, 'intro')),
+      fqLegadoCleanText(fqStr(rec, 'kind')),
+      fqLegadoCleanText(fqStr(rec, 'lastChapter')),
+      fqStr(rec, 'updateTime'),
+      fqStr(rec, 'wordCount'),
+      JSON.stringify(rec),
+    );
+    if (book.bookUrl.length === 0) {
+      continue;
+    }
+    books.push(book);
+  }
+  return books;
+}
+
+/** 书籍详情响应（data = Book）→ FqLegadoBook；data 缺失返回空占位。 */
+export function fqParseLegadoBook(payload: Record<string, Object>): FqLegadoBook {
+  const data: Record<string, Object> | null = fqAsRecord(payload['data']);
+  if (data === null) {
+    return new FqLegadoBook('', '', '', '', '', '', '', '', '', '', '', '');
+  }
+  return new FqLegadoBook(
+    fqStr(data, 'name'),
+    fqStr(data, 'author'),
+    fqStr(data, 'bookUrl'),
+    fqStr(data, 'origin'),
+    fqStr(data, 'coverUrl'),
+    fqStr(data, 'tocUrl'),
+    fqLegadoCleanText(fqStr(data, 'intro')),
+    fqLegadoCleanText(fqStr(data, 'kind')),
+    fqLegadoCleanText(fqStr(data, 'latestChapterTitle')),
+    fqStr(data, 'wordCount'),
+    fqStr(data, 'updateTime'),
+    JSON.stringify(data),
+  );
+}
+
+/** 目录响应（data = {chapters:[...]}）→ FqLegadoToc；data 缺失返回空目录。 */
+export function fqParseLegadoToc(payload: Record<string, Object>): FqLegadoToc {
+  const chapters: FqLegadoChapter[] = [];
+  const data: Record<string, Object> | null = fqAsRecord(payload['data']);
+  if (data === null) {
+    return new FqLegadoToc(chapters);
+  }
+  const rows: Object[] | null = fqAsArray(data['chapters']);
+  if (rows !== null) {
+    for (const row of rows) {
+      const rec: Record<string, Object> | null = fqAsRecord(row);
+      if (rec === null) {
+        continue;
+      }
+      const url: string = fqStr(rec, 'url');
+      if (url.length === 0) {
+        continue;
+      }
+      chapters.push(new FqLegadoChapter(
+        fqLegadoCleanText(fqStr(rec, 'title')),
+        url,
+        fqAsInt(rec['index'], 0),
+        fqStr(rec, 'tag'),
+        fqBool(rec, 'isVip'),
+        fqBool(rec, 'isPay'),
+        fqBool(rec, 'isVolume'),
+        JSON.stringify(rec),
+      ));
+    }
+  }
+  return new FqLegadoToc(chapters);
+}
+
+/** 发现页分类响应（data = ExploreKind[]）→ 分类列表；缺失返回空列表。 */
+export function fqParseLegadoExploreKinds(payload: Record<string, Object>): FqLegadoExploreKind[] {
+  const kinds: FqLegadoExploreKind[] = [];
+  const rows: Object[] | null = fqAsArray(payload['data']);
+  if (rows === null) {
+    return kinds;
+  }
+  for (const row of rows) {
+    const rec: Record<string, Object> | null = fqAsRecord(row);
+    if (rec === null) {
+      continue;
+    }
+    kinds.push(new FqLegadoExploreKind(
+      fqStr(rec, 'title'),
+      fqStr(rec, 'url'),
+      fqStr(rec, 'type'),
+      fqStr(rec, 'action'),
+      fqStr(rec, 'default'),
+      fqStr(rec, 'viewName'),
+    ));
+  }
+  return kinds;
+}
+
+/** 正文响应（data = {content:string}）→ 章节文本；缺失返回空串（调用方按空章报错）。 */
+export function fqParseLegadoContent(payload: Record<string, Object>): string {
+  const data: Record<string, Object> | null = fqAsRecord(payload['data']);
+  if (data === null) {
+    return '';
+  }
+  return fqStr(data, 'content');
+}
+
+/** legado 书籍详情 → 统一详情页 FqBookDetail（书源书走番茄详情壳）：
+ *  kind 按逗号拆分类目标签（首项作主分类），无评分/在读人数（数据卡隐藏）。 */
+export function fqLegadoBookToDetail(book: FqLegadoBook): FqBookDetail {
+  const tags: string[] = [];
+  if (book.kind.length > 0) {
+    const parts: string[] = book.kind.split(',');
+    for (const part of parts) {
+      const tag: string = part.trim();
+      if (tag.length > 0) {
+        tags.push(tag);
+      }
+    }
+  }
+  return new FqBookDetail('', book.name, book.author, book.intro, book.coverUrl,
+    tags.length > 0 ? tags[0] : '', -1, 0, 0, '', '', tags, false, '', '', '', '');
+}
+
+/** legado 目录章节 → 统一目录 FqChapter（itemId 用章节地址；阅读接入后作正文定位键）。 */
+export function fqLegadoChaptersToReaderChapters(chapters: FqLegadoChapter[]): FqChapter[] {
+  const rows: FqChapter[] = [];
+  for (const chapter of chapters) {
+    rows.push(new FqChapter(chapter.url, chapter.title));
+  }
+  return rows;
+}

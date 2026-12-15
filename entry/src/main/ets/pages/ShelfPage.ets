@@ -6,7 +6,7 @@
  * 批量多选以 appState.isBatchMode 为单一数据源（Index 返回手势退出多选、主 TabBar 显隐共享）。
  */
 
-import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, ROUTE_LEGADO_BOOK, LegadoBookNavParams, DetailNavParams, fqPushBookOrDetail, ReaderNavParams } from '../model/FqNavModels';
+import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, DetailNavParams, fqPushBookOrDetail, ReaderNavParams } from '../model/FqNavModels';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { CommonSearch, CommonBlur } from '../view/CommonCom';
 import { CommonSheet, FqSheetOptions } from '../view/sheet/CommonSheet';
@@ -2469,7 +2469,8 @@ export struct ShelfPage {
       NavPathUtils.push(ROUTE_READER2);
       return;
     }
-    // Legado 书源书（legado: 前缀 id）：进书源书详情页（记录缺失 = 数据异常，容错移出书架）
+    // Legado 书源书（legado: 前缀 id）：进统一详情页（书源链路，详情页按记录回填上下文；
+    // 记录缺失 = 数据异常，容错移出书架）
     if (fqIsLegadoShelfId(row.id)) {
       const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(row.id);
       if (record === null) {
@@ -2478,11 +2479,12 @@ export struct ShelfPage {
         this.refreshData();
         return;
       }
-      LegadoBookNavParams.sourceUrl = row.id;
-      LegadoBookNavParams.bookJson = record.bookJson;
-      LegadoBookNavParams.title = row.title;
-      LegadoBookNavParams.cover = row.cover;
-      NavPathUtils.push(ROUTE_LEGADO_BOOK);
+      DetailNavParams.id = row.id;
+      DetailNavParams.kind = 'book';
+      DetailNavParams.title = row.title;
+      DetailNavParams.cover = row.cover;
+      DetailNavParams.legado = true;
+      NavPathUtils.push(ROUTE_DETAIL);
       return;
     }
     // 书旗来源（shuqi: 前缀 id）：「点击书籍直接进入阅读」生效时直达阅读页

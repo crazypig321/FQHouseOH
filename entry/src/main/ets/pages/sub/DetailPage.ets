@@ -33,9 +33,12 @@ import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
 import { DialogManager } from '../../utils/DialogUtils';
-import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_READER2 } from '../../model/FqNavModels';
+import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
+import { FqLegadoBook, FqLegadoToc, fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters } from '../../model/FqLegadoModels';
+import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
+import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav } from '../../view/CommonNav';
 import { CommonLoading } from '../../view/CommonCom';
@@ -65,6 +68,9 @@ const FQ_SHUQI_CACHE_KIND: string = 'shuqi_book';
 
 /** 七猫详情缓存虚拟 kind：与番茄 book 缓存隔离（七猫 bookId 纯数字，可能与番茄撞号）。 */
 const FQ_QIMAO_CACHE_KIND: string = 'qimao_book';
+
+/** 书源书详情缓存虚拟 kind：与番茄 book 缓存隔离（itemId 为 legado:{hash} 书架 id）。 */
+const FQ_LEGADO_CACHE_KIND: string = 'legado_book';
 
 @ComponentV2
 export struct DetailPage {
@@ -98,6 +104,15 @@ export struct DetailPage {
    *  详情缓存以虚拟 kind qimao_book 持久化（防纯数字 bookId 与番茄撞号），
    *  书架/浏览历史用 qimao: 前缀 id 照常写入。 */
   private qimaoMode: boolean = false;
+  /** Legado 书源来源（书源聚合搜索/单书源页/书架入口共用）：详情/目录走书源端点，
+   *  旁路书评；itemId 即 legado:{hash} 书架 id，详情缓存以虚拟 kind legado_book 持久化。 */
+  private legadoMode: boolean = false;
+  private legadoSourceUrl: string = '';
+  private legadoBookJson: string = '';
+  /** 详情返回的 Book 原始 JSON（加入书架记录用，字段最全）。 */
+  private legadoBookRawJson: string = '';
+  /** 来源书源名（来源行展示）。 */
+  private legadoSourceName: string = '';
   private loadToken: number = 0;
   private scroller: Scroller = new Scroller();
   /** 剧评游标（/api/v1/series/{id}/comments 不透明续拉串；重开由加载器重置）。 */
@@ -114,9 +129,37 @@ export struct DetailPage {
     DetailNavParams.shuqi = false;
     this.qimaoMode = DetailNavParams.qimao;
     DetailNavParams.qimao = false;
+    this.legadoMode = DetailNavParams.legado;
+    DetailNavParams.legado = false;
+    this.legadoSourceUrl = DetailNavParams.legadoSourceUrl;
+    DetailNavParams.legadoSourceUrl = '';
+    this.legadoBookJson = DetailNavParams.legadoBookJson;
+    DetailNavParams.legadoBookJson = '';
     this.headerTitle = this.shuqiMode ? '书旗小说详情'
-      : this.qimaoMode ? '七猫小说详情' : `${fqKindLabel(this.itemKind)}详情`;
+      : this.qimaoMode ? '七猫小说详情'
+      : this.legadoMode ? '书源书详情' : `${fqKindLabel(this.itemKind)}详情`;
     this.stableTopInset = appState.topRect;
+    if (this.legadoMode) {
+      // 书架入口未随行带上下文：itemId 即 legado:{hash} 书架 id，按记录回填来源与搜索结果 JSON
+      if (this.legadoSourceUrl.length === 0 && fqIsLegadoShelfId(this.itemId)) {
+        const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(this.itemId);
+        if (record !== null) {
+          this.legadoSourceUrl = record.sourceUrl;
+          if (this.legadoBookJson.length === 0) {
+            this.legadoBookJson = record.bookJson;
+          }
+          if (this.itemCover.length === 0) {
+            this.itemCover = record.cover;
+          }
+        }
+      }
+      // 书源书无阅读/听书进度，不初始化进度 store；浏览历史不记录（点击无法还原书源上下文）
+      FqShelfStore.init(getContext(this));
+      fqDetailCacheInit(getContext(this));
+      this.refreshShelfState();
+      this.load();
+      return;
+    }
     if (this.shuqiMode) {
       // 书旗只读链路：书架/浏览历史照常（shuqi: 前缀 id 隔离命名空间）；
       // 详情缓存用虚拟 kind shuqi_book 持久化（防与番茄纯数字 bookId 撞号）
@@ -220,8 +263,14 @@ export struct DetailPage {
                 this.TagChips()
               }
             }
-            ListItem(){
-              this.IdRow()
+            if (this.legadoMode) {
+              ListItem(){
+                this.SourceRow()
+              }
+            } else {
+              ListItem(){
+                this.IdRow()
+              }
             }
             ListItem(){
               this.DirectoryRow()
@@ -367,12 +416,12 @@ export struct DetailPage {
           }
         }
         .alignItems(VerticalAlign.Center)
-        Text('查看作者主页和全部作品')
+        Text(this.legadoMode ? '点按用书源聚合搜索该作者' : '查看作者主页和全部作品')
           .fontSize(11.5)
           .fontColor($r('sys.color.font_tertiary'))
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .visibility(this.shuqiMode || this.qimaoMode || this.detail.authorId.length > 0 ? Visibility.Visible : Visibility.None)
+          .visibility(this.legadoMode || this.shuqiMode || this.qimaoMode || this.detail.authorId.length > 0 ? Visibility.Visible : Visibility.None)
       }
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
@@ -385,8 +434,19 @@ export struct DetailPage {
     .onClick(() => this.openAuthor())
   }
 
-  /** 打开作者主页；书旗/七猫来源走作者名搜索聚合主页；无作者 ID（漫画/漫剧 1_ 前缀等）时不响应。 */
+  /** 打开作者主页；书旗/七猫来源走作者名搜索聚合主页；书源书跳回搜索页用书源聚合搜该作者；
+   *  无作者 ID（漫画/漫剧 1_ 前缀等）时不响应。 */
   private openAuthor(): void {
+    if (this.legadoMode) {
+      const author: string = this.detail.author.trim();
+      if (author.length === 0) {
+        return;
+      }
+      SearchNavParams.initialKeyword = author;
+      SearchNavParams.initialSourceKind = 'legado';
+      NavPathUtils.push(ROUTE_SEARCH);
+      return;
+    }
     if (this.shuqiMode) {
       if (this.detail.author.length === 0) {
         return;
@@ -558,6 +618,30 @@ export struct DetailPage {
     .backgroundColor($r('sys.color.comp_background_primary'))
     .alignItems(VerticalAlign.Center)
     .onClick(() => this.copyId())
+  }
+
+  /** 书源书来源行：标注来源书源名（书源书无作品 ID，替换作品 ID 行）。 */
+  @Builder
+  private SourceRow() {
+    Row({ space: 8 }) {
+      SymbolGlyph($r('sys.symbol.scope'))
+        .fontSize(14)
+        .fontColor([$r('sys.color.icon_tertiary')])
+      Text('来源书源')
+        .fontSize(13)
+        .fontColor($r('sys.color.font_tertiary'))
+      Text(this.legadoSourceName.length > 0 ? this.legadoSourceName : '未知')
+        .fontSize(13)
+        .fontColor($r('sys.color.font_secondary'))
+        .layoutWeight(1)
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+    }
+    .width('100%')
+    .padding({ left: 14, right: 14, top: 14, bottom: 14 })
+    .borderRadius(14)
+    .backgroundColor($r('sys.color.comp_background_primary'))
+    .alignItems(VerticalAlign.Center)
   }
 
   /** 查看目录行：章节单元按 kind 区分 章/集/话。 */
@@ -990,8 +1074,12 @@ export struct DetailPage {
   }
 
   /** 目录点击按类型分流：小说/漫画 → 阅读页对应章；短剧/漫剧 → 播放页播对应集；
-   *  听书 → 听书页播对应章。 */
+   *  听书 → 听书页播对应章；书源书正文阅读后续版本接入，当前提示。 */
   private openCatalogChapter(index: number): void {
+    if (this.legadoMode) {
+      promptAction.showToast({ message: '书源书正文阅读即将上线，敬请期待', duration: 1500 });
+      return;
+    }
     if (this.itemKind === 'video' || this.itemKind === 'manju') {
       this.openPlayer(index);
       return;
@@ -1009,8 +1097,12 @@ export struct DetailPage {
   }
 
   /** 书架判定/切换统一使用的内容 ID（与听书页 fqAudioSession.bookId 一致）；
-   *  书旗/七猫来源分别加 shuqi: / qimao: 前缀隔离命名空间（bookId 纯数字，与番茄 id 可能撞号）。 */
+   *  书旗/七猫来源分别加 shuqi: / qimao: 前缀隔离命名空间（bookId 纯数字，与番茄 id 可能撞号）；
+   *  书源书 itemId 即 legado:{hash} 书架 id，原样使用。 */
   private shelfId(): string {
+    if (this.legadoMode) {
+      return this.itemId;
+    }
     if (this.shuqiMode) {
       return `shuqi:${this.itemId}`;
     }
@@ -1134,12 +1226,51 @@ export struct DetailPage {
   }
 
   private toggleShelf(): void {
+    if (this.legadoMode) {
+      this.toggleLegadoShelf();
+      return;
+    }
     FqShelfAdd.toggle(
       new FqShelfItem(this.shelfId(), this.itemKind, this.detail.title, this.detail.cover),
       (added: boolean): void => {
         this.inShelf = added;
         promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
       });
+  }
+
+  /** 书源书加架/移架：FqShelfStore 条目 + FqLegadoShelf 记录双写
+   *  （上限校验；移出确认弹窗；记录 JSON 以详情返回的 Book 为准，字段最全）。 */
+  private toggleLegadoShelf(): void {
+    const shelfId: string = this.shelfId();
+    if (shelfId.length === 0) {
+      return;
+    }
+    if (FqShelfStore.contains(shelfId)) {
+      DialogManager.ShowConfirm('移出书架', `确定将「${this.detail.title}」移出书架吗？`, '移出', (): void => {
+        FqShelfStore.removeByIds([shelfId]);
+        fqLegadoShelf().removeByIds([shelfId]);
+        this.inShelf = false;
+        promptAction.showToast({ message: '已移出书架', duration: 1500 });
+      });
+      return;
+    }
+    if (fqLegadoShelf().all().length >= FQ_LEGADO_MAX_SHELF_BOOKS
+      && fqLegadoShelf().byId(shelfId) === null) {
+      promptAction.showToast({
+        message: `书源书收藏已达上限（${FQ_LEGADO_MAX_SHELF_BOOKS}）`, duration: 1800 });
+      return;
+    }
+    const recordJson: string = this.legadoBookRawJson.length > 0
+      ? this.legadoBookRawJson : this.legadoBookJson;
+    const record: FqLegadoShelfRecord | null = fqLegadoShelf().add(this.legadoSourceUrl, recordJson);
+    if (record === null) {
+      promptAction.showToast({ message: '加入书架失败，请重试', duration: 1500 });
+      return;
+    }
+    FqShelfStore.addIfAbsent(new FqShelfItem(record.id, 'legado',
+      this.detail.title, this.detail.cover));
+    this.inShelf = true;
+    promptAction.showToast({ message: '已加入书架', duration: 1500 });
   }
 
   private comingSoon(feature: string): void {
@@ -1149,6 +1280,11 @@ export struct DetailPage {
   /** 底部操作栏：小说"阅读"进阅读器、"听书"/听书详情"收听"进听书页、
    *  短剧/漫剧"观看"进播放页；小说"下载"整本缓存，其余下载占位。 */
   private onReadBarAction(key: string): void {
+    // 书源书：正文阅读后续版本接入，当前操作统一提示
+    if (this.legadoMode) {
+      promptAction.showToast({ message: '书源书正文阅读即将上线，敬请期待', duration: 1500 });
+      return;
+    }
     // 书旗只读来源：阅读进只读阅读器，听书走离线朗读，下载整本缓存；其余功能toast提示
     if (this.shuqiMode) {
       if (key === '阅读') {
@@ -1467,6 +1603,73 @@ export struct DetailPage {
     }
   }
 
+  /** 书源书详情加载：详情 + 目录顺序拉取（目录失败不阻断详情，章节区为空，
+   *  可点标题栏刷新重试）；无书评/试读预览；成功回写详情缓存（legado_book 虚拟 kind）；
+   *  来源书源缺失/被删显式报错；silent：静默刷新，不展示 loading/错误，失败保持缓存画面。 */
+  private async loadLegado(silent: boolean): Promise<void> {
+    if (this.legadoSourceUrl.length === 0 || this.legadoBookJson.length === 0) {
+      if (!silent) {
+        this.errorMsg = '书源书记录缺失，请重新从书源搜索进入';
+        this.loadingState = false;
+      }
+      return;
+    }
+    const entry: FqLegadoSourceEntry | null = fqLegadoSources().bySourceUrl(this.legadoSourceUrl);
+    if (entry === null) {
+      if (!silent) {
+        this.errorMsg = '书源不存在或已删除';
+        this.loadingState = false;
+      }
+      return;
+    }
+    this.legadoSourceName = entry.name;
+    const token: number = ++this.loadToken;
+    if (!silent) {
+      this.loadingState = true;
+      this.errorMsg = '';
+    }
+    try {
+      await FqBackend.get().start(getContext(this));
+      const book: FqLegadoBook =
+        await FqBackend.get().legadoBookInfo(entry.sourceJson, this.legadoBookJson);
+      if (token !== this.loadToken) {
+        return;
+      }
+      this.legadoBookRawJson = book.rawJson;
+      this.detail = fqLegadoBookToDetail(book);
+      this.refreshShelfState();
+      let chapters: FqChapter[] = [];
+      try {
+        const toc: FqLegadoToc = await FqBackend.get().legadoToc(entry.sourceJson, book.rawJson);
+        if (token !== this.loadToken) {
+          return;
+        }
+        chapters = fqLegadoChaptersToReaderChapters(toc.chapters);
+      } catch (error) {
+        // 目录失败不阻断详情展示
+        chapters = [];
+      }
+      this.chapters = chapters;
+      this.previews = new Map<string, string>();
+      this.previewComments = [];
+      this.commentTotal = 0;
+      // 回写详情缓存：下次复进秒开
+      fqDetailCachePut(FQ_LEGADO_CACHE_KIND, this.itemId, new FqDetailCacheEntry(
+        this.detail, this.chapters, this.previews, [], 0));
+    } catch (error) {
+      if (token !== this.loadToken) {
+        return;
+      }
+      if (!silent) {
+        this.errorMsg = fqErrorMessage(error);
+      }
+    } finally {
+      if (token === this.loadToken && !silent) {
+        this.loadingState = false;
+      }
+    }
+  }
+
   /** 书旗详情加载（只读来源）：详情 + 目录顺序拉取，目录失败不阻断详情（章节区为空，
    *  可点标题栏刷新重试）；无书评/试读预览；成功回写详情缓存（shuqi_book 虚拟 kind），
    *  浏览历史照常记录（shuqi: 前缀 id）；silent：静默刷新，不展示 loading/错误，
@@ -1531,8 +1734,29 @@ export struct DetailPage {
   }
 
   /** force：绕过缓存重新拉取；silent：静默刷新（秒显缓存后后台拉新，
-   * 不展示 loading/错误，失败保持缓存画面）。书旗/七猫来源同款缓存秒开 + 静默刷新。 */
+   *  不展示 loading/错误，失败保持缓存画面）。书旗/七猫来源同款缓存秒开 + 静默刷新。 */
   private async load(force: boolean = false, silent: boolean = false): Promise<void> {
+    if (this.legadoMode) {
+      // 书源书详情缓存命中：五块状态回填秒开 + 后台静默刷新
+      // （legado_book 虚拟 kind 隔离，itemId 即 legado:{hash} 书架 id）
+      if (!force && !silent) {
+        const cached: FqDetailCacheEntry | null = fqDetailCacheGet(FQ_LEGADO_CACHE_KIND, this.itemId);
+        if (cached !== null) {
+          this.detail = cached.detail;
+          this.chapters = cached.chapters;
+          this.previews = cached.previews;
+          this.previewComments = cached.previewComments;
+          this.commentTotal = cached.commentTotal;
+          this.errorMsg = '';
+          this.loadingState = false;
+          this.refreshShelfState();
+          this.load(true, true);
+          return;
+        }
+      }
+      await this.loadLegado(silent);
+      return;
+    }
     if (this.shuqiMode) {
       // 书旗详情缓存命中：五块状态回填秒开 + 后台静默刷新
       // （shuqi_book 虚拟 kind 隔离，防纯数字 bookId 与番茄撞号）

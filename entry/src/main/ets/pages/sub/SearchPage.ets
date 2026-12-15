@@ -7,9 +7,13 @@
 
 import { preferences } from '@kit.ArkData';
 import { LengthMetrics } from '@kit.ArkUI';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqHotSearchEntry, FqMediaItem, FqSearchTab } from '../../model/FqModels';
+import { FqLegadoSearchBook } from '../../model/FqLegadoModels';
+import { fqLegadoSources, FqLegadoSourceEntry } from '../../core/FqLegadoSources';
+import { fqLegadoShelfId } from '../../core/FqLegadoShelf';
 import { fqMediaIdFromSearch } from '../../core/FqParser';
 import { FqMediaDataSource } from '../../core/FqMediaDataSource';
 import { FqItemCard } from '../../view/FqItemCard';
@@ -63,10 +67,20 @@ const FQ_SCORE_SORT_MAX_ITEMS: number = 300;
 /** 「来源」菜单锚点 id（对齐书架页更多菜单模式）。 */
 const FQ_SEARCH_SOURCE_ANCHOR_ID: string = 'search_source_anchor';
 
-/** 搜索来源常量（sourceKind 取值）：番茄 / 书旗 / 七猫。 */
+/** 搜索来源常量（sourceKind 取值）：番茄 / 书旗 / 七猫 / 书源聚合。 */
 const FQ_SOURCE_FANQIE: string = 'fanqie';
 const FQ_SOURCE_SHUQI: string = 'shuqi';
 const FQ_SOURCE_QIMAO: string = 'qimao';
+const FQ_SOURCE_LEGADO: string = 'legado';
+
+/** 书源聚合搜索单轮并发上限（防几十个书源同时打满后端与网络）。 */
+const FQ_LEGADO_SEARCH_CONCURRENCY: number = 4;
+
+/** 书源聚合搜索：单源当轮结果（entry 与 books 配对，供轮询交错合并）。 */
+interface FqLegadoSourceBatch {
+  readonly entry: FqLegadoSourceEntry;
+  readonly books: FqLegadoSearchBook[];
+}
 
 @ComponentV2
 export struct SearchPage {
@@ -82,7 +96,7 @@ export struct SearchPage {
   @Local hotEntries: FqHotSearchEntry[] = [];
   /** ID 精确查找模式（fqapp _idQuery）：非空表示按作品 ID 查找。 */
   @Local idQuery: string = '';
-  /** 搜索来源：fanqie 番茄 / shuqi 书旗 / qimao 七猫（只读第三方源）。 */
+  /** 搜索来源：fanqie 番茄 / shuqi 书旗 / qimao 七猫 / legado 书源聚合（只读第三方源）。 */
   @Local sourceKind: string = FQ_SOURCE_FANQIE;
   /** 完结状态筛选下标（FQ_STATUS_FILTER_LABELS；fqapp 评分筛选的新增姊妹筛选项）。 */
   @Local statusFilterIndex: number = 0;
@@ -99,6 +113,11 @@ export struct SearchPage {
   private nextOffset: number = 0;
   /** 七猫下一页游标（上游 meta.next_page；0 = 没有下一页）。 */
   private qimaoNextPage: number = 0;
+  /** 书源聚合搜索状态：当前页码 / 参与源快照 / 当页空结果源（枯竭）/ 结果上下文（点击进详情用）。 */
+  private legadoPage: number = 1;
+  private legadoSourceEntries: FqLegadoSourceEntry[] = [];
+  private legadoExhausted: Set<string> = new Set<string>();
+  private legadoBooksById: Map<string, FqLegadoSearchBook> = new Map<string, FqLegadoSearchBook>();
   private seen: Set<string> = new Set<string>();
   private loadToken: number = 0;
   /** 高分排序链式拉取进行中（防重入；切筛选/分类/来源时每轮重校验自然中断）。 */
@@ -109,6 +128,17 @@ export struct SearchPage {
   private titleBarOp: TitleBarContentOptions = titleBarOf('搜索');
 
   aboutToAppear(): void {
+    // 书源书详情「搜索作者」等入口带入的初始来源/关键词（需在标题栏菜单构建前生效；消费后复位）
+    if (SearchNavParams.initialSourceKind === FQ_SOURCE_LEGADO
+      && this.enabledLegadoSources().length > 0) {
+      this.fanqieCategoryIndex = this.categoryIndex;
+      this.scoreFilterIndex = 0;
+      this.sourceKind = FQ_SOURCE_LEGADO;
+      this.categoryIndex = 0;
+    }
+    const initialKeyword: string = SearchNavParams.initialKeyword.trim();
+    SearchNavParams.initialSourceKind = '';
+    SearchNavParams.initialKeyword = '';
     this.titleBarOp = titleBarOf('搜索', undefined, this.sourceMenus(), {
       builder: (): void => {
         this.SearchBar();
@@ -121,7 +151,12 @@ export struct SearchPage {
       this.categoryIndex = SearchNavParams.initialCategoryIndex;
     }
     SearchNavParams.initialCategoryIndex = -1;
-    this.initHistory();
+    this.initHistory().then((): void => {
+      if (initialKeyword.length > 0) {
+        this.keyword = initialKeyword;
+        this.submit();
+      }
+    });
     this.loadHotSearch();
   }
 
@@ -454,7 +489,7 @@ export struct SearchPage {
     return [menu];
   }
 
-  /** 搜索来源菜单（书架页 FqMenu 模式）：番茄/书旗/七猫三档，当前档尾勾标识。 */
+  /** 搜索来源菜单（书架页 FqMenu 模式）：番茄/书旗/七猫/书源聚合，当前档尾勾标识。 */
   private openSourceMenu(): void {
     const items: Array<FqMenuItem> = [];
 
@@ -484,6 +519,15 @@ export struct SearchPage {
       this.selectSource(FQ_SOURCE_QIMAO);
     };
     items.push(qimaoItem);
+
+    const legadoItem = new FqMenuItem();
+    legadoItem.label = '书源聚合';
+    legadoItem.endIcon = this.sourceKind === FQ_SOURCE_LEGADO ? $r('sys.symbol.checkmark') : '';
+    legadoItem.onAction = (): void => {
+      FqMenu.dismiss();
+      this.selectSource(FQ_SOURCE_LEGADO);
+    };
+    items.push(legadoItem);
 
     FqMenu.open(this.getUIContext(), FQ_SEARCH_SOURCE_ANCHOR_ID, items);
   }
@@ -628,6 +672,14 @@ export struct SearchPage {
     if (source === this.sourceKind) {
       return;
     }
+    // 书源聚合：无启用书源时不切入（引导先去书源管理页导入）
+    if (source === FQ_SOURCE_LEGADO && this.enabledLegadoSources().length === 0) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '暂无启用的书源，请先在「设置 · 服务 · Legado 书源」导入',
+        duration: 2200,
+      });
+      return;
+    }
     if (source !== FQ_SOURCE_FANQIE) {
       this.fanqieCategoryIndex = this.categoryIndex;
       // 第三方源无评分：高分 Select 隐藏，选项同步回「评分」，避免隐形过滤清空结果
@@ -646,6 +698,8 @@ export struct SearchPage {
       this.loadShuqi();
     } else if (source === FQ_SOURCE_QIMAO) {
       this.loadQimao(true);
+    } else if (source === FQ_SOURCE_LEGADO) {
+      this.loadLegado(true);
     } else {
       this.load();
     }
@@ -659,6 +713,10 @@ export struct SearchPage {
     this.seen.clear();
     this.nextOffset = 0;
     this.qimaoNextPage = 0;
+    this.legadoPage = 1;
+    this.legadoSourceEntries = [];
+    this.legadoExhausted.clear();
+    this.legadoBooksById.clear();
     this.hasMore = false;
     this.loadToken += 1;
   }
@@ -768,6 +826,8 @@ export struct SearchPage {
       this.loadShuqi();
     } else if (this.sourceKind === FQ_SOURCE_QIMAO) {
       this.loadQimao(true);
+    } else if (this.sourceKind === FQ_SOURCE_LEGADO) {
+      this.loadLegado(true);
     } else {
       this.load();
     }
@@ -783,6 +843,8 @@ export struct SearchPage {
       this.loadShuqi();
     } else if (this.sourceKind === FQ_SOURCE_QIMAO) {
       this.loadQimao(true);
+    } else if (this.sourceKind === FQ_SOURCE_LEGADO) {
+      this.loadLegado(true);
     } else {
       this.load();
     }
@@ -986,12 +1048,146 @@ export struct SearchPage {
     return book.bookId.length > 0 ? book.toMediaItem() : null;
   }
 
+  /** 当前启用的书源列表。 */
+  private enabledLegadoSources(): FqLegadoSourceEntry[] {
+    const enabled: FqLegadoSourceEntry[] = [];
+    for (const entry of fqLegadoSources().all()) {
+      if (entry.enabled) {
+        enabled.push(entry);
+      }
+    }
+    return enabled;
+  }
+
+  /** 书源聚合搜索：全部启用书源并发搜索（并发上限分批，单源失败记日志不阻断其余源），
+   *  结果按源轮询交错合并（避免单一书源刷屏）、以书架 id（源地址+书址哈希）天然去重；
+   *  reset 首搜重置快照与分页；翻页时当页空结果的源记为枯竭，全部枯竭或本轮无新结果即停。 */
+  private async loadLegado(reset: boolean): Promise<void> {
+    const query: string = this.submittedQuery;
+    if (query.length === 0) {
+      return;
+    }
+    if (reset) {
+      this.legadoSourceEntries = this.enabledLegadoSources();
+      this.legadoExhausted.clear();
+      this.legadoPage = 1;
+    }
+    if (this.legadoSourceEntries.length === 0) {
+      this.errorMsg = '暂无启用的书源，请先在「设置 · 服务 · Legado 书源」导入并启用';
+      this.loadingState = false;
+      this.loadingMore = false;
+      return;
+    }
+    const page: number = this.legadoPage;
+    const token: number = ++this.loadToken;
+    this.loadingState = true;
+    this.loadingMore = !reset;
+    this.errorMsg = '';
+    try {
+      await FqBackend.get().start(getContext(this));
+      const entries: FqLegadoSourceEntry[] = this.legadoSourceEntries;
+      const perSource: Map<string, FqLegadoSearchBook[]> = new Map<string, FqLegadoSearchBook[]>();
+      for (let start = 0; start < entries.length; start += FQ_LEGADO_SEARCH_CONCURRENCY) {
+        const batch: FqLegadoSourceEntry[] =
+          entries.slice(start, start + FQ_LEGADO_SEARCH_CONCURRENCY);
+        const results: FqLegadoSearchBook[][] = await Promise.all(batch.map(
+          (entry: FqLegadoSourceEntry): Promise<FqLegadoSearchBook[]> => {
+            return FqBackend.get().legadoSearch(entry.sourceJson, query, page)
+              .catch((error: BusinessError): FqLegadoSearchBook[] => {
+                FqLog.w('search', `书源「${entry.name}」搜索失败: ${fqErrorMessage(error)}`);
+                return [];
+              });
+          }));
+        if (token !== this.loadToken) {
+          return;
+        }
+        for (let i = 0; i < batch.length; i++) {
+          perSource.set(batch[i].sourceUrl, results[i]);
+        }
+      }
+      // 当页空结果（含失败）的源记为枯竭；有结果的配对进入交错合并
+      const pairs: FqLegadoSourceBatch[] = [];
+      for (const entry of entries) {
+        const got: FqLegadoSearchBook[] | undefined = perSource.get(entry.sourceUrl);
+        const books: FqLegadoSearchBook[] = got !== undefined ? got : [];
+        if (books.length === 0) {
+          this.legadoExhausted.add(entry.sourceUrl);
+          continue;
+        }
+        const pair: FqLegadoSourceBatch = { entry: entry, books: books };
+        pairs.push(pair);
+      }
+      let maxLen: number = 0;
+      for (const pair of pairs) {
+        if (pair.books.length > maxLen) {
+          maxLen = pair.books.length;
+        }
+      }
+      const fresh: FqMediaItem[] = [];
+      for (let idx = 0; idx < maxLen; idx++) {
+        for (const pair of pairs) {
+          if (idx < pair.books.length) {
+            const item: FqMediaItem | null = this.legadoMediaItem(pair.entry, pair.books[idx]);
+            if (item !== null) {
+              fresh.push(item);
+            }
+          }
+        }
+      }
+      this.allItems = this.allItems.concat(fresh);
+      this.applyFilters();
+      if (fresh.length > 0) {
+        this.legadoPage = page + 1;
+      }
+      let remaining: number = 0;
+      for (const entry of entries) {
+        if (!this.legadoExhausted.has(entry.sourceUrl)) {
+          remaining += 1;
+        }
+      }
+      this.hasMore = fresh.length > 0 && remaining > 0;
+    } catch (error) {
+      if (token !== this.loadToken) {
+        return;
+      }
+      FqLog.w('search', `书源聚合搜索「${query}」(第${page}页)加载失败: ${fqErrorMessage(error)}`);
+      this.errorMsg = fqErrorMessage(error);
+    } finally {
+      if (token === this.loadToken) {
+        this.loadingState = false;
+        this.loadingMore = false;
+      }
+    }
+  }
+
+  /** 书源搜索结果 → 搜索卡片（id 用书架 id 形态供详情页识别，badge 标注来源书源名；
+   *  沿用 feed 级 seen 去重，防个别书源翻页重复回灌）。 */
+  private legadoMediaItem(entry: FqLegadoSourceEntry, book: FqLegadoSearchBook): FqMediaItem | null {
+    if (book.bookUrl.length === 0) {
+      return null;
+    }
+    const id: string = fqLegadoShelfId(entry.sourceUrl, book.bookUrl);
+    const seenKey: string = `book:${id}`;
+    if (this.seen.has(seenKey)) {
+      return null;
+    }
+    this.seen.add(seenKey);
+    this.legadoBooksById.set(id, book);
+    const badge: string = entry.name.length > 6 ? `${entry.name.substring(0, 6)}…` : entry.name;
+    return new FqMediaItem(id, book.name, book.coverUrl, book.author, badge, book.lastChapter,
+      'book', 0, book.intro, '', '', 0, null, 'legado', -1, [], false);
+  }
+
   private loadMore(): void {
     if (this.idQuery.length > 0 || !this.hasMore || this.loadingMore || this.loadingState) {
       return;
     }
     if (this.sourceKind === FQ_SOURCE_QIMAO) {
       this.loadQimao(false);
+      return;
+    }
+    if (this.sourceKind === FQ_SOURCE_LEGADO) {
+      this.loadLegado(false);
       return;
     }
     this.load();
@@ -1098,6 +1294,22 @@ export struct SearchPage {
   }
 
   private openDetail(item: FqMediaItem): void {
+    // 书源聚合条目：带搜索结果上下文进统一详情页（书源链路）
+    if (item.source === 'legado') {
+      const book: FqLegadoSearchBook | undefined = this.legadoBooksById.get(item.id);
+      if (book === undefined) {
+        return;
+      }
+      DetailNavParams.id = item.id;
+      DetailNavParams.kind = 'book';
+      DetailNavParams.title = item.title;
+      DetailNavParams.cover = item.cover;
+      DetailNavParams.legado = true;
+      DetailNavParams.legadoSourceUrl = book.origin;
+      DetailNavParams.legadoBookJson = book.rawJson;
+      NavPathUtils.push(ROUTE_DETAIL);
+      return;
+    }
     // 书旗/七猫条目复用详情页（来源标记走只读加载链路）；「点击书籍直接进入阅读」
     // 全局生效时直达阅读页（前缀统一键，阅读页自拉目录）；番茄条目照旧分流
     if (fqIsShuqiItem(item) || fqIsQimaoItem(item)) {

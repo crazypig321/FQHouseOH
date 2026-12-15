@@ -112,21 +112,10 @@ export const ROUTE_LEGADO_SOURCES: string = 'legadoSources';
 /** 单书源搜索/发现页路由。 */
 export const ROUTE_LEGADO_SOURCE: string = 'legadoSource';
 
-/** 书源书详情（信息 + 目录）页路由。 */
-export const ROUTE_LEGADO_BOOK: string = 'legadoBook';
-
 /** 单书源页跳转参数（push 前由来源页赋值，页面 aboutToAppear 读取）。 */
 export class LegadoSourceNavParams {
   static sourceUrl: string = '';
   static sourceName: string = '';
-}
-
-/** 书源书详情页跳转参数；bookJson 为该书搜索结果 JSON（详情/目录请求上下文）。 */
-export class LegadoBookNavParams {
-  static sourceUrl: string = '';
-  static bookJson: string = '';
-  static title: string = '';
-  static cover: string = '';
 }
 
 /** 详情页跳转参数（push 前由来源页赋值，详情页 aboutToAppear 读取）。 */
@@ -139,6 +128,12 @@ export class DetailNavParams {
   static shuqi: boolean = false;
   /** 七猫来源（只读第三方源）：详情页走七猫加载链路（消费后由详情页复位）。 */
   static qimao: boolean = false;
+  /** Legado 书源来源（id 为 legado:{hash} 书架 id）：详情页走书源加载链路（消费后由详情页复位）。 */
+  static legado: boolean = false;
+  /** 书源书来源地址（搜索/发现/单书源入口传入；书架入口由详情页按记录回填；消费后复位）。 */
+  static legadoSourceUrl: string = '';
+  /** 书源书搜索结果 JSON（详情请求上下文；书架入口由详情页按记录回填；消费后复位）。 */
+  static legadoBookJson: string = '';
 }
 
 /** 阅读页跳转参数。 */
@@ -221,6 +216,10 @@ export class PlayerNavParams {
 export class SearchNavParams {
   /** 初始类目下标（FQ_SEARCH_CATEGORIES 序；-1 未指定走默认「综合」）。 */
   static initialCategoryIndex: number = -1;
+  /** 初始关键词（书源书详情「搜索作者」入口带入；消费后复位）。 */
+  static initialKeyword: string = '';
+  /** 初始搜索来源（'legado' 书源聚合；空 = 默认番茄；消费后复位）。 */
+  static initialSourceKind: string = '';
 }
 
 /** 听视频页跳转参数（播放页「听视频」进入；退出结果由播放页 onShown 消费）。 */
