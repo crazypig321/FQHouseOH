@@ -11,7 +11,9 @@
 
 import { FqBackend } from './FqBackend';
 import { FqChapter } from '../model/FqModels';
-import { FqLegadoChapter, FqLegadoToc, fqLegadoChaptersToReaderChapters } from '../model/FqLegadoModels';
+import { FqAudioSource } from '../model/FqAudioModels';
+import { FqLegadoChapter, FqLegadoToc, fqLegadoChaptersToReaderChapters,
+  fqLegadoParseAudioUrl, fqLegadoParseImages, fqLegadoParseVideoUrl } from '../model/FqLegadoModels';
 import { fqNormalizeChapterText } from './FqParser';
 import { fqLegadoShelf } from './FqLegadoShelf';
 import { fqLegadoSources } from './FqLegadoSources';
@@ -67,5 +69,176 @@ export class FqLegadoReaderContext {
     const raw: string =
       await FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
     return fqNormalizeChapterText(raw, chapter.title);
+  }
+}
+
+/**
+ * 书源漫画上下文（legado:{hash} 书架 id 关联）：与文本上下文同构，
+ * 持书源 sourceJson + 书籍 bookJson + 章节原始 JSON 映射，目录自拉 + 逐话图片地址解析
+ * （漫画源 ruleContent 返回图片清单：JSON 数组 / HTML img / 换行分隔 URL）。
+ */
+export class FqLegadoComicContext {
+  private readonly sourceJson: string;
+  private readonly bookJson: string;
+  /** 章节地址 → 章节原始 JSON（图片请求上下文）。 */
+  private readonly chapterJsons: Map<string, string> = new Map<string, string>();
+
+  constructor(sourceJson: string, bookJson: string) {
+    this.sourceJson = sourceJson;
+    this.bookJson = bookJson;
+  }
+
+  /** 按 legado:{hash} 书架 id 重建（漫画页未注入上下文的入口）。 */
+  static fromShelfId(shelfId: string): FqLegadoComicContext | null {
+    const record = fqLegadoShelf().byId(shelfId);
+    if (record === null) {
+      return null;
+    }
+    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+    if (entry === null) {
+      return null;
+    }
+    return new FqLegadoComicContext(entry.sourceJson, record.bookJson);
+  }
+
+  /** 目录章节预登记（详情页已拉目录时随行注入，漫画页免重拉）。 */
+  setChapters(chapters: FqLegadoChapter[]): void {
+    for (const chapter of chapters) {
+      this.chapterJsons.set(chapter.url, chapter.rawJson);
+    }
+  }
+
+  /** 自拉目录：登记章节原始 JSON 并转统一章节列表（itemId=章节地址）。 */
+  async loadChapters(): Promise<FqChapter[]> {
+    const toc: FqLegadoToc = await FqBackend.get().legadoToc(this.sourceJson, this.bookJson);
+    this.setChapters(toc.chapters);
+    return fqLegadoChaptersToReaderChapters(toc.chapters);
+  }
+
+  /** 加载一话图片清单（相对地址按章节页补全）。 */
+  async loadImages(chapter: FqChapter): Promise<string[]> {
+    const chapterJson: string | undefined = this.chapterJsons.get(chapter.itemId);
+    if (chapterJson === undefined) {
+      throw new Error('章节内容上下文缺失，请重新进入本书');
+    }
+    const raw: string =
+      await FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
+    return fqLegadoParseImages(raw, chapter.itemId);
+  }
+}
+
+/**
+ * 书源听书上下文（legado:{hash} 书架 id 关联）：与文本上下文同构，
+ * 章节正文规则返回音频直链（JSON src / 纯 URL / HTML audio），供听书页外部取源提供者使用。
+ */
+export class FqLegadoAudioContext {
+  private readonly sourceJson: string;
+  private readonly bookJson: string;
+  /** 章节地址 → 章节原始 JSON（音频请求上下文）。 */
+  private readonly chapterJsons: Map<string, string> = new Map<string, string>();
+
+  constructor(sourceJson: string, bookJson: string) {
+    this.sourceJson = sourceJson;
+    this.bookJson = bookJson;
+  }
+
+  /** 按 legado:{hash} 书架 id 重建（听书页未注入上下文的入口）。 */
+  static fromShelfId(shelfId: string): FqLegadoAudioContext | null {
+    const record = fqLegadoShelf().byId(shelfId);
+    if (record === null) {
+      return null;
+    }
+    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+    if (entry === null) {
+      return null;
+    }
+    return new FqLegadoAudioContext(entry.sourceJson, record.bookJson);
+  }
+
+  /** 目录章节预登记（详情页已拉目录时随行注入，听书页免重拉）。 */
+  setChapters(chapters: FqLegadoChapter[]): void {
+    for (const chapter of chapters) {
+      this.chapterJsons.set(chapter.url, chapter.rawJson);
+    }
+  }
+
+  /** 自拉目录：登记章节原始 JSON 并转统一章节列表（itemId=章节地址）。 */
+  async loadChapters(): Promise<FqChapter[]> {
+    const toc: FqLegadoToc = await FqBackend.get().legadoToc(this.sourceJson, this.bookJson);
+    this.setChapters(toc.chapters);
+    return fqLegadoChaptersToReaderChapters(toc.chapters);
+  }
+
+  /** 加载一章音频直链（itemId 即章节地址）。 */
+  async loadAudioSource(itemId: string): Promise<FqAudioSource> {
+    const chapterJson: string | undefined = this.chapterJsons.get(itemId);
+    if (chapterJson === undefined) {
+      throw new Error('章节内容上下文缺失，请重新进入本书');
+    }
+    const raw: string =
+      await FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
+    const url: string = fqLegadoParseAudioUrl(raw, itemId);
+    if (url.length === 0) {
+      throw new Error('未解析到音频地址，该源可能不是听书源');
+    }
+    return new FqAudioSource(itemId, url, '', 0);
+  }
+}
+
+/**
+ * 书源视频上下文（legado:{hash} 书架 id 关联）：章节正文规则返回视频直链
+ * （JSON url / 纯 URL / HTML video / m3u8），供播放页取流注入使用。
+ */
+export class FqLegadoVideoContext {
+  private readonly sourceJson: string;
+  private readonly bookJson: string;
+  /** 章节地址 → 章节原始 JSON（视频请求上下文）。 */
+  private readonly chapterJsons: Map<string, string> = new Map<string, string>();
+
+  constructor(sourceJson: string, bookJson: string) {
+    this.sourceJson = sourceJson;
+    this.bookJson = bookJson;
+  }
+
+  /** 按 legado:{hash} 书架 id 重建（播放页未注入上下文的入口）。 */
+  static fromShelfId(shelfId: string): FqLegadoVideoContext | null {
+    const record = fqLegadoShelf().byId(shelfId);
+    if (record === null) {
+      return null;
+    }
+    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+    if (entry === null) {
+      return null;
+    }
+    return new FqLegadoVideoContext(entry.sourceJson, record.bookJson);
+  }
+
+  /** 目录章节预登记（详情页已拉目录时随行注入，播放页免重拉）。 */
+  setChapters(chapters: FqLegadoChapter[]): void {
+    for (const chapter of chapters) {
+      this.chapterJsons.set(chapter.url, chapter.rawJson);
+    }
+  }
+
+  /** 自拉目录：登记章节原始 JSON 并转统一章节列表（itemId=章节地址）。 */
+  async loadChapters(): Promise<FqChapter[]> {
+    const toc: FqLegadoToc = await FqBackend.get().legadoToc(this.sourceJson, this.bookJson);
+    this.setChapters(toc.chapters);
+    return fqLegadoChaptersToReaderChapters(toc.chapters);
+  }
+
+  /** 加载一集视频直链（相对地址按章节页补全）。 */
+  async loadVideoUrl(chapter: FqChapter): Promise<string> {
+    const chapterJson: string | undefined = this.chapterJsons.get(chapter.itemId);
+    if (chapterJson === undefined) {
+      throw new Error('章节内容上下文缺失，请重新进入本书');
+    }
+    const raw: string =
+      await FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
+    const url: string = fqLegadoParseVideoUrl(raw, chapter.itemId);
+    if (url.length === 0) {
+      throw new Error('未解析到视频地址，该源可能不是视频源');
+    }
+    return url;
   }
 }

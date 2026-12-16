@@ -645,12 +645,27 @@ export class FqBackend {
     return `{"source":${sourceJson}${extra}}`;
   }
 
-  /** legado 书源搜索（/api/v1/legado/search；page 1 起）。 */
-  public async legadoSearch(sourceJson: string, key: string, page: number): Promise<FqLegadoSearchBook[]> {
+  /** 取消在途请求（fq.cancel → 后端 499；requestId 为空或已结算时无副作用）。 */
+  public cancelRequest(requestId: string): void {
+    if (requestId.length === 0) {
+      return;
+    }
+    try {
+      fq.cancel(requestId);
+    } catch (error) {
+      // 请求已结算/未注册：忽略
+    }
+  }
+
+  /** legado 书源搜索（/api/v1/legado/search；page 1 起）。
+   *  requestId 由调用方传入时可用于 cancelRequest 中断在途请求（离开页面时止损）。 */
+  public async legadoSearch(sourceJson: string, key: string, page: number,
+    requestId: string = ''): Promise<FqLegadoSearchBook[]> {
     const body: string = this.legadoBody(sourceJson,
       `,"key":${JSON.stringify(key)},"page":${page < 1 ? 1 : page}`);
     const payload: Record<string, Object> =
-      await this.postJson(this.nextRequestId(), '/api/v1/legado/search', body);
+      await this.postJson(requestId.length > 0 ? requestId : this.nextRequestId(),
+        '/api/v1/legado/search', body);
     return fqParseLegadoSearchBooks(payload);
   }
 
@@ -700,19 +715,25 @@ export class FqBackend {
     }
   }
 
-  /** legado 书源发现页（/api/v1/legado/explore；url 为分类地址，page 1 起）。 */
-  public async legadoExplore(sourceJson: string, url: string, page: number): Promise<FqLegadoSearchBook[]> {
+  /** legado 书源发现页（/api/v1/legado/explore；url 为分类地址，page 1 起）。
+   *  requestId 由调用方传入时可用于 cancelRequest 中断在途请求（离开页面时止损）。 */
+  public async legadoExplore(sourceJson: string, url: string, page: number,
+    requestId: string = ''): Promise<FqLegadoSearchBook[]> {
     const body: string = this.legadoBody(sourceJson,
       `,"url":${JSON.stringify(url)},"page":${page < 1 ? 1 : page}`);
     const payload: Record<string, Object> =
-      await this.postJson(this.nextRequestId(), '/api/v1/legado/explore', body);
+      await this.postJson(requestId.length > 0 ? requestId : this.nextRequestId(),
+        '/api/v1/legado/explore', body);
     return fqParseLegadoSearchBooks(payload);
   }
 
-  /** legado 书源发现页分类列表（/api/v1/legado/exploreKinds）。 */
-  public async legadoExploreKinds(sourceJson: string): Promise<FqLegadoExploreKind[]> {
+  /** legado 书源发现页分类列表（/api/v1/legado/exploreKinds）。
+   *  requestId 由调用方传入时可用于 cancelRequest 中断在途请求。 */
+  public async legadoExploreKinds(sourceJson: string,
+    requestId: string = ''): Promise<FqLegadoExploreKind[]> {
     const payload: Record<string, Object> = await this.postJson(
-      this.nextRequestId(), '/api/v1/legado/exploreKinds', this.legadoBody(sourceJson, ''));
+      requestId.length > 0 ? requestId : this.nextRequestId(),
+      '/api/v1/legado/exploreKinds', this.legadoBody(sourceJson, ''));
     return fqParseLegadoExploreKinds(payload);
   }
 

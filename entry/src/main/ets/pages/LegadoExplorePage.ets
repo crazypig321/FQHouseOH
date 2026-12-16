@@ -183,6 +183,14 @@ export struct LegadoExplorePage {
   /** 高分排序链式拉取进行中（防重入）。 */
   private scoreChainRunning: boolean = false;
   private scroller: Scroller = new Scroller();
+  /** 在途请求 requestId（离开页签/页面时 cancelRequest 止损，避免后台继续解析回填）。 */
+  private kindsRequestId: string = '';
+  private exploreRequestId: string = '';
+  private searchRequestId: string = '';
+  /** 离页时被中断的加载（回到页签时续拉，避免首屏数据被取消后空态）。 */
+  private kindsCancelled: boolean = false;
+  private exploreCancelled: boolean = false;
+  private searchCancelled: boolean = false;
   /** store 版本总线（书源库增删/启停实时刷新）。 */
   @Local storeBusUse: FqStoreBus = fqStoreBus;
   /** 全局状态引用（主 Tab 切换消费预选书源用）。 */
@@ -209,10 +217,97 @@ export struct LegadoExplorePage {
     this.consumePending();
   }
 
-  /** 主 Tab 切换到本页签：消费书源管理页带入的预选书源（页面已挂载场景）。 */
+  /** 主 Tab 切换到本页签：切走即停（取消在途请求、链式拉取中断），回来再续；
+   *  同时消费书源管理页带入的预选书源（页面已挂载场景）。 */
   @Monitor('appStateUse.currTabsIndex')
   onMainTabChange(): void {
     this.consumePending();
+    this.syncActiveState();
+  }
+
+  /** 页面是否处于前台（可见且有焦点）：页签模式看主 Tab 下标 + 路由遮蔽，
+   *  路由模式（书源管理页直达）只看路由遮蔽。 */
+  private pageActive(): boolean {
+    if (!this.pageVisible) {
+      return false;
+    }
+    if (this.fromRoute) {
+      return true;
+    }
+    return appState.currTabsIndex === fqPhysicalIndexOf(EXPLORE_TAB_INDEX, appState.mineSettingsStyle);
+  }
+
+  /** 可见性变化统一处理：切走取消在途请求（后端代下载/JS 解析一并止损），
+   *  切回补拉被中断的首屏数据。 */
+  private syncActiveState(): void {
+    if (this.pageActive()) {
+      this.resumeInterrupted();
+      this.ensureInitialLoad();
+    } else {
+      this.pauseLoads();
+    }
+  }
+
+  /** 首次进入页签时兜底拉分类（页面若在主 Tab 之外提前挂载，首次加载会被后台门控跳过）。 */
+  private ensureInitialLoad(): void {
+    if (this.sources.length === 0 || this.kindsLoaded || this.kindsLoading || this.kindsCancelled) {
+      return;
+    }
+    this.loadKinds();
+  }
+
+  /** 暂停后台加载：取消在途请求并记下被中断的流，回到前台按需续拉。
+   *  取消后 Promise 以 499 结算，token 未变，catch/finally 会正常复位标记。 */
+  private pauseLoads(): void {
+    const backend: FqBackend = FqBackend.get();
+    if (this.kindsLoading && this.kindsRequestId.length > 0) {
+      this.kindsCancelled = true;
+      backend.cancelRequest(this.kindsRequestId);
+      this.kindsRequestId = '';
+    }
+    if (this.exploring && this.exploreRequestId.length > 0) {
+      this.exploreCancelled = true;
+      backend.cancelRequest(this.exploreRequestId);
+      this.exploreRequestId = '';
+    }
+    if (this.searching && this.searchRequestId.length > 0) {
+      this.searchCancelled = true;
+      backend.cancelRequest(this.searchRequestId);
+      this.searchRequestId = '';
+    }
+  }
+
+  /** 回到前台：只补拉被中断的流（首屏分类/发现/搜索），已加载内容不受影响。 */
+  private resumeInterrupted(): void {
+    // 取消尚未结算（标记仍为加载中）：等 finally 复位后再补，避免补拉被吞
+    if (this.kindsLoading || this.exploring || this.searching) {
+      return;
+    }
+    if (this.kindsCancelled) {
+      this.kindsCancelled = false;
+      this.loadKinds();
+      return;
+    }
+    if (this.exploreCancelled) {
+      this.exploreCancelled = false;
+      this.runExplore(1);
+      return;
+    }
+    if (this.searchCancelled) {
+      this.searchCancelled = false;
+      this.runSearch(1);
+    }
+  }
+
+  /** 取消结算后若已回到前台：补拉被中断的流。 */
+  private resumeAfterSettled(): void {
+    if (!this.pageActive()) {
+      return;
+    }
+    if (!this.kindsCancelled && !this.exploreCancelled && !this.searchCancelled) {
+      return;
+    }
+    this.resumeInterrupted();
   }
 
   /** 状态栏避让变化：仅页面可见期间跟进（折叠屏展开/折叠等）；不可见期间
@@ -242,9 +337,11 @@ export struct LegadoExplorePage {
       onShown: (): void => {
         this.pageVisible = true;
         this.syncTopInsetFromWindow();
+        this.syncActiveState();
       },
       onHidden: (): void => {
         this.pageVisible = false;
+        this.syncActiveState();
       },
     }) {
       if (this.sources.length === 0) {
@@ -879,7 +976,7 @@ export struct LegadoExplorePage {
     try {
       if (this.searched) {
         while (this.scoreFilterIndex === 1 && this.searchHasMore
-          && this.searchBooks.length < FQ_EXPLORE_SCORE_SORT_MAX) {
+          && this.searchBooks.length < FQ_EXPLORE_SCORE_SORT_MAX && this.pageActive()) {
           const before: number = this.searchBooks.length;
           await this.runSearch(this.searchPage + 1);
           if (this.searchBooks.length === before) {
@@ -888,7 +985,7 @@ export struct LegadoExplorePage {
         }
       } else {
         while (this.scoreFilterIndex === 1 && this.exploreHasMore
-          && this.exploreBooks.length < FQ_EXPLORE_SCORE_SORT_MAX) {
+          && this.exploreBooks.length < FQ_EXPLORE_SCORE_SORT_MAX && this.pageActive()) {
           const before: number = this.exploreBooks.length;
           await this.runExplore(this.explorePage + 1);
           if (this.exploreBooks.length === before) {
@@ -1085,19 +1182,25 @@ export struct LegadoExplorePage {
     this.runSearch(1);
   }
 
-  /** 执行搜索请求（当前书源；token 防过期结果回填）。 */
+  /** 执行搜索请求（当前书源；token 防过期结果回填；离开前台即被 cancelRequest 中断）。 */
   private async runSearch(page: number): Promise<void> {
     const source: FqLegadoSourceEntry | null = this.currentSource();
-    if (source === null || this.searching) {
+    if (source === null || this.searching || !this.pageActive()) {
       return;
     }
     this.searching = true;
     const token: number = ++this.searchToken;
+    const requestId: string = `fq-legado-search-${token}`;
+    this.searchRequestId = requestId;
     try {
       await FqBackend.get().start(getContext(this));
       const books: FqLegadoSearchBook[] =
-        await FqBackend.get().legadoSearch(source.sourceJson, this.searchKey, page);
+        await FqBackend.get().legadoSearch(source.sourceJson, this.searchKey, page, requestId);
       if (token !== this.searchToken) {
+        return;
+      }
+      if (!this.pageActive()) {
+        this.searchCancelled = true;
         return;
       }
       const fresh: FqLegadoSearchBook[] = filterFreshBooks(this.searchBooks, books);
@@ -1117,37 +1220,48 @@ export struct LegadoExplorePage {
     } catch (error) {
       if (token === this.searchToken) {
         this.searchHasMore = false;
-        this.getUIContext().getPromptAction().showToast({
-          message: '搜索失败，请稍后重试',
-          duration: 1800,
-        });
+        if (this.pageActive()) {
+          this.getUIContext().getPromptAction().showToast({
+            message: '搜索失败，请稍后重试',
+            duration: 1800,
+          });
+        }
       }
     } finally {
       if (token === this.searchToken) {
         this.searching = false;
+        this.searchRequestId = '';
       }
+      this.resumeAfterSettled();
     }
     // 高分排序激活且还有下一页：自动链式拉完全部分页再全局排序（首搜/翻页后兜底触发）
     if (token === this.searchToken && this.scoreFilterIndex === 1 && this.searchHasMore
-      && this.searchBooks.length < FQ_EXPLORE_SCORE_SORT_MAX) {
+      && this.searchBooks.length < FQ_EXPLORE_SCORE_SORT_MAX && this.pageActive()) {
       this.loadAllForScoreSort();
     }
   }
 
-  /** 拉取当前书源发现页分类（token 防过期回填；成功后自动加载首个分类）。 */
+  /** 拉取当前书源发现页分类（token 防过期回填；成功后自动加载首个分类；
+   *  离开前台即被 cancelRequest 中断）。 */
   private async loadKinds(): Promise<void> {
     const source: FqLegadoSourceEntry | null = this.currentSource();
-    if (source === null || this.kindsLoading) {
+    if (source === null || this.kindsLoading || !this.pageActive()) {
       return;
     }
     this.kindsLoading = true;
     this.kindsLoaded = false;
     const token: number = ++this.kindsToken;
+    const requestId: string = `fq-legado-kinds-${token}`;
+    this.kindsRequestId = requestId;
     try {
       await FqBackend.get().start(getContext(this));
       const kinds: FqLegadoExploreKind[] =
-        await FqBackend.get().legadoExploreKinds(source.sourceJson);
+        await FqBackend.get().legadoExploreKinds(source.sourceJson, requestId);
       if (token !== this.kindsToken) {
+        return;
+      }
+      if (!this.pageActive()) {
+        this.kindsCancelled = true;
         return;
       }
       this.kinds = kinds;
@@ -1161,32 +1275,43 @@ export struct LegadoExplorePage {
       if (token === this.kindsToken) {
         this.kindsLoaded = true;
         this.kinds = [];
-        this.getUIContext().getPromptAction().showToast({
-          message: '分类加载失败，请稍后重试',
-          duration: 1800,
-        });
+        if (this.pageActive()) {
+          this.getUIContext().getPromptAction().showToast({
+            message: '分类加载失败，请稍后重试',
+            duration: 1800,
+          });
+        }
       }
     } finally {
       if (token === this.kindsToken) {
         this.kindsLoading = false;
+        this.kindsRequestId = '';
       }
+      this.resumeAfterSettled();
     }
   }
 
-  /** 执行发现页请求（token 防过期结果回填）。 */
+  /** 执行发现页请求（token 防过期结果回填；离开前台即被 cancelRequest 中断）。 */
   private async runExplore(page: number): Promise<void> {
     const source: FqLegadoSourceEntry | null = this.currentSource();
     const kind: FqLegadoExploreKind | null = this.currentKind();
-    if (source === null || kind === null || this.exploring) {
+    if (source === null || kind === null || this.exploring || !this.pageActive()) {
       return;
     }
     this.exploring = true;
     const token: number = ++this.exploreToken;
+    const requestId: string = `fq-explore-${token}`;
+    this.exploreRequestId = requestId;
     try {
       await FqBackend.get().start(getContext(this));
       const books: FqLegadoSearchBook[] =
-        await FqBackend.get().legadoExplore(source.sourceJson, this.exploreRequestUrl(), page);
+        await FqBackend.get().legadoExplore(source.sourceJson, this.exploreRequestUrl(), page, requestId);
       if (token !== this.exploreToken) {
+        return;
+      }
+      // 已离开前台：丢弃回填（后端解析成本已随取消止损，这里只防竞态）
+      if (!this.pageActive()) {
+        this.exploreCancelled = true;
         return;
       }
       const fresh: FqLegadoSearchBook[] = filterFreshBooks(this.exploreBooks, books);
@@ -1206,25 +1331,32 @@ export struct LegadoExplorePage {
     } catch (error) {
       if (token === this.exploreToken) {
         this.exploreHasMore = false;
-        this.getUIContext().getPromptAction().showToast({
-          message: '加载失败，请稍后重试',
-          duration: 1800,
-        });
+        if (this.pageActive()) {
+          this.getUIContext().getPromptAction().showToast({
+            message: '加载失败，请稍后重试',
+            duration: 1800,
+          });
+        }
       }
     } finally {
       if (token === this.exploreToken) {
         this.exploring = false;
+        this.exploreRequestId = '';
       }
+      this.resumeAfterSettled();
     }
     // 高分排序激活且还有下一页：自动链式拉完全部分页再全局排序（首拉/翻页后兜底触发）
     if (token === this.exploreToken && this.scoreFilterIndex === 1 && this.exploreHasMore
-      && this.exploreBooks.length < FQ_EXPLORE_SCORE_SORT_MAX) {
+      && this.exploreBooks.length < FQ_EXPLORE_SCORE_SORT_MAX && this.pageActive()) {
       this.loadAllForScoreSort();
     }
   }
 
-  /** 滚动触底加载下一页（搜索态翻搜索页，发现态翻发现页）。 */
+  /** 滚动触底加载下一页（搜索态翻搜索页，发现态翻发现页；后台不翻页）。 */
   private loadMore(): void {
+    if (!this.pageActive()) {
+      return;
+    }
     if (this.searched) {
       if (this.searchHasMore && !this.searching) {
         this.runSearch(this.searchPage + 1);

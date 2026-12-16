@@ -187,6 +187,220 @@ export function fqLegadoSourceKind(sourceJson: string): string {
   return 'book';
 }
 
+/** 媒体地址补全：http(s) 原样；// → https；/ → 章节站点根；相对路径 → 章节页目录拼全。 */
+function fqLegadoAbsoluteMediaUrl(raw: string, baseUrl: string): string {
+  const url: string = raw.trim();
+  if (url.length === 0) {
+    return '';
+  }
+  if (/^https?:\/\//i.test(url)) {
+    return url;
+  }
+  if (url.startsWith('//')) {
+    return `https:${url}`;
+  }
+  const originMatch: RegExpMatchArray | null = baseUrl.match(/^https?:\/\/[^/?#]+/i);
+  const origin: string = originMatch !== null ? originMatch[0] : '';
+  if (origin.length === 0) {
+    return url;
+  }
+  if (url.startsWith('/')) {
+    return `${origin}${url}`;
+  }
+  const baseNoQuery: string = baseUrl.split('#')[0].split('?')[0];
+  const slash: number = baseNoQuery.lastIndexOf('/');
+  const dir: string = slash > origin.length ? baseNoQuery.substring(0, slash + 1) : `${origin}/`;
+  const relative: string = url.startsWith('./') ? url.substring(2) : url;
+  return `${dir}${relative}`;
+}
+
+/** 媒体地址清洗：HTML 实体还原 + 去包裹引号/括号。 */
+function fqLegadoMediaUrlClean(raw: string): string {
+  const cleaned: string = raw.trim()
+    .replace(/&amp;/g, '&')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/^["'(]+|["')]+$/g, '')
+    .trim();
+  return cleaned;
+}
+
+/** HTML 中的 src 地址（src / data-src / data-original / url()）。 */
+function fqLegadoExtractSrcFromHtml(text: string, out: string[]): void {
+  const attrRe: RegExp = /(?:data-original|data-src|data-echo|src)\s*=\s*["']([^"']+)["']/gi;
+  let match: RegExpExecArray | null = attrRe.exec(text);
+  while (match !== null) {
+    out.push(match[1]);
+    match = attrRe.exec(text);
+  }
+  const cssRe: RegExp = /url\(\s*["']?([^"')]+)["']?\s*\)/gi;
+  let cssMatch: RegExpExecArray | null = cssRe.exec(text);
+  while (cssMatch !== null) {
+    out.push(cssMatch[1]);
+    cssMatch = cssRe.exec(text);
+  }
+}
+
+/** 递归收集正文规则返回节点里的媒体地址字符串（JSON 数组/对象/字符串）。 */
+function fqLegadoCollectMediaNodes(node: Object | null, out: string[]): void {
+  if (node === null) {
+    return;
+  }
+  if (typeof node === 'string') {
+    if (node.includes('<img') || node.includes('url(')) {
+      fqLegadoExtractSrcFromHtml(node, out);
+    } else {
+      out.push(node);
+    }
+    return;
+  }
+  const arr: Object[] | null = fqAsArray(node);
+  if (arr !== null) {
+    for (const item of arr) {
+      fqLegadoCollectMediaNodes(item, out);
+    }
+    return;
+  }
+  const rec: Record<string, Object> | null = fqAsRecord(node);
+  if (rec !== null) {
+    const keys: string[] = ['src', 'url', 'image', 'img', 'content', 'data', 'list', 'images', 'video', 'audio', 'playUrl'];
+    for (const key of keys) {
+      const value: Object | undefined = rec[key];
+      if (value !== undefined) {
+        fqLegadoCollectMediaNodes(value, out);
+      }
+    }
+  }
+}
+
+/** 正文规则返回 → 候选媒体地址串（JSON 优先，其次 HTML，最后按空白/逗号切分）。 */
+function fqLegadoMediaCandidates(raw: string): string[] {
+  const text: string = raw.trim();
+  const candidates: string[] = [];
+  if (text.length === 0) {
+    return candidates;
+  }
+  if (text.startsWith('[') || text.startsWith('{')) {
+    let parsed: Object | null = null;
+    try {
+      parsed = JSON.parse(text);
+    } catch (error) {
+      parsed = null;
+    }
+    if (parsed !== null) {
+      fqLegadoCollectMediaNodes(parsed, candidates);
+    }
+  }
+  if (candidates.length === 0) {
+    fqLegadoExtractSrcFromHtml(text, candidates);
+  }
+  if (candidates.length === 0 && !text.startsWith('[') && !text.startsWith('{')) {
+    const parts: string[] = text.split(/[\s,]+/);
+    for (const part of parts) {
+      candidates.push(part);
+    }
+  }
+  return candidates;
+}
+
+/** 候选地址归一 + 去重（过滤空串与明显非地址片段）。 */
+function fqLegadoMediaUrls(candidates: string[], baseUrl: string): string[] {
+  const urls: string[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (const candidate of candidates) {
+    const cleaned: string = fqLegadoMediaUrlClean(candidate);
+    if (cleaned.length === 0 || cleaned.includes('<') || cleaned.includes(' ')) {
+      continue;
+    }
+    const absolute: string = fqLegadoAbsoluteMediaUrl(cleaned, baseUrl);
+    if (absolute.length === 0 || seen.has(absolute)) {
+      continue;
+    }
+    seen.add(absolute);
+    urls.push(absolute);
+  }
+  return urls;
+}
+
+/** 漫画正文（ruleContent）→ 图片地址清单：支持 JSON 数组/对象、HTML img、换行分隔 URL，
+ *  相对地址按章节页补全。 */
+export function fqLegadoParseImages(raw: string, baseUrl: string): string[] {
+  return fqLegadoMediaUrls(fqLegadoMediaCandidates(raw), baseUrl);
+}
+
+/** 听书正文（ruleContent）→ 音频直链：取候选里首个 mp3/m4a/aac/ogg/wav/flac 或带 src 的地址。 */
+export function fqLegadoParseAudioUrl(raw: string, baseUrl: string): string {
+  const urls: string[] = fqLegadoMediaUrls(fqLegadoMediaCandidates(raw), baseUrl);
+  for (const url of urls) {
+    if (/\.(mp3|m4a|aac|ogg|wav|flac)(\?|$)/i.test(url)) {
+      return url;
+    }
+  }
+  return urls.length > 0 ? urls[0] : '';
+}
+
+/** 视频正文（ruleContent）→ 视频直链：取候选里首个 m3u8/mp4/flv/mkv/mov 地址。 */
+export function fqLegadoParseVideoUrl(raw: string, baseUrl: string): string {
+  const urls: string[] = fqLegadoMediaUrls(fqLegadoMediaCandidates(raw), baseUrl);
+  for (const url of urls) {
+    if (/\.(m3u8|mp4|flv|mkv|mov)(\?|$)/i.test(url)) {
+      return url;
+    }
+  }
+  return urls.length > 0 ? urls[0] : '';
+}
+
+/** 内容形态嗅探（声明类型与实际内容不符时纠正用）：
+ *  能解析出多图 → images；单地址为音频/视频后缀 → audio/video；否则 text。 */
+export function fqLegadoSniffMedia(raw: string, baseUrl: string): string {
+  const urls: string[] = fqLegadoMediaUrls(fqLegadoMediaCandidates(raw), baseUrl);
+  const imageCount: number = urls.filter((url: string): boolean =>
+    /\.(jpg|jpeg|png|webp|gif|bmp|avif)(\?|$)/i.test(url)).length;
+  if (imageCount > 0) {
+    return 'images';
+  }
+  if (urls.length === 1) {
+    if (/\.(m3u8|mp4|flv|mkv|mov)(\?|$)/i.test(urls[0])) {
+      return 'video';
+    }
+    if (/\.(mp3|m4a|aac|ogg|wav|flac)(\?|$)/i.test(urls[0])) {
+      return 'audio';
+    }
+  }
+  return 'text';
+}
+
+/** 声明类型缺失且名称/规则均无信号时是否需要内容嗅探（详情页首章内容嗅探兜底用）。 */
+export function fqLegadoShouldSniff(sourceJson: string): boolean {
+  let parsed: Object | null = null;
+  try {
+    parsed = JSON.parse(sourceJson);
+  } catch (error) {
+    return false;
+  }
+  const rec: Record<string, Object> | null = fqAsRecord(parsed);
+  if (rec === null) {
+    return false;
+  }
+  const raw: Object | undefined = rec['bookSourceType'];
+  if (typeof raw === 'string' && raw.trim().toUpperCase() === 'AUDIO') {
+    return false;
+  }
+  const type: number = fqAsInt(raw, 0);
+  if (type === 1 || type === 2 || type === 3) {
+    return false;
+  }
+  const haystack: string =
+    `${fqStr(rec, 'bookSourceName')} ${fqStr(rec, 'bookSourceGroup')} ${fqStr(rec, 'bookSourceUrl')}`.toLowerCase();
+  if (haystack.trim().length > 0
+    && (fqLegadoHasWord(haystack, FQ_LEGADO_AUDIO_WORDS)
+      || fqLegadoHasWord(haystack, FQ_LEGADO_VIDEO_WORDS)
+      || fqLegadoHasWord(haystack, FQ_LEGADO_MANGA_WORDS))) {
+    return false;
+  }
+  return fqLegadoKindOfContentRule(rec).length === 0;
+}
+
 /** 搜索/发现结果条目（SearchBook）；rawJson 为后端返回的原始记录串（详情/目录请求上下文、书架收藏入库）。 */
 export class FqLegadoSearchBook {
   readonly name: string;

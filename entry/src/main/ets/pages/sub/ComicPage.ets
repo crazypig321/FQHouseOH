@@ -20,6 +20,7 @@ import { batteryInfo, BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
+import { FqLegadoComicContext } from '../../core/FqLegadoReader';
 import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { fqStoreBus } from '../../core/FqStoreBus';
@@ -198,6 +199,8 @@ export struct ComicPage {
   private bookTitle: string = '';
   private bookCover: string = '';
   private startChapterIndex: number = -1;
+  /** 书源漫画上下文（详情页注入，消费后复位；非空即书源漫画链路）。 */
+  private legadoCtx: FqLegadoComicContext | null = null;
   /** 外部定位话内图片（分享链接 dp；空 = 不定位）。 */
   private initialDomPos: string = '';
   /** 预览模式（分享「保持我的进度」）：本次退出前不写阅读进度/已读话。 */
@@ -250,6 +253,9 @@ export struct ComicPage {
     ComicNavParams.initialDomPos = '';
     this.previewNoSave = ComicNavParams.previewNoSave;
     ComicNavParams.previewNoSave = false;
+    // 书源漫画上下文（详情页注入）：有则目录/图片走书源端点，标题栏隐藏段评/缓存/分享
+    this.legadoCtx = ComicNavParams.legadoCtx;
+    ComicNavParams.legadoCtx = null;
     // 预载本书书签：右上角色带标识（已收藏页）渲染依赖 bookmarkItems
     this.reloadBookmarkItems();
     // PC 布局：进入漫画页隐藏左侧主导航，内容区铺满（PlayerPage 同款）
@@ -311,24 +317,27 @@ export struct ComicPage {
   /** 重建标题栏菜单（aboutToAppear 初建 + PC 全屏切换后刷新右上角全屏按钮图标）。 */
   private rebuildTitleBar(): void {
     const menus: Array<HdsNavigationMenuItemOptions> = [];
-    menus.push({
-      content: {
-        icon: $r('sys.symbol.message'),
-        label: '段评',
-        action: (): void => {
-          this.openCommentSheet();
+    // 书源漫画无段评/缓存/分享/流转（后端评论与离线下载均按漫画 id 体系，书源链路不适用）
+    if (this.legadoCtx === null) {
+      menus.push({
+        content: {
+          icon: $r('sys.symbol.message'),
+          label: '段评',
+          action: (): void => {
+            this.openCommentSheet();
+          },
         },
-      },
-    });
-    menus.push({
-      content: {
-        icon: $r('sys.symbol.download'),
-        label: '缓存',
-        action: (): void => {
-          this.openCacheSheet();
+      });
+      menus.push({
+        content: {
+          icon: $r('sys.symbol.download'),
+          label: '缓存',
+          action: (): void => {
+            this.openCacheSheet();
+          },
         },
-      },
-    });
+      });
+    }
     // 收藏（一键加入/移出书架）：书签前
     menus.push({
       content: {
@@ -357,26 +366,28 @@ export struct ComicPage {
     });
     // 全屏/窗口切换按钮紧随书签之后
     this.appendPcFullscreenMenu(menus);
-    // 分享：直达链接拉起系统分享面板（目标端按 id 拉目录图片、跟随本机进度）
-    menus.push({
-      content: {
-        icon: $r('sys.symbol.share'),
-        label: '分享',
-        action: (): void => {
-          FqShareKit.shareComic();
+    if (this.legadoCtx === null) {
+      // 分享：直达链接拉起系统分享面板（目标端按 id 拉目录图片、跟随本机进度）
+      menus.push({
+        content: {
+          icon: $r('sys.symbol.share'),
+          label: '分享',
+          action: (): void => {
+            FqShareKit.shareComic();
+          },
         },
-      },
-    });
-    // 应用流转：拉起系统设备选择面板（接续到其他设备续读）
-    menus.push({
-      content: {
-        icon: $r('sys.symbol.superdevice'),
-        label: '流转',
-        action: (): void => {
-          FqContinueKit.startInAppContinuation();
+      });
+      // 应用流转：拉起系统设备选择面板（接续到其他设备续读）
+      menus.push({
+        content: {
+          icon: $r('sys.symbol.superdevice'),
+          label: '流转',
+          action: (): void => {
+            FqContinueKit.startInAppContinuation();
+          },
         },
-      },
-    });
+      });
+    }
     this.titleBarOp = titleBarOf(this.bookTitle, undefined, menus);
   }
 
@@ -1779,8 +1790,10 @@ export struct ComicPage {
     this.readChapters = FqReaderStore.getReadChapters(this.bookId);
     try {
       await FqBackend.get().start(getContext(this));
-      const chapters: FqChapter[] =
-        await FqBackend.get().directoryChapters(this.bookId, fqKindToTab('manga'));
+      // 书源漫画：目录自拉书源端点；番茄漫画走后端目录
+      const chapters: FqChapter[] = this.legadoCtx !== null
+        ? await this.legadoCtx.loadChapters()
+        : await FqBackend.get().directoryChapters(this.bookId, fqKindToTab('manga'));
       if (token !== this.loadToken) {
         return;
       }
@@ -1867,6 +1880,14 @@ export struct ComicPage {
     const chapter: FqChapter | undefined = this.chapters[index];
     if (chapter === undefined) {
       return [];
+    }
+    // 书源漫画：图片地址清单走书源正文端点（会话缓存复用；不走后端离线/列表缓存）
+    if (this.legadoCtx !== null) {
+      const images: string[] = await this.legadoCtx.loadImages(chapter);
+      if (images.length > 0) {
+        this.chapterImageCache.set(index, images);
+      }
+      return images;
     }
     // 离线层：整话已下载 → file:// 本地路径，不走网络
     const local: string[] | null =

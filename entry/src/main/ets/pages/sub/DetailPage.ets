@@ -36,11 +36,13 @@ import { DialogManager } from '../../utils/DialogUtils';
 import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
-import { FqLegadoBook, FqLegadoToc, FqLegadoRawExtras, fqLegadoRawExtrasOf,
-  fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters, fqLegadoSourceKind } from '../../model/FqLegadoModels';
+import { FqLegadoBook, FqLegadoChapter, FqLegadoToc, FqLegadoRawExtras, fqLegadoRawExtrasOf,
+  fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters, fqLegadoShouldSniff,
+  fqLegadoSniffMedia, fqLegadoSourceKind } from '../../model/FqLegadoModels';
 import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
-import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
+import { FqLegadoAudioContext, FqLegadoComicContext, FqLegadoReaderContext,
+  FqLegadoVideoContext } from '../../core/FqLegadoReader';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav } from '../../view/CommonNav';
 import { CommonLoading } from '../../view/CommonCom';
@@ -116,6 +118,10 @@ export struct DetailPage {
   private legadoBookRawJson: string = '';
   /** 来源书源名（来源行展示）。 */
   private legadoSourceName: string = '';
+  /** 来源书源 JSON（漫画/听书/视频上下文构建用）。 */
+  private legadoSourceJson: string = '';
+  /** 目录原始章节（带 rawJson，漫画/听书/视频上下文随行注入免重拉目录用）。 */
+  private legadoTocChapters: FqLegadoChapter[] = [];
   /** 书源子类型（book/audio/manga/video）：按来源书源 JSON 的 bookSourceType 推导，
    *  详情页标题/底部操作条/章节单位/目录定位按此分化（对齐番茄源）。 */
   @Local legadoKind: string = 'book';
@@ -1103,7 +1109,13 @@ export struct DetailPage {
    *  听书 → 听书页播对应章；书源书文本源 → 只读阅读页，漫画/听书/视频源待内容管线接入。 */
   private openCatalogChapter(index: number): void {
     if (this.legadoMode) {
-      if (this.legadoKind === 'book') {
+      if (this.legadoKind === 'manga') {
+        this.openLegadoComic(index);
+      } else if (this.legadoKind === 'audio') {
+        this.openLegadoListen(index);
+      } else if (this.legadoKind === 'video') {
+        this.openLegadoVideo(index);
+      } else if (this.legadoKind === 'book') {
         this.openLegadoReader(index);
       } else {
         this.legadoKindComingSoon();
@@ -1319,10 +1331,25 @@ export struct DetailPage {
   /** 底部操作栏：小说"阅读"进阅读器、"听书"/听书详情"收听"进听书页、
    *  短剧/漫剧"观看"进播放页；小说"下载"整本缓存，其余下载占位。 */
   private onReadBarAction(key: string): void {
-    // 书源书：文本源"阅读"进只读阅读器；漫画/听书/视频源内容管线待接入
+    // 书源书：文本源"阅读"进只读阅读器、漫画源"阅读"进漫画页、听书源"收听"进听书页、
+    // 视频源"观看"进播放页
     if (this.legadoMode) {
-      if (this.legadoKind === 'book' && key === '阅读') {
-        this.openLegadoReader(-1);
+      if (key === '阅读') {
+        if (this.legadoKind === 'book') {
+          this.openLegadoReader(-1);
+          return;
+        }
+        if (this.legadoKind === 'manga') {
+          this.openLegadoComic(-1);
+          return;
+        }
+      }
+      if (key === '收听' && this.legadoKind === 'audio') {
+        this.openLegadoListen(-1);
+        return;
+      }
+      if (key === '观看' && this.legadoKind === 'video') {
+        this.openLegadoVideo(-1);
         return;
       }
       if (this.legadoKind !== 'book') {
@@ -1569,6 +1596,34 @@ export struct DetailPage {
     NavPathUtils.push(ROUTE_READER2);
   }
 
+  /** 内容嗅探兜底：声明类型缺失且名称/规则无信号时拉首章正文嗅探形态，
+   *  识别为图片/音频/视频则就地纠正类型并提示（操作文案即时跟随）。 */
+  private async sniffLegadoKind(): Promise<void> {
+    if (this.legadoTocChapters.length === 0) {
+      return;
+    }
+    const first: FqLegadoChapter = this.legadoTocChapters[0];
+    try {
+      const raw: string = await FqBackend.get().legadoContent(this.legadoSourceJson,
+        this.legadoBookRawJson.length > 0 ? this.legadoBookRawJson : this.legadoBookJson,
+        first.rawJson);
+      const shape: string = fqLegadoSniffMedia(raw, first.url);
+      const next: string = shape === 'images' ? 'manga'
+        : shape === 'audio' ? 'audio' : shape === 'video' ? 'video' : '';
+      if (next.length === 0 || next === this.legadoKind) {
+        return;
+      }
+      this.legadoKind = next;
+      this.headerTitle = this.legadoHeaderTitle();
+      promptAction.showToast({
+        message: `已识别为${fqKindLabel(next)}书源，重新进入本书即可使用对应功能`,
+        duration: 2500,
+      });
+    } catch (error) {
+      // 嗅探失败保持声明类型
+    }
+  }
+
   /** 书源书进阅读器（只读模式）：legado:{hash} 书架 id + 预载目录 + 注入阅读上下文，
    *  阅读器旁路番茄网络请求/段评/统计；进度与章节缓存照常落本机（legado: 前缀键隔离），
    *  chapterIndex -1 未指定时阅读页按本机进度续读。 */
@@ -1591,6 +1646,76 @@ export struct DetailPage {
       return ctx.loadText(chapter);
     };
     NavPathUtils.push(ROUTE_READER2);
+  }
+
+  /** 书源漫画进漫画页：legado:{hash} 书架 id + 注入漫画上下文（目录随行、图片走书源正文端点），
+   *  进度/已读照常落本机（legado: 前缀键隔离）。 */
+  private openLegadoComic(chapterIndex: number): void {
+    if (this.chapters.length === 0 || this.legadoSourceJson.length === 0) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
+    const ctx: FqLegadoComicContext =
+      new FqLegadoComicContext(this.legadoSourceJson, this.legadoBookRawJson.length > 0
+        ? this.legadoBookRawJson : this.legadoBookJson);
+    ctx.setChapters(this.legadoTocChapters);
+    ComicNavParams.id = this.itemId;
+    ComicNavParams.title = this.detail.title;
+    ComicNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    ComicNavParams.chapterIndex = chapterIndex;
+    ComicNavParams.initialDomPos = '';
+    ComicNavParams.previewNoSave = false;
+    ComicNavParams.legadoCtx = ctx;
+    NavPathUtils.push(ROUTE_COMIC);
+  }
+
+  /** 书源听书进听书页：legado:{hash} 书架 id + 注入听书上下文（目录预载、音频直链由
+   *  书源正文规则解析），外部音源模式跳过音色/字幕等在线装饰。 */
+  private openLegadoListen(chapterIndex: number): void {
+    if (this.chapters.length === 0 || this.legadoSourceJson.length === 0) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
+    const ctx: FqLegadoAudioContext =
+      new FqLegadoAudioContext(this.legadoSourceJson, this.legadoBookRawJson.length > 0
+        ? this.legadoBookRawJson : this.legadoBookJson);
+    ctx.setChapters(this.legadoTocChapters);
+    ListenNavParams.bookId = this.itemId;
+    ListenNavParams.tab = fqKindToTab('audio');
+    ListenNavParams.title = this.detail.title;
+    ListenNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    ListenNavParams.chapters = this.chapters;
+    ListenNavParams.chapterIndex = chapterIndex;
+    ListenNavParams.startCueText = '';
+    ListenNavParams.startPositionSec = -1;
+    ListenNavParams.previewNoSave = false;
+    ListenNavParams.legadoCtx = ctx;
+    NavPathUtils.push(ROUTE_LISTEN);
+  }
+
+  /** 书源视频进播放页：legado:{hash} 内容 id + 注入视频上下文（章节正文规则解析直链），
+   *  进度/已看走 FqWatchedStore 同键体系；缓存/弹幕/评论/听剧等番茄链路功能播放页内屏蔽。 */
+  private openLegadoVideo(startIndex: number): void {
+    if (this.chapters.length === 0 || this.legadoSourceJson.length === 0) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
+    const ctx: FqLegadoVideoContext =
+      new FqLegadoVideoContext(this.legadoSourceJson, this.legadoBookRawJson.length > 0
+        ? this.legadoBookRawJson : this.legadoBookJson);
+    ctx.setChapters(this.legadoTocChapters);
+    PlayerNavParams.contentId = this.itemId;
+    PlayerNavParams.kind = 'video';
+    PlayerNavParams.title = this.detail.title;
+    PlayerNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    PlayerNavParams.chapters = this.chapters;
+    PlayerNavParams.startIndex = startIndex;
+    PlayerNavParams.creationStatus = this.detail.creationStatus;
+    PlayerNavParams.intro = this.detail.abstractText;
+    PlayerNavParams.startPositionSec = -1;
+    PlayerNavParams.previewNoSave = false;
+    PlayerNavParams.legadoCtx = ctx;
+    NavPathUtils.push(ROUTE_PLAYER);
   }
 
   /** 七猫进听书页（离线朗读）：qimao 前缀 id + 预载目录，听书页强制 TTS，
@@ -1694,6 +1819,8 @@ export struct DetailPage {
       return;
     }
     this.legadoSourceName = entry.name;
+    // 来源 JSON 与目录原始章节留存：漫画/听书/视频上下文构建用（免二次拉目录）
+    this.legadoSourceJson = entry.sourceJson;
     // 书源子类型（听书/漫画/短剧）：详情标题、底部操作条与章节单位按类型分化
     this.legadoKind = fqLegadoSourceKind(entry.sourceJson);
     this.headerTitle = this.legadoHeaderTitle();
@@ -1723,7 +1850,12 @@ export struct DetailPage {
           return;
         }
         this.legadoReaderCtx.setChapters(toc.chapters);
+        this.legadoTocChapters = toc.chapters;
         chapters = fqLegadoChaptersToReaderChapters(toc.chapters);
+        // 声明类型缺失且名称/规则无信号：后台嗅探首章内容形态兜底纠正类型
+        if (fqLegadoShouldSniff(entry.sourceJson)) {
+          this.sniffLegadoKind();
+        }
       } catch (error) {
         // 目录失败不阻断详情展示
         chapters = [];

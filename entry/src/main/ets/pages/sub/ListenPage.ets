@@ -27,12 +27,14 @@ import {
 } from '../../model/FqNavModels';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession, FqChapterOpenOptions, FqTtsVoice } from '../../core/FqAudioSession';
+import { FqLegadoAudioContext } from '../../core/FqLegadoReader';
+import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
-import { FqAudioTone, FqRelatedWork, FqSubtitleTrack, fqSubtitleStartSec } from '../../model/FqAudioModels';
+import { FqAudioSource, FqAudioTone, FqRelatedWork, FqSubtitleTrack, fqSubtitleStartSec } from '../../model/FqAudioModels';
 import { FqChapter, FqCacheTaskView } from '../../model/FqModels';
 import { fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
@@ -119,9 +121,21 @@ export struct ListenPage {
   @Local storeBus: FqStoreBus = fqStoreBus;
   /** AI 识别角标闪烁透明度（识别中由无限交替动画驱动，空闲不绑定）。 */
   @Local aiBadgeOpacity: number = 1;
+  /** 书源听书上下文（详情页注入；非空即外部音源模式）。 */
+  private legadoCtx: FqLegadoAudioContext | null = null;
 
   aboutToAppear(): void {
     FqShelfStore.init(getContext(this));
+    // 书源听书上下文（详情页注入）：有则目录预载 + 外部音源提供者（跳过音色/字幕/在线装饰）
+    this.legadoCtx = ListenNavParams.legadoCtx;
+    ListenNavParams.legadoCtx = null;
+    if (this.legadoCtx !== null) {
+      const ctx: FqLegadoAudioContext = this.legadoCtx;
+      fqAudioSession.setExternalSourceProvider(
+        (itemId: string): Promise<FqAudioSource> => ctx.loadAudioSource(itemId));
+    } else {
+      fqAudioSession.setExternalSourceProvider(null);
+    }
     // 详情/阅读目录点击定位章节（-1 跟随会话/历史）：会话就绪后跳播对应章并复位参数
     const startChapter: number = ListenNavParams.chapterIndex;
     // 阅读页带入的当前段原文：拉章节字幕匹配起播秒（失败/无命中回退章首）
@@ -195,12 +209,13 @@ export struct ListenPage {
     return tick >= 0 && FqShelfStore.contains(fqAudioSession.bookId);
   }
 
-  /** 仅离线朗读来源（本地导入书 / 书旗 / 七猫）：无在线音源/书架/下载/章评，不可切回在线。 */
+  /** 仅离线朗读/外部音源来源（本地导入书 / 书旗 / 七猫 / 书源听书前）：无在线音源装饰/书架/下载/章评。 */
   @Computed
   get ttsOnly(): boolean {
     return FqLocalBookStore.isLocalBookId(fqAudioSession.bookId)
       || fqIsShuqiBookId(fqAudioSession.bookId)
-      || fqIsQimaoBookId(fqAudioSession.bookId);
+      || fqIsQimaoBookId(fqAudioSession.bookId)
+      || fqIsLegadoShelfId(fqAudioSession.bookId);
   }
 
   /** 播放中（控制排图标）。 */
@@ -435,6 +450,7 @@ export struct ListenPage {
     }
     const shuqi: boolean = fqIsShuqiBookId(fqAudioSession.bookId);
     const qimao: boolean = fqIsQimaoBookId(fqAudioSession.bookId);
+    const legado: boolean = fqIsLegadoShelfId(fqAudioSession.bookId);
     const detailId: string = shuqi ? fqShuqiRawBookId(fqAudioSession.bookId)
       : qimao ? fqQimaoRawBookId(fqAudioSession.bookId) : fqAudioSession.bookId;
     const names: string[] = appState.pageInfos.getAllPathName();
@@ -449,6 +465,7 @@ export struct ListenPage {
     DetailNavParams.cover = fqAudioSession.cover;
     DetailNavParams.shuqi = shuqi;
     DetailNavParams.qimao = qimao;
+    DetailNavParams.legado = legado;
     NavPathUtils.replace(ROUTE_DETAIL);
   }
 
@@ -1874,6 +1891,14 @@ export struct ListenPage {
    *  避免 听书↔阅读 来回切换无限叠栈。 */
   private openReadAlong(): void {
     if (fqAudioSession.bookId.length === 0) {
+      return;
+    }
+    if (fqIsLegadoShelfId(fqAudioSession.bookId)) {
+      // 书源听书：正文规则只返回音频直链，无章节文字可跟读
+      promptAction.showToast({
+        message: '书源听书仅提供音频，没有正文可跟读',
+        duration: 1800,
+      });
       return;
     }
     if (fqIsShuqiBookId(fqAudioSession.bookId)) {

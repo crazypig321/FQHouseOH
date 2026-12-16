@@ -11,7 +11,7 @@ import { fqCancelPendingShelfRefresh, fqImmersiveExitDelayMs } from '../utils/Fq
 import { FqChapter } from './FqModels';
 import { appState } from '../entryability/AppState';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
-import { FqLegadoReaderContext } from '../core/FqLegadoReader';
+import { FqLegadoAudioContext, FqLegadoComicContext, FqLegadoReaderContext, FqLegadoVideoContext } from '../core/FqLegadoReader';
 
 export const ROUTE_SEARCH: string = 'search';
 
@@ -190,6 +190,8 @@ export class ListenNavParams {
   static startPositionSec: number = -1;
   /** 预览模式（分享链接「保持我的进度」进入）：本次会话跳过历史/进度写入（消费后由听书页复位）。 */
   static previewNoSave: boolean = false;
+  /** 书源听书上下文（详情页注入，听书页消费后复位；null 非书源听书）。 */
+  static legadoCtx: FqLegadoAudioContext | null = null;
 }
 
 /** 播放页跳转参数（短剧/漫剧，mpv 播放器）。 */
@@ -212,6 +214,8 @@ export class PlayerNavParams {
   static startPositionSec: number = -1;
   /** 预览模式（分享链接「保持我的进度」进入）：本次会话跳过已看/进度写入（消费后由播放页复位）。 */
   static previewNoSave: boolean = false;
+  /** 书源视频上下文（详情页注入，播放页消费后复位；非空即书源视频链路）。 */
+  static legadoCtx: FqLegadoVideoContext | null = null;
 }
 
 /** 搜索页跳转参数（短剧页搜索入口带频道语境：漫剧频道搜漫剧，其余搜短剧）。 */
@@ -258,6 +262,8 @@ export class ComicNavParams {
   static initialDomPos: string = '';
   /** 预览模式（分享链接「保持我的进度」进入）：本次会话跳过全部进度写入（消费后由漫画页复位）。 */
   static previewNoSave: boolean = false;
+  /** 书源漫画上下文（详情页注入，漫画页消费后复位；null 非书源漫画）。 */
+  static legadoCtx: FqLegadoComicContext | null = null;
 }
 
 /** 沉浸页（阅读/漫画）pop 转场避让窗口（ms）：窗口内的进书点击延迟到窗口结束再 push。 */

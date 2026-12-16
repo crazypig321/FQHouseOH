@@ -121,6 +121,7 @@ import { NavPathUtils } from '../../utils/NavPathUtils';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { FqContinueKit } from '../../utils/continue/FqContinueKit';
 import { FqShareKit } from '../../utils/share/FqShareKit';
+import { FqLegadoVideoContext } from '../../core/FqLegadoReader';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqWindowManager } from '../../utils/FqWindowManager';
 import { fqFormatClock } from '../../utils/FqFormatUtils';
@@ -457,6 +458,8 @@ export struct PlayerPage {
   private hongguoRawChapters: Map<number, string> = new Map();
   /** 红果取流连续降级集数（本集降级番茄 +1、红果成功清零；达上限本场不再尝试红果）。 */
   private hongguoStreamFailCount: number = 0;
+  /** 书源视频上下文（详情页注入；非空即书源视频链路：直链取流，缓存/分享/听剧不适用）。 */
+  private legadoCtx: FqLegadoVideoContext | null = null;
   /** 跨季续播进行中（防连点/连播重复换季）。 */
   private crossSeasonBusy: boolean = false;
   /** 当前集已实际播放（position > 0；切集重置，已看标记 guard）。 */
@@ -655,6 +658,9 @@ export struct PlayerPage {
     this.creationStatus = PlayerNavParams.creationStatus;
     this.episodes = PlayerNavParams.chapters;
     this.episodeSource.reload(this.episodes);
+    // 书源视频上下文（详情页注入）：取流走书源正文规则（直链），缓存/分享/听剧等功能不适用
+    this.legadoCtx = PlayerNavParams.legadoCtx;
+    PlayerNavParams.legadoCtx = null;
     // PC 布局隐藏左侧主导航栏（onHidden 被上层页面覆盖/离页复位）
     appState.hidePcSideNav = true;
     if (PlayerNavParams.startIndex >= 0) {
@@ -1360,6 +1366,7 @@ export struct PlayerPage {
     DetailNavParams.kind = PlayerNavParams.kind;
     DetailNavParams.title = this.title;
     DetailNavParams.cover = PlayerNavParams.cover;
+    DetailNavParams.legado = this.legadoCtx !== null;
     NavPathUtils.push(ROUTE_DETAIL);
   }
 
@@ -2150,6 +2157,10 @@ export struct PlayerPage {
    *  横屏沉浸全屏：改走右侧边栏（与切集/播放设置同款 UI，不退全屏）；
    *  其余形态（竖屏全屏/非全屏）原样呼出底部 sheet（openToken 驱动组件重置定位）。 */
   private openCacheSheet(fromSettings: boolean = false): void {
+    if (this.legadoCtx !== null) {
+      this.legadoFeatureUnavailable();
+      return;
+    }
     if (this.episodes.length === 0) {
       this.getUIContext().getPromptAction().showToast({ message: '剧集目录加载中', duration: 1500 });
       return;
@@ -2507,6 +2518,11 @@ export struct PlayerPage {
    * 分享拉起系统分享面板（直达链接）；流转拉起接续设备选择面板；
    * 弹幕设置进二级设置页（倍速/弹幕行右侧控件自理）。 */
   private onSettingRowClick(key: string): void {
+    if (this.legadoCtx !== null && key !== 'danmakuSettings') {
+      this.closeSettings();
+      this.legadoFeatureUnavailable();
+      return;
+    }
     if (key === 'cache') {
       this.openCacheSheet(true);
     } else if (key === 'listen') {
@@ -2528,6 +2544,11 @@ export struct PlayerPage {
    * FqWatchedStore，退出回传结果由 onNavShown 消费续看。
    */
   private openListenMode(): void {
+    if (this.legadoCtx !== null) {
+      this.closeSettings();
+      this.legadoFeatureUnavailable();
+      return;
+    }
     if (this.episodes.length === 0) {
       this.getUIContext().getPromptAction().showToast({ message: '剧集目录加载中', duration: 1500 });
       return;
@@ -3832,12 +3853,21 @@ export struct PlayerPage {
 
   /** 选集面板/全屏侧边栏收藏：一键加入/移出书架（开启「加入书架时可选分组」时先弹分组选择）。 */
   private toggleShelf(): void {
+    if (this.legadoCtx !== null) {
+      this.legadoFeatureUnavailable();
+      return;
+    }
     FqShelfAdd.toggle(
       new FqShelfItem(PlayerNavParams.contentId, PlayerNavParams.kind, this.title, this.coverUrl),
       (added: boolean): void => {
         this.shelfRefresh += 1;
         promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
       });
+  }
+
+  /** 书源视频功能占位提示（缓存/分享/流转/听剧/评论/收藏等番茄链路功能不适用）。 */
+  private legadoFeatureUnavailable(): void {
+    promptAction.showToast({ message: '书源视频暂不支持该功能', duration: 1500 });
   }
 
   // ---------------------------------------------------------------------------
@@ -3917,6 +3947,10 @@ export struct PlayerPage {
 
   /** 打开剧评半模态：bump 打开令牌（重置重载剧评列表），数据由 FqCommentSheet 自理。 */
   private openComments(): void {
+    if (this.legadoCtx !== null) {
+      this.legadoFeatureUnavailable();
+      return;
+    }
     this.commentCloseToken += 1;
     this.commentOpenToken += 1;
     this.commentSheetVisible = true;
@@ -4738,6 +4772,11 @@ export struct PlayerPage {
     if (episode === undefined) {
       throw new FqRequestError('暂无剧集', 502);
     }
+    // 书源视频：直接向书源正文规则取视频直链（明文流，无 CENC key/清晰度档）
+    if (this.legadoCtx !== null) {
+      const url: string = await this.legadoCtx.loadVideoUrl(episode);
+      return new FqEpisodeSource(url);
+    }
     if (this.hongguoSession && !FqAppSettingsStore.getVideoFanqieOnly()
       && this.hongguoStreamFailCount < FQ_HONGGUO_STREAM_FALLBACK_MAX) {
       const chapterJson: string = this.hongguoRawChapters.get(index) ?? '';
@@ -4940,6 +4979,10 @@ export struct PlayerPage {
    * 同一集起播/换流/重试只排一次；切集/离页（loadToken 变化）后旧定时器作废。
    */
   private scheduleAutoCache(): void {
+    // 书源视频：直链取流，不走番茄离线缓存体系
+    if (this.legadoCtx !== null) {
+      return;
+    }
     if (FqAppSettingsStore.getDramaAutoCacheAhead() <= 0) {
       hilog.info(0x0001, FQ_AUTO_CACHE_LOG_TAG, 'schedule skip: ahead=0 (off)');
       return;
@@ -5687,6 +5730,9 @@ export struct PlayerPage {
   /** 弹幕进度心跳：接近已加载右界时按 cursor 续拉下一批；
    * 起播时 duration 未知导致首批被跳过的，时长就绪后限次补拉首批。 */
   private danmakuTick(): void {
+    if (this.legadoCtx !== null) {
+      return;
+    }
     if (this.errorMsg.length > 0 || this.episodes.length === 0 || !this.danmakuOn) {
       return;
     }

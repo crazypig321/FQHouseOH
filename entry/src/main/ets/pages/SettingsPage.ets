@@ -139,11 +139,14 @@ export struct SettingsPage {
       doubleTapToTop: this.isTab,
       scrollToTopYOffset: - appState.topRect - FQ_TITLE_BAR_INSET,
     }) {
-      Scroll(this.scroller) {
-        Column({ space: 12 }) {
-          // 「设置含我的入口」样式：我的 Tab 已隐藏，设置页顶部补「用户」区入口进我的页
-          if (this.mineSettingsStyle === FQ_MINE_STYLE_SETTINGS_WITH_MINE) {
+      // List 分组懒建：每个分组卡片是一个 ListItem，仅构建可视区分组（设置项多时滚动不掉帧）
+      List({ space: 12, scroller: this.scroller }) {
+        // 「设置含我的入口」样式：我的 Tab 已隐藏，设置页顶部补「用户」区入口进我的页
+        if (this.mineSettingsStyle === FQ_MINE_STYLE_SETTINGS_WITH_MINE) {
+          ListItem() {
             this.SectionHeader('用户')
+          }
+          ListItem() {
             FqSettingsCard() {
               this.SettingRow($r('sys.symbol.person'), '#FF8B5CF6', '我的',
                 '阅读热力图、最近阅读与视听统计', '', true,
@@ -152,7 +155,11 @@ export struct SettingsPage {
                 })
             }
           }
+        }
+        ListItem() {
           this.SectionHeader('外观')
+        }
+        ListItem() {
           FqSettingsCard() {
             this.ThemeRow()
             this.RowDivider()
@@ -168,8 +175,12 @@ export struct SettingsPage {
             this.RowDivider()
             this.DramaPageRow()
           }
+        }
 
+        ListItem() {
           this.SectionHeader('阅读与播放')
+        }
+        ListItem() {
           FqSettingsCard() {
             this.DirectReadRow()
             this.RowDivider()
@@ -201,8 +212,12 @@ export struct SettingsPage {
                 NavPathUtils.push(ROUTE_TTS_ENGINES);
               })
           }
+        }
 
+        ListItem() {
           this.SectionHeader('数据')
+        }
+        ListItem() {
           FqSettingsCard() {
             this.SettingRow($r('sys.symbol.externaldrive'), '#FF3B82F6', '缓存与管理', '章节 / 剧集 / 听书 / 漫画离线缓存', '', true,
               (): void => {
@@ -219,8 +234,12 @@ export struct SettingsPage {
                 this.confirmClearAllData();
               })
           }
+        }
 
+        ListItem() {
           this.SectionHeader('Legado 书源')
+        }
+        ListItem() {
           FqSettingsCard() {
             this.SettingRow($r('sys.symbol.book'), '#FF3B82F6', '书源管理',
               '导入并管理 Legado（开源阅读）书源', '', true,
@@ -230,8 +249,12 @@ export struct SettingsPage {
             this.RowDivider()
             this.LegadoExploreTabRow()
           }
+        }
 
+        ListItem() {
           this.SectionHeader('服务')
+        }
+        ListItem() {
           FqSettingsCard() {
             this.SettingRow($r('sys.symbol.scope'), '#FF0EA5E9', '本地接口',
               '本地接口地址与可用端点', '', true,
@@ -244,8 +267,12 @@ export struct SettingsPage {
                 NavPathUtils.push(ROUTE_LOGS);
               })
           }
+        }
 
+        ListItem() {
           this.SectionHeader('关于')
+        }
+        ListItem() {
           FqSettingsCard() {
             this.AboutEntryRow()
             this.RowDivider()
@@ -256,9 +283,9 @@ export struct SettingsPage {
               })
           }
         }
-        .padding({ left: 16, right: 16, top: 10, bottom: 40 })
-        .width('100%')
       }
+      .cachedCount(4)
+      .padding({ left: 16, right: 16, top: 10, bottom: 40 })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET)

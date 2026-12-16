@@ -277,6 +277,9 @@ export class FqAudioSession {
    *  只会投递给收到 PAUSE 的同一渲染器实例，释放即失去自动续播能力），
    *  焦点恢复时作废冻结管线、从当前朗读位置重建续播；flushTtsAudio 统一清除。 */
   private ttsFrozenByInterrupt: boolean = false;
+  /** 外部音源提供者（书源听书：按章节取音频直链）。非空即外部模式：
+   *  跳过后端目录/音色/字幕等在线装饰，取源直接问自定义提供者。 */
+  private externalProvider: ((itemId: string) => Promise<FqAudioSource>) | null = null;
   /** 自渲染渲染器格式（framePos→字节换算；渲染器释放后归零待重建）。 */
   private ttsRendererRate: number = 0;
   private ttsRendererChannels: number = 1;
@@ -367,6 +370,16 @@ export class FqAudioSession {
     return this.sleepDeadline > 0 || this.sleepAtChapterEnd;
   }
 
+  /** 设置/清除外部音源提供者（书源听书进入前置位；非空即外部模式）。 */
+  public setExternalSourceProvider(provider: ((itemId: string) => Promise<FqAudioSource>) | null): void {
+    this.externalProvider = provider;
+  }
+
+  /** 外部音源模式（书源听书）。 */
+  get externalMode(): boolean {
+    return this.externalProvider !== null;
+  }
+
   /**
    * 打开一本书（页面进入时调用）。同书重进不清状态（续播）。
    */
@@ -377,6 +390,8 @@ export class FqAudioSession {
     if (this.hasSession && this.bookId === bookId) {
       return;
     }
+    // 外部音源模式（书源听书）：无后端目录/音色/字幕，目录由详情页预载、取源走提供者
+    const isExternal: boolean = this.externalProvider !== null;
     // 进程级单会话仲裁：叠栈在视频/听视频页之上打开听书时，底层视频页不释放会话
     // 会永久占住进程唯一 AVSession 槽位（create 永远报 session is existed）。
     // 先让路全部视频类持有者（暂停 + 释放会话/长时任务），再建听书会话。
@@ -433,6 +448,8 @@ export class FqAudioSession {
       let chapters: FqChapter[] = [];
       if (presetChapters !== undefined && presetChapters.length > 0) {
         chapters = presetChapters.slice();
+      } else if (isExternal) {
+        throw new Error('书源听书目录缺失，请从详情页重新进入');
       } else if (isShuqiBook) {
         // 书旗分享/流转目标端直达：无预载目录时拉书旗目录兜底
         const toc: FqShuqiToc = await FqBackend.get().shuqiToc(fqShuqiRawBookId(bookId));
@@ -473,7 +490,7 @@ export class FqAudioSession {
       positionSec = record.positionSec;
       toneId = record.toneId.length > 0 ? record.toneId : '0';
       completed = record.completed;
-      if (record.mode === 'tts') {
+      if (record.mode === 'tts' && !isExternal) {
         // 离线朗读续读：恢复全局语速，位置从章首（秒级位置无法换算）
         this.ttsMode = true;
       this.rate = FqAppSettingsStore.getTtsRate();
@@ -483,7 +500,11 @@ export class FqAudioSession {
       }
       autoplay = !completed;
     }
-    if (isLocalBook || isShuqiBook || isQimaoBook) {
+    if (isExternal) {
+      // 书源听书：在线音源模式，跳过音色/相关作品等在线装饰，只装封面
+      this.ttsMode = false;
+      this.loadCoverPixel(this.nextDecorationsGeneration());
+    } else if (isLocalBook || isShuqiBook || isQimaoBook) {
       // 本地书/书旗/七猫：跳过在线装饰（音色/相关作品），只装封面像素；强制离线朗读续读
       this.ttsMode = true;
       this.ttsVoicePerson = FqAppSettingsStore.getTtsPerson();
@@ -526,6 +547,8 @@ export class FqAudioSession {
     this.sleepMinutesChoice = 0;
     this.tonesPromise = null;
     this.voicesPromise = null;
+    // 书源听书外部音源随会话关闭清除（下次进入由听书页重新置位）
+    this.externalProvider = null;
     this.ttsMode = false;
     this.ttsProgress = 0;
     this.ttsCueText = '';
@@ -866,8 +889,11 @@ export class FqAudioSession {
       this.syncAvMetadata();
       this.syncAvPlaybackState(true);
       this.persistHistory();
-      this.loadExcerpt(gen, chapter.itemId);
-      this.loadSubtitles(gen, chapter.itemId, this.toneId);
+      // 书源听书（外部音源）：无番茄摘要/字幕端点，跳过装饰加载
+      if (this.externalProvider === null) {
+        this.loadExcerpt(gen, chapter.itemId);
+        this.loadSubtitles(gen, chapter.itemId, this.toneId);
+      }
     } catch (error) {
       if (gen !== this.generation) {
         return;
@@ -2734,6 +2760,10 @@ export class FqAudioSession {
 
   private async fetchSource(itemId: string, toneId: string,
     gen: number): Promise<FqAudioSource> {
+    // 书源听书：取源直接问外部提供者（无音色/离线缓存概念）
+    if (this.externalProvider !== null) {
+      return await this.externalProvider(itemId);
+    }
     // 离线优先：该章当前音色已缓存直接回本地文件（durationSec 由引擎 prepare 后补全）
     const cachedPath: string | null = FqAudioCacheStore.cachedFilePath(this.bookId, itemId, toneId);
     if (cachedPath !== null) {
