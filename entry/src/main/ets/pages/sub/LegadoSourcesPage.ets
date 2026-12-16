@@ -6,8 +6,8 @@
  *   列表滚动反向同步选中块；首字分组超上限退化为等距块，标签取块起点首字）；
  * - 搜索：标题栏下方常驻搜索行，按名称/分组/地址过滤书源；
  * - 标题副标题实时显示书源总数；
- * - 分组条：搜索行下方常驻分组横向条（全部 + 各分组 + ⋯ 入口开分组弹窗筛选），
- *   无分组书源时隐藏；
+ * - 分组条：搜索行下方常驻分组横向条（全部 + 各分组，可横滑；⋯ 入口常驻条尾
+ *   开分组弹窗筛选），无分组书源时隐藏；
  * - 导入：右上角 + 按钮打开菜单——粘贴/手动输入、导入本地 JSON 文件、
  *   网络导入（输入书源订阅网址自动下载）；
  * - 批量管理：右上角批量按钮进入批量模式（标题显已选数），行点选勾选，
@@ -161,6 +161,8 @@ export struct LegadoSourcesPage {
   private indexerPositions: number[] = [];
   /** 索引条当前选中块。 */
   @Local indexerSelected: number = 0;
+  /** 分组条横向 List 滚动器（弹窗选中分组后滚到该 chip 可见）。 */
+  private groupBarScroller: Scroller = new Scroller();
 
   aboutToAppear(): void {
     this.refresh();
@@ -459,30 +461,35 @@ export struct LegadoSourcesPage {
       .width('100%')
   }
 
-  /** 分组横向条（常驻搜索行下方）：全部 + 各分组 chips + ⋯ 入口开分组弹窗筛选。 */
+  /** 分组横向条（常驻搜索行下方）：全部 + 各分组 chips 可横滑，
+   *  「⋯」弹窗入口常驻条尾不随横滑（长分组列表里随时可达）。 */
   @Builder
   private GroupBar() {
-    List({ space: 8 }) {
-      ListItem() {
-        this.GroupChip('全部', '')
-      }
-      ForEach(this.allGroups, (group: string) => {
+    Row() {
+      List({ space: 8, scroller: this.groupBarScroller }) {
         ListItem() {
-          this.GroupChip(group, group)
+          this.GroupChip('全部', '')
         }
-      }, (group: string): string => `legado_grp_${group}`)
-      ListItem() {
-        this.GroupChip('⋯', '__dialog__')
+        ForEach(this.allGroups, (group: string) => {
+          ListItem() {
+            this.GroupChip(group, group)
+          }
+        }, (group: string): string => `legado_grp_${group}`)
       }
+      .listDirection(Axis.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.None)
+      .layoutWeight(1)
+      .height('100%')
+      .alignListItem(ListItemAlign.Center)
+      .fadingEdge(true)
+      .padding({ left: 16, right: 8 })
+
+      this.GroupChip('⋯', '__dialog__')
     }
-    .listDirection(Axis.Horizontal)
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.None)
     .width('100%')
     .height(FQ_LEGADO_GROUP_ROW_HEIGHT)
-    .alignListItem(ListItemAlign.Center)
-    .fadingEdge(true)
-    .padding({ left: 16, right: 16 })
+    .padding({ right: 16 })
   }
 
   /** 分组 chip：点选切换分组筛选（空串 = 全部）；value '__dialog__' 开分组弹窗。 */
@@ -511,13 +518,28 @@ export struct LegadoSourcesPage {
       })
   }
 
-  /** 分组弹窗筛选（分组条 ⋯ 入口：全部 + 各分组词网格）。 */
+  /** 分组弹窗筛选（分组条 ⋯ 入口：全部 + 各分组词网格）。
+   *  选中后横向条滚到该分组 chip 可见（弹窗选中的分组多在条尾屏外）。 */
   private openGroupFilterDialog(): void {
     DialogManager.ShowLegadoSourceGroups(this.allGroups, this.groupFilter, '全部',
       (group: string): void => {
         this.groupFilter = group;
         this.refreshDisplayed();
+        this.scrollGroupBarTo(group);
       });
+  }
+
+  /** 分组条滚到选中分组 chip（空串 = 全部 chip；分组不在列表中不滚动）。 */
+  private scrollGroupBarTo(group: string): void {
+    let index: number = 0;
+    if (group.length > 0) {
+      const groupIndex: number = this.allGroups.indexOf(group);
+      if (groupIndex < 0) {
+        return;
+      }
+      index = groupIndex + 1;
+    }
+    this.groupBarScroller.scrollToIndex(index, true);
   }
 
   /** 列表空态：无书源引导导入 / 过滤无命中提示换词。 */
