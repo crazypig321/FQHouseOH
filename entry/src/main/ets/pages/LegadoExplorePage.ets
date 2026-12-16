@@ -480,7 +480,7 @@ export struct LegadoExplorePage {
     if (this.listLayout) {
       return { top: 0 };
     }
-    return { left: 20, right: 20, top: 12 };
+    return { left: 20, right: 20 };
   }
 
   /** 标题栏右侧菜单（HDS 挂载期冻结：图标静态，布局切换走 toast 反馈）。 */

@@ -7,7 +7,6 @@
 
 import { preferences } from '@kit.ArkData';
 import { LengthMetrics } from '@kit.ArkUI';
-import { BusinessError } from '@kit.BasicServicesKit';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqHotSearchEntry, FqMediaItem, FqSearchTab } from '../../model/FqModels';
@@ -73,14 +72,9 @@ const FQ_SOURCE_SHUQI: string = 'shuqi';
 const FQ_SOURCE_QIMAO: string = 'qimao';
 const FQ_SOURCE_LEGADO: string = 'legado';
 
-/** 书源聚合搜索单轮并发上限（防几十个书源同时打满后端与网络）。 */
-const FQ_LEGADO_SEARCH_CONCURRENCY: number = 4;
-
-/** 书源聚合搜索：单源当轮结果（entry 与 books 配对，供轮询交错合并）。 */
-interface FqLegadoSourceBatch {
-  readonly entry: FqLegadoSourceEntry;
-  readonly books: FqLegadoSearchBook[];
-}
+/** 书源聚合搜索并发上限：legadoSearchHttp 走 loopback HTTP 直连本地后端
+ *  （rust tokio 全异步），不经 fq.request 的 napi 线程池与全局并发闸，12 路经验值。 */
+const FQ_LEGADO_SEARCH_CONCURRENCY: number = 12;
 
 @ComponentV2
 export struct SearchPage {
@@ -1062,6 +1056,9 @@ export struct SearchPage {
   /** 书源聚合搜索：全部启用书源并发搜索（并发上限分批，单源失败记日志不阻断其余源），
    *  结果按源轮询交错合并（避免单一书源刷屏）、以书架 id（源地址+书址哈希）天然去重；
    *  reset 首搜重置快照与分页；翻页时当页空结果的源记为枯竭，全部枯竭或本轮无新结果即停。 */
+  /** 书源聚合搜索：滑动窗口并发（单源完成立即补位，无批间屏障），结果流式上屏
+   *  （先完成的源先出现，节流窗口批量合并刷新）；单源空结果/失败记为枯竭，
+   *  翻页跳过枯竭源不再重试死源；本轮有新结果且仍有未枯竭源时才允许继续翻页。 */
   private async loadLegado(reset: boolean): Promise<void> {
     const query: string = this.submittedQuery;
     if (query.length === 0) {
@@ -1086,57 +1083,72 @@ export struct SearchPage {
     try {
       await FqBackend.get().start(getContext(this));
       const entries: FqLegadoSourceEntry[] = this.legadoSourceEntries;
-      const perSource: Map<string, FqLegadoSearchBook[]> = new Map<string, FqLegadoSearchBook[]>();
-      for (let start = 0; start < entries.length; start += FQ_LEGADO_SEARCH_CONCURRENCY) {
-        const batch: FqLegadoSourceEntry[] =
-          entries.slice(start, start + FQ_LEGADO_SEARCH_CONCURRENCY);
-        const results: FqLegadoSearchBook[][] = await Promise.all(batch.map(
-          (entry: FqLegadoSourceEntry): Promise<FqLegadoSearchBook[]> => {
-            return FqBackend.get().legadoSearch(entry.sourceJson, query, page)
-              .catch((error: BusinessError): FqLegadoSearchBook[] => {
-                FqLog.w('search', `书源「${entry.name}」搜索失败: ${fqErrorMessage(error)}`);
-                return [];
-              });
-          }));
+      let cursor: number = 0;
+      let freshCount: number = 0;
+      let pending: FqMediaItem[] = [];
+      let lastFlushMs: number = 0;
+      // 流式上屏：单源结果先进缓冲，节流窗口到点或轮末强制并入列表刷新
+      const flush = (force: boolean): void => {
+        if (pending.length === 0) {
+          return;
+        }
+        const nowMs: number = Date.now();
+        if (!force && nowMs - lastFlushMs < 400) {
+          return;
+        }
+        this.allItems = this.allItems.concat(pending);
+        freshCount += pending.length;
+        pending = [];
+        lastFlushMs = nowMs;
+        this.applyFilters();
+      };
+      const searchOne = async (entry: FqLegadoSourceEntry): Promise<void> => {
+        let books: FqLegadoSearchBook[] = [];
+        try {
+          books = await FqBackend.get().legadoSearchHttp(entry.sourceJson, query, page);
+        } catch (error) {
+          FqLog.w('search', `书源「${entry.name}」搜索失败: ${fqErrorMessage(error)}`);
+        }
         if (token !== this.loadToken) {
           return;
         }
-        for (let i = 0; i < batch.length; i++) {
-          perSource.set(batch[i].sourceUrl, results[i]);
-        }
-      }
-      // 当页空结果（含失败）的源记为枯竭；有结果的配对进入交错合并
-      const pairs: FqLegadoSourceBatch[] = [];
-      for (const entry of entries) {
-        const got: FqLegadoSearchBook[] | undefined = perSource.get(entry.sourceUrl);
-        const books: FqLegadoSearchBook[] = got !== undefined ? got : [];
         if (books.length === 0) {
           this.legadoExhausted.add(entry.sourceUrl);
-          continue;
+          return;
         }
-        const pair: FqLegadoSourceBatch = { entry: entry, books: books };
-        pairs.push(pair);
-      }
-      let maxLen: number = 0;
-      for (const pair of pairs) {
-        if (pair.books.length > maxLen) {
-          maxLen = pair.books.length;
-        }
-      }
-      const fresh: FqMediaItem[] = [];
-      for (let idx = 0; idx < maxLen; idx++) {
-        for (const pair of pairs) {
-          if (idx < pair.books.length) {
-            const item: FqMediaItem | null = this.legadoMediaItem(pair.entry, pair.books[idx]);
-            if (item !== null) {
-              fresh.push(item);
-            }
+        for (const book of books) {
+          const item: FqMediaItem | null = this.legadoMediaItem(entry, book);
+          if (item !== null) {
+            pending.push(item);
           }
         }
+        flush(false);
+      };
+      // 滑动窗口：N 个 worker 共享游标，跳过枯竭源，完成一个补一个
+      const worker = async (): Promise<void> => {
+        while (token === this.loadToken) {
+          while (cursor < entries.length && this.legadoExhausted.has(entries[cursor].sourceUrl)) {
+            cursor += 1;
+          }
+          if (cursor >= entries.length) {
+            return;
+          }
+          const entry: FqLegadoSourceEntry = entries[cursor];
+          cursor += 1;
+          await searchOne(entry);
+        }
+      };
+      const workers: Promise<void>[] = [];
+      const workerCount: number = Math.min(FQ_LEGADO_SEARCH_CONCURRENCY, entries.length);
+      for (let i: number = 0; i < workerCount; i++) {
+        workers.push(worker());
       }
-      this.allItems = this.allItems.concat(fresh);
-      this.applyFilters();
-      if (fresh.length > 0) {
+      await Promise.all(workers);
+      if (token !== this.loadToken) {
+        return;
+      }
+      flush(true);
+      if (freshCount > 0) {
         this.legadoPage = page + 1;
       }
       let remaining: number = 0;
@@ -1145,7 +1157,7 @@ export struct SearchPage {
           remaining += 1;
         }
       }
-      this.hasMore = fresh.length > 0 && remaining > 0;
+      this.hasMore = freshCount > 0 && remaining > 0;
     } catch (error) {
       if (token !== this.loadToken) {
         return;

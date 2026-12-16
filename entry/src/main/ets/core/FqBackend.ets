@@ -12,6 +12,7 @@ import { common } from '@kit.AbilityKit';
 import { util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fileIo } from '@kit.CoreFileKit';
+import http from '@ohos.net.http';
 import fq, { FqBridgeResponse } from 'libfqapi_napi.so';
 import { FqDeployer } from './FqDeployer';
 import { FqKeyStore } from './FqKeyStore';
@@ -124,6 +125,8 @@ export const FQ_HONGGUO_TIMEOUT_MS: number = 8000;
 export const FQ_HONGGUO_DOWNLOAD_TIMEOUT_MS: number = 180000;
 /** legado 目录/正文超时（ms）：后端逐页抓目录、正文分页拼接，长书耗时远超普通请求。 */
 const LEGADO_TOC_CONTENT_TIMEOUT_MS: number = 60000;
+/** 书源聚合搜索单源超时（ms）：死源快速失败，不拖累聚合轮整体（legadoSearchHttp）。 */
+export const FQ_LEGADO_SEARCH_TIMEOUT_MS: number = 10000;
 /** 红果代下载瞬时失败重试间隔（ms）：上游抖动常见，3s/8s 两次退避，全部失败才计一次熔断失败。 */
 const FQ_HONGGUO_DOWNLOAD_RETRY_DELAYS_MS: number[] = [3000, 8000];
 /** 红果 detail 目录会话缓存条数上限（超过淘汰最早条目）。 */
@@ -649,6 +652,52 @@ export class FqBackend {
     const payload: Record<string, Object> =
       await this.postJson(this.nextRequestId(), '/api/v1/legado/search', body);
     return fqParseLegadoSearchBooks(payload);
+  }
+
+  /**
+   * 书源聚合搜索（单源）：loopback HTTP 直连本地后端（@ohos.net.http → 后端
+   * HTTP 服务，与 NAPI 同一 dispatcher），绕开 fq.request 的 napi 异步线程——
+   * 每个 NAPI 在途请求占一个 libuv 线程、池深仅 4，是聚合搜索并发的真正瓶颈；
+   * HTTP 路由由 rust tokio 全异步处理，十几路并发无压力。超时收紧到 10s：
+   * 死源快速失败。响应语义与 postJson 一致（非 200 透出后端 error 消息）。
+   */
+  public async legadoSearchHttp(sourceJson: string, key: string, page: number,
+    timeoutMs: number = FQ_LEGADO_SEARCH_TIMEOUT_MS): Promise<FqLegadoSearchBook[]> {
+    const base: string = this.baseUrlValue;
+    if (base.length === 0) {
+      throw new FqRequestError('本地后端未就绪', -1);
+    }
+    const body: string = this.legadoBody(sourceJson,
+      `,"key":${JSON.stringify(key)},"page":${page < 1 ? 1 : page}`);
+    const header: Record<string, string> = { 'Content-Type': 'application/json' };
+    const options: http.HttpRequestOptions = {
+      method: http.RequestMethod.POST,
+      expectDataType: http.HttpDataType.STRING,
+      header: header,
+      extraData: body,
+      connectTimeout: 5000,
+      readTimeout: timeoutMs,
+    };
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await client.request(`${base}/api/v1/legado/search`, options);
+      const text: string = typeof resp.result === 'string' ? resp.result : '';
+      if (resp.responseCode !== 200) {
+        const errPayload: Record<string, Object> | null = fqParseObject(text);
+        const errorRaw: Object | undefined = errPayload !== null ? errPayload['error'] : undefined;
+        if (typeof errorRaw === 'string' && errorRaw.length > 0) {
+          throw new FqRequestError(errorRaw, resp.responseCode);
+        }
+        throw new FqRequestError(`后端错误(${resp.responseCode})`, resp.responseCode);
+      }
+      const payload: Record<string, Object> | null = fqParseObject(text);
+      if (payload === null) {
+        throw new FqRequestError('响应不是有效 JSON', resp.responseCode);
+      }
+      return fqParseLegadoSearchBooks(payload);
+    } finally {
+      client.destroy();
+    }
   }
 
   /** legado 书源发现页（/api/v1/legado/explore；url 为分类地址，page 1 起）。 */
