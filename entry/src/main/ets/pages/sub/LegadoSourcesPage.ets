@@ -34,7 +34,7 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 /** 标题栏下方内容起始偏移。 */
 const FQ_LEGADO_TOP_INSET: number = 56;
 /** 标题栏搜索行高：CommonSearch 36 + 底部留白 10（与插槽声明高一致）。 */
-const FQ_LEGADO_SEARCH_ROW_HEIGHT: number = 46;
+const FQ_LEGADO_SEARCH_ROW_HEIGHT: number = 58;
 /** 导入菜单锚点（标题栏右上角按钮，菜单位置跟随按钮）。 */
 const LEGADO_IMPORT_TITLE_ANCHOR_ID: string = 'legado_import_title_anchor';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
@@ -149,6 +149,8 @@ export struct LegadoSourcesPage {
         height: FQ_LEGADO_SEARCH_ROW_HEIGHT,
       }),
       scroller: this.scroller,
+      doubleTapToTop: true,
+      scrollToTopYOffset: - this.listTopInset(),
       // 搜索行常驻标题栏下方，不随滚动隐藏
       isSearchBarScroller: false,
     }) {
@@ -207,7 +209,7 @@ export struct LegadoSourcesPage {
               .onSelect((block: number): void => {
                 this.indexerSelect(block);
               })
-              .margin({ right: 10 })
+              .margin({ right: 10, top: this.listTopInset() })
           }
         }
         .width('100%')
@@ -372,10 +374,8 @@ export struct LegadoSourcesPage {
       click: (): void => {
       },
     })
-      .height(36)
-      .padding({ right: 14, left: 14 })
+      .padding({ right: 16, left: 16 })
       .width('100%')
-      .margin({ bottom: 10 })
   }
 
   /** 列表空态：无书源引导导入 / 过滤无命中提示换词。 */

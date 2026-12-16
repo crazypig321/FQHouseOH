@@ -573,6 +573,8 @@ export struct LegadoExplorePage {
             this.openBook(book);
           },
           chipText: '书源',
+          // 副行显示作者（替代 chipText 的「书源」文案；空作者回退「佚名」）
+          subLabelText: book.author.length > 0 ? book.author : '佚名',
         })
       }
     }, (book: FqLegadoSearchBook): string => `legado_card_${book.bookUrl}_${book.name}`)
@@ -604,6 +606,8 @@ export struct LegadoExplorePage {
             this.openBook(book);
           },
           chipText: '书源',
+          // 副行显示作者（替代 chipText 的「书源」文案；空作者回退「佚名」）
+          subLabelText: book.author.length > 0 ? book.author : '佚名',
         })
       }
     }, (book: FqLegadoSearchBook): string => `legado_search_card_${book.bookUrl}_${book.name}`)
