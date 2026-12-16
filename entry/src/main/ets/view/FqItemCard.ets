@@ -10,6 +10,7 @@ import { FqColorUtils } from '../utils/FqColorUtils';
 @ComponentV2
 export struct FqItemCard {
   @Param item: FqMediaItem = fqEmptyMediaItem();
+  @Param topPadding: Length = 10
   @Param onItemClick: (item: FqMediaItem) => void = (item: FqMediaItem): void => {
   };
 
@@ -74,7 +75,7 @@ export struct FqItemCard {
       .layoutWeight(1)
       .alignItems(HorizontalAlign.Start)
     }
-    .padding({ left: 16, right: 16, top: 10, bottom: 10 })
+    .padding({ left: 16, right: 16, top: this.topPadding, bottom: this.topPadding })
     .width('100%')
     .alignItems(VerticalAlign.Top)
     .onClick(() => this.onItemClick(this.item))

@@ -44,7 +44,7 @@ import { appState, AppState } from '../entryability/AppState';
 /** 标题栏高度。 */
 const FQ_LEGADO_EXPLORE_TITLE_BAR: number = 56;
 /** 标题栏搜索行高：CommonSearch 36 + 底部留白 10（与插槽声明高一致）。 */
-const FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT: number = 46;
+const FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT: number = 58;
 /** 标题栏筛选行高：Select 36 + 上留白 2 + 下留白 8（与 FilterBar 声明一致）。 */
 const FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT: number = 46;
 /** 完结状态筛选选项（对齐搜索页）。 */
@@ -215,7 +215,7 @@ export struct LegadoExplorePage {
       // 搜索行常驻标题栏下方，不随滚动隐藏
       isSearchBarScroller: false,
       doubleTapToTop: true,
-      scrollToTopYOffset: -this.titleExtraHeight(),
+      scrollToTopYOffset: -this.listTopInset(),
     }) {
       if (this.sources.length === 0) {
         FqCacheEmptyView({
@@ -253,14 +253,18 @@ export struct LegadoExplorePage {
   @Builder
   private FilterBar() {
     Row({ space: 6 }) {
-      if (this.sources.length > 1) {
+      Row({ space: 6 }){
+        this.StatusFilterSelect()
+        this.ScoreFilterSelect()
+      }
+
+      if (this.sources.length > 0) {
         this.SourceSelect()
       }
-      this.StatusFilterSelect()
-      this.ScoreFilterSelect()
     }
     .width('100%')
     .padding({ left: 16, right: 16})
+    .justifyContent(FlexAlign.SpaceBetween)
   }
 
   /** 书源入口（多书源时展示，点开「选择书源」弹窗：搜索 + 分组 + 首字索引条）。 */
@@ -274,8 +278,9 @@ export struct LegadoExplorePage {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .constraintSize({ maxWidth: 180 })
-      SymbolGlyph($r('sys.symbol.chevron_down'))
-        .fontSize(11)
+      SymbolGlyph($r('sys.symbol.search_things'))
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
         .fontColor([$r('sys.color.font_secondary')])
     }
     .height(36)
@@ -399,7 +404,7 @@ export struct LegadoExplorePage {
    *  触底翻页；空态时 lanes 收 1，防整宽空态被网格挤成单格）。 */
   @Builder
   private ExploreFlowList() {
-    List({ space: this.listLayout ? 0 : 14, scroller: this.scroller }) {
+    List({ space: 14, scroller: this.scroller }) {
       if (this.listLayout) {
         this.ExploreListItems()
       } else {
@@ -510,7 +515,7 @@ export struct LegadoExplorePage {
   /** 标题栏下方插槽：搜索行（常驻置顶）+ 筛选行（常驻）。 */
   @Builder
   private TitleStrips() {
-    Column({space: 8}) {
+    Column() {
       this.SearchRow()
       this.FilterBar()
     }
@@ -537,7 +542,6 @@ export struct LegadoExplorePage {
       click: (): void => {
       },
     })
-      .height(36)
       .padding({ left: 16, right: 16 })
       .width('100%')
   }
@@ -552,6 +556,7 @@ export struct LegadoExplorePage {
           onItemClick: (_clicked: FqMediaItem): void => {
             this.openBook(book);
           },
+          topPadding: 'auto'
         })
       }
     }, (book: FqLegadoSearchBook): string => `legado_item_${book.bookUrl}_${book.name}`)
@@ -628,7 +633,7 @@ export struct LegadoExplorePage {
   /** 标题栏 bottomBuilder 插槽高（与 TitleStrips 实际内容严格一致：
    *  搜索行 + 筛选行均常驻）。 */
   private titleExtraHeight(): number {
-    return FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT + FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT;
+    return FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT + FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT
   }
 
   /** 列表顶部避让（List contentStartOffset / 双击回顶负偏移用）：
@@ -1000,7 +1005,9 @@ export struct LegadoExplorePage {
 
   /** 右上角布局按钮：结果网格/列表样式切换（HDS 菜单图标冻结，状态走 toast）。 */
   private toggleLayout(): void {
-    this.listLayout = !this.listLayout;
+    this.getUIContext().animateTo({ duration: 200, curve: Curve.Smooth }, (): void => {
+      this.listLayout = !this.listLayout;
+    });
     this.getUIContext().getPromptAction().showToast({
       message: this.listLayout ? '列表布局' : '网格布局',
       duration: 1000,
