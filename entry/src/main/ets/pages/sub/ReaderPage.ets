@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 自定义小说阅读页（ReaderPage，CommonNav 框架，不依赖 Reader Kit）：
  * 与 ReaderPage（官方 ReadPageComponent 版）UI 保持一致，正文由自研分页排版
  * 引擎渲染（FqPagination）：
@@ -44,7 +44,10 @@ import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
 import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
-import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
+import { fqIsLegadoShelfId, fqLegadoShelf, fqLegadoShelfId, FqLegadoShelfRecord } from '../../core/FqLegadoShelf';
+import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
+import { FqLegadoBook, FqLegadoSwitchBook } from '../../model/FqLegadoModels';
+import { FqLegadoSwitchSheet, FqLegadoSwitchState } from '../../view/sheet/FqLegadoSwitchSheet';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
@@ -286,6 +289,11 @@ export struct ReaderPage {
   private paraLoadGen: number = 0;
   /** 书签半模态（标题栏「书签」呼出；条目由本页持有，增删后刷新）。 */
   @Local bookmarkSheetVisible: boolean = false;
+  /** 换源半模态（书源书）：状态与搜索执行在 FqLegadoSwitchSheet（view/sheet 独立文件），
+   *  页面只持有实例与显隐；关闭即停止后台搜索。 */
+  @Local switchSheetVisible: boolean = false;
+  @Local switchState: FqLegadoSwitchState = new FqLegadoSwitchState();
+  private switchApplying: boolean = false;
   @Local bookmarkItems: FqReaderBookmark[] = [];
   /** 下拉书签跟手位移（阻尼后，vp；0 = 无下拉）。 */
   @Local bookmarkPullVp: number = 0;
@@ -610,6 +618,18 @@ export struct ReaderPage {
           },
         },
       });
+      // 换源（仅书源书）：其他启用书源里搜索同名书，可原地切换源继续读
+      if (fqIsLegadoShelfId(this.bookId)) {
+        roMenus.push({
+          content: {
+            icon: $r('sys.symbol.arrow_left_arrow_right'),
+            label: '换源',
+            action: (): void => {
+              this.openSwitchSource();
+            },
+          },
+        });
+      }
       // 全屏/窗口切换按钮紧随书签之后
       this.appendPcFullscreenMenu(roMenus);
       roMenus.push({
@@ -1006,6 +1026,14 @@ export struct ReaderPage {
           .bindSheet(this.bookmarkSheetVisible, this.BookmarkSheet(), FqSheetOptions((): void => {
             this.onBookmarkSheetClose();
           }, this.bookmarkSheetHeightVp()))
+
+        // 换源半模态宿主（0 尺寸稳定节点；关闭即停止后台搜索，避免残留请求拖慢翻页）
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet(this.switchSheetVisible, this.SwitchSheetHost(), FqSheetOptions((): void => {
+            this.closeSwitchSheet();
+          }, 560))
 
         if (this.loadingState) {
           Column({ space: 12 }) {
@@ -4810,4 +4838,128 @@ export struct ReaderPage {
         .padding({ top: 14, bottom: 14 })
     }
   }
+
+  // ---------------------------------------------------------------------------
+  // 换源（书源书）
+  // ---------------------------------------------------------------------------
+
+  /** 打开换源半模态并启动后台搜索（逐个启用书源搜索，结果流式上屏）。 */
+  private openSwitchSource(): void {
+    if (!fqIsLegadoShelfId(this.bookId)) {
+      return;
+    }
+    this.switchSheetVisible = true;
+    this.switchState.start(this.bookId, this.bookTitle,
+      (candidate: FqLegadoSwitchBook): void => {
+        this.applySwitchSource(candidate);
+      });
+  }
+
+  /** 关闭换源半模态：状态侧令牌失效，后续源不再搜索、在途结果丢弃。 */
+  private closeSwitchSheet(): void {
+    this.switchSheetVisible = false;
+    this.switchState.stop();
+  }
+
+  /** 换源半模态内容（独立组件：view/sheet/FqLegadoSwitchSheet）。 */
+  @Builder
+  private SwitchSheetHost() {
+    FqLegadoSwitchSheet({
+      state: this.switchState,
+      fontColor: this.theme().fontColor,
+    })
+  }
+
+  /** 应用换源：拉新源详情/目录 → 同名章对齐 → 切换上下文原地续读
+   *  （旧书进度先落盘；原书在架则书架条目迁到新源记录）。 */
+  private async applySwitchSource(candidate: FqLegadoSwitchBook): Promise<void> {
+    if (this.switchApplying) {
+      return;
+    }
+    this.switchApplying = true;
+    try {
+      const entry: FqLegadoSourceEntry | null = fqLegadoSources().bySourceUrl(candidate.sourceUrl);
+      if (entry === null) {
+        throw new Error('书源不存在或已删除');
+      }
+      await FqBackend.get().start(getContext(this));
+      const book: FqLegadoBook = await FqBackend.get().legadoBookInfo(entry.sourceJson, candidate.rawJson);
+      const ctx: FqLegadoReaderContext = new FqLegadoReaderContext(entry.sourceJson, book.rawJson);
+      const chapters: FqChapter[] = await ctx.loadChapters();
+      if (chapters.length === 0) {
+        throw new Error('该源未获取到目录');
+      }
+      // 定位目标章：优先同名章，其次同下标（新源章节更少时收敛到末章）
+      const currentChapter: FqChapter | undefined = this.chapters[this.chapterIndex];
+      const oldTitle: string = currentChapter !== undefined ? currentChapter.title.trim() : '';
+      let target: number = -1;
+      if (oldTitle.length > 0) {
+        for (let i: number = 0; i < chapters.length; i++) {
+          if (chapters[i].title.trim() === oldTitle) {
+            target = i;
+            break;
+          }
+        }
+      }
+      if (target < 0) {
+        target = Math.min(this.chapterIndex, chapters.length - 1);
+      }
+      // 先关弹窗（同时停止后台搜索），再切换上下文
+      this.closeSwitchSheet();
+      // 旧书进度先落盘（bookId 即将切换）
+      if (!this.previewNoSave) {
+        this.saveProgressNow();
+      }
+      this.migrateShelfOnSwitch(entry, book);
+      this.bookId = fqLegadoShelfId(entry.sourceUrl,
+        book.bookUrl.length > 0 ? book.bookUrl : candidate.bookUrl);
+      this.bookTitle = book.name.length > 0 ? book.name : candidate.name;
+      this.readerCover = book.coverUrl.length > 0 ? book.coverUrl : this.readerCover;
+      this.legadoCtx = ctx;
+      this.chapterLoader = (chapter: FqChapter): Promise<string> => ctx.loadText(chapter);
+      this.chapters = chapters;
+      this.totalChapters = chapters.length;
+      this.chapterPages = new Map<number, number>();
+      this.chapterEstimate = new Map<number, number>();
+      this.readChapters = new Set<number>();
+      this.curLayout = null;
+      this.prevLayout = null;
+      this.nextLayout = null;
+      this.pageIndex = 0;
+      this.shownPageOffset = 0;
+      this.verticalSource.reset();
+      this.rebuildTitleBar();
+      FqReaderStore.saveProgress(this.bookId, target, '', -1, Date.now());
+      await this.openChapter(target, '');
+      this.getUIContext().getPromptAction().showToast({
+        message: `已切换到「${entry.name}」`,
+        duration: 1500,
+      });
+    } catch (error) {
+      this.getUIContext().getPromptAction().showToast({
+        message: `换源失败：${fqErrorMessage(error)}`,
+        duration: 2000,
+      });
+    } finally {
+      this.switchApplying = false;
+    }
+  }
+
+  /** 换源时书架迁移：原书在架时移除旧源条目，写入新源记录并保持展示字段。 */
+  private migrateShelfOnSwitch(entry: FqLegadoSourceEntry, book: FqLegadoBook): void {
+    const oldId: string = this.bookId;
+    if (!FqShelfStore.contains(oldId)) {
+      return;
+    }
+    FqShelfStore.removeByIds([oldId]);
+    fqLegadoShelf().removeByIds([oldId]);
+    const record: FqLegadoShelfRecord | null = fqLegadoShelf().add(entry.sourceUrl, book.rawJson);
+    if (record === null) {
+      return;
+    }
+    FqShelfStore.addIfAbsent(new FqShelfItem(record.id, 'legado',
+      book.name.length > 0 ? book.name : this.bookTitle,
+      book.coverUrl.length > 0 ? book.coverUrl : this.readerCover));
+  }
+
 }

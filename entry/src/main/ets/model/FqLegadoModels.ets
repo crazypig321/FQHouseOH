@@ -548,6 +548,28 @@ function fqLegadoRawTags(rawRec: Record<string, Object> | null): string[] {
   return tags.length > 12 ? tags.slice(0, 12) : tags;
 }
 
+/** 换源候选：其他书源搜索命中的同名书籍（携带源信息与搜索条目原始 JSON）。 */
+export class FqLegadoSwitchBook {
+  readonly sourceUrl: string;
+  readonly sourceName: string;
+  readonly name: string;
+  readonly author: string;
+  readonly lastChapter: string;
+  readonly bookUrl: string;
+  readonly rawJson: string;
+
+  constructor(sourceUrl: string, sourceName: string, name: string, author: string,
+    lastChapter: string, bookUrl: string, rawJson: string) {
+    this.sourceUrl = sourceUrl;
+    this.sourceName = sourceName;
+    this.name = name;
+    this.author = author;
+    this.lastChapter = lastChapter;
+    this.bookUrl = bookUrl;
+    this.rawJson = rawJson;
+  }
+}
+
 /** 目录里的一章（BookChapter）；rawJson 为原始记录串（正文请求上下文）。 */
 export class FqLegadoChapter {
   readonly title: string;
