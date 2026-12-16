@@ -110,16 +110,10 @@ export const ROUTE_TIPS: string = 'tips';
 /** Legado 书源管理页（设置-服务-Legado 书源，书源导入/启停/删除）。 */
 export const ROUTE_LEGADO_SOURCES: string = 'legadoSources';
 
-/** 单书源搜索/发现页路由。 */
-export const ROUTE_LEGADO_SOURCE: string = 'legadoSource';
+/** 发现页路由（书源管理页点击书源、「发现页签」未开启时路由直达发现页）。 */
+export const ROUTE_LEGADO_EXPLORE: string = 'legadoExplore';
 
-/** 单书源页跳转参数（push 前由来源页赋值，页面 aboutToAppear 读取）。 */
-export class LegadoSourceNavParams {
-  static sourceUrl: string = '';
-  static sourceName: string = '';
-}
-
-/** 书源发现页签跳转参数（书源管理页点击书源行、页签开启时预选该书源；发现页消费后复位）。 */
+/** 发现页跳转参数（书源管理页点击书源行预选该书源；发现页消费后复位）。 */
 export class LegadoExploreTabParams {
   static pendingSourceUrl: string = '';
 }

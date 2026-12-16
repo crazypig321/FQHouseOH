@@ -39,6 +39,11 @@ export struct FqItemCard {
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
         Row({ space: 8 }) {
+          if (this.item.score > 0) {
+            Text(this.scoreLabel())
+              .fontSize(12)
+              .fontColor('#FFA000')
+          }
           ForEach(this.badgeTags(), (tag: string) => {
             Text(tag)
               .fontSize(11)
@@ -46,11 +51,7 @@ export struct FqItemCard {
               .borderRadius(4)
               .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.1))
           }, (tag: string): string => tag)
-          if (this.item.score > 0) {
-            Text(this.scoreLabel())
-              .fontSize(12)
-              .fontColor('#FFA000')
-          }
+
           if (this.item.ep.length > 0) {
             Text(this.item.ep)
               .fontSize(12)

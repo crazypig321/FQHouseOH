@@ -5,28 +5,34 @@
  *   显示条目 ≥30 时右缘出 AlphabetIndexer 首字索引条（选块滚动到块起点，
  *   列表滚动反向同步选中块；首字分组超上限退化为等距块，标签取块起点首字）；
  * - 搜索：标题栏下方常驻搜索行，按名称/分组/地址过滤书源；
+ * - 标题副标题实时显示书源总数；
+ * - 分组条：搜索行下方常驻分组横向条（全部 + 各分组 + ⋯ 入口开分组弹窗筛选），
+ *   无分组书源时隐藏；
  * - 导入：右上角 + 按钮打开菜单——粘贴/手动输入、导入本地 JSON 文件、
  *   网络导入（输入书源订阅网址自动下载）；
+ * - 批量管理：右上角批量按钮进入批量模式（标题显已选数），行点选勾选，
+ *   底部操作栏全选/转移分组（分组弹窗）/导出/启用/停用/删除；
  * - 点击书源行：「书源发现页签」开启时预选该书源并切换到「发现」页签，
- *   未开启时进入单书源搜索/发现页；
- * - 说明：书源格式与去重规则说明。
+ *   未开启时路由直达发现页（ROUTE_LEGADO_EXPLORE）；
+ * - 首次进入弹「书源使用说明」弹窗（legadoSourcesIntroShown 首启簿记，之后不再弹）。
  */
 
-import { HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import http from '@ohos.net.http';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
-import { CommonNav, titleBarOf } from '../../view/CommonNav';
+import { CommonNav } from '../../view/CommonNav';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
-import { LegadoExploreTabParams, LegadoSourceNavParams, ROUTE_LEGADO_SOURCE } from '../../model/FqNavModels';
+import { FqTitleBarTwoMenusOptions, LegadoExploreTabParams, ROUTE_LEGADO_EXPLORE } from '../../model/FqNavModels';
 import { EXPLORE_TAB_INDEX } from '../../model/FqTabsModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqCacheEmptyView } from '../../view/FqCacheCommon';
-import { CommonSearch } from '../../view/CommonCom';
+import { CommonBlur, CommonSearch } from '../../view/CommonCom';
+import { fqExportTextFile } from '../../core/FqCacheExport';
+import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
@@ -35,7 +41,9 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 const FQ_LEGADO_TOP_INSET: number = 56;
 /** 标题栏搜索行高：CommonSearch 36 + 底部留白 10（与插槽声明高一致）。 */
 const FQ_LEGADO_SEARCH_ROW_HEIGHT: number = 58;
-/** 导入菜单锚点（标题栏右上角按钮，菜单位置跟随按钮）。 */
+/** 标题栏分组横向条高（有分组书源时常驻搜索行下方）。 */
+const FQ_LEGADO_GROUP_ROW_HEIGHT: number = 44;
+/** 导入菜单锚点（标题栏右上角 + 按钮，菜单位置跟随按钮）。 */
 const LEGADO_IMPORT_TITLE_ANCHOR_ID: string = 'legado_import_title_anchor';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
 const FQ_LEGADO_PASTE_MAX_CHARS: number = 200000;
@@ -43,6 +51,8 @@ const FQ_LEGADO_PASTE_MAX_CHARS: number = 200000;
 const FQ_LEGADO_INDEXER_MIN_ROWS: number = 30;
 /** 首字索引条块数上限（itemSize 24，18 块 432vp，常规屏高放得下）。 */
 const FQ_LEGADO_INDEXER_MAX_BLOCKS: number = 18;
+/** 批量模式底部操作栏高度（contentEndOffset 避让增量）。 */
+const FQ_LEGADO_BATCH_BAR_HEIGHT: number = 130;
 
 /** 书源行排序键：名称（空回退地址）小写归一，保证同首字相邻。 */
 function fqLegadoSortKey(entry: FqLegadoSourceEntry): string {
@@ -69,6 +79,19 @@ function fqLegadoFirstChar(entry: FqLegadoSourceEntry): string {
     return '书';
   }
   return key.substring(0, 1).toLowerCase();
+}
+
+/** 书源分组 token 拆分：按 , ， ; ； 拆分去空去重（Legado 一源可属多分组）。 */
+function fqLegadoGroupTokens(group: string): string[] {
+  const tokens: string[] = [];
+  const parts: string[] = group.split(/[,，;；]/);
+  for (const part of parts) {
+    const token: string = part.trim();
+    if (token.length > 0 && tokens.indexOf(token) < 0) {
+      tokens.push(token);
+    }
+  }
+  return tokens;
 }
 
 /** 书源列表懒加载数据源（LazyForEach 用，仿 FqCatalogNodeSource）。 */
@@ -112,12 +135,20 @@ export struct LegadoSourcesPage {
   @Local storeBus: FqStoreBus = fqStoreBus;
   /** 书源列表快照（store 版本变化时刷新）。 */
   @Local sources: FqLegadoSourceEntry[] = [];
-  /** 显示中书源（关键字过滤 + 按名称排序；索引条映射与定位用）。 */
+  /** 显示中书源（分组 + 关键字过滤 + 按名称排序；索引条映射与定位用）。 */
   private displayed: FqLegadoSourceEntry[] = [];
   /** 懒加载列表数据源。 */
   private listSource: FqLegadoSourceListSource = new FqLegadoSourceListSource();
   /** 搜索关键字（按名称/分组/地址过滤，搜索行常驻标题栏）。 */
   @Local keyword: string = '';
+  /** 分组筛选（空串 = 全部；分组条 chips + 分组弹窗共用）。 */
+  @Local groupFilter: string = '';
+  /** 全部分组 token（首现顺序去重；空数组隐藏分组条）。 */
+  @Local allGroups: string[] = [];
+  /** 批量模式（右上角批量按钮切换；标题显示已选数）。 */
+  @Local batchMode: boolean = false;
+  /** 批量模式已勾选书源地址。 */
+  @Local selectedUrls: string[] = [];
   /** 网络导入进行中（防重复触发）。 */
   @Local netImporting: boolean = false;
   /** 「查看 JSON」半模态 sheet。 */
@@ -133,6 +164,13 @@ export struct LegadoSourcesPage {
 
   aboutToAppear(): void {
     this.refresh();
+    // 首次进入弹「书源使用说明」（首启簿记，之后不再弹）
+    if (!FqAppSettingsStore.isLegadoSourcesIntroShown()) {
+      FqAppSettingsStore.setLegadoSourcesIntroShown(true);
+      setTimeout((): void => {
+        DialogManager.OpenDialog('书源说明');
+      }, 400);
+    }
   }
 
   @Monitor('storeBus.legadoSourceVersion')
@@ -142,41 +180,51 @@ export struct LegadoSourcesPage {
 
   build() {
     CommonNav({
-      titleBarOp: titleBarOf('Legado 书源', undefined, this.buildMenus(), {
-        builder: (): void => {
-          this.SearchRow();
+      titleBarOp: FqTitleBarTwoMenusOptions(
+        // 批量模式标题显示已选数（标题文本可实时刷新；菜单图标静态，规避 HDS 挂载期冻结）
+        this.batchMode ? `已选 ${this.selectedUrls.length} 项` : 'Legado 书源',
+        $r('sys.symbol.plus'), 'import', (): void => {
+          this.openImportMenu(LEGADO_IMPORT_TITLE_ANCHOR_ID);
         },
-        height: FQ_LEGADO_SEARCH_ROW_HEIGHT,
-      }),
+        $r('sys.symbol.list_bullet'), 'batch', (): void => {
+          this.toggleBatchMode();
+        },
+        // 副标题实时显示书源总数（标题文本可实时刷新）
+        `共 ${this.sources.length} 个书源`, {
+          builder: (): void => {
+            this.TitleBottomArea();
+          },
+          height: this.titleBottomHeight(),
+        }),
       scroller: this.scroller,
       doubleTapToTop: true,
       scrollToTopYOffset: - this.listTopInset(),
-      // 搜索行常驻标题栏下方，不随滚动隐藏
+      // 搜索行 + 分组条常驻标题栏下方，不随滚动隐藏
       isSearchBarScroller: false,
+      // 批量模式中返回先退出批量，再次返回才退出页面
+      backPressed: (): boolean => {
+        if (this.batchMode) {
+          this.exitBatchMode();
+          return true;
+        }
+        return false;
+      },
     }) {
       Stack({ alignContent: Alignment.Top }) {
         // Row 布局：索引条与列表/滚动条互不重叠（间隔由 space 保证）
         Row({ space: 4 }) {
           List({ space: 10, scroller: this.scroller }) {
-            ListItem() {
-              this.SectionHeader(this.sourcesHeaderTitle())
-            }
             LazyForEach(this.listSource, (entry: FqLegadoSourceEntry) => {
               ListItem() {
                 this.SourceRow(entry)
               }
             }, (entry: FqLegadoSourceEntry): string =>
-              `legado_src_${entry.sourceUrl}_${entry.enabled}`)
+              `legado_src_${entry.sourceUrl}_${entry.enabled}`
+              + `_${this.batchMode ? 1 : 0}_${this.isSourceChecked(entry.sourceUrl) ? 1 : 0}`)
             if (this.displayed.length === 0) {
               ListItem() {
                 this.EmptyRow()
               }
-            }
-            ListItem() {
-              this.SectionHeader('说明')
-            }
-            ListItem() {
-              this.NoteCard()
             }
           }
           .layoutWeight(1)
@@ -186,11 +234,12 @@ export struct LegadoSourcesPage {
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
           .contentStartOffset(this.listTopInset())
-          // 底部避让统一走 contentEndOffset，沉浸模式底部无内容色块
-          .contentEndOffset(appState.bottomRect + 24)
+          // 底部避让统一走 contentEndOffset，沉浸模式底部无内容色块；批量模式避让底部操作栏
+          .contentEndOffset(appState.bottomRect + 24
+            + (this.batchMode ? FQ_LEGADO_BATCH_BAR_HEIGHT : 0))
           .onScrollIndex((topIndex: number, _endIndex: number): void => {
-            // 滚动反向同步索引条选中块（起点块就近回退）
-            const rowIndex: number = topIndex - this.leadingCount();
+            // 滚动反向同步索引条选中块（起点块就近回退；列表无固定前导条目）
+            const rowIndex: number = topIndex;
             if (rowIndex >= 0 && rowIndex < this.displayed.length) {
               const block: number = this.indexerBlockAt(rowIndex);
               if (block !== this.indexerSelected) {
@@ -216,7 +265,11 @@ export struct LegadoSourcesPage {
         .height('100%')
         .alignItems(VerticalAlign.Center)
 
-        // 导入菜单锚点（对齐标题栏右上角 + 按钮：唯一菜单在最右侧，右缘偏移 16）
+        if (this.batchMode) {
+          this.BatchBottomBar()
+        }
+
+        // 导入菜单锚点（对齐标题栏右上角 + 按钮：+ 在批量按钮左侧，右缘偏移一个菜单位 48 + 16）
         Row() {
           Column()
             .id(LEGADO_IMPORT_TITLE_ANCHOR_ID)
@@ -225,7 +278,7 @@ export struct LegadoSourcesPage {
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
-        .padding({ right: 16 })
+        .padding({ right: 64 })
         .margin({ top: appState.topRect + 16 })
       }
       .bindSheet(this.jsonSheetVisible, this.JsonSheetBuilder(),
@@ -235,17 +288,54 @@ export struct LegadoSourcesPage {
     }
   }
 
-  /** 刷新书源快照并重建显示列表。 */
+  /** 刷新书源快照：重建分组表、清理失效勾选并重建显示列表。 */
   private refresh(): void {
     this.sources = fqLegadoSources().all().slice();
+    this.rebuildGroups();
+    if (this.selectedUrls.length > 0) {
+      const alive: string[] = [];
+      const urlSet: Set<string> = new Set<string>();
+      for (const entry of this.sources) {
+        urlSet.add(entry.sourceUrl);
+      }
+      for (const url of this.selectedUrls) {
+        if (urlSet.has(url)) {
+          alive.push(url);
+        }
+      }
+      this.selectedUrls = alive;
+    }
     this.refreshDisplayed();
   }
 
-  /** 重建显示列表：关键字过滤（名称/分组/地址）+ 名称排序 + 索引条。 */
+  /** 重建全部分组 token（首现顺序去重 + 排序）；筛选分组被删时回退「全部」。 */
+  private rebuildGroups(): void {
+    const groups: string[] = [];
+    const seen: Set<string> = new Set<string>();
+    for (const entry of this.sources) {
+      for (const token of fqLegadoGroupTokens(entry.group)) {
+        if (!seen.has(token)) {
+          seen.add(token);
+          groups.push(token);
+        }
+      }
+    }
+    groups.sort();
+    this.allGroups = groups;
+    if (this.groupFilter.length > 0 && !groups.includes(this.groupFilter)) {
+      this.groupFilter = '';
+    }
+  }
+
+  /** 重建显示列表：分组 + 关键字过滤（名称/分组/地址）+ 名称排序 + 索引条。 */
   private refreshDisplayed(): void {
     const search: string = this.keyword.trim().toLowerCase();
+    const group: string = this.groupFilter;
     const filtered: FqLegadoSourceEntry[] = [];
     for (const entry of this.sources) {
+      if (group.length > 0 && !fqLegadoGroupTokens(entry.group).includes(group)) {
+        continue;
+      }
       if (search.length === 0
         || entry.name.toLowerCase().includes(search)
         || entry.group.toLowerCase().includes(search)
@@ -296,14 +386,15 @@ export struct LegadoSourcesPage {
     this.indexerPositions = positions;
   }
 
-  /** LazyForEach 前的固定条目数（分节头），滚动定位的行偏移。 */
-  private leadingCount(): number {
-    return 1;
+  /** 标题栏底部插槽高度：搜索行 + 分组条（无分组书源时只有搜索行）。 */
+  private titleBottomHeight(): number {
+    return FQ_LEGADO_SEARCH_ROW_HEIGHT
+      + (this.allGroups.length > 0 ? FQ_LEGADO_GROUP_ROW_HEIGHT : 0);
   }
 
-  /** 列表顶部避让：状态栏 + 标题行 56 + 常驻标题栏搜索行（与插槽声明高同源）。 */
+  /** 列表顶部避让：状态栏 + 标题行 56 + 常驻搜索行/分组条（与插槽声明高同源）。 */
   private listTopInset(): number {
-    return appState.topRect + FQ_LEGADO_TOP_INSET + FQ_LEGADO_SEARCH_ROW_HEIGHT;
+    return appState.topRect + FQ_LEGADO_TOP_INSET + this.titleBottomHeight();
   }
 
   /** 显示行位置 → 索引块下标（取起点不超前的最近块；无索引返回 0）。 */
@@ -326,29 +417,19 @@ export struct LegadoSourcesPage {
     }
     this.indexerSelected = block;
     const pos: number = this.indexerPositions[block];
-    this.scroller.scrollToIndex(this.leadingCount() + pos, false);
+    this.scroller.scrollToIndex(pos, false);
   }
 
-  /** 标题栏右侧菜单（仅导入；搜索行常驻无需按钮）。 */
-  private buildMenus(): Array<HdsNavigationMenuItemOptions> {
-    const menus: Array<HdsNavigationMenuItemOptions> = [];
-    menus.push({
-      content: {
-        icon: $r('sys.symbol.plus'),
-        label: 'import',
-        action: (): void => {
-          this.openImportMenu(LEGADO_IMPORT_TITLE_ANCHOR_ID);
-        },
-      },
-    });
-    return menus;
-  }
-
-  /** 分节头标题：过滤中显示命中数/总数。 */
-  private sourcesHeaderTitle(): string {
-    return this.keyword.trim().length > 0
-      ? `书源（${this.displayed.length}/${this.sources.length}）`
-      : `书源（${this.sources.length}）`;
+  /** 标题栏底部插槽：常驻搜索行 + 分组横向条（有分组书源时）。 */
+  @Builder
+  private TitleBottomArea() {
+    Column() {
+      this.SearchRow()
+      if (this.allGroups.length > 0) {
+        this.GroupBar()
+      }
+    }
+    .width('100%')
   }
 
   /** 标题栏搜索过滤行（常驻，CommonSearch，按名称/分组/地址过滤书源）。 */
@@ -378,15 +459,76 @@ export struct LegadoSourcesPage {
       .width('100%')
   }
 
+  /** 分组横向条（常驻搜索行下方）：全部 + 各分组 chips + ⋯ 入口开分组弹窗筛选。 */
+  @Builder
+  private GroupBar() {
+    List({ space: 8 }) {
+      ListItem() {
+        this.GroupChip('全部', '')
+      }
+      ForEach(this.allGroups, (group: string) => {
+        ListItem() {
+          this.GroupChip(group, group)
+        }
+      }, (group: string): string => `legado_grp_${group}`)
+      ListItem() {
+        this.GroupChip('⋯', '__dialog__')
+      }
+    }
+    .listDirection(Axis.Horizontal)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.None)
+    .width('100%')
+    .height(FQ_LEGADO_GROUP_ROW_HEIGHT)
+    .alignListItem(ListItemAlign.Center)
+    .fadingEdge(true)
+    .padding({ left: 16, right: 16 })
+  }
+
+  /** 分组 chip：点选切换分组筛选（空串 = 全部）；value '__dialog__' 开分组弹窗。 */
+  @Builder
+  private GroupChip(label: string, value: string) {
+    Text(label)
+      .fontSize(12.5)
+      .fontWeight(this.groupFilter === value && value !== '__dialog__'
+        ? FontWeight.Medium : FontWeight.Normal)
+      .fontColor(this.groupFilter === value && value !== '__dialog__'
+        ? Color.White : $r('sys.color.font_primary'))
+      .maxLines(1)
+      .textOverflow({ overflow: TextOverflow.Ellipsis })
+      .constraintSize({ maxWidth: 120 })
+      .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+      .borderRadius(14)
+      .backgroundColor(this.groupFilter === value && value !== '__dialog__'
+        ? appState.accentColor : $r('sys.color.comp_background_tertiary'))
+      .onClick((): void => {
+        if (value === '__dialog__') {
+          this.openGroupFilterDialog();
+          return;
+        }
+        this.groupFilter = value;
+        this.refreshDisplayed();
+      })
+  }
+
+  /** 分组弹窗筛选（分组条 ⋯ 入口：全部 + 各分组词网格）。 */
+  private openGroupFilterDialog(): void {
+    DialogManager.ShowLegadoSourceGroups(this.allGroups, this.groupFilter, '全部',
+      (group: string): void => {
+        this.groupFilter = group;
+        this.refreshDisplayed();
+      });
+  }
+
   /** 列表空态：无书源引导导入 / 过滤无命中提示换词。 */
   @Builder
   private EmptyRow() {
-    if (this.keyword.trim().length > 0) {
+    if (this.keyword.trim().length > 0 || this.groupFilter.length > 0) {
       FqCacheEmptyView({
         icon: $r('sys.symbol.magnifyingglass'),
         tint: '#FF3B82F6',
         title: '没有匹配的书源',
-        subtitle: '换个关键字试试',
+        subtitle: '换个关键字或分组试试',
       })
     } else {
       FqCacheEmptyView({
@@ -398,7 +540,7 @@ export struct LegadoSourcesPage {
     }
   }
 
-  /** 单个书源行（独立卡片）：头像 + 名称/分组与地址 + 启用勾。 */
+  /** 单个书源行（独立卡片）：头像 + 名称/分组与地址 + 启用勾/批量勾选圈。 */
   @Builder
   private SourceRow(entry: FqLegadoSourceEntry) {
     Row({ space: 12 }) {
@@ -429,10 +571,27 @@ export struct LegadoSourcesPage {
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
 
-      if (entry.enabled) {
-        SymbolGlyph($r('sys.symbol.checkmark'))
-          .fontSize(15)
-          .fontColor([appState.accentColor])
+      if (this.batchMode) {
+        // 批量模式：勾选圈（分角色朗读页批量样式）；仅进出批量模式带缩放淡入淡出，勾选切换走行 key 重建
+        Stack() {
+          SymbolGlyph($r('sys.symbol.circle'))
+            .fontSize(21)
+            .fontColor([$r('sys.color.icon_tertiary')])
+          if (this.isSourceChecked(entry.sourceUrl)) {
+            SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+              .fontSize(21)
+              .fontColor([appState.accentColor])
+          }
+        }
+        .transition(TransitionEffect.OPACITY
+          .combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
+          .animation({ duration: 180, curve: Curve.EaseOut }))
+      } else {
+        if (entry.enabled) {
+          SymbolGlyph($r('sys.symbol.checkmark'))
+            .fontSize(15)
+            .fontColor([appState.accentColor])
+        }
       }
     }
     .width('100%')
@@ -446,18 +605,24 @@ export struct LegadoSourcesPage {
     })
     .id(`legado_row_${entry.sourceUrl}`)
     .onClick((): void => {
+      if (this.batchMode) {
+        this.toggleSourceChecked(entry.sourceUrl);
+        return;
+      }
       this.openSourcePage(entry);
     })
     .gesture(
       LongPressGesture({ repeat: false, duration: 400 })
         .onAction((): void => {
-          this.openSourceMenu(entry);
+          if (!this.batchMode) {
+            this.openSourceMenu(entry);
+          }
         })
     )
   }
 
   /** 点击书源行：「发现页签」开启时预选该书源并切到发现页签（覆盖返回），
-   *  未开启时进入单书源搜索/发现页（停用书源提示先启用）。 */
+   *  未开启时路由直达发现页（停用书源提示先启用）。 */
   private openSourcePage(entry: FqLegadoSourceEntry): void {
     if (!entry.enabled) {
       this.getUIContext().getPromptAction().showToast({
@@ -466,8 +631,8 @@ export struct LegadoSourcesPage {
       });
       return;
     }
+    LegadoExploreTabParams.pendingSourceUrl = entry.sourceUrl;
     if (appState.legadoExploreTabEnabled) {
-      LegadoExploreTabParams.pendingSourceUrl = entry.sourceUrl;
       NavPathUtils.pop();
       const switchMainTab: ((index: number) => void) | null = appState.switchMainTab;
       if (switchMainTab !== null) {
@@ -475,9 +640,271 @@ export struct LegadoSourcesPage {
       }
       return;
     }
-    LegadoSourceNavParams.sourceUrl = entry.sourceUrl;
-    LegadoSourceNavParams.sourceName = entry.name;
-    NavPathUtils.push(ROUTE_LEGADO_SOURCE);
+    NavPathUtils.push(ROUTE_LEGADO_EXPLORE);
+  }
+
+  /** 批量模式底部操作栏（分角色朗读页批量底栏样式）：已选数/取消 + 六操作。 */
+  @Builder
+  private BatchBottomBar() {
+    Stack() {
+      CommonBlur()
+
+      Column({ space: 10 }) {
+        Row() {
+          Text(`已选 ${this.selectedUrls.length} 项`)
+            .fontSize(13)
+            .fontColor($r('sys.color.font_secondary'))
+          Blank()
+          Text('取消')
+            .fontSize(16)
+            .fontColor($r('sys.color.font_secondary'))
+            .onClick((): void => {
+              this.exitBatchMode();
+            })
+        }
+        .width('100%')
+
+        Row({ space: 8 }) {
+          Button(this.allSourcesSelected() ? '取消全选' : '全选')
+            .layoutWeight(1)
+            .height(36)
+            .fontSize(13)
+            .padding({ left: 4, right: 4 })
+            .fontWeight(FontWeight.Medium)
+            .borderRadius(10)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .fontColor($r('sys.color.font_primary'))
+            .onClick((): void => {
+              this.toggleSelectAllSources();
+            })
+          Button('分组')
+            .layoutWeight(1)
+            .height(36)
+            .fontSize(13)
+            .padding({ left: 4, right: 4 })
+            .fontWeight(FontWeight.Medium)
+            .borderRadius(10)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .fontColor($r('sys.color.font_primary'))
+            .onClick((): void => {
+              this.batchMoveGroup();
+            })
+          Button('导出')
+            .layoutWeight(1)
+            .height(36)
+            .fontSize(13)
+            .padding({ left: 4, right: 4 })
+            .fontWeight(FontWeight.Medium)
+            .borderRadius(10)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .fontColor($r('sys.color.font_primary'))
+            .onClick((): void => {
+              this.batchExportSelected();
+            })
+          Button('启用')
+            .layoutWeight(1)
+            .height(36)
+            .fontSize(13)
+            .padding({ left: 4, right: 4 })
+            .fontWeight(FontWeight.Medium)
+            .borderRadius(10)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .fontColor($r('sys.color.font_primary'))
+            .onClick((): void => {
+              this.batchSetEnabled(true);
+            })
+          Button('停用')
+            .layoutWeight(1)
+            .height(36)
+            .fontSize(13)
+            .padding({ left: 4, right: 4 })
+            .fontWeight(FontWeight.Medium)
+            .borderRadius(10)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .fontColor($r('sys.color.font_primary'))
+            .onClick((): void => {
+              this.batchSetEnabled(false);
+            })
+          Button('删除')
+            .layoutWeight(1)
+            .height(36)
+            .fontSize(13)
+            .padding({ left: 4, right: 4 })
+            .fontWeight(FontWeight.Medium)
+            .borderRadius(10)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+            .fontColor($r('sys.color.font_primary'))
+            .onClick((): void => {
+              this.batchDeleteSelected();
+            })
+        }
+        .width('100%')
+      }
+      .width('100%')
+      .position({ bottom: 0 })
+      .padding({
+        top: 14,
+        left: 16,
+        right: 16,
+        bottom: appState.bottomRect,
+      })
+      .transition(TransitionEffect.OPACITY)
+    }
+    .width('100%')
+    .layoutGravity(LocalizedAlignment.BOTTOM_END)
+    .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
+      .animation({ duration: 300, curve: Curve.EaseOut }))
+  }
+
+  /** 进入/退出批量模式（右上角按钮切换，进入清空勾选并重建行）。 */
+  private toggleBatchMode(): void {
+    if (this.batchMode) {
+      this.exitBatchMode();
+      return;
+    }
+    this.batchMode = true;
+    this.selectedUrls = [];
+    if (this.jsonSheetVisible) {
+      this.closeJsonSheet();
+    }
+    this.listSource.setItems(this.displayed);
+  }
+
+  /** 退出批量模式并清空勾选。 */
+  private exitBatchMode(): void {
+    this.batchMode = false;
+    this.selectedUrls = [];
+    this.listSource.setItems(this.displayed);
+  }
+
+  /** 书源是否已勾选（批量模式）。 */
+  private isSourceChecked(sourceUrl: string): boolean {
+    return this.selectedUrls.indexOf(sourceUrl) >= 0;
+  }
+
+  /** 勾选/取消勾选书源（批量模式；行 key 含勾选态触发重建）。 */
+  private toggleSourceChecked(sourceUrl: string): void {
+    const index: number = this.selectedUrls.indexOf(sourceUrl);
+    if (index >= 0) {
+      this.selectedUrls.splice(index, 1);
+    } else {
+      this.selectedUrls.push(sourceUrl);
+    }
+    this.listSource.setItems(this.displayed);
+  }
+
+  /** 是否已全选（批量模式，按当前显示列表计）。 */
+  private allSourcesSelected(): boolean {
+    return this.displayed.length > 0 && this.selectedUrls.length === this.displayed.length;
+  }
+
+  /** 全选/取消全选（批量模式，全选当前显示列表）。 */
+  private toggleSelectAllSources(): void {
+    if (this.allSourcesSelected()) {
+      this.selectedUrls = [];
+      this.listSource.setItems(this.displayed);
+      return;
+    }
+    this.selectedUrls = this.displayed.map(
+      (entry: FqLegadoSourceEntry): string => entry.sourceUrl);
+    this.listSource.setItems(this.displayed);
+  }
+
+  /** 批量转移分组（分组弹窗选目标分组；空分组项 = 清除分组；完成后清勾选留批量态）。 */
+  private batchMoveGroup(): void {
+    if (this.selectedUrls.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要转移分组的书源', duration: 1500 });
+      return;
+    }
+    const urls: string[] = this.selectedUrls.slice();
+    DialogManager.ShowLegadoSourceGroups(this.allGroups, '', '清除分组',
+      (group: string): void => {
+        const changed: number = fqLegadoSources().setGroupMany(urls, group);
+        this.selectedUrls = [];
+        this.getUIContext().getPromptAction().showToast({
+          message: changed > 0
+            ? `已转移 ${changed} 个书源` : '所选书源分组未变化',
+          duration: 1500,
+        });
+      });
+  }
+
+  /** 批量启停（完成后清勾选留批量态）。 */
+  private batchSetEnabled(enabled: boolean): void {
+    if (this.selectedUrls.length === 0) {
+      this.getUIContext().getPromptAction().showToast({
+        message: enabled ? '请先勾选要启用的书源' : '请先勾选要停用的书源',
+        duration: 1500,
+      });
+      return;
+    }
+    const urls: string[] = this.selectedUrls.slice();
+    const changed: number = fqLegadoSources().setEnabledMany(urls, enabled);
+    this.selectedUrls = [];
+    this.getUIContext().getPromptAction().showToast({
+      message: changed > 0
+        ? (enabled ? `已启用 ${changed} 个书源` : `已停用 ${changed} 个书源`)
+        : '所选书源状态未变化',
+      duration: 1500,
+    });
+  }
+
+  /** 批量导出勾选的书源（Legado 书源数组 JSON，Download/<包名>/）。 */
+  private async batchExportSelected(): Promise<void> {
+    if (this.selectedUrls.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要导出的书源', duration: 1500 });
+      return;
+    }
+    const byUrl: Map<string, FqLegadoSourceEntry> = new Map<string, FqLegadoSourceEntry>();
+    for (const entry of this.sources) {
+      byUrl.set(entry.sourceUrl, entry);
+    }
+    const jsons: string[] = [];
+    for (const url of this.selectedUrls) {
+      const entry: FqLegadoSourceEntry | undefined = byUrl.get(url);
+      if (entry !== undefined) {
+        jsons.push(entry.sourceJson);
+      }
+    }
+    if (jsons.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '所选书源已失效，请刷新后重试', duration: 1500 });
+      return;
+    }
+    const text: string = `[${jsons.join(',\n')}]`;
+    try {
+      await fqExportTextFile(getContext(this),
+        `fqhouse-legado-sources-${Date.now()}.json`, text);
+      this.getUIContext().getPromptAction().showToast({
+        message: `已导出 ${jsons.length} 个书源`,
+        duration: 1500,
+      });
+    } catch (error) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '导出失败，请重试', duration: 2000 });
+    }
+  }
+
+  /** 批量删除勾选的书源（确认弹窗；删除后退出批量模式）。 */
+  private batchDeleteSelected(): void {
+    if (this.selectedUrls.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要删除的书源', duration: 1500 });
+      return;
+    }
+    const urls: string[] = this.selectedUrls.slice();
+    const count: number = urls.length;
+    DialogManager.ShowConfirm('删除书源', `确定删除选中的 ${count} 个书源？删除后不可恢复。`,
+      '删除', (): void => {
+        fqLegadoSources().removeMany(urls);
+        this.exitBatchMode();
+        this.getUIContext().getPromptAction().showToast({
+          message: `已删除 ${count} 个书源`,
+          duration: 1000,
+        });
+      });
   }
 
   /** 「查看 JSON」半模态（CommonSheet 壳：标题 + 复制按钮 + 等宽文本）。 */
@@ -508,51 +935,6 @@ export struct LegadoSourcesPage {
       .width('100%')
       .height('100%')
     }
-  }
-
-  /** 说明卡片。 */
-  @Builder
-  private NoteCard() {
-    Column({ space: 8 }) {
-      this.NoteText('书源兼容 Legado（开源阅读）书源 JSON 格式（bookSourceUrl、bookSourceName 必填），支持单个对象或数组批量导入；相同地址的书源重复导入时覆盖更新，并保留启停状态。')
-      this.NoteText('导入方式：右上角 + 菜单支持粘贴/手动输入、导入本地 JSON 文件（json/txt）与网络导入（输入书源订阅网址自动下载）。')
-      this.NoteText('点击书源进入搜索/发现页（开启「发现页签」后点击直达发现页签）；右上角搜索按钮可按名称、分组或地址过滤书源；长按书源可启用/停用、查看 JSON 或删除；停用的书源不参与搜索与发现。')
-    }
-    .alignItems(HorizontalAlign.Start)
-    .width('100%')
-    .padding(14)
-    .borderRadius(16)
-    .backgroundColor($r('sys.color.comp_background_list_card'))
-    .border({
-      width: 0.6,
-      color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent,
-    })
-  }
-
-  /** 说明段落文本（统一样式）。 */
-  @Builder
-  private NoteText(message: string) {
-    Text(message)
-      .fontSize(12.5)
-      .fontColor($r('sys.color.font_secondary'))
-      .lineHeight(19)
-      .width('100%')
-  }
-
-  @Builder
-  private SectionHeader(title: string) {
-    Row({ space: 8 }) {
-      Column()
-        .width(3.5)
-        .height(15)
-        .borderRadius(2)
-        .backgroundColor(appState.accentColor)
-      Text(title)
-        .fontSize(16)
-        .fontWeight(FontWeight.Bold)
-        .fontColor($r('sys.color.font_primary'))
-    }
-    .width('100%')
   }
 
   /** 书源行副标题（分组 · 地址；停用追加「已停用」）。 */

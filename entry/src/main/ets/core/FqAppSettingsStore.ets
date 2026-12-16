@@ -24,6 +24,8 @@
  * - disclaimerAccepted：免责声明已同意（false = 首次安装未同意）：Index 冷启动
  *   未同意时弹免责声明弹窗，同意后不再弹（与 changelogShownVersion 同为
  *   首启簿记，不进备份恢复链路）；
+ * - legadoSourcesIntroShown：书源管理页说明弹窗已展示（false = 首次进入未展示）：
+ *   首进 Legado 书源页弹「书源使用说明」，关闭后记录不再弹（首启簿记，不进备份恢复链路）；
  * - startupTabIndexV2：启动默认展示页（主 Tab 下标 0-4 = 首页/短剧/书架/我的/设置，默认 0 首页；
  *   短剧 Tab 插入后换新键，旧键 startupTabIndex 0-3 在 init 时重映射迁移）；
  *   Index 冷启动按此初始化 HdsTabs/PC Tabs 与 appState.currTabsIndex；
@@ -79,6 +81,7 @@ const FQ_SETTINGS_KEY_DIRECT_READ: string = 'directRead';
 const FQ_SETTINGS_KEY_UPDATE_PROXY: string = 'updateProxyDownload';
 const FQ_SETTINGS_KEY_CHANGELOG_SHOWN: string = 'changelogShownVersion';
 const FQ_SETTINGS_KEY_DISCLAIMER_ACCEPTED: string = 'disclaimerAccepted';
+const FQ_SETTINGS_KEY_LEGADO_SOURCES_INTRO: string = 'legadoSourcesIntroShown';
 const FQ_SETTINGS_KEY_STARTUP_TAB: string = 'startupTabIndexV2';
 /** 短剧 Tab 插入前的旧启动页键（0-3；init 读到时重映射迁移到新键）。 */
 const FQ_SETTINGS_KEY_STARTUP_TAB_LEGACY: string = 'startupTabIndex';
@@ -210,6 +213,8 @@ export class FqAppSettingsStore {
   private static changelogShownVersion: string = '';
   /** 免责声明已同意（首启簿记，不进备份链路；false = 首次安装未同意）。 */
   private static disclaimerAccepted: boolean = false;
+  /** 书源管理页说明弹窗已展示（首启簿记，不进备份链路；false = 首次进入未展示）。 */
+  private static legadoSourcesIntroShown: boolean = false;
   /** 启动默认展示页（主 Tab 下标 0-4；Index 冷启动初始化 Tab 用）。 */
   private static startupTabIndex: number = 0;
   /** 首页样式（0 今日焦点 / 1 排行榜 / 2 共存；appState.homeStyle 响应式联动）。 */
@@ -332,6 +337,11 @@ export class FqAppSettingsStore {
       const rawDisclaimer: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_DISCLAIMER_ACCEPTED, false);
       if (typeof rawDisclaimer === 'boolean') {
         FqAppSettingsStore.disclaimerAccepted = rawDisclaimer;
+      }
+      const rawSourcesIntro: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_LEGADO_SOURCES_INTRO, false);
+      if (typeof rawSourcesIntro === 'boolean') {
+        FqAppSettingsStore.legadoSourcesIntroShown = rawSourcesIntro;
       }
       const rawStartupTab: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_STARTUP_TAB, -1);
       if (typeof rawStartupTab === 'number' && rawStartupTab >= 0
@@ -767,6 +777,28 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_DISCLAIMER_ACCEPTED, accepted);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 书源管理页说明弹窗是否已展示（false = 首次进入未展示）。 */
+  public static isLegadoSourcesIntroShown(): boolean {
+    return FqAppSettingsStore.legadoSourcesIntroShown;
+  }
+
+  /** 标记书源管理页说明弹窗已展示（首进弹出后写入，之后进入不再弹）。 */
+  public static setLegadoSourcesIntroShown(shown: boolean): void {
+    FqAppSettingsStore.legadoSourcesIntroShown = shown;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_LEGADO_SOURCES_INTRO, shown);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

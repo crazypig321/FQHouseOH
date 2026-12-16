@@ -125,6 +125,16 @@ export class DialogManager {
   /** 选书源回调（点书源行后触发；取消/关闭不触发）。 */
   private static exploreSourcePick: ((sourceUrl: string) => void) | null = null;
 
+  // ===== 书源分组弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
+  /** 书源分组候选列表。 */
+  public static legadoGroupEntries: string[] = [];
+  /** 书源分组当前选中（空串 = 空分组项）。 */
+  public static legadoGroupCurrent: string = '';
+  /** 空分组项文案（筛选「全部」/ 批量转移分组「清除分组」）。 */
+  public static legadoGroupEmptyLabel: string = '全部';
+  /** 选分组回调（点分组词后触发；取消/关闭不触发）。 */
+  private static legadoGroupPick: ((group: string) => void) | null = null;
+
   // ===== 免责声明弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
   /** 免责声明同意回调（点「同意」后执行；不同意/关闭不触发）。 */
   private static disclaimerAgree: (() => void) | null = null;
@@ -426,6 +436,28 @@ export class DialogManager {
     DialogManager.CloseDialog();
     if (cb !== null) {
       cb(sourceUrl);
+    }
+  }
+
+  /** 书源分组弹窗（书源管理页分组条「全部」筛选 / 批量「转移分组」）：
+   *  entries 候选分组列表，current 当前分组，emptyLabel 空分组项文案
+   *  （筛选「全部」/ 转移「清除分组」），onPick 选分组回调（回传分组名，
+   *  空串 = 空分组项；取消/关闭不触发）。 */
+  public static ShowLegadoSourceGroups(entries: string[], current: string, emptyLabel: string,
+    onPick: (group: string) => void): void {
+    DialogManager.legadoGroupEntries = entries;
+    DialogManager.legadoGroupCurrent = current;
+    DialogManager.legadoGroupEmptyLabel = emptyLabel;
+    DialogManager.legadoGroupPick = onPick;
+    DialogManager.OpenDialog('书源分组');
+  }
+
+  /** 书源分组弹窗选分组（弹窗内点分组词触发）：先关弹窗再回调。 */
+  public static PickLegadoSourceGroup(group: string): void {
+    const cb: ((group: string) => void) | null = DialogManager.legadoGroupPick;
+    DialogManager.CloseDialog();
+    if (cb !== null) {
+      cb(group);
     }
   }
 
@@ -745,6 +777,9 @@ export class DialogManager {
     if (key === '多行文本输入') {
       return DialogManager.multiTextInputTitle;
     }
+    if (key === '书源说明') {
+      return '书源使用说明';
+    }
     return '';
   }
 
@@ -831,6 +866,18 @@ export class DialogManager {
         }
       };
       return [cancel, confirm];
+    }
+    // 书源说明：单按钮「我知道了」（首进书源管理页展示，点击即关闭）
+    if (key === '书源说明') {
+      const known: ButtonOptions = {
+        value: '我知道了',
+        fontColor: Color.White,
+        background: appState.accentColor,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        action: (): void => {
+        }
+      };
+      return [known];
     }
     return [];
   }
@@ -1057,6 +1104,13 @@ export class DialogManager {
       DialogManager.exploreSourceEntries = [];
       DialogManager.exploreSourceCurrentUrl = '';
       DialogManager.exploreSourcePick = null;
+    }
+    // 书源分组弹窗参数一次性，关闭后清理
+    if (key === '书源分组') {
+      DialogManager.legadoGroupEntries = [];
+      DialogManager.legadoGroupCurrent = '';
+      DialogManager.legadoGroupEmptyLabel = '全部';
+      DialogManager.legadoGroupPick = null;
     }
     // 免责声明弹窗参数一次性，关闭后清理（按钮动作已触发对应回调）
     if (key === '免责声明') {

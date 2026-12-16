@@ -4,7 +4,7 @@
  * - PageMapBuilder：二级路由页（Navigation.navDestination 单 builder 页表）
  */
 
-import { ROUTE_DETAIL, ROUTE_RANK, ROUTE_READER2, ROUTE_SEARCH, ROUTE_AUTHOR, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_COMIC, ROUTE_LISTEN_VIDEO, ROUTE_ABOUT, ROUTE_CACHED_BOOKS, ROUTE_CACHED_DRAMAS, ROUTE_CACHED_AUDIO, ROUTE_CACHED_COMICS, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_WEBDAV, ROUTE_FANQIE_IMPORT, ROUTE_HONGGUO_IMPORT, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_VOICE_CASTS, ROUTE_LLM_MODEL, ROUTE_API_SERVICE, ROUTE_PROFILE, ROUTE_SETTINGS, ROUTE_TIPS, ROUTE_LEGADO_SOURCES, ROUTE_LEGADO_SOURCE } from '../model/FqNavModels';
+import { ROUTE_DETAIL, ROUTE_RANK, ROUTE_READER2, ROUTE_SEARCH, ROUTE_AUTHOR, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_COMIC, ROUTE_LISTEN_VIDEO, ROUTE_ABOUT, ROUTE_CACHED_BOOKS, ROUTE_CACHED_DRAMAS, ROUTE_CACHED_AUDIO, ROUTE_CACHED_COMICS, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_WEBDAV, ROUTE_FANQIE_IMPORT, ROUTE_HONGGUO_IMPORT, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_VOICE_CASTS, ROUTE_LLM_MODEL, ROUTE_API_SERVICE, ROUTE_PROFILE, ROUTE_SETTINGS, ROUTE_TIPS, ROUTE_LEGADO_SOURCES, ROUTE_LEGADO_EXPLORE } from '../model/FqNavModels';
 import { MENU_CONFIG, MenuItem, tabBarSymbolOf, fqVisibleTabIndexes, fqIsDramaDarkSurfaceActive } from '../model/FqTabsModels';
 import { HomePage } from '../pages/HomePage';
 import { ShelfPage } from '../pages/ShelfPage';
@@ -39,7 +39,6 @@ import { LlmModelPage } from '../pages/sub/LlmModelPage';
 import { ApiServicePage } from '../pages/sub/ApiServicePage';
 import { TipsPage } from '../pages/sub/TipsPage';
 import { LegadoSourcesPage } from '../pages/sub/LegadoSourcesPage';
-import { LegadoSourcePage } from '../pages/sub/LegadoSourcePage';
 import { appState } from '../entryability/AppState';
 
 function tabBarOf(item: MenuItem): BottomTabBarStyle {
@@ -134,8 +133,9 @@ export function PageMapBuilder(name: string) {
     TipsPage()
   } else if (name === ROUTE_LEGADO_SOURCES) {
     LegadoSourcesPage()
-  } else if (name === ROUTE_LEGADO_SOURCE) {
-    LegadoSourcePage()
+  } else if (name === ROUTE_LEGADO_EXPLORE) {
+    // 「发现页签」未开启时书源管理页点击书源路由直达发现页（预选书源复用 LegadoExploreTabParams）
+    LegadoExplorePage({ fromRoute: true })
   } else if (name === ROUTE_PROFILE) {
     ProfilePage({ isTab: false })
   } else if (name === ROUTE_SETTINGS) {

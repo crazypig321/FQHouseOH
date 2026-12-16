@@ -24,6 +24,8 @@ import { SortJumpDialogContent } from '../view/dialog/SortJumpDialogContent';
 import { HomeCategoryDialogContent } from '../view/dialog/HomeCategoryDialogContent';
 import { LegadoExploreCategoryContent } from '../view/dialog/LegadoExploreCategoryContent';
 import { LegadoExploreSourceContent } from '../view/dialog/LegadoExploreSourceContent';
+import { LegadoSourceGroupContent } from '../view/dialog/LegadoSourceGroupContent';
+import { LegadoSourcesIntroContent } from '../view/dialog/LegadoSourcesIntroContent';
 import { DisclaimerDialogContent } from '../view/dialog/DisclaimerDialogContent';
 import { HongguoQrDialogContent } from '../view/dialog/HongguoQrDialogContent';
 import { HongguoSmsLoginDialogContent } from '../view/dialog/HongguoSmsLoginDialogContent';
@@ -184,6 +186,8 @@ struct Index {
         this.exploreCategoryDialog.open()
       } else if (DialogManager.dialogChangeKey === '发现书源') {
         this.exploreSourceDialog.open()
+      } else if (DialogManager.dialogChangeKey === '书源分组') {
+        this.legadoGroupDialog.open()
       } else if (DialogManager.dialogChangeKey === '免责声明') {
         this.disclaimerDialog.open()
       } else {
@@ -202,6 +206,8 @@ struct Index {
         this.exploreCategoryDialog.close()
       } else if (DialogManager.dialogChangeKey === '发现书源') {
         this.exploreSourceDialog.close()
+      } else if (DialogManager.dialogChangeKey === '书源分组') {
+        this.legadoGroupDialog.close()
       } else if (DialogManager.dialogChangeKey === '免责声明') {
         this.disclaimerDialog.close()
       } else {
@@ -587,6 +593,27 @@ struct Index {
     },
   });
 
+  /** 「书源分组」弹窗（书源管理页分组条筛选 / 批量转移分组）：分组词三列网格（含空分组项）。 */
+  private legadoGroupDialog: CustomDialogController = new CustomDialogController({
+    builder: CustomContentDialog({
+      primaryTitle: '书源分组',
+      contentBuilder: (): void => {
+        this.DialogContentBuilder('书源分组')
+      },
+      contentAreaPadding: { top: 6, bottom: 10, left: 12, right: 12 },
+    }),
+    onWillDismiss: (dialog: DismissDialogAction): void => {
+      dialog.dismiss()
+    },
+    onWillAppear: (): void => {
+      appState.pushForegroundBlur()
+    },
+    onWillDisappear: (): void => {
+      appState.popForegroundBlur()
+      DialogManager.DisappearDialog('书源分组')
+    },
+  });
+
   /** 「免责声明」弹窗（首次启动）：同意/不同意二选一，点外部/返回不关闭；
    *  不同意走退出确认链路（confirmExitAfterDisagree）。 */
   private disclaimerDialog: CustomDialogController = new CustomDialogController({
@@ -625,6 +652,10 @@ struct Index {
       LegadoExploreCategoryContent()
     } else if (key === '发现书源') {
       LegadoExploreSourceContent()
+    } else if (key === '书源分组') {
+      LegadoSourceGroupContent()
+    } else if (key === '书源说明') {
+      LegadoSourcesIntroContent()
     } else if (key === '免责声明') {
       DisclaimerDialogContent()
     } else if (key === '阅读设置') {

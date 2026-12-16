@@ -17,11 +17,16 @@
  *   LazyForEach 失去视口约束全量建卡，滑动严重卡顿），选中分类/搜索提交即时刷新，触底翻页；
  * - 分类项识别：url 为空的 kind 是分组头（出版图书/男生/女生等，不可请求），
  *   select/text 等为控件；只把 url 非空的普通 kind 当可加载分类；
- * - 书源管理页点击书源行（页签开启时）经 LegadoExploreTabParams 预选并切换到本页签；
+ * - 书源管理页点击书源行：「发现页签」开启时经 LegadoExploreTabParams 预选并切换到本页签；
+ *   未开启时经 ROUTE_LEGADO_EXPLORE 路由直达本页（fromRoute 模式）；
+ * - 顶部避让用稳定状态栏避让高（stableTopInset）：进阅读器隐藏状态栏（topRect 塌 0）
+ *   期间冻结，回显时直读窗口避让区校正——contentStartOffset 跟随塌陷值变化后不回正，
+ *   会造成列表内容与筛选行重合；
  * - 点击书籍 → 统一详情页（书源链路，DetailNavParams.legado）。
  */
 
 import { HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
+import { window } from '@kit.ArkUI';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { DetailNavParams, LegadoExploreTabParams, ROUTE_DETAIL } from '../model/FqNavModels';
 import { EXPLORE_TAB_INDEX, fqPhysicalIndexOf } from '../model/FqTabsModels';
@@ -182,8 +187,17 @@ export struct LegadoExplorePage {
   @Local storeBusUse: FqStoreBus = fqStoreBus;
   /** 全局状态引用（主 Tab 切换消费预选书源用）。 */
   @Local appStateUse: AppState = appState;
+  /** 路由模式（页签未开启时书源管理页点击书源直达本页）：预选消费绕过「发现页签激活」检查。 */
+  @Param fromRoute: boolean = false
+  /** 稳定状态栏避让高：进阅读器（隐藏状态栏，topRect 塌 0）期间冻结旧值——
+   *  List contentStartOffset 若跟随塌陷值在页面不可见时变化，退出阅读器回显后
+   *  避让位不回正（列表内容与筛选行重合 38vp）；onShown 直读窗口避让区校正。 */
+  @Local stableTopInset: number = 0;
+  /** 页面当前可见（CommonNav onShown/onHidden 维护；不可见期间冻结 stableTopInset）。 */
+  private pageVisible: boolean = true;
 
   aboutToAppear(): void {
+    this.stableTopInset = appState.topRect > 0 ? appState.topRect : appState.maxTopRect;
     this.reloadSources();
     this.consumePending();
   }
@@ -201,6 +215,15 @@ export struct LegadoExplorePage {
     this.consumePending();
   }
 
+  /** 状态栏避让变化：仅页面可见期间跟进（折叠屏展开/折叠等）；不可见期间
+   *  （阅读器隐藏状态栏 topRect 塌 0）冻结旧值，避免 contentStartOffset 跟随塌陷。 */
+  @Monitor('appStateUse.topRect')
+  onTopRectChange(): void {
+    if (this.pageVisible && appState.topRect > 0) {
+      this.stableTopInset = appState.topRect;
+    }
+  }
+
   build() {
     CommonNav({
       titleBarOp: titleBarOf('发现', this.titleSubTitle(), this.buildMenus(), {
@@ -216,6 +239,13 @@ export struct LegadoExplorePage {
       isSearchBarScroller: false,
       doubleTapToTop: true,
       scrollToTopYOffset: -this.listTopInset(),
+      onShown: (): void => {
+        this.pageVisible = true;
+        this.syncTopInsetFromWindow();
+      },
+      onHidden: (): void => {
+        this.pageVisible = false;
+      },
     }) {
       if (this.sources.length === 0) {
         FqCacheEmptyView({
@@ -397,7 +427,7 @@ export struct LegadoExplorePage {
     }
     .width('100%')
     .height('100%')
-    .padding({ top: this.listTopInset() })
+   // .padding({ top: this.listTopInset() })
   }
 
   /** 发现结果滚动流（单一 List：LazyForEach 列表行 / lanes 网格 + 加载/空态 ListItem，
@@ -641,9 +671,25 @@ export struct LegadoExplorePage {
   }
 
   /** 列表顶部避让（List contentStartOffset / 双击回顶负偏移用）：
-   *  状态栏 + 标题栏 + bottomBuilder 插槽（筛选行/搜索行随展开计入）。 */
+   *  稳定状态栏避让高 + 标题栏 + bottomBuilder 插槽（筛选行/搜索行随展开计入）；
+   *  未捕获到稳定值前回退实时 topRect（冷启动挂载早于首次避让区同步的场景）。 */
   private listTopInset(): number {
-    return appState.topRect + FQ_LEGADO_EXPLORE_TITLE_BAR + this.titleExtraHeight();
+    const topInset: number = this.stableTopInset > 0 ? this.stableTopInset : appState.topRect;
+    return topInset + FQ_LEGADO_EXPLORE_TITLE_BAR + this.titleExtraHeight();
+  }
+
+  /** 回显时直读窗口系统避让区校正 stableTopInset（真值兜底）：
+   *  退出阅读器时状态栏恢复的 avoidAreaChange 回调可能晚于本页回显，
+   *  appState.topRect 仍是隐藏期塌陷值时以窗口实测为准。 */
+  private syncTopInsetFromWindow(): void {
+    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      const topVp: number = this.getUIContext().px2vp(
+        win.getWindowAvoidArea(window.AvoidAreaType.TYPE_SYSTEM).topRect.height);
+      if (topVp > 0) {
+        this.stableTopInset = topVp;
+      }
+    }).catch((): void => {
+    });
   }
 
   /** 搜索框占位文案（当前书源名）。 */
@@ -916,13 +962,15 @@ export struct LegadoExplorePage {
     return source === null ? '' : source.sourceUrl;
   }
 
-  /** 消费书源管理页带入的预选书源（仅本页签激活时生效）。 */
+  /** 消费书源管理页带入的预选书源（页签激活或路由直达时生效）。 */
   private consumePending(): void {
     const pending: string = LegadoExploreTabParams.pendingSourceUrl;
     if (pending.length === 0) {
       return;
     }
-    if (appState.currTabsIndex !== fqPhysicalIndexOf(EXPLORE_TAB_INDEX, appState.mineSettingsStyle)) {
+    // 路由模式（页签未开启时直达）无页签可查，直接消费预选书源
+    if (!this.fromRoute
+      && appState.currTabsIndex !== fqPhysicalIndexOf(EXPLORE_TAB_INDEX, appState.mineSettingsStyle)) {
       return;
     }
     LegadoExploreTabParams.pendingSourceUrl = '';

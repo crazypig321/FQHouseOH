@@ -215,6 +215,84 @@ export class FqLegadoSourcesStore {
     return true;
   }
 
+  /**
+   * 批量修改分组（书源管理页批量「转移分组」）：entry.group 与 sourceJson 的
+   * bookSourceGroup 同步改写（导出/回传后端保持一致）；单次落盘 + 单次版本广播。
+   * group 传空串 = 清除分组。返回实际修改条数（地址不存在或分组未变跳过）。
+   */
+  public setGroupMany(sourceUrls: string[], group: string): number {
+    this.ensureLoaded();
+    const target: string = group.trim();
+    let changed: number = 0;
+    for (const url of sourceUrls) {
+      const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(url.trim());
+      if (entry === undefined || entry.group === target) {
+        continue;
+      }
+      entry.group = target;
+      entry.sourceJson = this.rewriteSourceJsonGroup(entry.sourceJson, target);
+      changed++;
+    }
+    if (changed > 0) {
+      this.save();
+      fqStoreBus.legadoSourceVersion++;
+    }
+    return changed;
+  }
+
+  /** 批量启停书源（单次落盘 + 单次版本广播）；返回实际修改条数。 */
+  public setEnabledMany(sourceUrls: string[], enabled: boolean): number {
+    this.ensureLoaded();
+    let changed: number = 0;
+    for (const url of sourceUrls) {
+      const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(url.trim());
+      if (entry === undefined || entry.enabled === enabled) {
+        continue;
+      }
+      entry.enabled = enabled;
+      changed++;
+    }
+    if (changed > 0) {
+      this.save();
+      fqStoreBus.legadoSourceVersion++;
+    }
+    return changed;
+  }
+
+  /** 批量删除书源（单次落盘 + 单次版本广播）；返回实际删除条数。 */
+  public removeMany(sourceUrls: string[]): number {
+    this.ensureLoaded();
+    let removed: number = 0;
+    for (const url of sourceUrls) {
+      const key: string = url.trim();
+      const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(key);
+      if (entry === undefined) {
+        continue;
+      }
+      const index: number = this.entries.indexOf(entry);
+      if (index >= 0) {
+        this.entries.splice(index, 1);
+      }
+      this.byUrl.delete(key);
+      removed++;
+    }
+    if (removed > 0) {
+      this.save();
+      fqStoreBus.legadoSourceVersion++;
+    }
+    return removed;
+  }
+
+  /** 改写书源原始 JSON 的 bookSourceGroup（解析失败原样返回，不阻断分组修改）。 */
+  private rewriteSourceJsonGroup(sourceJson: string, group: string): string {
+    const rec: Record<string, Object> | null = fqParseObject(sourceJson);
+    if (rec === null) {
+      return sourceJson;
+    }
+    rec['bookSourceGroup'] = group;
+    return JSON.stringify(rec);
+  }
+
   /** 备份恢复：批量合并条目记录（importText 的记录版，导入文本解析后共用）。 */
   public importRecords(records: Record<string, Object>[]): number {
     this.ensureLoaded();
