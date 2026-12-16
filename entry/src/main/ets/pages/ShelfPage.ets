@@ -230,6 +230,11 @@ export struct ShelfPage {
   private tagsVisibleBefore: boolean = false;
   /** 去抖刷新排程句柄（-1 = 无排程）。 */
   private refreshTimer: number = -1;
+  /** 列表滑动中（滑动期间挂起 store 刷新，滑停后补一次）：
+   *  后台听书/阅读进度总线每几十秒 bump 一次，滑动中全量 reload 会与滚动手势同帧竞争掉帧。 */
+  private scrolling: boolean = false;
+  /** 滑动期间收到过刷新请求（滑停后补做）。 */
+  private refreshPending: boolean = false;
   /** 页面当前是否可见（被路由页覆盖时 onHidden 置 false）。
    *  覆盖期间的 store 变化若立即 reload，LazyForEach 全量失效的重建会被推迟到
    *  回显（pop 转场中）执行，与转场动画同帧竞争掉帧；改为挂起，
@@ -249,6 +254,11 @@ export struct ShelfPage {
    *  撞车、转场期间的进度连发）重置排程合并为动画结束后的一次重建，避免全量重排
    *  与 pop 转场同帧竞争掉帧；本页内用户操作仍走 rebuildRows 即时刷新。 */
   private scheduleRefresh(): void {
+    // 滑动中挂起：滑动期间不重建列表（避免 reload 与滚动手势同帧竞争掉帧），滑停后补做
+    if (this.scrolling) {
+      this.refreshPending = true;
+      return;
+    }
     if (this.refreshTimer >= 0) {
       clearTimeout(this.refreshTimer);
     }
@@ -390,7 +400,7 @@ export struct ShelfPage {
                     this.onRowTap(row);
                   },
                   batchMode: appState.isBatchMode,
-                  selected: this.isSelectedId(row.id),
+                  selected: appState.isBatchMode && this.isSelectedId(row.id),
                 })
               }
             }
@@ -404,7 +414,19 @@ export struct ShelfPage {
         .width('100%')
         .height('100%')
         .scrollBar(BarState.Off)
+        // 预渲染视口上下各一批卡片：快速滑动时免临时建卡掉帧
+        .cachedCount(8)
         .lanes(shelfColumns(appState.WidthBp, appState.windowWidthVp, appState.displayWidthVp, this.layout), 20)
+        .onScrollStart((): void => {
+          this.scrolling = true;
+        })
+        .onScrollStop((): void => {
+          this.scrolling = false;
+          if (this.refreshPending) {
+            this.refreshPending = false;
+            this.scheduleRefresh();
+          }
+        })
         .padding({
           left: this.layout === 2 ? 16 : 20,
           right: this.layout === 2 ? 16 : 20
