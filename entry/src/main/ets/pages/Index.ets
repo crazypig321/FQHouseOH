@@ -23,6 +23,7 @@ import { GroupPasswordDialogContent } from '../view/dialog/GroupPasswordDialogCo
 import { SortJumpDialogContent } from '../view/dialog/SortJumpDialogContent';
 import { HomeCategoryDialogContent } from '../view/dialog/HomeCategoryDialogContent';
 import { LegadoExploreCategoryContent } from '../view/dialog/LegadoExploreCategoryContent';
+import { LegadoExploreSourceContent } from '../view/dialog/LegadoExploreSourceContent';
 import { DisclaimerDialogContent } from '../view/dialog/DisclaimerDialogContent';
 import { HongguoQrDialogContent } from '../view/dialog/HongguoQrDialogContent';
 import { HongguoSmsLoginDialogContent } from '../view/dialog/HongguoSmsLoginDialogContent';
@@ -181,6 +182,8 @@ struct Index {
         this.homeCategoryDialog.open()
       } else if (DialogManager.dialogChangeKey === '发现分类') {
         this.exploreCategoryDialog.open()
+      } else if (DialogManager.dialogChangeKey === '发现书源') {
+        this.exploreSourceDialog.open()
       } else if (DialogManager.dialogChangeKey === '免责声明') {
         this.disclaimerDialog.open()
       } else {
@@ -197,6 +200,8 @@ struct Index {
         this.homeCategoryDialog.close()
       } else if (DialogManager.dialogChangeKey === '发现分类') {
         this.exploreCategoryDialog.close()
+      } else if (DialogManager.dialogChangeKey === '发现书源') {
+        this.exploreSourceDialog.close()
       } else if (DialogManager.dialogChangeKey === '免责声明') {
         this.disclaimerDialog.close()
       } else {
@@ -561,6 +566,27 @@ struct Index {
     },
   });
 
+  /** 「选择书源」弹窗（发现页筛选行书源入口）：搜索 + 分组 tab + 组内书源列表 + 首字索引条。 */
+  private exploreSourceDialog: CustomDialogController = new CustomDialogController({
+    builder: CustomContentDialog({
+      primaryTitle: '选择书源',
+      contentBuilder: (): void => {
+        this.DialogContentBuilder('发现书源')
+      },
+      contentAreaPadding: { top: 6, bottom: 10, left: 12, right: 12 },
+    }),
+    onWillDismiss: (dialog: DismissDialogAction): void => {
+      dialog.dismiss()
+    },
+    onWillAppear: (): void => {
+      appState.pushForegroundBlur()
+    },
+    onWillDisappear: (): void => {
+      appState.popForegroundBlur()
+      DialogManager.DisappearDialog('发现书源')
+    },
+  });
+
   /** 「免责声明」弹窗（首次启动）：同意/不同意二选一，点外部/返回不关闭；
    *  不同意走退出确认链路（confirmExitAfterDisagree）。 */
   private disclaimerDialog: CustomDialogController = new CustomDialogController({
@@ -597,6 +623,8 @@ struct Index {
       HomeCategoryDialogContent()
     } else if (key === '发现分类') {
       LegadoExploreCategoryContent()
+    } else if (key === '发现书源') {
+      LegadoExploreSourceContent()
     } else if (key === '免责声明') {
       DisclaimerDialogContent()
     } else if (key === '阅读设置') {

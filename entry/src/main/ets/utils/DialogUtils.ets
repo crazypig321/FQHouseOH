@@ -12,6 +12,7 @@ import { appState } from '../entryability/AppState';
 import { FqWebDavBackupEntry } from '../core/FqWebDav';
 import { FqCustomReaderTheme, FqThemeDialogueConfig } from '../core/FqReaderStore';
 import { FqLegadoExploreKind } from '../model/FqLegadoModels';
+import { FqLegadoSourceEntry } from '../core/FqLegadoSources';
 
 /** 公共弹窗管理器：弹窗标识/宿主动作/生命周期回调的静态集散地。 */
 export class DialogManager {
@@ -115,6 +116,14 @@ export class DialogManager {
   public static exploreCategoryIndex: number = 0;
   /** 选分类回调（点分类词后触发；取消/关闭不触发）。 */
   private static exploreCategoryPick: ((index: number) => void) | null = null;
+
+  // ===== 发现页书源选择弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
+  /** 发现页书源选择候选列表（启用书源）。 */
+  public static exploreSourceEntries: FqLegadoSourceEntry[] = [];
+  /** 发现页当前书源地址。 */
+  public static exploreSourceCurrentUrl: string = '';
+  /** 选书源回调（点书源行后触发；取消/关闭不触发）。 */
+  private static exploreSourcePick: ((sourceUrl: string) => void) | null = null;
 
   // ===== 免责声明弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
   /** 免责声明同意回调（点「同意」后执行；不同意/关闭不触发）。 */
@@ -398,6 +407,25 @@ export class DialogManager {
     DialogManager.CloseDialog();
     if (cb !== null) {
       cb(index);
+    }
+  }
+
+  /** 发现页书源选择弹窗（筛选行「书源」入口）：entries 候选书源（启用），
+   *  currentUrl 当前书源地址，onPick 选书源回调（回传书源地址；取消/关闭不触发）。 */
+  public static ShowExploreSourcePicker(entries: FqLegadoSourceEntry[], currentUrl: string,
+    onPick: (sourceUrl: string) => void): void {
+    DialogManager.exploreSourceEntries = entries;
+    DialogManager.exploreSourceCurrentUrl = currentUrl;
+    DialogManager.exploreSourcePick = onPick;
+    DialogManager.OpenDialog('发现书源');
+  }
+
+  /** 发现页书源选择弹窗选书源（弹窗内点书源行触发）：先关弹窗再回调。 */
+  public static PickExploreSource(sourceUrl: string): void {
+    const cb: ((sourceUrl: string) => void) | null = DialogManager.exploreSourcePick;
+    DialogManager.CloseDialog();
+    if (cb !== null) {
+      cb(sourceUrl);
     }
   }
 
@@ -1023,6 +1051,12 @@ export class DialogManager {
       DialogManager.exploreCategoryKinds = [];
       DialogManager.exploreCategoryIndex = 0;
       DialogManager.exploreCategoryPick = null;
+    }
+    // 发现页书源选择弹窗参数一次性，关闭后清理
+    if (key === '发现书源') {
+      DialogManager.exploreSourceEntries = [];
+      DialogManager.exploreSourceCurrentUrl = '';
+      DialogManager.exploreSourcePick = null;
     }
     // 免责声明弹窗参数一次性，关闭后清理（按钮动作已触发对应回调）
     if (key === '免责声明') {

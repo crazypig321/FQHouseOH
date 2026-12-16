@@ -218,7 +218,7 @@ export struct LegadoExplorePage {
       // 搜索行常驻标题栏下方，不随滚动隐藏
       isSearchBarScroller: false,
       doubleTapToTop: true,
-      scrollToTopYOffset: -this.listTopInset(),
+      scrollToTopYOffset: -this.titleExtraHeight(),
     }) {
       if (this.sources.length === 0) {
         FqCacheEmptyView({
@@ -263,28 +263,40 @@ export struct LegadoExplorePage {
       this.ScoreFilterSelect()
     }
     .width('100%')
-    .padding({ left: 16, right: 16, top: 2, bottom: 8 })
+    .padding({ left: 16, right: 16})
   }
 
-  /** 书源 Select（多书源时展示，切换书源重置分类与结果）。 */
+  /** 书源入口（多书源时展示，点开「选择书源」弹窗：搜索 + 分组 + 首字索引条）。 */
   @Builder
   private SourceSelect() {
-    Select(this.sourceOptions())
-      .value(this.sourceSelectLabel())
-      .selected(this.sourceIndex)
-      .font({ size: 15, weight: FontWeight.Medium })
-      .fontColor($r('sys.color.font_primary'))
-      .selectedOptionFont({ size: 15, weight: FontWeight.Medium })
-      .selectedOptionFontColor(appState.accentColor)
-      .optionFont({ size: 15 })
-      .optionFontColor($r('sys.color.font_primary'))
-      .backgroundColor(Color.Transparent)
-      .height(36)
-      .padding({ left: 0, right: 0 })
-      .onSelect((index: number, text: string) => {
-        this.selectSource(index);
-      })
-      .attributeModifier(selectImmersiveModifier)
+    Row({ space: 3 }) {
+      Text(this.sourceSelectLabel())
+        .fontSize(15)
+        .fontWeight(FontWeight.Medium)
+        .fontColor($r('sys.color.font_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 180 })
+      SymbolGlyph($r('sys.symbol.chevron_down'))
+        .fontSize(11)
+        .fontColor([$r('sys.color.font_secondary')])
+    }
+    .height(36)
+    .alignItems(VerticalAlign.Center)
+    .onClick((): void => {
+      this.openSourcePicker();
+    })
+  }
+
+  /** 打开「选择书源」弹窗（搜索 + 分组 tab + 组内列表 + 首字索引条）。 */
+  private openSourcePicker(): void {
+    DialogManager.ShowExploreSourcePicker(this.sources, this.currentSourceUrl(),
+      (sourceUrl: string): void => {
+        const index: number = this.indexOfSourceUrl(sourceUrl);
+        if (index >= 0) {
+          this.selectSource(index);
+        }
+      });
   }
 
   /** 完结状态筛选 Select（对齐搜索页样式；未选择显示「状态」）。 */
@@ -327,16 +339,6 @@ export struct LegadoExplorePage {
         this.selectScoreFilter(index);
       })
       .attributeModifier(selectImmersiveModifier)
-  }
-
-  /** 书源下拉选项。 */
-  private sourceOptions(): SelectOption[] {
-    const options: SelectOption[] = [];
-    for (const source of this.sources) {
-      const option: SelectOption = { value: source.name };
-      options.push(option);
-    }
-    return options;
   }
 
   /** 书源 Select 展示文案（当前书源名，越界回退「书源」）。 */
@@ -519,10 +521,10 @@ export struct LegadoExplorePage {
   /** 标题栏下方插槽：搜索行（展开时，仿搜索页置顶）+ 筛选行（分类就绪后）。 */
   @Builder
   private TitleStrips() {
-    Column() {
+    Column({space: 8}) {
       if (this.filterBarVisible()) {
-      this.FilterBar()
-    }
+        this.FilterBar()
+      }
       if (this.searchVisible) {
         this.SearchRow()
       }
@@ -553,9 +555,8 @@ export struct LegadoExplorePage {
         },
       })
         .height(36)
-        .padding(0)
+        .padding({ left: 16, right: 16 })
         .width('100%')
-        .margin({ bottom: 10 })
         .transition(TransitionEffect.move(TransitionEdge.TOP))
     }
   }

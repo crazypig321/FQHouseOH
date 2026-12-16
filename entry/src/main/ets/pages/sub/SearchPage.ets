@@ -2,7 +2,8 @@
  * 搜索页（CommonNav/HdsNavDestination）：bottomBuilder 搜索框 + 分类条 +
  * 单 List 装载历史/结果流。端点语义对齐 fqapp search_page.dart 的 _SearchCategory 与
  * ApiClient.searchTabs（/api/v1/search）。
- * 长列表使用 LazyForEach + FqMediaDataSource 懒加载。
+ * 长列表使用 LazyForEach + FqMediaDataSource 懒加载；结果分批上屏（首批 20 条，
+ * 滚动触底补一批，全部上屏后才发网络翻页请求），数据源增量通知不重建已渲染项。
  */
 
 import { preferences } from '@kit.ArkData';
@@ -76,6 +77,10 @@ const FQ_SOURCE_LEGADO: string = 'legado';
  *  （rust tokio 全异步），不经 fq.request 的 napi 线程池与全局并发闸，12 路经验值。 */
 const FQ_LEGADO_SEARCH_CONCURRENCY: number = 12;
 
+/** 结果分批上屏批量（对齐首页体验）：首批 20 条，滚动触底经 loadMore 补一批；
+ *  全部上屏后才发网络翻页请求。 */
+const FQ_SEARCH_REVEAL_BATCH: number = 20;
+
 @ComponentV2
 export struct SearchPage {
   @Local keyword: string = '';
@@ -101,6 +106,14 @@ export struct SearchPage {
   private dataSource: FqMediaDataSource = new FqMediaDataSource();
   /** 已加载的原始结果（去重后原顺序），筛选/排序在视图层重投影（fqapp 筛选只作用于已加载结果）。 */
   private allItems: FqMediaItem[] = [];
+  /** 当前筛选/排序的全量投影缓存（分批上屏：列表只暴露前 revealedCount 条）。 */
+  private filteredView: FqMediaItem[] = [];
+  /** 已上屏条数窗口（分批上屏）：滚动触底补一批（FQ_SEARCH_REVEAL_BATCH）。 */
+  private revealedCount: number = FQ_SEARCH_REVEAL_BATCH;
+  /** 投影条件版本（筛选/排序/重置时 +1）：与 appliedEpoch 不一致或视图可能重排时整表 reload，
+   *  一致且未重排时只增量 append 新增段——滑动中不重建已渲染卡片，是流畅的关键。 */
+  private projectionEpoch: number = 0;
+  private appliedEpoch: number = 0;
   /** ID 模式查得的单条结果（切分类时本地过滤，不重新请求）。 */
   private idItem: FqMediaItem | null = null;
   private hasMore: boolean = false;
@@ -269,7 +282,20 @@ export struct SearchPage {
               .height(48)
               .justifyContent(FlexAlign.Center)
             }
-          } else if (!this.hasMore) {
+          } else if (this.loadingState && this.itemCount > 0) {
+            // 首轮搜索/聚合流式进行中（已有部分结果上屏）：底部指示继续加载
+            ListItem() {
+              Row({ space: 8 }) {
+                CommonLoading({ sizeValue: 18, loadColor: appState.accentColor })
+                Text('加载中…')
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_secondary'))
+              }
+              .width('100%')
+              .height(48)
+              .justifyContent(FlexAlign.Center)
+            }
+          } else if (!this.hasMore && this.filteredView.length <= this.itemCount) {
             ListItem() {
               Row({ space: 10 }) {
                 Divider()
@@ -294,6 +320,7 @@ export struct SearchPage {
       .width('100%')
       .height('100%')
       .scrollBar(BarState.Off)
+      .cachedCount(5)
     /*  .divider({
         strokeWidth: 0.5,
         color: $r('sys.color.comp_divider'),
@@ -702,6 +729,8 @@ export struct SearchPage {
   private resetFeed(): void {
     this.dataSource.reset();
     this.allItems = [];
+    this.filteredView = [];
+    this.revealedCount = FQ_SEARCH_REVEAL_BATCH;
     this.itemCount = 0;
     this.errorMsg = '';
     this.seen.clear();
@@ -712,6 +741,7 @@ export struct SearchPage {
     this.legadoExhausted.clear();
     this.legadoBooksById.clear();
     this.hasMore = false;
+    this.projectionEpoch += 1;
     this.loadToken += 1;
   }
 
@@ -744,7 +774,9 @@ export struct SearchPage {
     return true;
   }
 
-  /** allItems 按当前筛选/排序重投影进 dataSource；ID 直查模式不过滤（fqapp 评分筛选 ID 模式禁用）。 */
+  /** allItems 按当前筛选/排序重投影进 filteredView；分批上屏：列表只暴露前
+   *  revealedCount 条（触底经 loadMore 补一批）；投影前缀不变且未重排序时增量
+   *  append 新增段（onDataAdd，不重建已渲染项），否则整表 reload。ID 直查模式不过滤。 */
   private applyFilters(): void {
     const view: FqMediaItem[] = [];
     if (this.idQuery.length > 0) {
@@ -762,13 +794,40 @@ export struct SearchPage {
         view.push(item);
       }
       if (this.scoreFilterIndex === 1 && this.sourceKind === FQ_SOURCE_FANQIE) {
-        // 高分排序：分数降序，同分保持原顺序（稳定排序）
+        // 高分排序：分数降序，同分保持原顺序（稳定排序）；排序视图前缀会重排，必须整表 reload
         view.sort((left: FqMediaItem, right: FqMediaItem): number => right.score - left.score);
       }
     }
-    this.dataSource.reset();
-    this.dataSource.append(view);
+    this.filteredView = view;
+    const sorted: boolean =
+      this.scoreFilterIndex === 1 && this.sourceKind === FQ_SOURCE_FANQIE && this.idQuery.length === 0;
+    const target: number = Math.min(this.revealedCount, view.length);
+    const current: number = this.dataSource.totalCount();
+    if (sorted) {
+      // 排序视图每次投影都可能重排（同数量不同内容），必须整表替换
+      this.dataSource.reload(view.slice(0, target));
+    } else if (target > current && this.projectionEpoch === this.appliedEpoch) {
+      // 条件未变、未重排：只追加新增段，LazyForEach 不重建已上屏卡片
+      this.dataSource.append(view.slice(current, target));
+    } else if (target !== current || this.projectionEpoch !== this.appliedEpoch) {
+      this.dataSource.reload(view.slice(0, target));
+    }
+    this.appliedEpoch = this.projectionEpoch;
     this.itemCount = this.dataSource.totalCount();
+  }
+
+  /** 滚动触底补一批已加载未上屏的结果（本地瞬时，无网络请求）。 */
+  private revealNextBatch(): void {
+    this.revealedCount += FQ_SEARCH_REVEAL_BATCH;
+    this.applyFilters();
+  }
+
+  /** 轮次结束后若仍有已加载未上屏的结果（受分批窗口限制），自动补一批：
+   *  触底等待的用户直接看到下一批，对齐首页「loading → 新内容」体验。 */
+  private revealPendingAfterRound(): void {
+    if (this.filteredView.length > this.dataSource.totalCount()) {
+      this.revealNextBatch();
+    }
   }
 
   private selectStatusFilter(index: number): void {
@@ -776,6 +835,7 @@ export struct SearchPage {
       return;
     }
     this.statusFilterIndex = index;
+    this.projectionEpoch += 1;
     this.applyFilters();
   }
 
@@ -784,6 +844,7 @@ export struct SearchPage {
       return;
     }
     this.scoreFilterIndex = index;
+    this.projectionEpoch += 1;
     this.applyFilters();
     // 高分排序要求全量结果：已加载的可能只是前几页，自动链式拉完剩余分页（加载中有指示）
     if (index === 1 && this.hasMore && !this.loadingState && !this.scoreChainRunning) {
@@ -795,6 +856,7 @@ export struct SearchPage {
   private clearFilters(): void {
     this.statusFilterIndex = 0;
     this.scoreFilterIndex = 0;
+    this.projectionEpoch += 1;
     this.applyFilters();
   }
 
@@ -946,6 +1008,8 @@ export struct SearchPage {
         fresh.push(item);
       }
       this.allItems = this.allItems.concat(fresh);
+      // 书旗单次全量返回：不受分批窗口限制，全部上屏
+      this.revealedCount = this.allItems.length + FQ_SEARCH_REVEAL_BATCH;
       this.applyFilters();
       this.hasMore = false;
     } catch (error) {
@@ -1019,6 +1083,7 @@ export struct SearchPage {
       // 游标严格前进才继续翻页（末页上游可能不再回填 next_page）
       this.qimaoNextPage = result.nextPage > page ? result.nextPage : 0;
       this.hasMore = this.qimaoNextPage > 0;
+      this.revealPendingAfterRound();
     } catch (error) {
       if (token !== this.loadToken) {
         return;
@@ -1158,6 +1223,7 @@ export struct SearchPage {
         }
       }
       this.hasMore = freshCount > 0 && remaining > 0;
+      this.revealPendingAfterRound();
     } catch (error) {
       if (token !== this.loadToken) {
         return;
@@ -1191,7 +1257,15 @@ export struct SearchPage {
   }
 
   private loadMore(): void {
-    if (this.idQuery.length > 0 || !this.hasMore || this.loadingMore || this.loadingState) {
+    if (this.idQuery.length > 0) {
+      return;
+    }
+    // 已加载未上屏（分批窗口内）：本地补一批直接显示，无需网络请求
+    if (this.filteredView.length > this.itemCount) {
+      this.revealNextBatch();
+      return;
+    }
+    if (!this.hasMore || this.loadingMore || this.loadingState) {
       return;
     }
     if (this.sourceKind === FQ_SOURCE_QIMAO) {
@@ -1262,6 +1336,7 @@ export struct SearchPage {
       if (this.hasMore) {
         this.nextOffset = next;
       }
+      this.revealPendingAfterRound();
     } catch (error) {
       if (token !== this.loadToken) {
         return;
