@@ -1,8 +1,9 @@
 /**
  * 发现 Tab 页（书源发现页签，设置「开启书源发现页签」后在首页与短剧之间挂载）：
- * - 右上角三按钮：分类（当前书源分类弹窗，分组头 tab + 词网格，「:」层级兜底）、搜索
- *   （当前书源搜书，书架式动画展开标题栏搜索行）、布局（结果网格/列表样式切换，toast 反馈）；
- * - 标题栏 bottomBuilder 插槽（TitleStrips）：搜索行（展开时）+ 筛选行（搜索页同款
+ * - 右上角按钮：分类（当前书源分类弹窗，分组头 tab + 词网格，「:」层级兜底）、布局
+ *   （结果网格/列表样式切换，toast 反馈）；
+ * - 标题栏 bottomBuilder 插槽（TitleStrips）：搜索行（常驻置顶，当前书源内搜书）
+ *   + 筛选行（常驻，搜索页同款
  *   自绘 Select，弃用系统 Filter——其内部选中数组仅 aboutToAppear 按当时 multiFilters
  *   构建一次，异步数据场景必崩）：书源 Select（多书源时）+ 状态 Select
  *   （默认/未完结/已完结）+ 评分 Select（默认/高分排序/8分以上/9分以上）；
@@ -46,17 +47,12 @@ const FQ_LEGADO_EXPLORE_TITLE_BAR: number = 56;
 const FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT: number = 46;
 /** 标题栏筛选行高：Select 36 + 上留白 2 + 下留白 8（与 FilterBar 声明一致）。 */
 const FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT: number = 46;
-/** 搜索行稳定焦点 id。 */
-const LEGADO_EXPLORE_SEARCH_FOCUS_ID: string = 'legado_explore_search';
 /** 完结状态筛选选项（对齐搜索页）。 */
 const FQ_EXPLORE_STATUS_LABELS: string[] = ['默认', '未完结', '已完结'];
 /** 评分筛选选项（对齐搜索页）。 */
 const FQ_EXPLORE_SCORE_LABELS: string[] = ['默认', '高分排序', '8分以上', '9分以上'];
 /** 高分排序链式拉取条数上限（防无限翻页，对齐搜索页）。 */
 const FQ_EXPLORE_SCORE_SORT_MAX: number = 300;
-/** 搜索展开/双击回顶保留平滑滚动的最大离顶距离（vp）：超过直达不动画
- *  （远距离平滑滚动逐行扫过中间结果卡片掉帧；仅近距离保留平滑）。 */
-const FQ_EXPLORE_TOP_SMOOTH_MAX: number = 1200;
 
 /** 是否可加载的分类项（url 非空且非控件类 kind；url 为空 = 分组头，select/text 等为控件）。 */
 function isLeafKind(kind: FqLegadoExploreKind): boolean {
@@ -159,9 +155,7 @@ export struct LegadoExplorePage {
   private exploreHasMore: boolean = false;
   private exploreToken: number = 0;
   private kindsToken: number = 0;
-  /** 搜索行是否展开（右上角搜索按钮切换）。 */
-  @Local searchVisible: boolean = false;
-  /** 搜索关键字（当前书源内搜索）。 */
+  /** 搜索关键字（当前书源内搜索，搜索行常驻标题栏）。 */
   @Local searchKey: string = '';
   /** 已提交搜索（内容区展示搜索结果流）。 */
   @Local searched: boolean = false;
@@ -230,9 +224,9 @@ export struct LegadoExplorePage {
           title: '暂无可用书源',
           subtitle: '在「设置 → Legado 书源」导入并启用书源后，可在这里浏览发现页内容',
         })
-      } else if (!this.kindsLoaded) {
+      } else if (!this.kindsLoaded && !this.searched) {
         this.KindsLoadingView()
-      } else if (firstLeafKindIndex(this.kinds) < 0) {
+      } else if (firstLeafKindIndex(this.kinds) < 0 && !this.searched) {
         this.NoKindsView()
       } else {
         this.ContentPane()
@@ -416,13 +410,15 @@ export struct LegadoExplorePage {
           this.BusyRow('正在加载…')
         }
       } else if (this.resultCount === 0) {
-        FqCacheEmptyView({
-          icon: $r('sys.symbol.rectangle_stack'),
-          tint: '#FF3B82F6',
-          title: this.exploreEmptyTitle(),
-          subtitle: this.exploreEmptySubtitle(),
-          heightValue: 340,
-        })
+        ListItem() {
+          FqCacheEmptyView({
+            icon: $r('sys.symbol.rectangle_stack'),
+            tint: '#FF3B82F6',
+            title: this.exploreEmptyTitle(),
+            subtitle: this.exploreEmptySubtitle(),
+            heightValue: 340,
+          })
+        }
       }
     }
     .width('100%')
@@ -501,15 +497,6 @@ export struct LegadoExplorePage {
     });
     menus.push({
       content: {
-        icon: $r('sys.symbol.magnifyingglass'),
-        label: '搜索',
-        action: (): void => {
-          this.toggleSearch();
-        },
-      },
-    });
-    menus.push({
-      content: {
         icon: $r('sys.symbol.square_grid_2x2'),
         label: '布局',
         action: (): void => {
@@ -520,47 +507,39 @@ export struct LegadoExplorePage {
     return menus;
   }
 
-  /** 标题栏下方插槽：搜索行（展开时，仿搜索页置顶）+ 筛选行（分类就绪后）。 */
+  /** 标题栏下方插槽：搜索行（常驻置顶）+ 筛选行（常驻）。 */
   @Builder
   private TitleStrips() {
     Column({space: 8}) {
-      if (this.filterBarVisible()) {
-        this.FilterBar()
-      }
-      if (this.searchVisible) {
-        this.SearchRow()
-      }
+      this.SearchRow()
+      this.FilterBar()
     }
     .width('100%')
   }
 
-  /** 标题栏搜索行（CommonSearch，当前书源内搜索；书架式展开动画）。 */
+  /** 标题栏搜索行（常驻置顶，CommonSearch，当前书源内搜索）。 */
   @Builder
   private SearchRow() {
-    if (this.searchVisible) {
-      CommonSearch({
-        searchValue: this.searchKey,
-        isDefaultFocus: true,
-        placeholderValue: this.searchPlaceholder(),
-        focusId: LEGADO_EXPLORE_SEARCH_FOCUS_ID,
-        bgColor: $r('sys.color.comp_background_tertiary'),
-        change: (value: string): void => {
-          this.searchKey = value;
-        },
-        submit: (value: string, _event: SubmitEvent): void => {
-          this.startSearch(value);
-        },
-        didDelete: (): void => {
-          this.clearSearch();
-        },
-        click: (): void => {
-        },
-      })
-        .height(36)
-        .padding({ left: 16, right: 16 })
-        .width('100%')
-        .transition(TransitionEffect.move(TransitionEdge.TOP))
-    }
+    CommonSearch({
+      searchValue: this.searchKey,
+      isDefaultFocus: false,
+      placeholderValue: this.searchPlaceholder(),
+      bgColor: $r('sys.color.comp_background_tertiary'),
+      change: (value: string): void => {
+        this.searchKey = value;
+      },
+      submit: (value: string, _event: SubmitEvent): void => {
+        this.startSearch(value);
+      },
+      didDelete: (): void => {
+        this.clearSearch();
+      },
+      click: (): void => {
+      },
+    })
+      .height(36)
+      .padding({ left: 16, right: 16 })
+      .width('100%')
   }
 
   /** 发现结果列表行（LazyForEach 直接挂 List，FqItemCard 行样式）。 */
@@ -639,21 +618,17 @@ export struct LegadoExplorePage {
     .padding({ top: 18, bottom: 18 })
   }
 
-  /** 筛选行是否展示：有可用书源且分类已就绪（有可加载分类）才出现（插槽高度随动）。 */
-  private filterBarVisible(): boolean {
-    return this.sources.length > 0 && this.kindsLoaded && firstLeafKindIndex(this.kinds) >= 0;
+  /** 滚动流 List 是否挂载：无书源 / 分类未就绪且未搜索的空态不挂 List，
+   *  此时 scroller 未绑定任何滚动组件，调 currentOffset/scrollTo 会抛异常闪退。 */
+  private flowScrollable(): boolean {
+    return this.sources.length > 0 && this.kindsLoaded
+      && (this.searched || firstLeafKindIndex(this.kinds) >= 0);
   }
 
-  /** 标题栏 bottomBuilder 插槽高（与 TitleStrips 实际内容严格一致：筛选行 46 + 搜索行 46）。 */
+  /** 标题栏 bottomBuilder 插槽高（与 TitleStrips 实际内容严格一致：
+   *  搜索行 + 筛选行均常驻）。 */
   private titleExtraHeight(): number {
-    let height: number = 0;
-    if (this.filterBarVisible()) {
-      height += FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT;
-    }
-    if (this.searchVisible) {
-      height += FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT;
-    }
-    return height;
+    return FQ_LEGADO_EXPLORE_SEARCH_ROW_HEIGHT + FQ_LEGADO_EXPLORE_FILTER_ROW_HEIGHT;
   }
 
   /** 列表顶部避让（List contentStartOffset / 双击回顶负偏移用）：
@@ -805,8 +780,9 @@ export struct LegadoExplorePage {
     this.exploreHasMore = false;
     this.exploreToken++;
     this.exploring = false;
-    // contentStartOffset 避让下「顶部」是负偏移（对齐 CommonNav 双击回顶写法）
-    if (this.scroller.currentOffset().yOffset !== -this.listTopInset()) {
+    // contentStartOffset 避让下「顶部」是负偏移（对齐 CommonNav 双击回顶写法）；
+    // 空态未挂滚动流时 scroller 未绑定，跳过回顶
+    if (this.flowScrollable() && this.scroller.currentOffset().yOffset !== -this.listTopInset()) {
       this.scroller.scrollTo({ xOffset: 0, yOffset: -this.listTopInset() });
     }
     this.runExplore(1);
@@ -1020,36 +996,6 @@ export struct LegadoExplorePage {
     DialogManager.ShowExploreCategory(this.kinds, this.kindIndex, (index: number): void => {
       this.selectKind(index);
     });
-  }
-
-  /** 右上角搜索按钮：书架式动画展开/收标题栏搜索行（收起时清搜索回发现流）。 */
-  private toggleSearch(): void {
-    this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
-      this.searchVisible = !this.searchVisible;
-    });
-    if (!this.searchVisible) {
-      this.clearSearch();
-      return;
-    }
-    // 展开后请求焦点呼出软键盘（延时等待插槽挂载与展开过渡完成）
-    const focusController = this.getUIContext().getFocusController();
-    setTimeout((): void => {
-      try {
-        focusController.requestFocus(LEGADO_EXPLORE_SEARCH_FOCUS_ID);
-      } catch (e) {
-        // 组件未挂载时忽略
-      }
-    }, 320);
-    if (this.scroller.currentOffset().yOffset !== -this.listTopInset()) {
-      // 近距离平滑回滚，远距离直接跳（远距离平滑滚动逐行扫过中间结果卡片掉帧）
-      const offset: OffsetResult = this.scroller.currentOffset();
-      this.scroller.scrollTo({
-        xOffset: 0,
-        yOffset: -this.listTopInset(),
-        animation: offset.yOffset + this.listTopInset() <= FQ_EXPLORE_TOP_SMOOTH_MAX
-          ? { duration: 250, curve: Curve.EaseOut } : undefined,
-      });
-    }
   }
 
   /** 右上角布局按钮：结果网格/列表样式切换（HDS 菜单图标冻结，状态走 toast）。 */

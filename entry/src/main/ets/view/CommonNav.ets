@@ -159,13 +159,17 @@ export struct CommonNav {
     if (this.lastTitleTapTime > 0 && now - this.lastTitleTapTime <= 300) {
       this.lastTitleTapTime = 0;
       // 近距离平滑回滚，远距离直接跳（远距离平滑滚动逐行扫过中间懒加载行掉帧）
-      const offset: OffsetResult = this.scroller.currentOffset();
-      this.scroller.scrollTo({
-        xOffset: 0,
-        yOffset: this.scrollToTopYOffset,
-        animation: offset.yOffset - this.scrollToTopYOffset <= FQ_NAV_TO_TOP_SMOOTH_MAX
-          ? { duration: 300, curve: Curve.EaseOut } : undefined,
-      });
+      try {
+        const offset: OffsetResult = this.scroller.currentOffset();
+        this.scroller.scrollTo({
+          xOffset: 0,
+          yOffset: this.scrollToTopYOffset,
+          animation: offset.yOffset - this.scrollToTopYOffset <= FQ_NAV_TO_TOP_SMOOTH_MAX
+            ? { duration: 300, curve: Curve.EaseOut } : undefined,
+        });
+      } catch (e) {
+        // scroller 未绑定滚动组件（页面空态未挂载滚动流）时忽略双击回顶
+      }
     } else {
       this.lastTitleTapTime = now;
     }
