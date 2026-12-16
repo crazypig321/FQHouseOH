@@ -1374,74 +1374,67 @@ export struct LegadoSourcesPage {
   }
 
   /** 「分组排序」半模态（CommonSheet 壳：序号 + 分组名 + 上移/下移/跳转，
-   *  底部「恢复字母排序」；对齐书架页分组管理排序行样式）。 */
+   *  标题栏右上角「恢复」重置字母排序；行样式对齐书架页分组管理 sheet）。 */
   @Builder
   private GroupSortSheetBuilder() {
     CommonSheet({
       sheetTitle: '分组排序',
       sheetSubtitle: '上移/下移/跳转调整分组在分组条中的顺序',
+      showReset: true,
+      resetClick: (): void => {
+        this.resetGroupSort();
+      },
     }) {
-      Column({ space: 12 }) {
-        List({ space: 10 }) {
-          ForEach(this.savedGroups, (group: string, index: number) => {
-            ListItem() {
-              Row({ space: 12 }) {
-                Text((index + 1).toString())
-                  .fontSize(13)
-                  .fontColor($r('sys.color.font_tertiary'))
-                  .width(20)
-                  .textAlign(TextAlign.Center)
-                Text(group)
-                  .fontSize(15)
-                  .fontColor($r('sys.color.font_primary'))
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .layoutWeight(1)
-                SymbolGlyph($r('sys.symbol.chevron_up'))
-                  .fontSize(14)
-                  .fontColor([$r('sys.color.icon_secondary')])
-                  .onClick(() => {
-                    this.moveGroupAt(index, -1);
-                  })
-                SymbolGlyph($r('sys.symbol.chevron_down'))
-                  .fontSize(14)
-                  .fontColor([$r('sys.color.icon_secondary')])
-                  .onClick(() => {
-                    this.moveGroupAt(index, 1);
-                  })
-                SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
-                  .fontSize(14)
-                  .fontColor([$r('sys.color.icon_secondary')])
-                  .onClick(() => {
-                    this.openGroupJump(index);
-                  })
-              }
-              .width('100%')
-              .constraintSize({ minHeight: 52 })
+      List() {
+        ForEach(this.savedGroups, (group: string, index: number) => {
+          ListItem() {
+            Row({ space: 12 }) {
+              Text((index + 1).toString())
+                .fontSize(13)
+                .fontColor($r('sys.color.font_tertiary'))
+                .width(20)
+                .textAlign(TextAlign.Center)
+              Text(group)
+                .fontSize(15)
+                .fontColor($r('sys.color.font_primary'))
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .layoutWeight(1)
+              SymbolGlyph($r('sys.symbol.chevron_up'))
+                .fontSize(14)
+                .fontColor([$r('sys.color.icon_secondary')])
+                .onClick(() => {
+                  this.moveGroupAt(index, -1);
+                })
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(14)
+                .fontColor([$r('sys.color.icon_secondary')])
+                .onClick(() => {
+                  this.moveGroupAt(index, 1);
+                })
+              SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
+                .fontSize(14)
+                .fontColor([$r('sys.color.icon_secondary')])
+                .onClick(() => {
+                  this.openGroupJump(index);
+                })
             }
-          }, (group: string, index: number): string => group + '_' + index.toString())
-        }
-        .layoutWeight(1)
-        .width('100%')
-        .padding({ left: 16, right: 16 })
-        .scrollBar(BarState.Auto)
-        .edgeEffect(EdgeEffect.Spring)
-
-        Button('恢复字母排序')
-          .width('100%')
-          .height(42)
-          .fontSize(14)
-          .fontWeight(FontWeight.Medium)
-          .borderRadius(12)
-          .backgroundColor($r('sys.color.comp_background_tertiary'))
-          .fontColor($r('sys.color.font_primary'))
-          .onClick((): void => {
-            this.resetGroupSort();
-          })
+            .width('100%')
+            .height(52)
+            .padding({ left: 20, right: 20 })
+          }
+        }, (group: string, index: number): string => group + '_' + index.toString())
       }
       .width('100%')
       .height('100%')
-      .padding({ left: 16, right: 16, bottom: appState.bottomRect + 12 })
+      .scrollBar(BarState.Off)
+      .divider({
+        strokeWidth: 0.6,
+        color: $r('sys.color.comp_divider'),
+        startMargin: 20,
+        endMargin: 20
+      })
+      .contentEndOffset(appState.bottomRect + 12)
     }
   }
 
