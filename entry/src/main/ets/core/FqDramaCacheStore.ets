@@ -20,6 +20,19 @@ const FQ_DRAMA_CACHE_STORE_NAME: string = 'fq_drama_cache';
 const FQ_EPISODE_KEY_PREFIX: string = 'ep.';
 const FQ_VIDEO_DIR: string = 'offline_video';
 
+/** 落盘文件名的安全 id：普通 id 原样；书源章节 id（URL 形态）用确定性哈希
+ *  （文件名不能含 / : ? 等；同 id 跨进程哈希稳定，重启后可定位缓存文件）。 */
+function fqDramaSafeFileId(itemId: string): string {
+  if (FQ_SAFE_ID.test(itemId)) {
+    return itemId;
+  }
+  let hash: number = 5381;
+  for (let i: number = 0; i < itemId.length; i++) {
+    hash = ((hash << 5) + hash + itemId.charCodeAt(i)) | 0;
+  }
+  return `lg_${(hash >>> 0).toString(16)}_${itemId.length}`;
+}
+
 /** 单集缓存记录（完成后写入）。 */
 export class FqCachedEpisode {
   public readonly seriesId: string;
@@ -109,11 +122,11 @@ export class FqDramaCacheStore {
   }
 
   public static filePath(itemId: string): string {
-    return `${FqDramaCacheStore.videoDir()}/${itemId}.mp4`;
+    return `${FqDramaCacheStore.videoDir()}/${fqDramaSafeFileId(itemId)}.mp4`;
   }
 
   public static partPath(itemId: string): string {
-    return `${FqDramaCacheStore.videoDir()}/${itemId}.mp4${FQ_PART_SUFFIX}`;
+    return `${FqDramaCacheStore.videoDir()}/${fqDramaSafeFileId(itemId)}.mp4${FQ_PART_SUFFIX}`;
   }
 
   private static loadAll(): void {
@@ -205,7 +218,8 @@ export class FqDramaCacheStore {
   /** 完成一集：写记录 + 索引 + 落盘。 */
   public static addEpisode(episode: FqCachedEpisode): void {
     const pref: preferences.Preferences | null = FqDramaCacheStore.pref;
-    if (pref === null || !FQ_SAFE_ID.test(episode.itemId)) {
+    // 书源视频集 id 为章节 URL（文件名已哈希），仅拒绝空 id
+    if (pref === null || episode.itemId.length === 0) {
       return;
     }
     FqDramaCacheStore.cache.set(episode.itemId, episode);

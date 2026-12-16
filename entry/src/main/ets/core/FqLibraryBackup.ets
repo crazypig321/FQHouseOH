@@ -828,7 +828,8 @@ export class FqLibraryBackup {
       fqBackupCheckId(item.id);
       fqBackupCheckKind(item.kind);
       browse.push(new FqBrowseItem(item.id, item.kind, item.title,
-        fqBackupPortableCover(item.cover), item.visitedAt));
+        fqBackupPortableCover(item.cover), item.visitedAt,
+        item.legadoSourceUrl, item.legadoBookJson));
     }
     const listen: FqListenRecord[] = [];
     for (const record of FqAudioHistory.all()) {
@@ -1075,6 +1076,10 @@ export class FqLibraryBackup {
       rec['title'] = item.title;
       rec['cover'] = item.cover;
       rec['visitedAt'] = item.visitedAt;
+      if (item.legadoSourceUrl.length > 0 || item.legadoBookJson.length > 0) {
+        rec['legadoSourceUrl'] = item.legadoSourceUrl;
+        rec['legadoBookJson'] = item.legadoBookJson;
+      }
       browse.push(rec);
     }
     root['browse'] = browse;
@@ -1447,7 +1452,8 @@ export class FqLibraryBackup {
       browse.push(new FqBrowseItem(id, fqStr(rec, 'kind'),
         fqBackupCheckText(rec, 'title'),
         fqBackupPortableCover(fqBackupCheckText(rec, 'cover')),
-        fqBackupCheckInt(rec, 'visitedAt', FQ_BACKUP_MAX_TIME)));
+        fqBackupCheckInt(rec, 'visitedAt', FQ_BACKUP_MAX_TIME),
+        fqStr(rec, 'legadoSourceUrl'), fqStr(rec, 'legadoBookJson')));
     }
     const listen: FqListenRecord[] = [];
     const listenIds: Set<string> = new Set<string>();

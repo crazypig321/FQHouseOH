@@ -23,13 +23,20 @@ export class FqBrowseItem {
   readonly cover: string;
   /** 最近访问时间（毫秒时间戳）。 */
   readonly visitedAt: number;
+  /** 书源来源地址（仅 legado 条目；历史点击据此重建书源上下文）。 */
+  readonly legadoSourceUrl: string;
+  /** 书源书籍原始 JSON（仅 legado 条目；历史点击/详情请求上下文）。 */
+  readonly legadoBookJson: string;
 
-  constructor(id: string, kind: string, title: string, cover: string, visitedAt: number) {
+  constructor(id: string, kind: string, title: string, cover: string, visitedAt: number,
+    legadoSourceUrl: string = '', legadoBookJson: string = '') {
     this.id = id;
     this.kind = kind;
     this.title = title;
     this.cover = cover;
     this.visitedAt = visitedAt;
+    this.legadoSourceUrl = legadoSourceUrl;
+    this.legadoBookJson = legadoBookJson;
   }
 }
 
@@ -75,7 +82,8 @@ export class FqBrowseStore {
           continue;
         }
         FqBrowseStore.items.push(new FqBrowseItem(id, fqStr(rec, 'kind'), fqStr(rec, 'title'),
-          fqStr(rec, 'cover'), fqNum(rec, 'visitedAt')));
+          fqStr(rec, 'cover'), fqNum(rec, 'visitedAt'),
+          fqStr(rec, 'legadoSourceUrl'), fqStr(rec, 'legadoBookJson')));
       }
     } catch (error) {
       // 损坏缓存按空历史处理
@@ -101,6 +109,16 @@ export class FqBrowseStore {
   /** 最新在前。 */
   public static all(): FqBrowseItem[] {
     return FqBrowseStore.items;
+  }
+
+  /** 按 id 取浏览记录（书源历史点击重建上下文用；无记录返回 null）。 */
+  public static byId(id: string): FqBrowseItem | null {
+    for (const entry of FqBrowseStore.items) {
+      if (entry.id === id) {
+        return entry;
+      }
+    }
+    return null;
   }
 
   /** 清空全部浏览历史。 */
@@ -169,6 +187,10 @@ export class FqBrowseStore {
       rec['title'] = item.title;
       rec['cover'] = item.cover;
       rec['visitedAt'] = item.visitedAt;
+      if (item.legadoSourceUrl.length > 0 || item.legadoBookJson.length > 0) {
+        rec['legadoSourceUrl'] = item.legadoSourceUrl;
+        rec['legadoBookJson'] = item.legadoBookJson;
+      }
       recs.push(rec);
     }
     try {

@@ -167,8 +167,10 @@ export struct DetailPage {
           }
         }
       }
-      // 书源书无阅读/听书进度，不初始化进度 store；浏览历史不记录（点击无法还原书源上下文）
+      // 书源书无阅读/听书进度，不初始化进度 store；浏览历史照常记录（携带书源上下文，
+      // 历史点击可回详情继续，非书架书也能重开）
       FqShelfStore.init(getContext(this));
+      FqBrowseStore.init(getContext(this));
       fqDetailCacheInit(getContext(this));
       this.refreshShelfState();
       this.load();
@@ -1843,6 +1845,11 @@ export struct DetailPage {
       const extras: FqLegadoRawExtras | null = fqLegadoRawExtrasOf(this.legadoBookJson);
       this.detail = fqLegadoBookToDetail(book, extras);
       this.refreshShelfState();
+      // 浏览历史（书源内容全类型入库：book/manga/audio/video；带来源与书籍 JSON，
+      // 历史点击/详情请求可重建上下文）
+      FqBrowseStore.record(new FqBrowseItem(this.itemId, this.legadoKind,
+        this.detail.title, this.detail.cover, Date.now(),
+        this.legadoSourceUrl, book.rawJson));
       let chapters: FqChapter[] = [];
       try {
         const toc: FqLegadoToc = await FqBackend.get().legadoToc(entry.sourceJson, book.rawJson);

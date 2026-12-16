@@ -30,6 +30,7 @@ import { FqShelfStore } from '../core/FqShelfStore';
 import { FqChapterCacheStore } from '../core/FqChapterCacheStore';
 import { FqWatchedStore } from '../core/FqWatchedStore';
 import { FqAudioHistory, FqListenRecord } from '../core/FqAudioHistory';
+import { fqIsLegadoShelfId } from '../core/FqLegadoShelf';
 import { DialogManager } from '../utils/DialogUtils';
 import { FqColorUtils } from '../utils/FqColorUtils';
 import { FqBackend } from '../core/FqBackend';
@@ -461,6 +462,20 @@ export struct ProfilePage {
       DetailNavParams.title = entry.title;
       DetailNavParams.cover = entry.cover;
       DetailNavParams.qimao = true;
+      NavPathUtils.push(ROUTE_DETAIL);
+      return;
+    }
+    // 书源书（legado: 前缀 id）：统一进书源详情页（按历史自带的源上下文回填，
+    // 非书架书也能重开；无上下文时详情页按收藏记录兜底）
+    if (fqIsLegadoShelfId(entry.id)) {
+      const browse: FqBrowseItem | null = FqBrowseStore.byId(entry.id);
+      DetailNavParams.id = entry.id;
+      DetailNavParams.kind = entry.kind.length > 0 ? entry.kind : 'book';
+      DetailNavParams.title = entry.title;
+      DetailNavParams.cover = entry.cover;
+      DetailNavParams.legado = true;
+      DetailNavParams.legadoSourceUrl = browse !== null ? browse.legadoSourceUrl : '';
+      DetailNavParams.legadoBookJson = browse !== null ? browse.legadoBookJson : '';
       NavPathUtils.push(ROUTE_DETAIL);
       return;
     }

@@ -28,6 +28,7 @@ import {
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession, FqChapterOpenOptions, FqTtsVoice } from '../../core/FqAudioSession';
 import { FqLegadoAudioContext } from '../../core/FqLegadoReader';
+import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
 import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
@@ -132,7 +133,7 @@ export struct ListenPage {
     if (this.legadoCtx !== null) {
       const ctx: FqLegadoAudioContext = this.legadoCtx;
       fqAudioSession.setExternalSourceProvider(
-        (itemId: string): Promise<FqAudioSource> => ctx.loadAudioSource(itemId));
+        (itemId: string): Promise<FqAudioSource> => this.loadLegadoAudioSource(ctx, itemId));
     } else {
       fqAudioSession.setExternalSourceProvider(null);
     }
@@ -200,6 +201,29 @@ export struct ListenPage {
     const context: common.UIAbilityContext =
       this.getUIContext().getHostContext() as common.UIAbilityContext;
     fqApplyImmersiveSystemBar(context, true);
+  }
+
+  /** 书源听书取源：已缓存音频直读本地文件；否则取直链并在后台落盘缓存
+   *  （下次直读本地，接入听书缓存管理；失败静默不阻断在线播放）。 */
+  private async loadLegadoAudioSource(ctx: FqLegadoAudioContext, itemId: string): Promise<FqAudioSource> {
+    const bookId: string = fqAudioSession.bookId;
+    const cached: string | null = FqLegadoMediaCache.cachedAudioFile(bookId, itemId);
+    if (cached !== null) {
+      return new FqAudioSource(itemId, `file://${cached}`, '', 0);
+    }
+    const source: FqAudioSource = await ctx.loadAudioSource(itemId);
+    let title: string = '';
+    let index: number = 0;
+    for (let i: number = 0; i < fqAudioSession.chapters.length; i++) {
+      if (fqAudioSession.chapters[i].itemId === itemId) {
+        title = fqAudioSession.chapters[i].title;
+        index = i + 1;
+        break;
+      }
+    }
+    FqLegadoMediaCache.cacheAudio(bookId, itemId, title, fqAudioSession.title,
+      fqAudioSession.cover, index, source.url);
+    return source;
   }
 
   /** 当前书是否在书架（依赖 bookId 与刷新令牌）。 */

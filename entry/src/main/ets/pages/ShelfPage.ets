@@ -16,7 +16,7 @@ import { FqShelfStore, FqShelfItem } from '../core/FqShelfStore';
 import { FqShelfGroupStore, FqShelfGroup } from '../core/FqShelfGroupStore';
 import { FqGroupLockStore } from '../core/FqGroupLockStore';
 import { FqGroupLock } from '../utils/FqGroupLock';
-import { FqBrowseStore } from '../core/FqBrowseStore';
+import { FqBrowseItem, FqBrowseStore } from '../core/FqBrowseStore';
 import { FqReaderStore, FqReaderProgress } from '../core/FqReaderStore';
 import { FqWatchedProgress, FqWatchedStore } from '../core/FqWatchedStore';
 import { FqAudioHistory, FqListenRecord } from '../core/FqAudioHistory';
@@ -2469,14 +2469,24 @@ export struct ShelfPage {
       NavPathUtils.push(ROUTE_READER2);
       return;
     }
-    // Legado 书源书（legado: 前缀 id）：进统一详情页（书源链路，详情页按记录回填上下文；
-    // 记录缺失 = 数据异常，容错移出书架）
+    // Legado 书源书（legado: 前缀 id）：进统一详情页（书源链路）。
+    // 书架条目按收藏记录回填上下文；浏览历史条目无收藏记录时按历史自带的源上下文回填。
     if (fqIsLegadoShelfId(row.id)) {
       const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(row.id);
       if (record === null) {
-        FqShelfStore.removeByIds([row.id]);
-        this.showToast('书源书记录缺失，已移出书架');
-        this.refreshData();
+        const browse: FqBrowseItem | null = FqBrowseStore.byId(row.id);
+        if (browse === null || browse.legadoSourceUrl.length === 0) {
+          this.showToast('书源书上下文缺失，无法打开');
+          return;
+        }
+        DetailNavParams.id = row.id;
+        DetailNavParams.kind = browse.kind.length > 0 ? browse.kind : 'book';
+        DetailNavParams.title = row.title;
+        DetailNavParams.cover = row.cover;
+        DetailNavParams.legado = true;
+        DetailNavParams.legadoSourceUrl = browse.legadoSourceUrl;
+        DetailNavParams.legadoBookJson = browse.legadoBookJson;
+        NavPathUtils.push(ROUTE_DETAIL);
         return;
       }
       DetailNavParams.id = row.id;

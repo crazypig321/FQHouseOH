@@ -1,0 +1,193 @@
+﻿/**
+ * 书源媒体自动缓存（看过的内容落盘，接入「缓存管理」）：
+ * - 漫画：书源漫画看过的话，图片清单 + 逐图下载落盘 offline_comic，入库 FqComicCacheStore
+ *   （漫画缓存管理页可见/可删）；
+ * - 听书：书源听书听过的章，音频直链下载落盘 offline_audio，入库 FqAudioCacheStore
+ *   （听书缓存管理页可见/可删；再次进入听书优先读本地文件）。
+ * 全部后台异步、失败静默（不阻断在线播放/阅读）；同一章并发去重。
+ * 视频不缓存文件（仅浏览历史 + 进度）。
+ */
+
+import { common } from '@kit.AbilityKit';
+import { http } from '@kit.NetworkKit';
+import { fileIo as fs } from '@kit.CoreFileKit';
+import { BusinessError } from '@kit.BasicServicesKit';
+import { hilog } from '@kit.PerformanceAnalysisKit';
+import {
+  FqComicCacheStore,
+  FqCachedComicChapter,
+} from './FqComicCacheStore';
+import {
+  FqAudioCacheStore,
+  FqCachedAudioChapter,
+} from './FqAudioCacheStore';
+
+const TAG: string = 'FqLegadoCache';
+/** 书源听书音频缓存音色键（与番茄音色 id 隔离，管理页显示同一书）。 */
+const FQ_LEGADO_AUDIO_TONE: string = 'legado';
+
+/** 书源媒体自动缓存（静态工具；全部后台异步）。 */
+export class FqLegadoMediaCache {
+  /** 在途漫画话键（bookId__itemId，防重复下载）。 */
+  private static comicInflight: Set<string> = new Set<string>();
+  /** 在途音频键（bookId__itemId）。 */
+  private static audioInflight: Set<string> = new Set<string>();
+
+  /** 初始化（EntryAbility 启动时调用；幂等，store 已初始化则仅记目录）。 */
+  public static init(context: common.Context): void {
+    // 依赖 FqComicCacheStore / FqAudioCacheStore 已 init（EntryAbility 启动序列保证）
+    void context;
+  }
+
+  /** 书源听书已缓存音频文件路径（存在即已缓存）。 */
+  public static cachedAudioFile(bookId: string, itemId: string): string | null {
+    return FqAudioCacheStore.cachedFilePath(bookId, itemId, FQ_LEGADO_AUDIO_TONE);
+  }
+
+  /**
+   * 缓存一话漫画（后台）：图片清单 + 逐图落盘 + 入库。
+   * 已整话缓存/在途时跳过；失败静默（下次进入重试）。
+   */
+  public static cacheComicChapter(bookId: string, itemId: string, title: string,
+    bookTitle: string, index: number, urls: string[]): void {
+    if (urls.length === 0) {
+      return;
+    }
+    const key: string = FqComicCacheStore.key(bookId, itemId);
+    if (FqComicCacheStore.has(key) || FqLegadoMediaCache.comicInflight.has(key)) {
+      return;
+    }
+    FqLegadoMediaCache.comicInflight.add(key);
+    FqLegadoMediaCache.runComicCache(key, bookId, itemId, title, bookTitle, index, urls)
+      .catch((error: Object): void => {
+        hilog.warn(0x0001, TAG, 'comic cache failed: %{public}s', `${error}`);
+      })
+      .finally((): void => {
+        FqLegadoMediaCache.comicInflight.delete(key);
+      });
+  }
+
+  /**
+   * 缓存一章听书音频（后台）：直链下载落盘 + 入库。
+   * 已缓存/在途时跳过；失败静默（下次播放重试）。
+   */
+  public static cacheAudio(bookId: string, itemId: string, title: string,
+    bookTitle: string, cover: string, index: number, url: string): void {
+    if (url.length === 0 || FqLegadoMediaCache.cachedAudioFile(bookId, itemId) !== null) {
+      return;
+    }
+    const inflightKey: string = `${bookId}__${itemId}`;
+    if (FqLegadoMediaCache.audioInflight.has(inflightKey)) {
+      return;
+    }
+    FqLegadoMediaCache.audioInflight.add(inflightKey);
+    FqLegadoMediaCache.runAudioCache(bookId, itemId, title, bookTitle, cover, index, url)
+      .catch((error: Object): void => {
+        hilog.warn(0x0001, TAG, 'audio cache failed: %{public}s', `${error}`);
+      })
+      .finally((): void => {
+        FqLegadoMediaCache.audioInflight.delete(inflightKey);
+      });
+  }
+
+  private static async runComicCache(key: string, bookId: string, itemId: string,
+    title: string, bookTitle: string, index: number, urls: string[]): Promise<void> {
+    // 列表缓存先落盘（秒开层 / 缓存管理展示用）
+    FqComicCacheStore.saveImageList(bookId, itemId, urls);
+    const dir: string = FqComicCacheStore.chapterDir(key);
+    try {
+      fs.mkdirSync(dir, true);
+    } catch (error) {
+      // 已存在
+    }
+    let done: number = 0;
+    let bytes: number = 0;
+    for (let i: number = 0; i < urls.length; i++) {
+      const target: string = FqComicCacheStore.imagePath(key, i);
+      try {
+        if (fs.accessSync(target)) {
+          done++;
+          continue;
+        }
+      } catch (error) {
+        // 不存在则下载
+      }
+      const imageBytes: number = await FqLegadoMediaCache.downloadToFile(urls[i], target);
+      if (imageBytes < 0) {
+        // 单图失败：保留已落盘图，下次进入断点续传
+        throw new Error(`图片下载失败（${i + 1}/${urls.length}）`);
+      }
+      bytes += imageBytes;
+      done++;
+    }
+    if (done === urls.length) {
+      FqComicCacheStore.addChapter(new FqCachedComicChapter(key, bookId, itemId, title,
+        bookTitle, index, urls.length, bytes, Date.now()));
+    }
+  }
+
+  private static async runAudioCache(bookId: string, itemId: string, title: string,
+    bookTitle: string, cover: string, index: number, url: string): Promise<void> {
+    const key: string = FqAudioCacheStore.key(bookId, itemId, FQ_LEGADO_AUDIO_TONE);
+    const partPath: string = FqAudioCacheStore.partPath(key);
+    try {
+      fs.mkdirSync(FqAudioCacheStore.filePath(key).substring(0,
+        FqAudioCacheStore.filePath(key).lastIndexOf('/')), true);
+    } catch (error) {
+      // 已存在
+    }
+    const bytes: number = await FqLegadoMediaCache.downloadToFile(url, partPath);
+    if (bytes <= 0) {
+      throw new Error('音频下载失败');
+    }
+    // 完成后原子改名入库
+    try {
+      fs.renameSync(partPath, FqAudioCacheStore.filePath(key));
+    } catch (error) {
+      throw new Error('音频缓存入库失败');
+    }
+    FqAudioCacheStore.addChapter(new FqCachedAudioChapter(key, bookId, itemId,
+      FQ_LEGADO_AUDIO_TONE, title, bookTitle, cover, index, bytes, Date.now()));
+  }
+
+  /** 下载到文件（返回字节数，-1 失败）。 */
+  private static async downloadToFile(url: string, target: string): Promise<number> {
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const response: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        usingCache: true,
+        connectTimeout: 15000,
+        readTimeout: 120000,
+        header: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36' },
+      });
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        hilog.warn(0x0001, TAG, 'http %{public}d: %{public}s', response.responseCode, url);
+        return -1;
+      }
+      const result: string | Object | ArrayBuffer = response.result;
+      if (!(result instanceof ArrayBuffer) || result.byteLength === 0) {
+        return -1;
+      }
+      const file: fs.File = fs.openSync(target,
+        fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      try {
+        fs.writeSync(file.fd, result);
+      } finally {
+        fs.closeSync(file);
+      }
+      return result.byteLength;
+    } catch (error) {
+      const err: BusinessError = error as BusinessError;
+      hilog.warn(0x0001, TAG, 'download failed: %{public}s code=%{public}d', url, err.code);
+      return -1;
+    } finally {
+      try {
+        client.destroy();
+      } catch (error) {
+        // 忽略销毁失败
+      }
+    }
+  }
+}

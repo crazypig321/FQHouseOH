@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 剧集缓存下载器（对齐 fqapp DramaDownloader 语义子集）：
  * - @ObservedV2 任务模型（status/receivedBytes/totalBytes @Trace），
  *   播放页与管理页直接绑定任务对象做实时进度；
@@ -116,9 +116,17 @@ export class FqDramaDownloader {
   /** itemId → 最近一次预取时间（ms）：与后端 video_info 5 分钟缓存 TTL
    *  对齐，窗口内不重复预取。 */
   private prefetchWindow: Map<string, number> = new Map<string, number>();
+  /** 外部取流提供者（书源视频：按集 id 解析视频直链）。
+   *  非空时跳过番茄/红果取流，直接下载该直链；由播放页按是否书源视频置位/清除。 */
+  private externalProvider: ((itemId: string) => Promise<string>) | null = null;
 
   public init(context: common.Context): void {
     this.context = context;
+  }
+
+  /** 设置/清除外部取流提供者（书源视频进入播放页时置位；番茄/红果为 null）。 */
+  public setExternalSourceProvider(provider: ((itemId: string) => Promise<string>) | null): void {
+    this.externalProvider = provider;
   }
 
   /** 入队一集下载：已完整缓存/已在队列则跳过；auto = 边看边往后缓存自动排的集；
@@ -370,13 +378,25 @@ export class FqDramaDownloader {
       }
       // 红果会话走代下载链路（mode=download：后端整集代下载回 /src/ 明文）；
       // 番茄会话走 /api/content 代下载链路（.part 断点续传两者共用）；
-      // 重跑（重试/续传，attempts>1）传 refresh 跳后端取流缓存换新地址
-      const source = task.hongguoChapterJson.length > 0
-        ? await FqBackend.get().hongguoEpisodeSourceDownload(task.seriesId,
-          task.hongguoChapterJson, task.index - 1, fqHongguoQualityHeight(task.quality),
-          task.seriesTitle, task.attempts > 1)
-        : await FqBackend.get().episodeSource(task.itemId, fqKindToTab(task.kind), task.quality);
-      task.servedQuality = source.quality;
+      // 书源视频走外部提供者直链；重跑（重试/续传，attempts>1）同样重新解析直链换新地址
+      let sourceUrl: string = '';
+      let servedQuality: string = '';
+      if (this.externalProvider !== null) {
+        sourceUrl = await this.externalProvider(task.itemId);
+        servedQuality = '';
+      } else {
+        const source = task.hongguoChapterJson.length > 0
+          ? await FqBackend.get().hongguoEpisodeSourceDownload(task.seriesId,
+            task.hongguoChapterJson, task.index - 1, fqHongguoQualityHeight(task.quality),
+            task.seriesTitle, task.attempts > 1)
+          : await FqBackend.get().episodeSource(task.itemId, fqKindToTab(task.kind), task.quality);
+        sourceUrl = source.url;
+        servedQuality = source.quality;
+      }
+      if (sourceUrl.length === 0) {
+        throw new Error('未解析到视频地址');
+      }
+      task.servedQuality = servedQuality;
       if (task.status !== DramaDownloadStatus.Downloading) {
         return;
       }
@@ -423,7 +443,7 @@ export class FqDramaDownloader {
         if (useRange) {
           header['Range'] = `bytes=${startByte}-`;
         }
-        code = await client.requestInStream(source.url, {
+        code = await client.requestInStream(sourceUrl, {
           header: header,
           connectTimeout: 15000,
           readTimeout: 600000,
@@ -472,7 +492,7 @@ export class FqDramaDownloader {
           }
         });
         try {
-          code = await client.requestInStream(source.url, {
+          code = await client.requestInStream(sourceUrl, {
             connectTimeout: 15000,
             readTimeout: 600000,
           });

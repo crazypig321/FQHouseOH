@@ -302,6 +302,19 @@ export function fqPushBookOrDetail(id: string, kind: string, title: string, cove
   // 快速「退出阅读→再进书」时该刷新恰与本次 push 同时启动，书架整表重建
   // 落进转场中途即观感「白页从右侧怼一下/左划」（刷新由下次阅读退出补上）。
   fqCancelPendingShelfRefresh();
+  // 书源书（legado: 前缀 id）：统一进书源详情页（详情页按收藏记录/调用方上下文回填；
+  // 不走直读，避免阅读/漫画页缺少书源上下文）
+  if (id.startsWith('legado:')) {
+    DetailNavParams.id = id;
+    DetailNavParams.kind = kind;
+    DetailNavParams.title = title;
+    DetailNavParams.cover = cover;
+    DetailNavParams.legado = true;
+    DetailNavParams.legadoSourceUrl = '';
+    DetailNavParams.legadoBookJson = '';
+    NavPathUtils.push(ROUTE_DETAIL);
+    return;
+  }
   const directRead: boolean = appState.directReadMode === FQ_DIRECT_READ_GLOBAL
     || (appState.directReadMode === FQ_DIRECT_READ_SHELF && fromShelf);
   if (directRead && kind === 'book') {

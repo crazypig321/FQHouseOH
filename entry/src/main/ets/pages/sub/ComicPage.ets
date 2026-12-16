@@ -21,6 +21,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqLegadoComicContext } from '../../core/FqLegadoReader';
+import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
 import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { fqStoreBus } from '../../core/FqStoreBus';
@@ -1881,11 +1882,20 @@ export struct ComicPage {
     if (chapter === undefined) {
       return [];
     }
-    // 书源漫画：图片地址清单走书源正文端点（会话缓存复用；不走后端离线/列表缓存）
+    // 书源漫画：离线整话优先（看过的已后台落盘）→ 书源正文端点取图并后台缓存该话
     if (this.legadoCtx !== null) {
+      const local: string[] | null =
+        FqComicCacheStore.cachedChapterImages(this.bookId, chapter.itemId);
+      if (local !== null) {
+        this.chapterImageCache.set(index, local);
+        return local;
+      }
       const images: string[] = await this.legadoCtx.loadImages(chapter);
       if (images.length > 0) {
         this.chapterImageCache.set(index, images);
+        // 看过的这一话后台落盘，接入漫画缓存管理（失败静默，不阻断在线看图）
+        FqLegadoMediaCache.cacheComicChapter(this.bookId, chapter.itemId, chapter.title,
+          this.bookTitle, index + 1, images);
       }
       return images;
     }

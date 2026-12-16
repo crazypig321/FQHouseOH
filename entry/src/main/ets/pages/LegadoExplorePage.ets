@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 发现 Tab 页（书源发现页签，设置「开启书源发现页签」后在首页与短剧之间挂载）：
  * - 右上角按钮：分类（当前书源分类弹窗，分组头 tab + 词网格，「:」层级兜底）、布局
  *   （结果网格/列表样式切换，toast 反馈）；
@@ -68,9 +68,7 @@ const FQ_LEGADO_PREF_NAME: string = 'fq_legado_prefs';
 const FQ_LEGADO_PREF_EXPLORE_SOURCE: string = 'explore_source';
 /** 上次选中的分类标题（分类加载完成后按标题匹配恢复；不存在回退首个可加载分类）。 */
 const FQ_LEGADO_PREF_EXPLORE_KIND: string = 'explore_kind';
-/** 完结状态筛选下标 / 评分筛选下标 / 结果布局（true=列表）。 */
-const FQ_LEGADO_PREF_EXPLORE_STATUS: string = 'explore_status';
-const FQ_LEGADO_PREF_EXPLORE_SCORE: string = 'explore_score';
+/** 结果布局（true=列表；状态/评分筛选按需求不持久化，每次进入回默认）。 */
 const FQ_LEGADO_PREF_EXPLORE_LAYOUT: string = 'explore_layout';
 
 /** 是否可加载的分类项（url 非空且非控件类 kind；url 为空 = 分组头，select/text 等为控件）。 */
@@ -242,14 +240,6 @@ export struct LegadoExplorePage {
       const kind: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_KIND, '');
       if (typeof kind === 'string') {
         this.restoreKindTitle = kind;
-      }
-      const status: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_STATUS, 0);
-      if (typeof status === 'number' && status >= 0 && status < FQ_EXPLORE_STATUS_LABELS.length) {
-        this.statusFilterIndex = status;
-      }
-      const score: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_SCORE, 0);
-      if (typeof score === 'number' && score >= 0 && score < FQ_EXPLORE_SCORE_LABELS.length) {
-        this.scoreFilterIndex = score;
       }
       const layout: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_LAYOUT, false);
       if (typeof layout === 'boolean') {
@@ -941,7 +931,6 @@ export struct LegadoExplorePage {
       return;
     }
     this.statusFilterIndex = index;
-    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_STATUS, index);
     this.applySearchFilters();
     if (this.serverFilterSupported()) {
       this.rerunExplore();
@@ -957,7 +946,6 @@ export struct LegadoExplorePage {
       return;
     }
     this.scoreFilterIndex = index;
-    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_SCORE, index);
     this.applySearchFilters();
     if (this.serverFilterSupported()) {
       this.rerunExplore();

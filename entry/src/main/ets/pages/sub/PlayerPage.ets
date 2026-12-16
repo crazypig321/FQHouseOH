@@ -661,6 +661,12 @@ export struct PlayerPage {
     // 书源视频上下文（详情页注入）：取流走书源正文规则（直链），缓存/分享/听剧等功能不适用
     this.legadoCtx = PlayerNavParams.legadoCtx;
     PlayerNavParams.legadoCtx = null;
+    // 书源视频：下载器按集 id 走书源直链解析（缓存管理同番茄：自动缓存/手动下载共用）
+    const legadoCtxForDownload: FqLegadoVideoContext | null = this.legadoCtx;
+    fqDramaDownloader.setExternalSourceProvider(legadoCtxForDownload !== null
+      ? (itemId: string): Promise<string> =>
+        legadoCtxForDownload.loadVideoUrl(new FqChapter(itemId, ''))
+      : null);
     // PC 布局隐藏左侧主导航栏（onHidden 被上层页面覆盖/离页复位）
     appState.hidePcSideNav = true;
     if (PlayerNavParams.startIndex >= 0) {
@@ -2157,10 +2163,6 @@ export struct PlayerPage {
    *  横屏沉浸全屏：改走右侧边栏（与切集/播放设置同款 UI，不退全屏）；
    *  其余形态（竖屏全屏/非全屏）原样呼出底部 sheet（openToken 驱动组件重置定位）。 */
   private openCacheSheet(fromSettings: boolean = false): void {
-    if (this.legadoCtx !== null) {
-      this.legadoFeatureUnavailable();
-      return;
-    }
     if (this.episodes.length === 0) {
       this.getUIContext().getPromptAction().showToast({ message: '剧集目录加载中', duration: 1500 });
       return;
@@ -2518,7 +2520,8 @@ export struct PlayerPage {
    * 分享拉起系统分享面板（直达链接）；流转拉起接续设备选择面板；
    * 弹幕设置进二级设置页（倍速/弹幕行右侧控件自理）。 */
   private onSettingRowClick(key: string): void {
-    if (this.legadoCtx !== null && key !== 'danmakuSettings') {
+    // 书源视频：缓存/下载同番茄体系（自动缓存 + 手动下载），听剧/分享/流转不适用
+    if (this.legadoCtx !== null && (key === 'listen' || key === 'share' || key === 'continue')) {
       this.closeSettings();
       this.legadoFeatureUnavailable();
       return;
@@ -4979,10 +4982,6 @@ export struct PlayerPage {
    * 同一集起播/换流/重试只排一次；切集/离页（loadToken 变化）后旧定时器作废。
    */
   private scheduleAutoCache(): void {
-    // 书源视频：直链取流，不走番茄离线缓存体系
-    if (this.legadoCtx !== null) {
-      return;
-    }
     if (FqAppSettingsStore.getDramaAutoCacheAhead() <= 0) {
       hilog.info(0x0001, FQ_AUTO_CACHE_LOG_TAG, 'schedule skip: ahead=0 (off)');
       return;
