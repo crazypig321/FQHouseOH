@@ -293,6 +293,96 @@ export class FqLegadoSourcesStore {
     return JSON.stringify(rec);
   }
 
+  /**
+   * 分组 token 重命名（书源管理页更多菜单「分组操作-重命名分组」）：
+   * 分组含 oldToken 的书源替换为 newToken（其余 token 保留），entry.group 与
+   * sourceJson 的 bookSourceGroup 同步改写；单次落盘 + 单次版本广播。
+   * 返回实际修改条数（token 相同或为空返回 0）。
+   */
+  public renameGroupToken(oldToken: string, newToken: string): number {
+    this.ensureLoaded();
+    const oldKey: string = oldToken.trim();
+    const newKey: string = newToken.trim();
+    if (oldKey.length === 0 || newKey.length === 0 || oldKey === newKey) {
+      return 0;
+    }
+    let changed: number = 0;
+    for (const entry of this.entries) {
+      const tokens: string[] = this.splitGroupTokens(entry.group);
+      if (tokens.indexOf(oldKey) < 0) {
+        continue;
+      }
+      const next: string[] = [];
+      for (const token of tokens) {
+        const mapped: string = token === oldKey ? newKey : token;
+        if (next.indexOf(mapped) < 0) {
+          next.push(mapped);
+        }
+      }
+      if (this.applyGroupTokens(entry, next)) {
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      this.save();
+      fqStoreBus.legadoSourceVersion++;
+    }
+    return changed;
+  }
+
+  /**
+   * 删除分组 token（书源管理页更多菜单「分组操作-删除分组」）：从所有含该
+   * token 的书源分组中移除（token 删空的源分组字段一并清空，书源本身保留）；
+   * 单次落盘 + 单次版本广播。返回实际修改条数。
+   */
+  public removeGroupToken(token: string): number {
+    this.ensureLoaded();
+    const key: string = token.trim();
+    if (key.length === 0) {
+      return 0;
+    }
+    let changed: number = 0;
+    for (const entry of this.entries) {
+      const tokens: string[] = this.splitGroupTokens(entry.group);
+      if (tokens.indexOf(key) < 0) {
+        continue;
+      }
+      const next: string[] = tokens.filter((item: string): boolean => item !== key);
+      if (this.applyGroupTokens(entry, next)) {
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      this.save();
+      fqStoreBus.legadoSourceVersion++;
+    }
+    return changed;
+  }
+
+  /** 拆分分组 token：按 , ， ; ； 拆分去空去重（与页面 fqLegadoGroupTokens 同规则）。 */
+  private splitGroupTokens(group: string): string[] {
+    const tokens: string[] = [];
+    const parts: string[] = group.split(/[,，;；]/);
+    for (const part of parts) {
+      const token: string = part.trim();
+      if (token.length > 0 && tokens.indexOf(token) < 0) {
+        tokens.push(token);
+      }
+    }
+    return tokens;
+  }
+
+  /** 重写单条分组（tokens 已定）：分组无变化返回 false，有变化同步改写 sourceJson。 */
+  private applyGroupTokens(entry: FqLegadoSourceEntry, tokens: string[]): boolean {
+    const joined: string = tokens.join(',');
+    if (entry.group === joined) {
+      return false;
+    }
+    entry.group = joined;
+    entry.sourceJson = this.rewriteSourceJsonGroup(entry.sourceJson, joined);
+    return true;
+  }
+
   /** 备份恢复：批量合并条目记录（importText 的记录版，导入文本解析后共用）。 */
   public importRecords(records: Record<string, Object>[]): number {
     this.ensureLoaded();

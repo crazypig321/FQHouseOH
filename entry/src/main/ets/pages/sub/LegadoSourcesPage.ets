@@ -12,18 +12,23 @@
  *   网络导入（输入书源订阅网址自动下载）；
  * - 批量管理：右上角批量按钮进入批量模式（标题显已选数），行点选勾选，
  *   底部操作栏全选/转移分组（分组弹窗）/导出/启用/停用/删除；
+ * - 更多菜单：右上角更多按钮（对齐书架页模式）——排序方式（6 档级联，
+ *   fq_legado_prefs 持久化）+ 分组操作（添加分组 / 分组排序 sheet 上移下移
+ *   实时生效并持久化 / 重命名 / 删除）+ 清空书源（确认弹窗）；
  * - 点击书源行：「书源发现页签」开启时预选该书源并切换到「发现」页签，
  *   未开启时路由直达发现页（ROUTE_LEGADO_EXPLORE）；
  * - 首次进入弹「书源使用说明」弹窗（legadoSourcesIntroShown 首启簿记，之后不再弹）。
  */
 
 import http from '@ohos.net.http';
+import preferences from '@ohos.data.preferences';
 import { BusinessError, pasteboard } from '@kit.BasicServicesKit';
 import { picker, fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
-import { FqTitleBarTwoMenusOptions, LegadoExploreTabParams, ROUTE_LEGADO_EXPLORE } from '../../model/FqNavModels';
+import { fqAsArray } from '../../core/FqJson';
+import { FqTitleBarThreeMenusOptions, LegadoExploreTabParams, ROUTE_LEGADO_EXPLORE } from '../../model/FqNavModels';
 import { EXPLORE_TAB_INDEX } from '../../model/FqTabsModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
@@ -45,6 +50,14 @@ const FQ_LEGADO_SEARCH_ROW_HEIGHT: number = 58;
 const FQ_LEGADO_GROUP_ROW_HEIGHT: number = 44;
 /** 导入菜单锚点（标题栏右上角 + 按钮，菜单位置跟随按钮）。 */
 const LEGADO_IMPORT_TITLE_ANCHOR_ID: string = 'legado_import_title_anchor';
+/** 「更多」菜单锚点（标题栏右上角更多按钮）。 */
+const LEGADO_MORE_TITLE_ANCHOR_ID: string = 'legado_more_title_anchor';
+/** 书源管理页 UI 偏好 KV（排序方式；「清除所有数据」走 FqDataCleaner 的 fq_legado_prefs 条目）。 */
+const FQ_LEGADO_PREF_NAME: string = 'fq_legado_prefs';
+/** 排序方式键（0 名称正序/1 名称倒序/2 分组正序/3 分组倒序/4 启用优先/5 停用优先）。 */
+const FQ_LEGADO_PREF_SORT: string = 'sort';
+/** 用户分组清单键（JSON 数组串：分组条/弹窗展示顺序，含无源空分组）。 */
+const FQ_LEGADO_PREF_GROUPS: string = 'groups';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
 const FQ_LEGADO_PASTE_MAX_CHARS: number = 200000;
 /** 首字索引条显示门槛（显示条目不足不显示）。 */
@@ -128,6 +141,40 @@ class FqLegadoSourceListSource implements IDataSource {
   }
 }
 
+/** 分组条懒加载数据源（LazyForEach 用；分组清单变化经 onDataReloaded 整体通知）。 */
+class FqGroupChipSource implements IDataSource {
+  private items: string[] = [];
+  private listeners: DataChangeListener[] = [];
+
+  setItems(items: string[]): void {
+    this.items = items;
+    for (const listener of this.listeners) {
+      listener.onDataReloaded();
+    }
+  }
+
+  totalCount(): number {
+    return this.items.length;
+  }
+
+  getData(index: number): Object {
+    return this.items[index];
+  }
+
+  registerDataChangeListener(listener: DataChangeListener): void {
+    if (this.listeners.indexOf(listener) < 0) {
+      this.listeners.push(listener);
+    }
+  }
+
+  unregisterDataChangeListener(listener: DataChangeListener): void {
+    const index: number = this.listeners.indexOf(listener);
+    if (index >= 0) {
+      this.listeners.splice(index, 1);
+    }
+  }
+}
+
 @ComponentV2
 export struct LegadoSourcesPage {
   private scroller: Scroller = new Scroller();
@@ -163,8 +210,47 @@ export struct LegadoSourcesPage {
   @Local indexerSelected: number = 0;
   /** 分组条横向 List 滚动器（弹窗选中分组后滚到该 chip 可见）。 */
   private groupBarScroller: Scroller = new Scroller();
+  /** 分组条懒加载数据源（与 allGroups 同步，rebuildGroups 时整体通知）。 */
+  private groupBarSource: FqGroupChipSource = new FqGroupChipSource();
+  /** 排序方式（0 名称正序/1 名称倒序/2 分组正序/3 分组倒序/4 启用优先/5 停用优先）。 */
+  @Local sortMode: number = 0;
+  /** 排序偏好 KV（fq_legado_prefs；加载失败保持默认名称正序）。 */
+  private sortPref: preferences.Preferences | null = null;
+  /** 用户分组清单（保存序：分组条/弹窗顺序；含无源空分组；空 = 未定制回退字母序）。 */
+  @Local savedGroups: string[] = [];
+  /** 「分组排序」半模态 sheet。 */
+  @Local groupSortSheetVisible: boolean = false;
 
   aboutToAppear(): void {
+    // 排序偏好（书架页 fq_shelf_prefs 同款轻量 KV，页面级 UI 偏好不进备份链路）
+    try {
+      this.sortPref = preferences.getPreferencesSync(getContext(this), { name: FQ_LEGADO_PREF_NAME });
+      const rawSort: preferences.ValueType = this.sortPref.getSync(FQ_LEGADO_PREF_SORT, 0);
+      if (typeof rawSort === 'number' && rawSort >= 0 && rawSort <= 5) {
+        this.sortMode = rawSort;
+      }
+      // 用户分组清单（JSON 数组串；解析失败按未定制回退字母序）
+      const rawGroups: preferences.ValueType = this.sortPref.getSync(FQ_LEGADO_PREF_GROUPS, '');
+      if (typeof rawGroups === 'string' && rawGroups.length > 0) {
+        const parsed: Object | null = JSON.parse(rawGroups);
+        const rows: Object[] | null = Array.isArray(parsed) ? fqAsArray(parsed) : null;
+        if (rows !== null) {
+          const groups: string[] = [];
+          for (const row of rows) {
+            if (typeof row === 'string') {
+              const token: string = row.trim();
+              if (token.length > 0 && groups.indexOf(token) < 0) {
+                groups.push(token);
+              }
+            }
+          }
+          this.savedGroups = groups;
+        }
+      }
+    } catch (error) {
+      this.sortPref = null;
+      this.savedGroups = [];
+    }
     this.refresh();
     // 首次进入弹「书源使用说明」（首启簿记，之后不再弹）
     if (!FqAppSettingsStore.isLegadoSourcesIntroShown()) {
@@ -182,7 +268,7 @@ export struct LegadoSourcesPage {
 
   build() {
     CommonNav({
-      titleBarOp: FqTitleBarTwoMenusOptions(
+      titleBarOp: FqTitleBarThreeMenusOptions(
         // 批量模式标题显示已选数（标题文本可实时刷新；菜单图标静态，规避 HDS 挂载期冻结）
         this.batchMode ? `已选 ${this.selectedUrls.length} 项` : 'Legado 书源',
         $r('sys.symbol.plus'), 'import', (): void => {
@@ -190,6 +276,9 @@ export struct LegadoSourcesPage {
         },
         $r('sys.symbol.list_bullet'), 'batch', (): void => {
           this.toggleBatchMode();
+        },
+        $r('sys.symbol.dot_grid_2x2'), 'more', (): void => {
+          this.openMoreMenu();
         },
         // 副标题实时显示书源总数（标题文本可实时刷新）
         `共 ${this.sources.length} 个书源`, {
@@ -266,12 +355,17 @@ export struct LegadoSourcesPage {
         .width('100%')
         .height('100%')
         .alignItems(VerticalAlign.Center)
+        // 「分组排序」sheet（挂 Row 上与 JSON sheet 分离宿主，互不覆盖）
+        .bindSheet(this.groupSortSheetVisible, this.GroupSortSheetBuilder(),
+          FqSheetOptions((): void => {
+            this.groupSortSheetVisible = false;
+          }, 520))
 
         if (this.batchMode) {
           this.BatchBottomBar()
         }
 
-        // 导入菜单锚点（对齐标题栏右上角 + 按钮：+ 在批量按钮左侧，右缘偏移一个菜单位 48 + 16）
+        // 导入菜单锚点（对齐标题栏右上角 + 按钮：+ 在批量/更多按钮左侧，右缘偏移两个菜单位 96 + 16）
         Row() {
           Column()
             .id(LEGADO_IMPORT_TITLE_ANCHOR_ID)
@@ -280,7 +374,19 @@ export struct LegadoSourcesPage {
         }
         .width('100%')
         .justifyContent(FlexAlign.End)
-        .padding({ right: 64 })
+        .padding({ right: 112 })
+        .margin({ top: appState.topRect + 16 })
+
+        // 「更多」菜单锚点（对齐标题栏右上角更多按钮：右缘 16，垂直居中于 56 高标题栏）
+        Row() {
+          Column()
+            .id(LEGADO_MORE_TITLE_ANCHOR_ID)
+            .width(24)
+            .height(24)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .padding({ right: 16 })
         .margin({ top: appState.topRect + 16 })
       }
       .bindSheet(this.jsonSheetVisible, this.JsonSheetBuilder(),
@@ -310,26 +416,35 @@ export struct LegadoSourcesPage {
     this.refreshDisplayed();
   }
 
-  /** 重建全部分组 token（首现顺序去重 + 排序）；筛选分组被删时回退「全部」。 */
+  /** 重建全部分组：用户分组清单（保存序，含无源空分组）在前 + 源分组 token
+   *  字母序去重补齐在后；筛选分组被删时回退「全部」。 */
   private rebuildGroups(): void {
-    const groups: string[] = [];
+    const derived: string[] = [];
     const seen: Set<string> = new Set<string>();
     for (const entry of this.sources) {
       for (const token of fqLegadoGroupTokens(entry.group)) {
         if (!seen.has(token)) {
           seen.add(token);
-          groups.push(token);
+          derived.push(token);
         }
       }
     }
-    groups.sort();
+    derived.sort();
+    const groups: string[] = this.savedGroups.slice();
+    for (const token of derived) {
+      if (groups.indexOf(token) < 0) {
+        groups.push(token);
+      }
+    }
     this.allGroups = groups;
+    // 分组条 LazyForEach 数据源整体刷新（分组清单序/内容变化）
+    this.groupBarSource.setItems(groups);
     if (this.groupFilter.length > 0 && !groups.includes(this.groupFilter)) {
       this.groupFilter = '';
     }
   }
 
-  /** 重建显示列表：分组 + 关键字过滤（名称/分组/地址）+ 名称排序 + 索引条。 */
+  /** 重建显示列表：分组 + 关键字过滤（名称/分组/地址）+ 排序方式 + 索引条。 */
   private refreshDisplayed(): void {
     const search: string = this.keyword.trim().toLowerCase();
     const group: string = this.groupFilter;
@@ -345,14 +460,17 @@ export struct LegadoSourcesPage {
         filtered.push(entry);
       }
     }
-    filtered.sort(fqLegadoCompareEntry);
+    filtered.sort((a: FqLegadoSourceEntry, b: FqLegadoSourceEntry): number =>
+      this.compareBySortMode(a, b));
     this.displayed = filtered;
     this.listSource.setItems(filtered);
     this.refreshIndexer();
   }
 
   /** 重建首字索引条：显示条目 ≥30 时按首字分组（同首字相邻）；
-   *  首字分组数超上限退化为等距块（块数 ≤18，标签取块起点首字）。 */
+   *  首字分组数超上限退化为等距块（块数 ≤18，标签取块起点首字）。
+   *  所有排序的次级键恒为名称正序（主序分段内同首字相邻），索引条全排序可用；
+   *  非名称排序在分段边界可能产生重复首字块（如启用优先 = 启用段 + 停用段）。 */
   private refreshIndexer(): void {
     this.indexerLabels = [];
     this.indexerPositions = [];
@@ -470,11 +588,11 @@ export struct LegadoSourcesPage {
         ListItem() {
           this.GroupChip('全部', '')
         }
-        ForEach(this.allGroups, (group: string) => {
+        LazyForEach(this.groupBarSource, (group: string) => {
           ListItem() {
             this.GroupChip(group, group)
           }
-        }, (group: string): string => `legado_grp_${group}`)
+        }, (group: string): string => group)
       }
       .listDirection(Axis.Horizontal)
       .scrollBar(BarState.Off)
@@ -927,6 +1045,404 @@ export struct LegadoSourcesPage {
           duration: 1000,
         });
       });
+  }
+
+  /** 更多菜单（右上角更多按钮，对齐书架页模式）：排序方式 + 分组操作 + 清空书源。 */
+  private openMoreMenu(): void {
+    const items: FqMenuItem[] = [];
+
+    // 排序方式：级联二级菜单（6 档，当前项打勾）
+    const sortItem: FqMenuItem = new FqMenuItem();
+    sortItem.label = '排序方式';
+    sortItem.subItems = this.buildSortSubItems();
+    items.push(sortItem);
+
+    // 分组操作：添加分组 / 分组排序 / 重命名分组 / 删除分组
+    const groupOpItem: FqMenuItem = new FqMenuItem();
+    groupOpItem.label = '分组操作';
+    groupOpItem.subItems = this.buildGroupOpSubItems();
+    items.push(groupOpItem);
+
+    const clearItem: FqMenuItem = new FqMenuItem();
+    clearItem.icon = $r('sys.symbol.trash');
+    clearItem.label = '清空书源';
+    clearItem.onAction = (): void => {
+      FqMenu.dismiss();
+      this.confirmClearAllSources();
+    };
+    items.push(clearItem);
+
+    FqMenu.open(this.getUIContext(), LEGADO_MORE_TITLE_ANCHOR_ID, items);
+  }
+
+  /** 排序方式二级菜单（6 档，当前项打勾）。 */
+  private buildSortSubItems(): FqMenuItem[] {
+    const labels: string[] =
+      ['名称（正序）', '名称（倒序）', '分组（正序）', '分组（倒序）', '启用优先', '停用优先'];
+    const subItems: FqMenuItem[] = [];
+    for (let mode: number = 0; mode < labels.length; mode++) {
+      const sub: FqMenuItem = new FqMenuItem();
+      sub.label = labels[mode];
+      sub.endIcon = this.sortMode === mode ? $r('sys.symbol.checkmark') : '';
+      sub.onAction = (): void => {
+        FqMenu.dismiss();
+        this.setSortMode(mode);
+      };
+      subItems.push(sub);
+    }
+    return subItems;
+  }
+
+  /** 切换排序方式（fq_legado_prefs 持久化；重建列表并回顶）。 */
+  private setSortMode(mode: number): void {
+    if (this.sortMode === mode) {
+      return;
+    }
+    this.sortMode = mode;
+    this.refreshDisplayed();
+    this.scroller.scrollToIndex(0, false);
+    const pref: preferences.Preferences | null = this.sortPref;
+    if (pref !== null) {
+      try {
+        pref.putSync(FQ_LEGADO_PREF_SORT, mode);
+        pref.flush().catch((_error: BusinessError): void => {
+          // 落盘失败不阻断
+        });
+      } catch (error) {
+        // 忽略写入失败
+      }
+    }
+  }
+
+  /** 按排序方式比较两书源（sortMode 分发；次级键恒为名称正序保证稳定）。 */
+  private compareBySortMode(a: FqLegadoSourceEntry, b: FqLegadoSourceEntry): number {
+    switch (this.sortMode) {
+      case 1:
+        return fqLegadoCompareEntry(b, a);
+      case 2:
+        return this.compareByGroup(a, b, false);
+      case 3:
+        return this.compareByGroup(a, b, true);
+      case 4:
+        return this.compareByEnabled(a, b, true);
+      case 5:
+        return this.compareByEnabled(a, b, false);
+      default:
+        return fqLegadoCompareEntry(a, b);
+    }
+  }
+
+  /** 分组比较：空分组排最后，次级键名称正序。 */
+  private compareByGroup(a: FqLegadoSourceEntry, b: FqLegadoSourceEntry, desc: boolean): number {
+    const ga: string = a.group.trim().toLowerCase();
+    const gb: string = b.group.trim().toLowerCase();
+    const emptyA: number = ga.length === 0 ? 1 : 0;
+    const emptyB: number = gb.length === 0 ? 1 : 0;
+    if (emptyA !== emptyB) {
+      return emptyA - emptyB;
+    }
+    if (ga !== gb) {
+      if (desc) {
+        return gb < ga ? -1 : 1;
+      }
+      return ga < gb ? -1 : 1;
+    }
+    return fqLegadoCompareEntry(a, b);
+  }
+
+  /** 启停比较：目标态在前，次级键名称正序。 */
+  private compareByEnabled(a: FqLegadoSourceEntry, b: FqLegadoSourceEntry,
+    enabledFirst: boolean): number {
+    if (a.enabled !== b.enabled) {
+      const aFirst: boolean = enabledFirst ? a.enabled : !a.enabled;
+      return aFirst ? -1 : 1;
+    }
+    return fqLegadoCompareEntry(a, b);
+  }
+
+  /** 分组操作二级菜单：添加分组 / 分组排序 / 重命名分组 / 删除分组
+   *  （后三项需已有分组，无分组时仅可添加）。 */
+  private buildGroupOpSubItems(): FqMenuItem[] {
+    const subItems: FqMenuItem[] = [];
+    const addSub: FqMenuItem = new FqMenuItem();
+    addSub.label = '添加分组';
+    addSub.onAction = (): void => {
+      FqMenu.dismiss();
+      this.addGroup();
+    };
+    subItems.push(addSub);
+    if (this.allGroups.length === 0) {
+      return subItems;
+    }
+    const sortSub: FqMenuItem = new FqMenuItem();
+    sortSub.label = '分组排序';
+    sortSub.onAction = (): void => {
+      FqMenu.dismiss();
+      this.openGroupSortSheet();
+    };
+    subItems.push(sortSub);
+    const renameSub: FqMenuItem = new FqMenuItem();
+    renameSub.label = '重命名分组';
+    renameSub.onAction = (): void => {
+      FqMenu.dismiss();
+      this.pickGroupToRename();
+    };
+    subItems.push(renameSub);
+    const removeSub: FqMenuItem = new FqMenuItem();
+    removeSub.label = '删除分组';
+    removeSub.onAction = (): void => {
+      FqMenu.dismiss();
+      this.pickGroupToRemove();
+    };
+    subItems.push(removeSub);
+    return subItems;
+  }
+
+  /** 添加分组（输入名称入用户分组清单；分组条立即可见，批量「转移分组」可归源）。 */
+  private addGroup(): void {
+    DialogManager.InputShelfGroupName('添加分组', '',
+      (name: string, _locked: boolean): void => {
+        const group: string = name.trim();
+        if (group.length === 0 || this.allGroups.indexOf(group) >= 0) {
+          if (group.length > 0) {
+            this.getUIContext().getPromptAction()
+              .showToast({ message: '分组已存在', duration: 1500 });
+          }
+          return;
+        }
+        this.savedGroups.push(group);
+        this.saveGroupsPref();
+        this.rebuildGroups();
+        this.getUIContext().getPromptAction().showToast({
+          message: `已添加分组「${group}」`,
+          duration: 1500,
+        });
+      });
+  }
+
+  /** 打开「分组排序」sheet（进入即把当前分组条顺序快照进用户分组清单，
+   *  上移/下移实时生效并持久化；恢复字母排序回退源分组字母序）。 */
+  private openGroupSortSheet(): void {
+    if (this.allGroups.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '暂无可排序的分组', duration: 1500 });
+      return;
+    }
+    if (this.savedGroups.length !== this.allGroups.length) {
+      this.savedGroups = this.allGroups.slice();
+      this.saveGroupsPref();
+    }
+    this.groupSortSheetVisible = true;
+  }
+
+  /** 分组排序行上移/下移（越界忽略；清单序持久化并实时刷新分组条）。 */
+  private moveGroupAt(index: number, delta: number): void {
+    const target: number = index + delta;
+    if (index < 0 || index >= this.savedGroups.length
+      || target < 0 || target >= this.savedGroups.length) {
+      return;
+    }
+    const tmp: string = this.savedGroups[index];
+    this.savedGroups[index] = this.savedGroups[target];
+    this.savedGroups[target] = tmp;
+    this.saveGroupsPref();
+    this.rebuildGroups();
+  }
+
+  /** 排序行跳转：弹「跳转排序」弹窗直接输入目标序号，确认后移到目标位
+   *  （对齐书架页分组管理排序行的 arrow_left_arrow_right 跳转）。 */
+  private openGroupJump(index: number): void {
+    DialogManager.InputSortJump(index, this.savedGroups.length, (target: number): void => {
+      this.moveGroupTo(index, target);
+    });
+  }
+
+  /** 分组清单条目从 from 移到 to（0 基索引，即时落盘并刷新分组条）。 */
+  private moveGroupTo(from: number, to: number): void {
+    if (from === to || from < 0 || from >= this.savedGroups.length
+      || to < 0 || to >= this.savedGroups.length) {
+      return;
+    }
+    const next: string[] = this.savedGroups.slice();
+    const item: string = next.splice(from, 1)[0];
+    next.splice(to, 0, item);
+    this.savedGroups = next;
+    this.saveGroupsPref();
+    this.rebuildGroups();
+    this.getUIContext().getPromptAction().showToast({
+      message: `已移动到第 ${to + 1} 位`,
+      duration: 1500,
+    });
+  }
+
+  /** 恢复字母排序（清空用户清单回退源分组字母序，sheet 内立即刷新）。 */
+  private resetGroupSort(): void {
+    this.savedGroups = [];
+    this.rebuildGroups();
+    this.savedGroups = this.allGroups.slice();
+    this.saveGroupsPref();
+    this.rebuildGroups();
+  }
+
+  /** 用户分组清单落盘（fq_legado_prefs groups 键，JSON 数组串）。 */
+  private saveGroupsPref(): void {
+    const pref: preferences.Preferences | null = this.sortPref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_LEGADO_PREF_GROUPS, JSON.stringify(this.savedGroups));
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 选分组重命名（分组弹窗选组 → 分组命名弹窗输入新名；空名/同名不动作）。
+   *  用户分组清单同步改名（空分组无源可改，仅清单改名）。 */
+  private pickGroupToRename(): void {
+    DialogManager.ShowLegadoSourceGroups(this.allGroups, '', '',
+      (group: string): void => {
+        DialogManager.InputShelfGroupName('重命名分组', group,
+          (name: string, _locked: boolean): void => {
+            const target: string = name.trim();
+            if (target.length === 0 || target === group) {
+              return;
+            }
+            const savedIndex: number = this.savedGroups.indexOf(group);
+            if (savedIndex >= 0) {
+              this.savedGroups[savedIndex] = target;
+              this.saveGroupsPref();
+            }
+            fqLegadoSources().renameGroupToken(group, target);
+            this.refresh();
+            this.getUIContext().getPromptAction().showToast({
+              message: `已重命名分组「${group}」为「${target}」`,
+              duration: 1500,
+            });
+          });
+      });
+  }
+
+  /** 选分组删除（确认后从所有书源分组中移除该分组；书源本身保留）。
+   *  用户分组清单同步移除（空分组无源可删，仅清单移除）。 */
+  private pickGroupToRemove(): void {
+    DialogManager.ShowLegadoSourceGroups(this.allGroups, '', '',
+      (group: string): void => {
+        DialogManager.ShowConfirm('删除分组',
+          `确定删除分组「${group}」？分组内书源将移出该分组，书源本身保留。`,
+          '删除', (): void => {
+            const savedIndex: number = this.savedGroups.indexOf(group);
+            if (savedIndex >= 0) {
+              this.savedGroups.splice(savedIndex, 1);
+              this.saveGroupsPref();
+            }
+            const changed: number = fqLegadoSources().removeGroupToken(group);
+            this.refresh();
+            this.getUIContext().getPromptAction().showToast({
+              message: changed > 0 || savedIndex >= 0
+                ? `已删除分组「${group}」` : '分组未变化',
+              duration: 1500,
+            });
+          });
+      });
+  }
+
+  /** 清空全部书源（确认弹窗；批量态同步退出，版本总线自动刷新列表）。 */
+  private confirmClearAllSources(): void {
+    if (this.sources.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '暂无可清空的书源', duration: 1500 });
+      return;
+    }
+    const count: number = this.sources.length;
+    DialogManager.ShowConfirm('清空书源', `确定清空全部 ${count} 个书源？删除后不可恢复。`,
+      '清空', (): void => {
+        const urls: string[] = this.sources.map(
+          (entry: FqLegadoSourceEntry): string => entry.sourceUrl);
+        fqLegadoSources().removeMany(urls);
+        if (this.batchMode) {
+          this.exitBatchMode();
+        }
+        this.getUIContext().getPromptAction().showToast({
+          message: `已清空 ${count} 个书源`,
+          duration: 1000,
+        });
+      });
+  }
+
+  /** 「分组排序」半模态（CommonSheet 壳：序号 + 分组名 + 上移/下移/跳转，
+   *  底部「恢复字母排序」；对齐书架页分组管理排序行样式）。 */
+  @Builder
+  private GroupSortSheetBuilder() {
+    CommonSheet({
+      sheetTitle: '分组排序',
+      sheetSubtitle: '上移/下移/跳转调整分组在分组条中的顺序',
+    }) {
+      Column({ space: 12 }) {
+        List({ space: 10 }) {
+          ForEach(this.savedGroups, (group: string, index: number) => {
+            ListItem() {
+              Row({ space: 12 }) {
+                Text((index + 1).toString())
+                  .fontSize(13)
+                  .fontColor($r('sys.color.font_tertiary'))
+                  .width(20)
+                  .textAlign(TextAlign.Center)
+                Text(group)
+                  .fontSize(15)
+                  .fontColor($r('sys.color.font_primary'))
+                  .maxLines(1)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .layoutWeight(1)
+                SymbolGlyph($r('sys.symbol.chevron_up'))
+                  .fontSize(14)
+                  .fontColor([$r('sys.color.icon_secondary')])
+                  .onClick(() => {
+                    this.moveGroupAt(index, -1);
+                  })
+                SymbolGlyph($r('sys.symbol.chevron_down'))
+                  .fontSize(14)
+                  .fontColor([$r('sys.color.icon_secondary')])
+                  .onClick(() => {
+                    this.moveGroupAt(index, 1);
+                  })
+                SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
+                  .fontSize(14)
+                  .fontColor([$r('sys.color.icon_secondary')])
+                  .onClick(() => {
+                    this.openGroupJump(index);
+                  })
+              }
+              .width('100%')
+              .constraintSize({ minHeight: 52 })
+            }
+          }, (group: string, index: number): string => group + '_' + index.toString())
+        }
+        .layoutWeight(1)
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .scrollBar(BarState.Auto)
+        .edgeEffect(EdgeEffect.Spring)
+
+        Button('恢复字母排序')
+          .width('100%')
+          .height(42)
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .borderRadius(12)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .fontColor($r('sys.color.font_primary'))
+          .onClick((): void => {
+            this.resetGroupSort();
+          })
+      }
+      .width('100%')
+      .height('100%')
+      .padding({ left: 16, right: 16, bottom: appState.bottomRect + 12 })
+    }
   }
 
   /** 「查看 JSON」半模态（CommonSheet 壳：标题 + 复制按钮 + 等宽文本）。 */

@@ -388,13 +388,13 @@ export function FqTitleBarTwoMenusOptions(mainTitle: ResourceStr,
 
 /**
  * 三自定义菜单标题栏配置（右上角需要三个图标菜单的场景，如 TTS 引擎页）：
- * 标题 + 右上角三个自定义图标菜单（first 在前、third 在后）。
+ * 标题 + 右上角三个自定义图标菜单（first 在前、third 在后）+ 可选 bottomBuilder。
  */
 export function FqTitleBarThreeMenusOptions(mainTitle: ResourceStr,
   firstIcon: Resource, firstLabel: string, firstAction: () => void,
   secondIcon: Resource, secondLabel: string, secondAction: () => void,
   thirdIcon: Resource, thirdLabel: string, thirdAction: () => void,
-  subTitle?: ResourceStr): TitleBarContentOptions {
+  subTitle?: ResourceStr, bottomBuilder?: BottomBuilderParams): TitleBarContentOptions {
   const title: HdsNavigationTitle = {
     mainTitle: mainTitle,
   };
@@ -424,6 +424,9 @@ export function FqTitleBarThreeMenusOptions(mainTitle: ResourceStr,
     title: title,
     menu: { value: fqWrapHdsMenuActions(menus) },
   };
+  if (bottomBuilder !== undefined) {
+    content.bottomBuilder = bottomBuilder;
+  }
   return content;
 }
 

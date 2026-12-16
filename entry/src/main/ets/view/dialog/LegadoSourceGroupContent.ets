@@ -1,7 +1,9 @@
 /**
- * 「书源分组」弹窗内容（书源管理页分组条「分组」筛选 / 批量「转移分组」→
- * DialogManager.ShowLegadoSourceGroups 打开，由宿主页 Index 的 CustomContentDialog 装配）：
- * 三列词网格，首项为空分组项（「全部」筛选 /「清除分组」转移，语义由 emptyLabel 决定），
+ * 「书源分组」弹窗内容（书源管理页分组条「分组」筛选 / 批量「转移分组」/
+ * 更多菜单「分组操作」选组 → DialogManager.ShowLegadoSourceGroups 打开，
+ * 由宿主页 Index 的 CustomContentDialog 装配）：
+ * 三列词网格，首项为空分组项（「全部」筛选 /「清除分组」转移，语义由 emptyLabel
+ * 决定，emptyLabel 为空串时不渲染——重命名/删除分组选组无空分组语义），
  * 其后为各分组词；选中项主题色白字；点词即选并关弹窗（回调携带分组名，空串 = 空分组项）。
  */
 
@@ -12,8 +14,10 @@ import { appState } from '../../entryability/AppState';
 export struct LegadoSourceGroupContent {
   build() {
     Grid() {
-      GridItem() {
-        this.GroupChip(DialogManager.legadoGroupEmptyLabel, '')
+      if (DialogManager.legadoGroupEmptyLabel.length > 0) {
+        GridItem() {
+          this.GroupChip(DialogManager.legadoGroupEmptyLabel, '')
+        }
       }
       ForEach(DialogManager.legadoGroupEntries, (group: string) => {
         GridItem() {
