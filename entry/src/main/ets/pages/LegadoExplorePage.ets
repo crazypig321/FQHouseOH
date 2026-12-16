@@ -502,7 +502,7 @@ export struct LegadoExplorePage {
     });
     menus.push({
       content: {
-        icon: $r('sys.symbol.square_grid_2x2'),
+        icon: this.listLayout ? $r('sys.symbol.list_bullet_square') : $r('sys.symbol.square_grid_2x2'),
         label: '布局',
         action: (): void => {
           this.toggleLayout();
