@@ -37,7 +37,7 @@ import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, F
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
 import { FqLegadoBook, FqLegadoToc, FqLegadoRawExtras, fqLegadoRawExtrasOf,
-  fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters } from '../../model/FqLegadoModels';
+  fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters, fqLegadoSourceKind } from '../../model/FqLegadoModels';
 import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
@@ -49,6 +49,7 @@ import { FqCommentSheet, FqCommentTile, fqCommentSheetHeightVp } from '../../vie
 import { FqCatalogSheet } from '../../view/sheet/FqCatalogSheet';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 /** 目录预览行数（对齐 fqapp _previewChapterCount）。 */
 const FQ_PREVIEW_CHAPTER_COUNT: number = 3;
@@ -115,6 +116,9 @@ export struct DetailPage {
   private legadoBookRawJson: string = '';
   /** 来源书源名（来源行展示）。 */
   private legadoSourceName: string = '';
+  /** 书源子类型（book/audio/manga/video）：按来源书源 JSON 的 bookSourceType 推导，
+   *  详情页标题/底部操作条/章节单位/目录定位按此分化（对齐番茄源）。 */
+  @Local legadoKind: string = 'book';
   /** 书源书阅读上下文（详情拉取成功后构建，进阅读页注入；目录随行登记）。 */
   private legadoReaderCtx: FqLegadoReaderContext | null = null;
   private loadToken: number = 0;
@@ -201,6 +205,16 @@ export struct DetailPage {
     FqWatchedStore.init(getContext(this));
   }
 
+  /** 生效内容类型：书源书按书源子类型（听书/漫画/短剧），其余按 itemKind。 */
+  private effKind(): string {
+    return this.legadoMode ? this.legadoKind : this.itemKind;
+  }
+
+  /** 书源书标题文案：文本源保持「书源书详情」，其余按类型「书源XX详情」。 */
+  private legadoHeaderTitle(): string {
+    return this.legadoKind === 'book' ? '书源书详情' : `书源${fqKindLabel(this.legadoKind)}详情`;
+  }
+
   build() {
     CommonNav({
       titleBarOp: FqTitleBarOptions(this.headerTitle, false, undefined, (): void => {
@@ -212,7 +226,7 @@ export struct DetailPage {
       doubleTapToTop: true,
       scrollToTopYOffset: -(this.stableTopInset + FQ_DETAIL_TOP_INSET),
       isShowBar: true,
-      readBarKind: this.itemKind,
+      readBarKind: this.effKind(),
       readerBarClick: (key: string): void => { this.onReadBarAction(key) },
       onShown: (): void => { this.onPageShown() }
     }) {
@@ -830,9 +844,10 @@ export struct DetailPage {
     })
   }
 
-  /** 剧 kind（短剧/漫剧）：评论走 series 剧评端点；书籍/漫画走书评端点。 */
+  /** 剧 kind（短剧/漫剧，含书源短剧）：评论走 series 剧评端点；书籍/漫画走书评端点。 */
   private isDramaKind(): boolean {
-    return this.itemKind === 'video' || this.itemKind === 'manju';
+    const kind: string = this.effKind();
+    return kind === 'video' || kind === 'manju';
   }
 
   /** 关联原著横幅（详情列表最底部，仅剧有原著关联时显示；点击进原著详情页）。 */
@@ -1030,7 +1045,7 @@ export struct DetailPage {
     if (this.isDramaKind()) {
       return '剧评';
     }
-    if (this.itemKind === 'manga') {
+    if (this.effKind() === 'manga') {
       return '漫评';
     }
     return '书评';
@@ -1059,7 +1074,7 @@ export struct DetailPage {
     if (id.length === 0 || this.chapters.length === 0) {
       return -1;
     }
-    if (this.itemKind === 'video' || this.itemKind === 'manju') {
+    if (this.effKind() === 'video' || this.effKind() === 'manju') {
       const watched: FqWatchedProgress | null = FqWatchedStore.progress(id);
       if (watched !== null && watched.episodeId.length > 0) {
         for (let i = 0; i < this.chapters.length; i++) {
@@ -1070,7 +1085,7 @@ export struct DetailPage {
       }
       return -1;
     }
-    if (this.itemKind === 'audio') {
+    if (this.effKind() === 'audio') {
       const record: FqListenRecord | null = FqAudioHistory.get(id);
       if (record !== null && record.chapterIndex >= 0 && record.chapterIndex < this.chapters.length) {
         return record.chapterIndex;
@@ -1085,10 +1100,14 @@ export struct DetailPage {
   }
 
   /** 目录点击按类型分流：小说/漫画 → 阅读页对应章；短剧/漫剧 → 播放页播对应集；
-   *  听书 → 听书页播对应章；书源书 → 只读阅读页对应章。 */
+   *  听书 → 听书页播对应章；书源书文本源 → 只读阅读页，漫画/听书/视频源待内容管线接入。 */
   private openCatalogChapter(index: number): void {
     if (this.legadoMode) {
-      this.openLegadoReader(index);
+      if (this.legadoKind === 'book') {
+        this.openLegadoReader(index);
+      } else {
+        this.legadoKindComingSoon();
+      }
       return;
     }
     if (this.itemKind === 'video' || this.itemKind === 'manju') {
@@ -1100,6 +1119,14 @@ export struct DetailPage {
       return;
     }
     this.openReader(index);
+  }
+
+  /** 非文本书源（漫画/听书/视频）内容支持未接入时的统一提示。 */
+  private legadoKindComingSoon(): void {
+    promptAction.showToast({
+      message: `${fqKindLabel(this.legadoKind)}书源内容支持开发中，敬请期待`,
+      duration: 1800,
+    });
   }
 
   private openCatalogSheet(): void {
@@ -1193,10 +1220,11 @@ export struct DetailPage {
   }
 
   private chapterUnit(): string {
-    if (this.itemKind === 'video') {
+    const kind: string = this.effKind();
+    if (kind === 'video' || kind === 'manju') {
       return '集';
     }
-    if (this.itemKind === 'manga') {
+    if (kind === 'manga') {
       return '话';
     }
     return '章';
@@ -1291,10 +1319,14 @@ export struct DetailPage {
   /** 底部操作栏：小说"阅读"进阅读器、"听书"/听书详情"收听"进听书页、
    *  短剧/漫剧"观看"进播放页；小说"下载"整本缓存，其余下载占位。 */
   private onReadBarAction(key: string): void {
-    // 书源书：阅读进只读阅读器；听书/缓存等功能后续版本接入
+    // 书源书：文本源"阅读"进只读阅读器；漫画/听书/视频源内容管线待接入
     if (this.legadoMode) {
-      if (key === '阅读') {
+      if (this.legadoKind === 'book' && key === '阅读') {
         this.openLegadoReader(-1);
+        return;
+      }
+      if (this.legadoKind !== 'book') {
+        this.legadoKindComingSoon();
         return;
       }
       promptAction.showToast({ message: '书源书该功能即将上线，敬请期待', duration: 1500 });
@@ -1662,6 +1694,10 @@ export struct DetailPage {
       return;
     }
     this.legadoSourceName = entry.name;
+    // 书源子类型（听书/漫画/短剧）：详情标题、底部操作条与章节单位按类型分化
+    this.legadoKind = fqLegadoSourceKind(entry.sourceJson);
+    this.headerTitle = this.legadoHeaderTitle();
+    hilog.info(0x0001, 'FqLegadoDetail', `source=${entry.name} kind=${this.legadoKind}`);
     const token: number = ++this.loadToken;
     if (!silent) {
       this.loadingState = true;

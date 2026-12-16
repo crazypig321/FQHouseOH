@@ -103,6 +103,90 @@ function fqLegadoJoinLines(text: string): string {
   return kept.join('\n');
 }
 
+/** 书源名称/分组关键词（声明类型为 0/缺省时兜底）。 */
+const FQ_LEGADO_AUDIO_WORDS: string[] = ['听书', '有声', '音频', '广播', '朗读', '评书'];
+const FQ_LEGADO_VIDEO_WORDS: string[] = ['视频', '短剧', '影视', '剧场', '电影', '剧集', '漫剧'];
+const FQ_LEGADO_MANGA_WORDS: string[] = ['漫画', '条漫', 'manhua', 'manga'];
+
+/** 文本包含任一关键词。 */
+function fqLegadoHasWord(text: string, words: string[]): boolean {
+  for (const word of words) {
+    if (text.includes(word)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 正文规则嗅探（声明类型缺失/为 0 时兜底）：规则里出现视频/音频/图片形态判断类型
+ *  （m3u8、mp4、mp3、img 等）。无法判定返回空串。 */
+function fqLegadoKindOfContentRule(rec: Record<string, Object>): string {
+  const rule: string = fqStr(rec, 'ruleContent').toLowerCase();
+  if (rule.length === 0) {
+    return '';
+  }
+  if (rule.includes('m3u8') || rule.includes('.mp4') || rule.includes('<video') || rule.includes('video')) {
+    return 'video';
+  }
+  if (rule.includes('.mp3') || rule.includes('.m4a') || rule.includes('.aac') || rule.includes('audio')) {
+    return 'audio';
+  }
+  if (rule.includes('<img') || rule.includes('.jpg') || rule.includes('.png') || rule.includes('.webp')) {
+    return 'manga';
+  }
+  return '';
+}
+
+/** 书源类型 → 应用内容类型：1 音频 → audio、2 漫画 → manga、3 文件/其他 → video
+ *  （兼容 "AUDIO" 字符串写法）；声明为 0/缺省时按书源名称/分组关键词与正文规则形态兜底
+ *  （大量视频/漫画源未声明类型或统一标 0），无法判定回退 book。详情页按此分化展示与路由。 */
+export function fqLegadoSourceKind(sourceJson: string): string {
+  let parsed: Object | null = null;
+  try {
+    parsed = JSON.parse(sourceJson);
+  } catch (error) {
+    return 'book';
+  }
+  const rec: Record<string, Object> | null = fqAsRecord(parsed);
+  if (rec === null) {
+    return 'book';
+  }
+  const raw: Object | undefined = rec['bookSourceType'];
+  if (typeof raw === 'string' && raw.trim().toUpperCase() === 'AUDIO') {
+    return 'audio';
+  }
+  const type: number = fqAsInt(raw, 0);
+  if (type === 1) {
+    return 'audio';
+  }
+  if (type === 2) {
+    return 'manga';
+  }
+  if (type === 3) {
+    return 'video';
+  }
+  // 声明类型为 0/缺省：名称/分组关键词兜底（「XX影视」「XX听书」「XX漫画」等）
+  const haystack: string =
+    `${fqStr(rec, 'bookSourceName')} ${fqStr(rec, 'bookSourceGroup')} ${fqStr(rec, 'bookSourceUrl')}`.toLowerCase();
+  if (haystack.trim().length > 0) {
+    if (fqLegadoHasWord(haystack, FQ_LEGADO_AUDIO_WORDS)) {
+      return 'audio';
+    }
+    if (fqLegadoHasWord(haystack, FQ_LEGADO_VIDEO_WORDS)) {
+      return 'video';
+    }
+    if (fqLegadoHasWord(haystack, FQ_LEGADO_MANGA_WORDS)) {
+      return 'manga';
+    }
+  }
+  // 正文规则形态兜底（名称无信号时看规则里出现的媒体形态）
+  const byRule: string = fqLegadoKindOfContentRule(rec);
+  if (byRule.length > 0) {
+    return byRule;
+  }
+  return 'book';
+}
+
 /** 搜索/发现结果条目（SearchBook）；rawJson 为后端返回的原始记录串（详情/目录请求上下文、书架收藏入库）。 */
 export class FqLegadoSearchBook {
   readonly name: string;
