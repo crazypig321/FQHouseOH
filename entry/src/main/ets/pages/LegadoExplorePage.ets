@@ -27,6 +27,8 @@
 
 import { HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import { window } from '@kit.ArkUI';
+import preferences from '@ohos.data.preferences';
+import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { DetailNavParams, LegadoExploreTabParams, ROUTE_DETAIL } from '../model/FqNavModels';
 import { EXPLORE_TAB_INDEX, fqPhysicalIndexOf } from '../model/FqTabsModels';
@@ -58,6 +60,18 @@ const FQ_EXPLORE_STATUS_LABELS: string[] = ['默认', '未完结', '已完结'];
 const FQ_EXPLORE_SCORE_LABELS: string[] = ['默认', '高分排序', '8分以上', '9分以上'];
 /** 高分排序链式拉取条数上限（防无限翻页，对齐搜索页）。 */
 const FQ_EXPLORE_SCORE_SORT_MAX: number = 300;
+
+/** 发现页 UI 偏好 KV（书源/分类/筛选/布局；与书源管理页共用 fq_legado_prefs，
+ *  「清除所有数据」已由 FqDataCleaner 的 fq_legado_prefs 条目覆盖）。 */
+const FQ_LEGADO_PREF_NAME: string = 'fq_legado_prefs';
+/** 上次选中的书源地址（重启/切页签后恢复；书源被删/停用时回退首个）。 */
+const FQ_LEGADO_PREF_EXPLORE_SOURCE: string = 'explore_source';
+/** 上次选中的分类标题（分类加载完成后按标题匹配恢复；不存在回退首个可加载分类）。 */
+const FQ_LEGADO_PREF_EXPLORE_KIND: string = 'explore_kind';
+/** 完结状态筛选下标 / 评分筛选下标 / 结果布局（true=列表）。 */
+const FQ_LEGADO_PREF_EXPLORE_STATUS: string = 'explore_status';
+const FQ_LEGADO_PREF_EXPLORE_SCORE: string = 'explore_score';
+const FQ_LEGADO_PREF_EXPLORE_LAYOUT: string = 'explore_layout';
 
 /** 是否可加载的分类项（url 非空且非控件类 kind；url 为空 = 分组头，select/text 等为控件）。 */
 function isLeafKind(kind: FqLegadoExploreKind): boolean {
@@ -203,11 +217,63 @@ export struct LegadoExplorePage {
   @Local stableTopInset: number = 0;
   /** 页面当前可见（CommonNav onShown/onHidden 维护；不可见期间冻结 stableTopInset）。 */
   private pageVisible: boolean = true;
+  /** UI 偏好 KV（fq_legado_prefs：书源/分类/筛选/布局；读取失败保持默认）。 */
+  private explorePref: preferences.Preferences | null = null;
+  /** 首轮恢复用的书源地址（reloadSources 消费后置空，后续刷新不再覆盖当前选择）。 */
+  private restoreSourceUrl: string = '';
+  /** 恢复用的分类标题（loadKinds 按标题匹配；每次加载分类都可复用）。 */
+  private restoreKindTitle: string = '';
 
   aboutToAppear(): void {
+    this.restoreExplorePrefs();
     this.stableTopInset = appState.topRect > 0 ? appState.topRect : appState.maxTopRect;
     this.reloadSources();
     this.consumePending();
+  }
+
+  /** 读取发现页 UI 偏好（书源/分类/筛选/布局）：异常时保持默认值。 */
+  private restoreExplorePrefs(): void {
+    try {
+      this.explorePref = preferences.getPreferencesSync(getContext(this), { name: FQ_LEGADO_PREF_NAME });
+      const source: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_SOURCE, '');
+      if (typeof source === 'string') {
+        this.restoreSourceUrl = source;
+      }
+      const kind: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_KIND, '');
+      if (typeof kind === 'string') {
+        this.restoreKindTitle = kind;
+      }
+      const status: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_STATUS, 0);
+      if (typeof status === 'number' && status >= 0 && status < FQ_EXPLORE_STATUS_LABELS.length) {
+        this.statusFilterIndex = status;
+      }
+      const score: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_SCORE, 0);
+      if (typeof score === 'number' && score >= 0 && score < FQ_EXPLORE_SCORE_LABELS.length) {
+        this.scoreFilterIndex = score;
+      }
+      const layout: preferences.ValueType = this.explorePref.getSync(FQ_LEGADO_PREF_EXPLORE_LAYOUT, false);
+      if (typeof layout === 'boolean') {
+        this.listLayout = layout;
+      }
+    } catch (error) {
+      // 读取失败保持默认（首书源/首个分类/网格布局/默认筛选）
+    }
+  }
+
+  /** 写入发现页 UI 偏好（落盘失败不阻断交互）。 */
+  private saveExplorePref(key: string, value: preferences.ValueType): void {
+    const pref: preferences.Preferences | null = this.explorePref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(key, value);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
   }
 
   /** 书源库版本变化：重载书源列表，保持当前选中（被删/停用时重选，预选优先）。 */
@@ -875,6 +941,7 @@ export struct LegadoExplorePage {
       return;
     }
     this.statusFilterIndex = index;
+    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_STATUS, index);
     this.applySearchFilters();
     if (this.serverFilterSupported()) {
       this.rerunExplore();
@@ -890,6 +957,7 @@ export struct LegadoExplorePage {
       return;
     }
     this.scoreFilterIndex = index;
+    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_SCORE, index);
     this.applySearchFilters();
     if (this.serverFilterSupported()) {
       this.rerunExplore();
@@ -1033,9 +1101,12 @@ export struct LegadoExplorePage {
         enabled.push(entry);
       }
     }
-    const previousUrl: string = this.currentSourceUrl();
+    const currentUrl: string = this.currentSourceUrl();
+    // 首轮挂载带偏好恢复地址；之后刷新以当前选择为准
+    const targetUrl: string = currentUrl.length > 0 ? currentUrl : this.restoreSourceUrl;
     this.sources = enabled;
-    let nextIndex: number = previousUrl.length > 0 ? this.indexOfSourceUrl(previousUrl) : -1;
+    let nextIndex: number = targetUrl.length > 0 ? this.indexOfSourceUrl(targetUrl) : -1;
+    this.restoreSourceUrl = '';
     if (nextIndex < 0 && enabled.length > 0) {
       nextIndex = 0;
     }
@@ -1047,7 +1118,7 @@ export struct LegadoExplorePage {
     }
     this.sourceIndex = nextIndex;
     // 选中书源变化（含首次挂载 previousUrl 为空）才重置并拉分类；书源不变不打断当前浏览
-    if (enabled[nextIndex].sourceUrl !== previousUrl) {
+    if (enabled[nextIndex].sourceUrl !== currentUrl) {
       this.resetForSource();
       this.loadKinds();
     }
@@ -1079,26 +1150,30 @@ export struct LegadoExplorePage {
       return;
     }
     this.sourceIndex = index;
+    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_SOURCE, pending);
     this.resetForSource();
     this.loadKinds();
   }
 
-  /** 切换书源（重置分类与结果，拉新分类）。 */
+  /** 切换书源（重置分类与结果，拉新分类；偏好持久化书源地址）。 */
   private selectSource(index: number): void {
     if (index < 0 || index >= this.sources.length || index === this.sourceIndex) {
       return;
     }
     this.sourceIndex = index;
+    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_SOURCE, this.sources[index].sourceUrl);
     this.resetForSource();
     this.loadKinds();
   }
 
-  /** 切换分类（弹窗选词回调）：重置分页拉第一页（搜索态同步清回发现流）。 */
+  /** 切换分类（弹窗选词回调）：重置分页拉第一页（搜索态同步清回发现流；偏好持久化分类标题）。 */
   private selectKind(index: number): void {
     if (index < 0 || index >= this.kinds.length || index === this.kindIndex) {
       return;
     }
     this.kindIndex = index;
+    this.restoreKindTitle = this.kinds[index].title;
+    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_KIND, this.kinds[index].title);
     this.exploreBooks = [];
     this.applyExploreFilters();
     this.explorePage = 1;
@@ -1152,15 +1227,30 @@ export struct LegadoExplorePage {
     });
   }
 
-  /** 右上角布局按钮：结果网格/列表样式切换（HDS 菜单图标冻结，状态走 toast）。 */
+  /** 右上角布局按钮：结果网格/列表样式切换（HDS 菜单图标冻结，状态走 toast；偏好持久化）。 */
   private toggleLayout(): void {
     this.getUIContext().animateTo({ duration: 200, curve: Curve.Smooth }, (): void => {
       this.listLayout = !this.listLayout;
     });
+    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_LAYOUT, this.listLayout);
     this.getUIContext().getPromptAction().showToast({
       message: this.listLayout ? '列表布局' : '网格布局',
       duration: 1000,
     });
+  }
+
+  /** 按保存的分类标题匹配可加载分类下标（-1 未命中）。 */
+  private kindIndexByTitle(kinds: FqLegadoExploreKind[], title: string): number {
+    const target: string = title.trim();
+    if (target.length === 0) {
+      return -1;
+    }
+    for (let index: number = 0; index < kinds.length; index++) {
+      if (isLeafKind(kinds[index]) && kinds[index].title.trim() === target) {
+        return index;
+      }
+    }
+    return -1;
   }
 
   /** 发起搜索（当前书源内搜书，页码重置为 1）。 */
@@ -1266,8 +1356,10 @@ export struct LegadoExplorePage {
       }
       this.kinds = kinds;
       this.kindsLoaded = true;
-      // 跳过分组头/控件 kind，选中首个可加载分类（url 为空的 kind 是分组标题，不可请求）
-      this.kindIndex = firstLeafKindIndex(kinds);
+      // 恢复上次分类（按标题匹配）；不存在/为空回退首个可加载分类
+      // （跳过分组头/控件 kind：url 为空的 kind 是分组标题，不可请求）
+      const restored: number = this.kindIndexByTitle(kinds, this.restoreKindTitle);
+      this.kindIndex = restored >= 0 ? restored : firstLeafKindIndex(kinds);
       if (this.kindIndex >= 0) {
         this.runExplore(1);
       }
