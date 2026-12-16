@@ -236,6 +236,16 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(DOMAIN, 'testTag', 'Succeeded in loading the content.');
+      // 书源库空闲预加载：store 首次访问才整文件读取 + JSON.parse（大书源库解析对 UI 线程有一次性开销），
+      // 若首次访问恰好是冷启动后第一次切 tab（如发现页 aboutToAppear），解析会落在切换帧里造成掉帧。
+      // 首屏加载完成后延时预加载一次，把解析成本挪出交互帧（之后发现页/书源管理页直接命中缓存）。
+      setTimeout((): void => {
+        try {
+          FqLegadoSourcesStore.get().all();
+        } catch (error) {
+          hilog.error(DOMAIN, 'FqLegadoSources', 'idle preload failed: %{public}s', `${error}`);
+        }
+      }, 1500);
       // 沉浸式：页面铺满全屏（状态栏与底部手势区由组件自行避让）
       const mainWindow: window.Window = windowStage.getMainWindowSync();
       FqWindowManager.attachWindow(mainWindow);
