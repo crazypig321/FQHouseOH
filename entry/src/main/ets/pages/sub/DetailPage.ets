@@ -37,8 +37,8 @@ import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, F
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
 import { FqLegadoBook, FqLegadoChapter, FqLegadoToc, FqLegadoRawExtras, fqLegadoRawExtrasOf,
-  fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters, fqLegadoShouldSniff,
-  fqLegadoSniffMedia, fqLegadoSourceKind } from '../../model/FqLegadoModels';
+  fqLegadoAbsoluteUrl, fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters, fqLegadoCoverFromRaw,
+  fqLegadoShouldSniff, fqLegadoSniffMedia, fqLegadoSourceKind } from '../../model/FqLegadoModels';
 import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqLegadoAudioContext, FqLegadoComicContext, FqLegadoReaderContext,
@@ -1176,6 +1176,14 @@ export struct DetailPage {
   }
 
   private coverUrl(): string {
+    if (this.legadoMode) {
+      // 书源封面：详情/搜索条目缺一取一，协议相对/相对路径按源站补全
+      // （听书/漫画源常返回 // 或 /uploads 形态，直接交给后端资源锚定会取不到图）
+      const legadoCover: string = this.legadoCover();
+      if (legadoCover.length > 0) {
+        return legadoCover;
+      }
+    }
     if (this.detail.cover.length > 0) {
       return FqBackend.get().resourceUrl(this.detail.cover);
     }
@@ -1183,6 +1191,21 @@ export struct DetailPage {
       return FqBackend.get().resourceUrl(this.itemCover);
     }
     return '';
+  }
+
+  /** 书源封面绝对地址（详情封面优先，缺省用随行条目封面，再看条目原始 JSON 的
+   *  cover/pic/thumb 等字段；协议相对/相对路径按源站补全；空返回空串）。 */
+  private legadoCover(): string {
+    let raw: string = this.detail.cover.length > 0 ? this.detail.cover : this.itemCover;
+    if (raw.trim().length === 0) {
+      raw = fqLegadoCoverFromRaw(this.legadoBookRawJson.length > 0
+        ? this.legadoBookRawJson : this.legadoBookJson);
+    }
+    const trimmed: string = raw.trim();
+    if (trimmed.length === 0) {
+      return '';
+    }
+    return fqLegadoAbsoluteUrl(trimmed, this.legadoSourceUrl);
   }
 
   private authorAvatarUrl(): string {
@@ -1321,7 +1344,7 @@ export struct DetailPage {
       return;
     }
     FqShelfStore.addIfAbsent(new FqShelfItem(record.id, 'legado',
-      this.detail.title, this.detail.cover));
+      this.detail.title, this.legadoCover()));
     this.inShelf = true;
     promptAction.showToast({ message: '已加入书架', duration: 1500 });
   }
@@ -1638,7 +1661,7 @@ export struct DetailPage {
     ReaderNavParams.id = this.itemId;
     ReaderNavParams.kind = 'book';
     ReaderNavParams.title = this.detail.title;
-    ReaderNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    ReaderNavParams.cover = this.legadoCover();
     ReaderNavParams.chapterIndex = chapterIndex;
     ReaderNavParams.listenAlong = false;
     ReaderNavParams.readOnly = true;
@@ -1663,7 +1686,7 @@ export struct DetailPage {
     ctx.setChapters(this.legadoTocChapters);
     ComicNavParams.id = this.itemId;
     ComicNavParams.title = this.detail.title;
-    ComicNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    ComicNavParams.cover = this.legadoCover();
     ComicNavParams.chapterIndex = chapterIndex;
     ComicNavParams.initialDomPos = '';
     ComicNavParams.previewNoSave = false;
@@ -1685,7 +1708,7 @@ export struct DetailPage {
     ListenNavParams.bookId = this.itemId;
     ListenNavParams.tab = fqKindToTab('audio');
     ListenNavParams.title = this.detail.title;
-    ListenNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    ListenNavParams.cover = this.legadoCover();
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = chapterIndex;
     ListenNavParams.startCueText = '';
@@ -1709,7 +1732,7 @@ export struct DetailPage {
     PlayerNavParams.contentId = this.itemId;
     PlayerNavParams.kind = 'video';
     PlayerNavParams.title = this.detail.title;
-    PlayerNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
+    PlayerNavParams.cover = this.legadoCover();
     PlayerNavParams.chapters = this.chapters;
     PlayerNavParams.startIndex = startIndex;
     PlayerNavParams.creationStatus = this.detail.creationStatus;
@@ -1846,9 +1869,9 @@ export struct DetailPage {
       this.detail = fqLegadoBookToDetail(book, extras);
       this.refreshShelfState();
       // 浏览历史（书源内容全类型入库：book/manga/audio/video；带来源与书籍 JSON，
-      // 历史点击/详情请求可重建上下文）
+      // 历史点击/详情请求可重建上下文；封面取详情/搜索条目并补全为绝对地址）
       FqBrowseStore.record(new FqBrowseItem(this.itemId, this.legadoKind,
-        this.detail.title, this.detail.cover, Date.now(),
+        this.detail.title, this.legadoCover(), Date.now(),
         this.legadoSourceUrl, book.rawJson));
       let chapters: FqChapter[] = [];
       try {

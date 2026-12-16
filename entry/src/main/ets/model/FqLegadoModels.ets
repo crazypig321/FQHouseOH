@@ -322,6 +322,12 @@ function fqLegadoMediaUrls(candidates: string[], baseUrl: string): string[] {
   return urls;
 }
 
+/** 外部地址补全（协议相对 // → https、站点根 / → 源站 origin、相对路径按 base 补全；
+ *  http(s) 原样返回）。书源封面/媒体地址统一走本函数，避免相对路径被当成后端资源。 */
+export function fqLegadoAbsoluteUrl(rawUrl: string, baseUrl: string): string {
+  return fqLegadoAbsoluteMediaUrl(rawUrl, baseUrl);
+}
+
 /** 漫画正文（ruleContent）→ 图片地址清单：支持 JSON 数组/对象、HTML img、换行分隔 URL，
  *  相对地址按章节页补全。 */
 export function fqLegadoParseImages(raw: string, baseUrl: string): string[] {
@@ -820,7 +826,26 @@ export function fqLegadoRawExtrasOf(bookJson: string): FqLegadoRawExtras | null 
   );
 }
 
-/** legado 书籍详情 → 统一详情页 FqBookDetail（书源书走番茄详情壳）：
+/** 书源条目原始 JSON → 封面地址（详情/搜索条目 coverUrl 为空时的兜底：
+ *  常见字段名 cover/pic/image/thumb 等，优先嵌套 rawJson 原始条目）。 */
+export function fqLegadoCoverFromRaw(bookJson: string): string {
+  const rec: Record<string, Object> | null = bookJson.length > 0 ? fqParseObject(bookJson) : null;
+  if (rec === null) {
+    return '';
+  }
+  const rawRec: Record<string, Object> | null = fqParseObject(fqStr(rec, 'rawJson'));
+  const keys: string[] = ['cover', 'coverUrl', 'pic', 'picUrl', 'image', 'imageUrl',
+    'img', 'imgUrl', 'thumb', 'thumbUrl', 'poster'];
+  if (rawRec !== null) {
+    const fromRaw: string = fqFirstString(rawRec, keys);
+    if (fromRaw.length > 0) {
+      return fromRaw;
+    }
+  }
+  return fqFirstString(rec, keys);
+}
+
+/** 书源详情 → 统一详情页 FqBookDetail（书源书走番茄详情壳）：
  *  额外信息（随行条目 JSON 提取）优先：作品 ID/评分/状态直接采用，标签优先源站原始
  *  标签（ptags 等），无则按 kind 逗号拆分类目标签（首项作主分类）。 */
 export function fqLegadoBookToDetail(book: FqLegadoBook, extras: FqLegadoRawExtras | null): FqBookDetail {
