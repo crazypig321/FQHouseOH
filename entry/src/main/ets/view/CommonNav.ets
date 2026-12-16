@@ -43,6 +43,11 @@ export function titleBarOf(mainTitle: ResourceStr, subTitle?: ResourceStr,
   return options;
 }
 
+/** 双击回顶保留平滑滚动的最大离顶距离（vp）：超过直达不动画
+ *  （对齐目录 sheet / 短剧页频道条回顶——远距离平滑滚动会逐行扫过中间懒加载行，
+ *  LazyForEach 反复建/销毁行，长列表动画期间主线程过载掉帧；仅近距离保留平滑）。 */
+const FQ_NAV_TO_TOP_SMOOTH_MAX: number = 1200;
+
 @ComponentV2
 export struct CommonNav {
   private tabsController: HdsTabsController = new HdsTabsController();
@@ -153,7 +158,14 @@ export struct CommonNav {
     }
     if (this.lastTitleTapTime > 0 && now - this.lastTitleTapTime <= 300) {
       this.lastTitleTapTime = 0;
-      this.scroller.scrollTo({ xOffset: 0, yOffset: this.scrollToTopYOffset, animation: { duration: 300, curve: Curve.EaseOut } });
+      // 近距离平滑回滚，远距离直接跳（远距离平滑滚动逐行扫过中间懒加载行掉帧）
+      const offset: OffsetResult = this.scroller.currentOffset();
+      this.scroller.scrollTo({
+        xOffset: 0,
+        yOffset: this.scrollToTopYOffset,
+        animation: offset.yOffset - this.scrollToTopYOffset <= FQ_NAV_TO_TOP_SMOOTH_MAX
+          ? { duration: 300, curve: Curve.EaseOut } : undefined,
+      });
     } else {
       this.lastTitleTapTime = now;
     }

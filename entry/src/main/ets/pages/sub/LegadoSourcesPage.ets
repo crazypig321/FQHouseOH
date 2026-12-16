@@ -39,6 +39,9 @@ const FQ_LEGADO_SEARCH_ROW_HEIGHT: number = 46;
 const LEGADO_IMPORT_TITLE_ANCHOR_ID: string = 'legado_import_title_anchor';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
 const FQ_LEGADO_PASTE_MAX_CHARS: number = 200000;
+/** 搜索展开/双击回顶保留平滑滚动的最大离顶距离（vp）：超过直达不动画
+ *  （远距离平滑滚动逐行扫过中间书源行，LazyForEach 反复建/销毁行掉帧；仅近距离保留平滑）。 */
+const FQ_LEGADO_TOP_SMOOTH_MAX: number = 1200;
 /** 首字索引条显示门槛（显示条目不足不显示）。 */
 const FQ_LEGADO_INDEXER_MIN_ROWS: number = 30;
 /** 首字索引条块数上限（itemSize 24，18 块 432vp，常规屏高放得下）。 */
@@ -189,7 +192,7 @@ export struct LegadoSourcesPage {
           }
           .layoutWeight(1)
           .height('100%')
-          .padding({ left: 16, right: 16, top: 10 })
+          .padding({ left: 16, right: 16 })
           .cachedCount(12)
           .scrollBar(BarState.Auto)
           .edgeEffect(EdgeEffect.Spring)
@@ -360,10 +363,13 @@ export struct LegadoSourcesPage {
       }
     }, 320);
     if (this.scroller.currentOffset().yOffset !== 0) {
+      // 近距离平滑回滚，远距离直接跳（远距离平滑滚动逐行扫过中间书源行掉帧）
+      const offset: OffsetResult = this.scroller.currentOffset();
       this.scroller.scrollTo({
         xOffset: 0,
         yOffset: -this.listTopInset(),
-        animation: { duration: 250, curve: Curve.EaseOut }
+        animation: offset.yOffset + this.listTopInset() <= FQ_LEGADO_TOP_SMOOTH_MAX
+          ? { duration: 250, curve: Curve.EaseOut } : undefined,
       });
     }
   }

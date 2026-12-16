@@ -54,6 +54,9 @@ const FQ_EXPLORE_STATUS_LABELS: string[] = ['默认', '未完结', '已完结'];
 const FQ_EXPLORE_SCORE_LABELS: string[] = ['默认', '高分排序', '8分以上', '9分以上'];
 /** 高分排序链式拉取条数上限（防无限翻页，对齐搜索页）。 */
 const FQ_EXPLORE_SCORE_SORT_MAX: number = 300;
+/** 搜索展开/双击回顶保留平滑滚动的最大离顶距离（vp）：超过直达不动画
+ *  （远距离平滑滚动逐行扫过中间结果卡片掉帧；仅近距离保留平滑）。 */
+const FQ_EXPLORE_TOP_SMOOTH_MAX: number = 1200;
 
 /** 是否可加载的分类项（url 非空且非控件类 kind；url 为空 = 分组头，select/text 等为控件）。 */
 function isLeafKind(kind: FqLegadoExploreKind): boolean {
@@ -413,18 +416,17 @@ export struct LegadoExplorePage {
           this.BusyRow('正在加载…')
         }
       } else if (this.resultCount === 0) {
-        ListItem() {
-          FqCacheEmptyView({
-            icon: $r('sys.symbol.rectangle_stack'),
-            tint: '#FF3B82F6',
-            title: this.exploreEmptyTitle(),
-            subtitle: this.exploreEmptySubtitle(),
-            heightValue: 340,
-          })
-        }
+        FqCacheEmptyView({
+          icon: $r('sys.symbol.rectangle_stack'),
+          tint: '#FF3B82F6',
+          title: this.exploreEmptyTitle(),
+          subtitle: this.exploreEmptySubtitle(),
+          heightValue: 340,
+        })
       }
     }
     .width('100%')
+    .height('100%')
     .layoutWeight(1)
     .lanes(this.resultCount === 0 || this.listLayout ? 1 : feedColumns(appState.WidthBp), 20)
     .scrollBar(BarState.Off)
@@ -1039,10 +1041,13 @@ export struct LegadoExplorePage {
       }
     }, 320);
     if (this.scroller.currentOffset().yOffset !== -this.listTopInset()) {
+      // 近距离平滑回滚，远距离直接跳（远距离平滑滚动逐行扫过中间结果卡片掉帧）
+      const offset: OffsetResult = this.scroller.currentOffset();
       this.scroller.scrollTo({
         xOffset: 0,
         yOffset: -this.listTopInset(),
-        animation: { duration: 250, curve: Curve.EaseOut }
+        animation: offset.yOffset + this.listTopInset() <= FQ_EXPLORE_TOP_SMOOTH_MAX
+          ? { duration: 250, curve: Curve.EaseOut } : undefined,
       });
     }
   }
