@@ -808,7 +808,7 @@ export struct HomePage {
 
   /** 滚动时同步搜索条隐藏状态：完全收起后在标题栏菜单透出搜索入口。 */
   private updateSearchBarHidden(): void {
-    const hidden: boolean = this.scroller.currentOffset().yOffset > FQ_SEARCH_HIDE_OFFSET;
+    const hidden: boolean = (this.scroller.currentOffset()?.yOffset ?? 0) > FQ_SEARCH_HIDE_OFFSET;
     if (hidden !== this.searchBarHidden) {
       this.searchBarHidden = hidden;
     }

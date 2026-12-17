@@ -277,7 +277,7 @@ export struct ShelfPage {
     const tagsNow: boolean = this.groupTagsVisible();
     if (tagsNow && !this.tagsVisibleBefore
       && this.currentTab === 0
-      && this.scroller.currentOffset().yOffset < 0) {
+      && (this.scroller.currentOffset()?.yOffset ?? 0) < 0) {
       this.scroller.scrollBy(0, -SHELF_GROUP_TAGS_HEIGHT);
     }
     this.tagsVisibleBefore = tagsNow;
@@ -2321,7 +2321,7 @@ export struct ShelfPage {
         // 组件未挂载时忽略
       }
     }, 320);
-    if (this.scroller.currentOffset().yOffset !== 0) {
+    if ((this.scroller.currentOffset()?.yOffset ?? 0) !== 0) {
       this.scroller.scrollTo({
         xOffset: 0,
         yOffset: -this.listTopInset(),

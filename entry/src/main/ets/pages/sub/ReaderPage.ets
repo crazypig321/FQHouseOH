@@ -4557,6 +4557,14 @@ export struct ReaderPage {
       if (loader === null) {
         return new FqNormalizedChapter('', []);
       }
+      // 书源小说：优先命中章节缓存（整本下载/阅读即缓存后秒开、离线可读），
+      // 未命中再走在线加载器并回写缓存
+      if (this.legadoCtx !== null) {
+        const cached: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
+        if (cached.trim().length > 0) {
+          return new FqNormalizedChapter(cached, []);
+        }
+      }
       try {
         const text: string = await loader(chapter);
         if (text.trim().length === 0) {

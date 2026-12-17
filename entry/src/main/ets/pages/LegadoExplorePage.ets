@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 发现 Tab 页（书源发现页签，设置「开启书源发现页签」后在首页与短剧之间挂载）：
  * - 右上角按钮：分类（当前书源分类弹窗，分组头 tab + 词网格，「:」层级兜底）、布局
  *   （结果网格/列表样式切换，toast 反馈）；
@@ -990,7 +990,7 @@ export struct LegadoExplorePage {
     this.exploring = false;
     // contentStartOffset 避让下「顶部」是负偏移（对齐 CommonNav 双击回顶写法）；
     // 空态未挂滚动流时 scroller 未绑定，跳过回顶
-    if (this.flowScrollable() && this.scroller.currentOffset().yOffset !== -this.listTopInset()) {
+    if (this.flowScrollable() && (this.scroller.currentOffset()?.yOffset ?? 0) !== -this.listTopInset()) {
       this.scroller.scrollTo({ xOffset: 0, yOffset: -this.listTopInset() });
     }
     this.runExplore(1);

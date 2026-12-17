@@ -27,14 +27,21 @@ export class FqLegadoSwitchState {
   private currentBookId: string = '';
   private titleFallback: string = '';
   private onPick: ((candidate: FqLegadoSwitchBook) => void) | null = null;
+  /** 非书架书（如详情页直入）的来源提示：排除当前源用。 */
+  private sourceUrlHint: string = '';
+  /** 非书架书的作者提示（候选过滤用）。 */
+  private authorHint: string = '';
   /** 并发工作协程共享游标（每次开始搜索重置）。 */
   private searchCursor: number = 0;
 
-  /** 开始搜索（每次打开重置列表并作废旧搜索）。 */
-  start(bookId: string, bookTitle: string, onPick: (candidate: FqLegadoSwitchBook) => void): void {
+  /** 开始搜索（每次打开重置列表并作废旧搜索）；非书架书可带来源/作者提示。 */
+  start(bookId: string, bookTitle: string, onPick: (candidate: FqLegadoSwitchBook) => void,
+    currentSourceUrl: string = '', authorHint: string = ''): void {
     this.currentBookId = bookId;
     this.titleFallback = bookTitle;
     this.onPick = onPick;
+    this.sourceUrlHint = currentSourceUrl;
+    this.authorHint = authorHint;
     this.candidates = [];
     this.progress = 0;
     this.total = 0;
@@ -76,8 +83,10 @@ export class FqLegadoSwitchState {
     const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(this.currentBookId);
     const keyword: string = record !== null && record.name.trim().length > 0
       ? record.name.trim() : this.titleFallback.trim();
-    const author: string = record !== null ? record.author.trim() : '';
-    const currentSourceUrl: string = record !== null ? record.sourceUrl : '';
+    const author: string = record !== null && record.author.trim().length > 0
+      ? record.author.trim() : this.authorHint.trim();
+    const currentSourceUrl: string = record !== null && record.sourceUrl.length > 0
+      ? record.sourceUrl : this.sourceUrlHint;
     const entries: FqLegadoSourceEntry[] = [];
     for (const entry of fqLegadoSources().all()) {
       if (entry.enabled && entry.sourceUrl !== currentSourceUrl) {

@@ -33,13 +33,14 @@ import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
 import { DialogManager } from '../../utils/DialogUtils';
-import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
+import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_DETAIL, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
 import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
-import { FqLegadoBook, FqLegadoChapter, FqLegadoToc, FqLegadoRawExtras, fqLegadoRawExtrasOf,
-  fqLegadoAbsoluteUrl, fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters, fqLegadoCoverFromRaw,
-  fqLegadoShouldSniff, fqLegadoSniffMedia, fqLegadoSourceKind } from '../../model/FqLegadoModels';
-import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
+import { FqLegadoBook, FqLegadoChapter, FqLegadoToc, FqLegadoRawExtras, FqLegadoSwitchBook,
+  fqLegadoRawExtrasOf, fqLegadoAbsoluteUrl, fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters,
+  fqLegadoCoverFromRaw, fqLegadoShouldSniff, fqLegadoSniffMedia, fqLegadoSourceKind } from '../../model/FqLegadoModels';
+import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqLegadoShelfId,
+  fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqLegadoAudioContext, FqLegadoComicContext, FqLegadoReaderContext,
   FqLegadoVideoContext } from '../../core/FqLegadoReader';
@@ -47,6 +48,7 @@ import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav } from '../../view/CommonNav';
 import { CommonLoading } from '../../view/CommonCom';
 import { FqSheetOptions } from '../../view/sheet/CommonSheet';
+import { FqLegadoSwitchSheet, FqLegadoSwitchState } from '../../view/sheet/FqLegadoSwitchSheet';
 import { FqCommentSheet, FqCommentTile, fqCommentSheetHeightVp } from '../../view/sheet/FqCommentSheet';
 import { FqCatalogSheet } from '../../view/sheet/FqCatalogSheet';
 import { appState } from '../../entryability/AppState';
@@ -127,6 +129,10 @@ export struct DetailPage {
   @Local legadoKind: string = 'book';
   /** 书源书阅读上下文（详情拉取成功后构建，进阅读页注入；目录随行登记）。 */
   private legadoReaderCtx: FqLegadoReaderContext | null = null;
+  /** 换源半模态（书源详情点来源行触发；与阅读页共用 FqLegadoSwitchSheet）。 */
+  @Local switchSheetVisible: boolean = false;
+  @Local switchState: FqLegadoSwitchState = new FqLegadoSwitchState();
+  private switchApplying: boolean = false;
   private loadToken: number = 0;
   private scroller: Scroller = new Scroller();
   /** 剧评游标（/api/v1/series/{id}/comments 不透明续拉串；重开由加载器重置）。 */
@@ -338,6 +344,14 @@ export struct DetailPage {
               this.commentSheetVisible = false;
             }, fqCommentSheetHeightVp()))
         }
+
+        // 换源半模态宿主（来源行触发；关闭即停止后台搜索）
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet(this.switchSheetVisible, this.SwitchSheetHost(), FqSheetOptions((): void => {
+            this.closeSwitchSheet();
+          }, 560))
       }
       .width('100%')
       .height('100%')
@@ -669,12 +683,21 @@ export struct DetailPage {
         .layoutWeight(1)
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
+      Text('换源')
+        .fontSize(12)
+        .fontColor(appState.accentColor)
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.font_tertiary')])
     }
     .width('100%')
     .padding({ left: 14, right: 14, top: 14, bottom: 14 })
     .borderRadius(14)
     .backgroundColor($r('sys.color.comp_background_primary'))
     .alignItems(VerticalAlign.Center)
+    .onClick((): void => {
+      this.openSwitchSource();
+    })
   }
 
   /** 查看目录行：章节单元按 kind 区分 章/集/话。 */
@@ -1672,6 +1695,71 @@ export struct DetailPage {
       });
     } catch (error) {
       // 嗅探失败保持声明类型
+    }
+  }
+
+  /** 打开换源半模态（来源行点击）：其他启用书源搜索同名书，结果流式上屏。 */
+  private openSwitchSource(): void {
+    if (!this.legadoMode) {
+      return;
+    }
+    this.switchSheetVisible = true;
+    this.switchState.start(this.itemId, this.detail.title,
+      (candidate: FqLegadoSwitchBook): void => {
+        this.applySwitchSource(candidate);
+      }, this.legadoSourceUrl, this.detail.author);
+  }
+
+  /** 关闭换源半模态：状态侧令牌失效，后续源不再搜索、在途结果丢弃。 */
+  private closeSwitchSheet(): void {
+    this.switchSheetVisible = false;
+    this.switchState.stop();
+  }
+
+  /** 换源半模态内容（与阅读页共用组件：view/sheet/FqLegadoSwitchSheet）。 */
+  @Builder
+  private SwitchSheetHost() {
+    FqLegadoSwitchSheet({
+      state: this.switchState,
+      fontColor: $r('sys.color.font_primary'),
+    })
+  }
+
+  /** 应用换源：旧书在架则迁移书架条目，随后以新源上下文替换当前详情页重新加载。 */
+  private async applySwitchSource(candidate: FqLegadoSwitchBook): Promise<void> {
+    if (this.switchApplying) {
+      return;
+    }
+    this.switchApplying = true;
+    try {
+      const entry: FqLegadoSourceEntry | null = fqLegadoSources().bySourceUrl(candidate.sourceUrl);
+      if (entry === null) {
+        throw new Error('书源不存在或已删除');
+      }
+      const newId: string = fqLegadoShelfId(entry.sourceUrl, candidate.bookUrl);
+      this.closeSwitchSheet();
+      if (FqShelfStore.contains(this.itemId)) {
+        FqShelfStore.removeByIds([this.itemId]);
+        fqLegadoShelf().removeByIds([this.itemId]);
+        const record: FqLegadoShelfRecord | null = fqLegadoShelf().add(entry.sourceUrl, candidate.rawJson);
+        if (record !== null) {
+          FqShelfStore.addIfAbsent(new FqShelfItem(record.id, 'legado',
+            this.detail.title, this.legadoCover()));
+        }
+      }
+      // 以新源上下文替换当前详情页（同书新源详情，来源行显示新书源）
+      DetailNavParams.id = newId;
+      DetailNavParams.kind = 'book';
+      DetailNavParams.title = this.detail.title;
+      DetailNavParams.cover = this.legadoCover();
+      DetailNavParams.legado = true;
+      DetailNavParams.legadoSourceUrl = entry.sourceUrl;
+      DetailNavParams.legadoBookJson = candidate.rawJson;
+      NavPathUtils.replace(ROUTE_DETAIL);
+    } catch (error) {
+      promptAction.showToast({ message: `换源失败：${fqErrorMessage(error)}`, duration: 2000 });
+    } finally {
+      this.switchApplying = false;
     }
   }
 

@@ -916,7 +916,7 @@ export struct SettingsPage {
   private LegadoExploreTabRow() {
     Row({ space: 12 }) {
       Stack() {
-        SymbolGlyph($r('sys.symbol.rectangle_stack'))
+        SymbolGlyph($r('sys.symbol.radial'))
           .fontSize(17)
           .fontColor(['#FF3B82F6'])
       }
@@ -953,7 +953,7 @@ export struct SettingsPage {
   private LegadoConcurrencyRow() {
     Row({ space: 12 }) {
       Stack() {
-        SymbolGlyph($r('sys.symbol.square_grid_2x2'))
+        SymbolGlyph($r('sys.symbol.square_stack_3d'))
           .fontSize(17)
           .fontColor(['#FF8B5CF6'])
       }
