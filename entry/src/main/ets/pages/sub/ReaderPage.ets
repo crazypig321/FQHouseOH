@@ -47,6 +47,7 @@ import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
 import { fqIsLegadoShelfId, fqLegadoShelf, fqLegadoShelfId, FqLegadoShelfRecord } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqLegadoBook, FqLegadoSwitchBook } from '../../model/FqLegadoModels';
+import { FqLegadoPrefs } from '../../core/FqLegadoPrefs';
 import { FqLegadoSwitchSheet, FqLegadoSwitchState } from '../../view/sheet/FqLegadoSwitchSheet';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
@@ -428,6 +429,8 @@ export struct ReaderPage {
   private readerCover: string = '';
   /** 书源书阅读上下文（legado:{hash} 只读链路：正文加载/目录自拉）。 */
   private legadoCtx: FqLegadoReaderContext | null = null;
+  /** 书源小说章节预下载代数（切章/换源/离页作废在途预下载）。 */
+  private preloadOfflineToken: number = 0;
   /** 页面当前可见（NavDestination onShown/onHidden 维护；被压栈隐藏时注销音量键拦截）。 */
   private pageShown: boolean = true;
   /** 状态栏隐藏延迟定时器：push/返回转场（~400ms）进行中不隐藏状态栏，
@@ -4478,6 +4481,10 @@ export struct ReaderPage {
       if (this.flipIndex === 2) {
         this.buildVertical(this.verticalStartPara(domPos));
       }
+      // 书源小说：按设置后台预下载后续章正文（章节缓存，0 = 关闭）
+      if (this.legadoCtx !== null) {
+        this.preloadLegadoChapters(index);
+      }
       // 邻章预载延迟：进入阅读页的首章排版紧贴 push 转场，预载排版再叠上去会掉帧；
       // 延到转场窗口（~400ms）后再启动，转场结束即无缝衔接（预载期间翻章回退整章加载）
       setTimeout((): void => {
@@ -4489,6 +4496,47 @@ export struct ReaderPage {
       if (token === this.loadToken) {
         this.errorMsg = fqErrorMessage(error);
         this.loadingState = false;
+      }
+    }
+  }
+
+  /** 书源小说章节预下载：后台串行缓存后续 N 章正文（N 来自书源管理页设置，0 = 关闭；
+   *  切章/换源/离页令牌作废在途预下载，不打断当前阅读）。 */
+  private preloadLegadoChapters(fromIndex: number): void {
+    const loader: ((chapter: FqChapter) => Promise<string>) | null = this.chapterLoader;
+    if (this.legadoCtx === null || loader === null) {
+      return;
+    }
+    const count: number = FqLegadoPrefs.chapterPreload(getContext(this));
+    if (count <= 0) {
+      return;
+    }
+    const token: number = ++this.preloadOfflineToken;
+    const end: number = Math.min(this.chapters.length, fromIndex + 1 + count);
+    this.runLegadoPreload(token, loader, fromIndex + 1, end);
+  }
+
+  /** 预下载正文（串行、失败跳过；令牌失效或页面不可见即停）。 */
+  private async runLegadoPreload(token: number,
+    loader: (chapter: FqChapter) => Promise<string>, start: number, end: number): Promise<void> {
+    for (let i: number = start; i < end; i++) {
+      if (token !== this.preloadOfflineToken || !this.pageShown) {
+        return;
+      }
+      const chapter: FqChapter | undefined = this.chapters[i];
+      if (chapter === undefined) {
+        continue;
+      }
+      if (FqChapterCacheStore.read(this.bookId, chapter.itemId).trim().length > 0) {
+        continue;
+      }
+      try {
+        const text: string = await loader(chapter);
+        if (text.trim().length > 0) {
+          FqChapterCacheStore.write(this.bookId, chapter.itemId, chapter.title, text);
+        }
+      } catch (error) {
+        // 单章失败跳过，不阻断后续
       }
     }
   }
@@ -4906,6 +4954,8 @@ export struct ReaderPage {
       }
       // 先关弹窗（同时停止后台搜索），再切换上下文
       this.closeSwitchSheet();
+      // 旧书在途预下载作废（bookId 即将切换）
+      this.preloadOfflineToken++;
       // 旧书进度先落盘（bookId 即将切换）
       if (!this.previewNoSave) {
         this.saveProgressNow();

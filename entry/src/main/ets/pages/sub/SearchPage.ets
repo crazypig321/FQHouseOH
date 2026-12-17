@@ -13,6 +13,7 @@ import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqHotSearchEntry, FqMediaItem, FqSearchTab } from '../../model/FqModels';
 import { FqLegadoSearchBook } from '../../model/FqLegadoModels';
 import { fqLegadoSources, FqLegadoSourceEntry } from '../../core/FqLegadoSources';
+import { FqLegadoPrefs } from '../../core/FqLegadoPrefs';
 import { fqLegadoShelfId } from '../../core/FqLegadoShelf';
 import { fqMediaIdFromSearch } from '../../core/FqParser';
 import { FqMediaDataSource } from '../../core/FqMediaDataSource';
@@ -1204,7 +1205,9 @@ export struct SearchPage {
         }
       };
       const workers: Promise<void>[] = [];
-      const workerCount: number = Math.min(FQ_LEGADO_SEARCH_CONCURRENCY, entries.length);
+      // 并发数读书源管理页设置（默认 16，对齐开源阅读）
+      const concurrency: number = Math.max(1, FqLegadoPrefs.concurrency(getContext(this)));
+      const workerCount: number = Math.min(concurrency, entries.length);
       for (let i: number = 0; i < workerCount; i++) {
         workers.push(worker());
       }

@@ -1377,6 +1377,10 @@ export struct DetailPage {
         this.openLegadoListenText(-1);
         return;
       }
+      if (key === '下载' && this.legadoKind === 'book') {
+        this.confirmDownloadWholeBook();
+        return;
+      }
       if (key === '观看' && this.legadoKind === 'video') {
         this.openLegadoVideo(-1);
         return;
@@ -1466,6 +1470,11 @@ export struct DetailPage {
       promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
       return;
     }
+    // 书源小说：整本缓存走书源正文加载器（章节缓存与阅读/听书共享同一 legado 键）
+    if (this.legadoMode && (this.chapters.length === 0 || this.legadoReaderCtx === null)) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
     this.downloadingBook = true;
     // 书旗：'shuqi:' 前缀键缓存（与阅读/听书章节缓存回退共享），注入书旗正文加载器
     const rawBookId: string = this.itemId;
@@ -1479,24 +1488,37 @@ export struct DetailPage {
         return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId, chapter.title);
       }
       : undefined;
+    const legadoCtx: FqLegadoReaderContext | null = this.legadoMode ? this.legadoReaderCtx : null;
+    const legadoLoader: ((chapter: FqChapter) => Promise<string>) | undefined = legadoCtx !== null
+      ? (chapter: FqChapter): Promise<string> => legadoCtx.loadText(chapter)
+      : undefined;
     const bookId: string = this.shuqiMode
       ? `shuqi:${this.itemId}`
       : this.qimaoMode
         ? `qimao:${this.itemId}`
-        : (this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId);
+        : this.legadoMode
+          ? this.itemId
+          : (this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId);
+    const presetChapters: FqChapter[] | undefined = (this.shuqiMode || this.qimaoMode
+      || this.legadoMode) ? this.chapters : undefined;
+    const sourceLoader: ((chapter: FqChapter) => Promise<string>) | undefined =
+      this.legadoMode ? legadoLoader : (shuqiLoader !== undefined ? shuqiLoader : qimaoLoader);
+    const cacheCover: string = this.legadoMode ? this.legadoCover()
+      : (this.itemCover.length > 0 ? this.itemCover : this.detail.cover);
+    const cacheKind: string = this.legadoMode ? 'book' : this.itemKind;
     let lastReport: number = 0;
     try {
       await FqChapterCacheStore.downloadBook(getContext(this), bookId, this.detail.title,
-        this.itemCover.length > 0 ? this.itemCover : this.detail.cover, this.itemKind,
-        fqKindToTab(this.itemKind),
+        cacheCover, cacheKind,
+        fqKindToTab(cacheKind),
         (done: number, total: number): void => {
           if (done - lastReport >= 10) {
             lastReport = done;
             promptAction.showToast({ message: `整本缓存中… ${done}/${total}`, duration: 1500 });
           }
         },
-        this.shuqiMode || this.qimaoMode ? this.chapters : undefined,
-        shuqiLoader !== undefined ? shuqiLoader : qimaoLoader);
+        presetChapters,
+        sourceLoader);
       promptAction.showToast({ message: '整本缓存完成', duration: 1500 });
     } catch (error) {
       promptAction.showToast({ message: fqErrorMessage(error), duration: 2000 });

@@ -12,6 +12,8 @@
 import { CommonNav } from '../view/CommonNav';
 import { FQ_ROW_DIVIDER_INSET, FQ_TITLE_BAR_INSET } from '../view/FqPageConst';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
+import { FqLegadoPrefs, FQ_LEGADO_CHAPTER_PRELOAD_OPTIONS, FQ_LEGADO_CONCURRENCY_OPTIONS,
+  FQ_LEGADO_DEFAULT_CHAPTER_PRELOAD, FQ_LEGADO_DEFAULT_CONCURRENCY } from '../core/FqLegadoPrefs';
 import { common, Want } from '@kit.AbilityKit';
 import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS, ROUTE_LEGADO_SOURCES } from '../model/FqNavModels';
 import { NavPathUtils } from '../utils/NavPathUtils';
@@ -48,6 +50,8 @@ const FQ_THEME_COLOR_ANCHOR_ID: string = 'settings_theme_color_anchor';
 const FQ_STARTUP_TAB_ANCHOR_ID: string = 'settings_startup_tab_anchor';
 const FQ_HOME_STYLE_ANCHOR_ID: string = 'settings_home_style_anchor';
 const FQ_MINE_STYLE_ANCHOR_ID: string = 'settings_mine_style_anchor';
+const FQ_LEGADO_CONCURRENCY_ANCHOR_ID: string = 'settings_legado_concurrency_anchor';
+const FQ_LEGADO_PRELOAD_ANCHOR_ID: string = 'settings_legado_preload_anchor';
 const FQ_VIDEO_SOURCE_ANCHOR_ID: string = 'settings_video_source_anchor';
 const FQ_HG_SIGN_ANCHOR_ID: string = 'settings_hg_sign_anchor';
 const FQ_DIRECT_READ_ANCHOR_ID: string = 'settings_direct_read_anchor';
@@ -111,6 +115,10 @@ export struct SettingsPage {
   @Local addShelfPickGroup: boolean = false;
   /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部胶囊；仅影响阅读页）。 */
   @Local listenControlStyle: string = 'ball';
+  /** 书源搜索并发数（fq_legado_prefs；默认 16，聚合搜索/换源搜索同时请求的书源数）。 */
+  @Local legadoConcurrency: number = FQ_LEGADO_DEFAULT_CONCURRENCY;
+  /** 书源小说章节预下载数量（0 = 关闭）。 */
+  @Local legadoChapterPreload: number = FQ_LEGADO_DEFAULT_CHAPTER_PRELOAD;
 
   aboutToAppear(): void {
     this.themeMode = FqAppSettingsStore.getThemeMode();
@@ -125,6 +133,8 @@ export struct SettingsPage {
     this.directReadMode = FqAppSettingsStore.getDirectReadMode();
     this.addShelfPickGroup = FqAppSettingsStore.isAddShelfPickGroupEnabled();
     this.listenControlStyle = FqAppSettingsStore.getListenControlStyle();
+    this.legadoConcurrency = FqLegadoPrefs.concurrency(getContext(this));
+    this.legadoChapterPreload = FqLegadoPrefs.chapterPreload(getContext(this));
     // 进入设置页静默检查更新（会话内节流，与关于页共用）：
     // 发现新版本时「关于」条目显示红点，无新版本时清空红点
     FqUpdateChecker.checkLatestSilently();
@@ -248,6 +258,10 @@ export struct SettingsPage {
               })
             this.RowDivider()
             this.LegadoExploreTabRow()
+            this.RowDivider()
+            this.LegadoConcurrencyRow()
+            this.RowDivider()
+            this.LegadoChapterPreloadRow()
           }
         }
 
@@ -931,6 +945,121 @@ export struct SettingsPage {
     }
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })
     .width('100%')
+  }
+
+  /** Legado 书源-搜索并发数行（锚点 FqMenu：1/2/4/8/12/16/24/32，默认 16；
+   *  聚合搜索与换源搜索的并发窗口即时生效）。 */
+  @Builder
+  private LegadoConcurrencyRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.square_grid_2x2'))
+          .fontSize(17)
+          .fontColor(['#FF8B5CF6'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FF8B5CF6', 0.12))
+
+      Column({ space: 3 }) {
+        Text('并发数量')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('书源聚合搜索与换源搜索同时请求的书源数')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text(`${this.legadoConcurrency}`)
+        .fontSize(12.5)
+        .fontColor($r('sys.color.font_secondary'))
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.font_tertiary')])
+    }
+    .id(FQ_LEGADO_CONCURRENCY_ANCHOR_ID)
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+    .onClick((): void => {
+      this.openLegadoConcurrencyMenu();
+    })
+  }
+
+  /** Legado 书源-章节预下载行（锚点 FqMenu：关闭/1/2/3/5/10 章）。 */
+  @Builder
+  private LegadoChapterPreloadRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.download'))
+          .fontSize(17)
+          .fontColor(['#FFF59E0B'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FFF59E0B', 0.12))
+
+      Column({ space: 3 }) {
+        Text('章节预下载')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('书源小说阅读时后台预缓存后续章节正文')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Text(this.legadoChapterPreload > 0 ? `${this.legadoChapterPreload} 章` : '关闭')
+        .fontSize(12.5)
+        .fontColor($r('sys.color.font_secondary'))
+      SymbolGlyph($r('sys.symbol.chevron_right'))
+        .fontSize(13)
+        .fontColor([$r('sys.color.font_tertiary')])
+    }
+    .id(FQ_LEGADO_PRELOAD_ANCHOR_ID)
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+    .onClick((): void => {
+      this.openLegadoChapterPreloadMenu();
+    })
+  }
+
+  private openLegadoConcurrencyMenu(): void {
+    const items: FqMenuItem[] = [];
+    for (const option of FQ_LEGADO_CONCURRENCY_OPTIONS) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = `${option}`;
+      item.endIcon = this.legadoConcurrency === option ? $r('sys.symbol.checkmark') : '';
+      const picked: number = option;
+      item.onAction = (): void => {
+        this.legadoConcurrency = picked;
+        FqLegadoPrefs.setConcurrency(getContext(this), picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_LEGADO_CONCURRENCY_ANCHOR_ID, items);
+  }
+
+  private openLegadoChapterPreloadMenu(): void {
+    const items: FqMenuItem[] = [];
+    for (const option of FQ_LEGADO_CHAPTER_PRELOAD_OPTIONS) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = option === 0 ? '关闭' : `${option} 章`;
+      item.endIcon = this.legadoChapterPreload === option ? $r('sys.symbol.checkmark') : '';
+      const picked: number = option;
+      item.onAction = (): void => {
+        this.legadoChapterPreload = picked;
+        FqLegadoPrefs.setChapterPreload(getContext(this), picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_LEGADO_PRELOAD_ANCHOR_ID, items);
   }
 
   /** 点击书籍直接进入阅读行（锚点 FqMenu 三档：关闭/仅作用于书架/全局生效；

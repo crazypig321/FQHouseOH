@@ -1093,6 +1093,8 @@ export struct LegadoSourcesPage {
     return subItems;
   }
 
+
+
   /** 切换排序方式（fq_legado_prefs 持久化；重建列表并回顶）。 */
   private setSortMode(mode: number): void {
     if (this.sortMode === mode) {

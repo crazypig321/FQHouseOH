@@ -11,6 +11,7 @@ import { appState } from '../../entryability/AppState';
 import { fqLegadoShelf, FqLegadoShelfRecord } from '../../core/FqLegadoShelf';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqLegadoSearchBook, FqLegadoSwitchBook } from '../../model/FqLegadoModels';
+import { FqLegadoPrefs } from '../../core/FqLegadoPrefs';
 import { CommonLoading } from '../CommonCom';
 import { CommonSheet } from './CommonSheet';
 
@@ -26,6 +27,8 @@ export class FqLegadoSwitchState {
   private currentBookId: string = '';
   private titleFallback: string = '';
   private onPick: ((candidate: FqLegadoSwitchBook) => void) | null = null;
+  /** 并发工作协程共享游标（每次开始搜索重置）。 */
+  private searchCursor: number = 0;
 
   /** 开始搜索（每次打开重置列表并作废旧搜索）。 */
   start(bookId: string, bookTitle: string, onPick: (candidate: FqLegadoSwitchBook) => void): void {
@@ -67,7 +70,8 @@ export class FqLegadoSwitchState {
     return this.candidates.length > 0 ? `共 ${this.candidates.length} 个可用书源` : '';
   }
 
-  /** 逐个启用书源搜索同名书（排除当前源；每次请求前后校验令牌，弹窗关闭即中止）。 */
+  /** 并发窗口搜索（并发数读书源管理页设置，默认 16）：单源完成立即补位，
+   *  每次请求前后校验令牌，弹窗关闭即中止。 */
   private async runSearch(token: number): Promise<void> {
     const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(this.currentBookId);
     const keyword: string = record !== null && record.name.trim().length > 0
@@ -94,10 +98,35 @@ export class FqLegadoSwitchState {
         return;
       }
     }
-    for (const entry of entries) {
+    let concurrency: number = 16;
+    if (context !== null) {
+      concurrency = Math.max(1, FqLegadoPrefs.concurrency(context));
+    }
+    this.searchCursor = 0;
+    const workerCount: number = Math.min(concurrency, entries.length);
+    const workers: Promise<void>[] = [];
+    for (let i: number = 0; i < workerCount; i++) {
+      workers.push(this.searchWorker(token, entries, keyword, author));
+    }
+    await Promise.all(workers);
+    if (token === this.token) {
+      this.searching = false;
+    }
+  }
+
+  /** 搜索工作协程：从共享游标取下一个源，直到取完或弹窗关闭。 */
+  private async searchWorker(token: number, entries: FqLegadoSourceEntry[],
+    keyword: string, author: string): Promise<void> {
+    while (true) {
       if (token !== this.token) {
         return;
       }
+      const index: number = this.searchCursor;
+      this.searchCursor += 1;
+      if (index >= entries.length) {
+        return;
+      }
+      const entry: FqLegadoSourceEntry = entries[index];
       try {
         const books: FqLegadoSearchBook[] =
           await FqBackend.get().legadoSearchHttp(entry.sourceJson, keyword, 1);
@@ -115,9 +144,6 @@ export class FqLegadoSwitchState {
         return;
       }
       this.progress += 1;
-    }
-    if (token === this.token) {
-      this.searching = false;
     }
   }
 

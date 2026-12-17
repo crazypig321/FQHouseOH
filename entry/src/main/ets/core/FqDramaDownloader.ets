@@ -36,6 +36,66 @@ function fqIsPaused(status: DramaDownloadStatus): boolean {
   return status === DramaDownloadStatus.Paused;
 }
 
+/** 是否 HLS 播放列表地址（m3u8；书源视频常见）。 */
+function fqIsHlsUrl(url: string): boolean {
+  return /\.m3u8(\?|$)/i.test(url);
+}
+
+/** 相对地址按基准地址补全（HLS 分片/子播放列表解析用）。 */
+function fqJoinUrl(base: string, ref: string): string {
+  const raw: string = ref.trim();
+  if (raw.length === 0) {
+    return '';
+  }
+  if (/^https?:\/\//i.test(raw)) {
+    return raw;
+  }
+  if (raw.startsWith('//')) {
+    return `https:${raw}`;
+  }
+  const originMatch: RegExpMatchArray | null = base.match(/^https?:\/\/[^/?#]+/i);
+  const origin: string = originMatch !== null ? originMatch[0] : '';
+  if (origin.length === 0) {
+    return raw;
+  }
+  if (raw.startsWith('/')) {
+    return `${origin}${raw}`;
+  }
+  const noQuery: string = base.split('#')[0].split('?')[0];
+  const slash: number = noQuery.lastIndexOf('/');
+  const dir: string = slash > origin.length ? noQuery.substring(0, slash + 1) : `${origin}/`;
+  return `${dir}${raw}`;
+}
+
+/** 读取文件头若干字节（HLS 播放列表嗅探用；失败返回空串）。 */
+function fqReadHeadText(path: string, size: number): string {
+  let file: fs.File | null = null;
+  try {
+    file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+    const buffer: ArrayBuffer = new ArrayBuffer(size);
+    const read: number = fs.readSync(file.fd, buffer);
+    if (read <= 0) {
+      return '';
+    }
+    const bytes: Uint8Array = new Uint8Array(buffer.slice(0, read));
+    let text: string = '';
+    for (let i: number = 0; i < bytes.length; i++) {
+      text += String.fromCharCode(bytes[i]);
+    }
+    return text;
+  } catch (error) {
+    return '';
+  } finally {
+    if (file !== null) {
+      try {
+        fs.closeSync(file);
+      } catch (error) {
+        // 忽略关闭失败
+      }
+    }
+  }
+}
+
 /** 从 detail 原始章节串提取 vid（后端 chapter_vid 同语义：videoUrl 的
  *  hongguo-cenc:// 标记优先，回退 id 末段「:」之后的部分）。 */
 function fqHongguoChapterVid(chapterJson: string): string {
@@ -400,6 +460,12 @@ export class FqDramaDownloader {
       if (task.status !== DramaDownloadStatus.Downloading) {
         return;
       }
+      // 书源视频 HLS（m3u8）：按分片下载拼接（直接流式抓取只会存下几百字节的播放列表）
+      if (this.externalProvider !== null && fqIsHlsUrl(sourceUrl)) {
+        await this.runHlsTask(task, sourceUrl, partPath);
+        this.pump();
+        return;
+      }
       // 续传起点：已有 .part 从其大小继续；无则整段下载。
       let startByte: number = 0;
       try {
@@ -530,6 +596,20 @@ export class FqDramaDownloader {
       }
       task.receivedBytes = bytes;
       task.totalBytes = bytes;
+      // 书源直链兜底：无 .m3u8 后缀但实际返回播放列表（文件极小且头为 #EXTM3U）→ 按 HLS 分片重下
+      if (this.externalProvider !== null && bytes > 0 && bytes < 8192) {
+        const head: string = fqReadHeadText(finalPath, 16);
+        if (head.startsWith('#EXTM3U')) {
+          try {
+            fs.unlinkSync(finalPath);
+          } catch (error) {
+            // 无残留文件
+          }
+          await this.runHlsTask(task, sourceUrl, partPath);
+          this.pump();
+          return;
+        }
+      }
       task.status = DramaDownloadStatus.Completed;
       FqDramaCacheStore.addEpisode(new FqCachedEpisode(task.seriesId, task.itemId,
         task.title, task.seriesTitle, task.cover, task.kind, task.index, bytes, Date.now(),
@@ -557,6 +637,171 @@ export class FqDramaDownloader {
         // 忽略销毁失败
       }
       this.clients.delete(task.itemId);
+    }
+  }
+
+  /** HLS：拉播放列表 → 分片顺序下载拼接为 .part → 完成入库。
+   *  书源视频常见 m3u8：直接流式抓取只会存下几百字节的播放列表，必须按分片下载。 */
+  private async runHlsTask(task: FqDramaDownloadTask, url: string, partPath: string): Promise<void> {
+    try {
+      const segments: string[] = await this.resolveHlsSegments(url, 0);
+      if (segments.length === 0) {
+        task.status = DramaDownloadStatus.Failed;
+        task.errorText = '该源为加密或不支持的视频流，暂不可缓存';
+        return;
+      }
+      try {
+        fs.unlinkSync(partPath);
+      } catch (error) {
+        // 无残留文件
+      }
+      const file: fs.File = fs.openSync(partPath,
+        fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.APPEND);
+      let bytes: number = 0;
+      try {
+        for (let i: number = 0; i < segments.length; i++) {
+          if (task.status !== DramaDownloadStatus.Downloading) {
+            return;
+          }
+          const segBytes: number = await this.downloadSegment(segments[i], file);
+          if (segBytes < 0) {
+            task.status = DramaDownloadStatus.Failed;
+            task.errorText = '下载失败，点击重试';
+            return;
+          }
+          bytes += segBytes;
+          task.receivedBytes = bytes;
+          task.totalBytes = bytes;
+        }
+      } finally {
+        try {
+          fs.closeSync(file);
+        } catch (error) {
+          // 忽略关闭失败
+        }
+      }
+      if (bytes < 1024) {
+        task.status = DramaDownloadStatus.Failed;
+        task.errorText = '下载内容异常（可能为加密流）';
+        return;
+      }
+      const finalPath: string = FqDramaCacheStore.filePath(task.itemId);
+      try {
+        fs.renameSync(partPath, finalPath);
+      } catch (error) {
+        task.status = DramaDownloadStatus.Failed;
+        task.errorText = '保存缓存失败';
+        return;
+      }
+      task.receivedBytes = bytes;
+      task.totalBytes = bytes;
+      task.status = DramaDownloadStatus.Completed;
+      FqDramaCacheStore.addEpisode(new FqCachedEpisode(task.seriesId, task.itemId,
+        task.title, task.seriesTitle, task.cover, task.kind, task.index, bytes, Date.now(),
+        task.auto, task.servedQuality));
+    } catch (error) {
+      if (!fqIsPaused(task.status)) {
+        task.status = DramaDownloadStatus.Failed;
+        task.errorText = '下载失败，点击重试';
+      }
+    }
+  }
+
+  /** 拉播放列表文本（失败返回空串）。 */
+  private async fetchPlaylistText(url: string): Promise<string> {
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const response: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 15000,
+        readTimeout: 30000,
+        header: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36' },
+      });
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        return '';
+      }
+      const result: string | Object | ArrayBuffer = response.result;
+      return typeof result === 'string' ? result : '';
+    } catch (error) {
+      return '';
+    } finally {
+      try {
+        client.destroy();
+      } catch (error) {
+        // 忽略销毁失败
+      }
+    }
+  }
+
+  /** 解析 HLS 分片地址：master 列表取首个子列表；AES 加密返回空（暂不支持）。 */
+  private async resolveHlsSegments(url: string, depth: number): Promise<string[]> {
+    if (depth > 2) {
+      return [];
+    }
+    const text: string = await this.fetchPlaylistText(url);
+    if (text.trim().length === 0) {
+      return [];
+    }
+    if (/METHOD\s*=\s*(AES-128|SAMPLE-AES)/i.test(text)) {
+      return [];
+    }
+    const lines: string[] = text.split('\n');
+    if (text.includes('#EXT-X-STREAM-INF')) {
+      for (const rawLine of lines) {
+        const line: string = rawLine.trim();
+        if (line.length === 0 || line.startsWith('#')) {
+          continue;
+        }
+        const child: string = fqJoinUrl(url, line);
+        if (child.length > 0) {
+          return this.resolveHlsSegments(child, depth + 1);
+        }
+      }
+      return [];
+    }
+    const segments: string[] = [];
+    for (const rawLine of lines) {
+      const line: string = rawLine.trim();
+      if (line.length === 0 || line.startsWith('#')) {
+        continue;
+      }
+      const segment: string = fqJoinUrl(url, line);
+      if (segment.length > 0) {
+        segments.push(segment);
+      }
+    }
+    return segments;
+  }
+
+  /** 下载单个 HLS 分片并追加写入 .part（返回字节数，-1 失败）。 */
+  private async downloadSegment(url: string, file: fs.File): Promise<number> {
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const response: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        connectTimeout: 15000,
+        readTimeout: 60000,
+        header: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36' },
+      });
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        return -1;
+      }
+      const result: string | Object | ArrayBuffer = response.result;
+      if (!(result instanceof ArrayBuffer) || result.byteLength === 0) {
+        return -1;
+      }
+      fs.writeSync(file.fd, result);
+      return result.byteLength;
+    } catch (error) {
+      return -1;
+    } finally {
+      try {
+        client.destroy();
+      } catch (error) {
+        // 忽略销毁失败
+      }
     }
   }
 
