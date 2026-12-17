@@ -9,8 +9,12 @@
 import { DialogManager } from '../../utils/DialogUtils';
 import { appState } from '../../entryability/AppState';
 import { CommonSearch } from '../CommonCom';
+import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqLegadoSourceEntry } from '../../core/FqLegadoSources';
+
+/** 分组条右侧固定「书源分组」菜单锚点 id。 */
+const FQ_PICKER_GROUP_MENU_ANCHOR: string = 'legado_picker_group_menu_anchor';
 
 /** 组内列表/索引条区固定高度。 */
 const FQ_PICKER_PANE_HEIGHT: number = 380;
@@ -84,8 +88,12 @@ class PickerListSource implements IDataSource {
 export struct LegadoExploreSourceContent {
   /** 分组列表（首现顺序，空分组名归「未分组」）。 */
   private groups: PickerGroup[] = [];
-  /** 当前分组 tab 下标。 */
-  @Local groupIndex: number = 0;
+  /** 全部书源（跨组合并、按名称排序；「全部书源」分组展示用）。 */
+  private allEntries: FqLegadoSourceEntry[] = [];
+  /** 当前分组下标：-1 = 全部书源；>=0 = groups 下标。 */
+  @Local groupIndex: number = -1;
+  /** 分组条横向滚动器（菜单选中后滚到对应 chip）。 */
+  private chipScroller: Scroller = new Scroller();
   /** 搜索关键字（非空时跨分组扁平过滤）。 */
   @Local keyword: string = '';
   /** 搜索命中的扁平书源列表。 */
@@ -101,8 +109,9 @@ export struct LegadoExploreSourceContent {
 
   aboutToAppear(): void {
     this.buildGroups();
-    // 定位当前书源所在分组
+    // 定位当前书源所在分组（找不到默认「全部书源」）
     const currentUrl: string = DialogManager.exploreSourceCurrentUrl;
+    this.groupIndex = -1;
     for (let index: number = 0; index < this.groups.length; index++) {
       for (const entry of this.groups[index].entries) {
         if (entry.sourceUrl === currentUrl) {
@@ -120,7 +129,7 @@ export struct LegadoExploreSourceContent {
       if (this.isSearching()) {
         this.SourceList()
       } else {
-        if (this.groups.length > 1) {
+        if (this.groups.length > 0) {
           this.GroupTabs()
           Divider()
             .strokeWidth(0.5)
@@ -174,41 +183,98 @@ export struct LegadoExploreSourceContent {
       .width('100%')
   }
 
-  /** 一级书源分组横向 tab（样式对齐发现分类弹窗 SectionTabs）。 */
+  /** 书源分组条（对齐书源管理页横向分组芯片）：
+   *  左侧可横滑芯片（最前固定「全部书源」），右侧固定「书源分组」菜单入口。 */
   @Builder
   private GroupTabs() {
-    List({ space: 22 }) {
-      ForEach(this.groups, (group: PickerGroup, index: number) => {
+    Row({ space: 8 }) {
+      List({ space: 22, scroller: this.chipScroller }) {
         ListItem() {
-          Column({ space: 4 }) {
-            Text(group.title)
-              .fontSize(15)
-              .fontWeight(this.groupIndex === index ? 700 : 400)
-              .fontColor(this.groupIndex === index
-                ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
-              .maxLines(1)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-            Column()
-              .width(16)
-              .height(3)
-              .borderRadius(2)
-              .backgroundColor(this.groupIndex === index ? appState.accentColor : Color.Transparent)
-          }
-          .alignItems(HorizontalAlign.Center)
-          .onClick((): void => {
-            this.selectGroup(index);
-          })
+          this.GroupChip('全部书源', 0)
         }
-      }, (group: PickerGroup): string => `picker_group_${group.title}`)
+        ForEach(this.groups, (group: PickerGroup, index: number) => {
+          ListItem() {
+            this.GroupChip(group.title, index + 1)
+          }
+        }, (group: PickerGroup, index: number): string => `picker_group_${index}_${group.title}`)
+      }
+      .layoutWeight(1)
+      .height(38)
+      .listDirection(Axis.Horizontal)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.None)
+      .alignListItem(ListItemAlign.Center)
+      .fadingEdge(true)
+      .padding({ left: 4, right: 4 })
+
+      // 右侧固定「书源分组」：分组过多横滑屏外时从这里直接选组
+      Row({ space: 2 }) {
+        Text('书源分组')
+          .fontSize(12.5)
+          .fontColor($r('sys.color.font_secondary'))
+        SymbolGlyph($r('sys.symbol.chevron_down'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .id(FQ_PICKER_GROUP_MENU_ANCHOR)
+      .padding({ left: 10, right: 10, top: 6, bottom: 6 })
+      .borderRadius(14)
+      .backgroundColor($r('sys.color.comp_background_tertiary'))
+      .onClick((): void => {
+        this.openGroupMenu();
+      })
     }
-    .listDirection(Axis.Horizontal)
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.None)
     .width('100%')
     .height(38)
-    .alignListItem(ListItemAlign.Center)
-    .fadingEdge(true)
-    .padding({ left: 4, right: 4 })
+    .alignItems(VerticalAlign.Center)
+  }
+
+  /** 分组标签（参考首页分类一级 tab：选中加粗+主题色下划横线，无胶囊底色）。 */
+  @Builder
+  private GroupChip(label: string, chipIndex: number) {
+    Column({ space: 4 }) {
+      Text(label)
+        .fontSize(15)
+        .fontWeight(this.chipSelected(chipIndex) ? 700 : 400)
+        .fontColor(this.chipSelected(chipIndex)
+          ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 120 })
+      Column()
+        .width(16)
+        .height(3)
+        .borderRadius(2)
+        .backgroundColor(this.chipSelected(chipIndex) ? appState.accentColor : Color.Transparent)
+    }
+    .alignItems(HorizontalAlign.Center)
+    .padding({ left: 2, right: 2 })
+    .onClick((): void => {
+      this.selectChip(chipIndex);
+    })
+  }
+
+  /** 打开「书源分组」菜单（全部书源 + 各分组，当前项打勾）。 */
+  private openGroupMenu(): void {
+    const items: FqMenuItem[] = [];
+    const all: FqMenuItem = new FqMenuItem();
+    all.label = '全部书源';
+    all.endIcon = this.groupIndex === -1 ? $r('sys.symbol.checkmark') : '';
+    all.onAction = (): void => {
+      this.selectChip(0);
+    };
+    items.push(all);
+    for (let index: number = 0; index < this.groups.length; index++) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = this.groups[index].title;
+      item.endIcon = this.groupIndex === index ? $r('sys.symbol.checkmark') : '';
+      const picked: number = index + 1;
+      item.onAction = (): void => {
+        this.selectChip(picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_PICKER_GROUP_MENU_ANCHOR, items);
   }
 
   /** 书源列表（搜索态跨分组扁平；常态当前分组；右侧索引条由外层装配）。 */
@@ -322,6 +388,13 @@ export struct LegadoExploreSourceContent {
         return ka < kb ? -1 : 1;
       });
     }
+    // 全部书源：跨组合并、按名称排序（「全部书源」芯片展示用）
+    this.allEntries = [];
+    for (const group of this.groups) {
+      for (const entry of group.entries) {
+        this.allEntries.push(entry);
+      }
+    }
   }
 
   /** 是否搜索态（关键字非空，跨分组扁平过滤）。 */
@@ -331,15 +404,37 @@ export struct LegadoExploreSourceContent {
 
   /** 当前展示条数（空态判断）。 */
   private displayedCount(): number {
-    return this.isSearching() ? this.filtered.length : this.currentGroupEntries().length;
+    return this.isSearching() ? this.filtered.length : this.displayedEntries().length;
   }
 
-  /** 当前分组书源列表（越界回退空）。 */
-  private currentGroupEntries(): FqLegadoSourceEntry[] {
-    if (this.groupIndex >= 0 && this.groupIndex < this.groups.length) {
+  /** 当前展示书源：搜索态命中列表；「全部书源」合并列表；其余当前分组。 */
+  private displayedEntries(): FqLegadoSourceEntry[] {
+    if (this.isSearching()) {
+      return this.filtered;
+    }
+    if (this.groupIndex < 0) {
+      return this.allEntries;
+    }
+    if (this.groupIndex < this.groups.length) {
       return this.groups[this.groupIndex].entries;
     }
     return [];
+  }
+
+  /** 芯片选中态（chipIndex：0 = 全部书源；>=1 = groups[chipIndex-1]）。 */
+  private chipSelected(chipIndex: number): boolean {
+    return chipIndex === 0 ? this.groupIndex === -1 : this.groupIndex === chipIndex - 1;
+  }
+
+  /** 选分组芯片 / 菜单项：更新分组、重建列表并滚到对应芯片。 */
+  private selectChip(chipIndex: number): void {
+    const next: number = chipIndex === 0 ? -1 : chipIndex - 1;
+    if (next === this.groupIndex) {
+      return;
+    }
+    this.groupIndex = next;
+    this.refreshList();
+    this.chipScroller.scrollToIndex(chipIndex, true);
   }
 
   /** 刷新列表：搜索态重建扁平命中列表；否则当前分组；同步索引条并回滚顶部。 */
@@ -360,7 +455,7 @@ export struct LegadoExploreSourceContent {
       this.listSource.setItems(hits);
     } else {
       this.filtered = [];
-      this.listSource.setItems(this.currentGroupEntries());
+      this.listSource.setItems(this.displayedEntries());
     }
     this.refreshIndexer();
     this.scroller.scrollToIndex(0, false);
@@ -375,7 +470,7 @@ export struct LegadoExploreSourceContent {
     if (this.isSearching()) {
       return;
     }
-    const displayed: FqLegadoSourceEntry[] = this.currentGroupEntries();
+    const displayed: FqLegadoSourceEntry[] = this.displayedEntries();
     const total: number = displayed.length;
     if (total < FQ_PICKER_INDEXER_MIN_ROWS) {
       return;
@@ -430,14 +525,6 @@ export struct LegadoExploreSourceContent {
   }
 
   /** 切换分组 tab：重建列表与索引条。 */
-  private selectGroup(index: number): void {
-    if (index < 0 || index >= this.groups.length || index === this.groupIndex) {
-      return;
-    }
-    this.groupIndex = index;
-    this.refreshList();
-  }
-
   /** 行是否为当前选中书源。 */
   private isSelected(entry: FqLegadoSourceEntry): boolean {
     return entry.sourceUrl === DialogManager.exploreSourceCurrentUrl;

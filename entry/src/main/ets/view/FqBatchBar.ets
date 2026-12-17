@@ -31,6 +31,7 @@ export struct FqBatchBar {
   @Param countText: string = '';
   /** 操作按钮（顺序即渲染顺序）。 */
   @Param actions: FqBatchBarAction[] = [];
+  @Param heightValue: Length = 116
   /** 取消回调。 */
   @Param onCancel: () => void = (): void => {
   };
@@ -57,7 +58,7 @@ export struct FqBatchBar {
 
   build() {
     Stack() {
-      CommonBlur()
+      CommonBlur({ heightValue: this.heightValue })
 
       Column({ space: 10 }) {
         Row() {
