@@ -79,6 +79,7 @@ struct FqWebDavConfigRow {
         .fontColor($r('sys.color.font_primary'))
         .placeholderColor($r('sys.color.font_tertiary'))
         .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .borderRadius(10)
         .type(this.isPassword ? InputType.Password : InputType.Normal)
         .onChange((value: string): void => {
           this.onTextChange(value);

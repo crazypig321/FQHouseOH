@@ -133,7 +133,7 @@ export struct FqLegadoSourceEditSheet {
         .layoutWeight(1)
         .scrollBar(BarState.Off)
         .edgeEffect(EdgeEffect.Spring)
-        .padding({ left: 16, right: 16, bottom: 8 })
+        .padding({ left: 16, right: 16 })
 
         // 底部操作区（与设置/表单页一致的胶囊按钮）
         Row({ space: 10 }) {
@@ -182,20 +182,20 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('名称', this.editName, '书源名称', (value: string): void => {
           this.editName = value;
         })
-
+        this.RowDivider()
         this.FieldRow('分组', this.editGroup, '多个分组用英文逗号分隔', (value: string): void => {
           this.editGroup = value;
         })
-
+        this.RowDivider()
         this.TypeRow()
-
+        this.RowDivider()
         this.ReadonlyRow('地址', this.sourceUrlText)
-
+        this.RowDivider()
         this.FieldRow('评论', this.editComment, '书源备注（可空）', (value: string): void => {
           this.editComment = value;
         })
       }
-.width('100%')
+      .width('100%')
       .borderRadius(16)
       .backgroundColor($r('sys.color.comp_background_list_card'))
       .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
@@ -212,11 +212,12 @@ export struct FqLegadoSourceEditSheet {
         this.MultilineRow('请求头', this.editHeader, 'JSON 或每行 Key: Value', 78, (value: string): void => {
           this.editHeader = value;
         })
+        this.RowDivider()
         this.FieldRow('登录地址', this.editLoginUrl, '登录页地址（可空）', (value: string): void => {
           this.editLoginUrl = value;
         })
       }
-.width('100%')
+      .width('100%')
       .borderRadius(16)
       .backgroundColor($r('sys.color.comp_background_list_card'))
       .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
@@ -233,36 +234,36 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('搜索地址', this.editSearchUrl, 'searchUrl', (value: string): void => {
           this.editSearchUrl = value;
         })
-
+        this.RowDivider()
         this.FieldRow('列表', this.editSearchList, 'ruleSearch.bookList', (value: string): void => {
           this.editSearchList = value;
         })
-
+        this.RowDivider()
         this.FieldRow('书名', this.editSearchName, 'ruleSearch.name', (value: string): void => {
           this.editSearchName = value;
         })
-
+        this.RowDivider()
         this.FieldRow('作者', this.editSearchAuthor, 'ruleSearch.author', (value: string): void => {
           this.editSearchAuthor = value;
         })
-
+        this.RowDivider()
         this.FieldRow('详情页', this.editSearchBookUrl, 'ruleSearch.bookUrl', (value: string): void => {
           this.editSearchBookUrl = value;
         })
-
+        this.RowDivider()
         this.FieldRow('封面', this.editSearchCover, 'ruleSearch.coverUrl', (value: string): void => {
           this.editSearchCover = value;
         })
-
+        this.RowDivider()
         this.FieldRow('简介', this.editSearchIntro, 'ruleSearch.intro', (value: string): void => {
           this.editSearchIntro = value;
         })
-
+        this.RowDivider()
         this.FieldRow('最新章', this.editSearchLastChapter, 'ruleSearch.lastChapter', (value: string): void => {
           this.editSearchLastChapter = value;
         })
       }
-.width('100%')
+      .width('100%')
       .borderRadius(16)
       .backgroundColor($r('sys.color.comp_background_list_card'))
       .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
@@ -279,20 +280,20 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('封面', this.editInfoCover, 'ruleBookInfo.coverUrl', (value: string): void => {
           this.editInfoCover = value;
         })
-
+        this.RowDivider()
         this.FieldRow('简介', this.editInfoIntro, 'ruleBookInfo.intro', (value: string): void => {
           this.editInfoIntro = value;
         })
-
+        this.RowDivider()
         this.FieldRow('目录地址', this.editInfoTocUrl, 'ruleBookInfo.tocUrl', (value: string): void => {
           this.editInfoTocUrl = value;
         })
-
+        this.RowDivider()
         this.FieldRow('最新章', this.editInfoLastChapter, 'ruleBookInfo.lastChapter', (value: string): void => {
           this.editInfoLastChapter = value;
         })
       }
-.width('100%')
+      .width('100%')
       .borderRadius(16)
       .backgroundColor($r('sys.color.comp_background_list_card'))
       .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
@@ -309,16 +310,16 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('列表', this.editTocList, 'ruleToc.chapterList', (value: string): void => {
           this.editTocList = value;
         })
-
+        this.RowDivider()
         this.FieldRow('章节名', this.editTocName, 'ruleToc.chapterName', (value: string): void => {
           this.editTocName = value;
         })
-
+        this.RowDivider()
         this.FieldRow('章节地址', this.editTocUrl, 'ruleToc.chapterUrl', (value: string): void => {
           this.editTocUrl = value;
         })
       }
-.width('100%')
+      .width('100%')
       .borderRadius(16)
       .backgroundColor($r('sys.color.comp_background_list_card'))
       .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
@@ -335,11 +336,12 @@ export struct FqLegadoSourceEditSheet {
         this.MultilineRow('正文', this.editContent, 'ruleContent.content', 96, (value: string): void => {
           this.editContent = value;
         })
+        this.RowDivider()
         this.FieldRow('下一页', this.editContentNext, 'ruleContent.nextContentUrl', (value: string): void => {
           this.editContentNext = value;
         })
       }
-.width('100%')
+      .width('100%')
       .borderRadius(16)
       .backgroundColor($r('sys.color.comp_background_list_card'))
       .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
@@ -365,42 +367,53 @@ export struct FqLegadoSourceEditSheet {
     .padding({ left: 4 })
   }
 
-  /** 单行输入（左侧标签 + 透明输入框）。 */
+  /** 行内分割线（对齐 WebDAV 备份配置卡：0.6 细线，左右 14）。 */
+  @Builder
+  private RowDivider() {
+    Divider()
+      .strokeWidth(0.6)
+      .color($r('sys.color.comp_divider'))
+      .margin({ left: 14, right: 14 })
+  }
+
+  /** 单行输入（WebDAV 配置行同款：标签 80 + 输入框，行高 56）。 */
   @Builder
   private FieldRow(label: string, value: string, hint: string, onChange: (value: string) => void) {
-    Row({ space: 8 }) {
+    Row({ space: 12 }) {
       Text(label)
-        .fontSize(13.5)
+        .fontSize(14)
         .fontColor($r('sys.color.font_primary'))
-        .width(76)
+        .width(80)
       TextInput({ text: value, placeholder: hint })
         .layoutWeight(1)
-        .height(40)
-        .fontSize(13)
+        .fontSize(14)
         .fontColor($r('sys.color.font_primary'))
         .placeholderColor($r('sys.color.font_tertiary'))
+        .backgroundColor($r('sys.color.comp_background_tertiary'))
+        .borderRadius(10)
         .onChange((input: string): void => {
           onChange(input);
         })
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 2, bottom: 2 })
+    .height(56)
+    .padding({ left: 14, right: 14 })
     .alignItems(VerticalAlign.Center)
   }
 
-  /** 多行输入（标签在上，文本域在下）。 */
+  /** 多行输入（标签在上，文本域在下；文本域圆角与单行输入一致）。 */
   @Builder
   private MultilineRow(label: string, value: string, hint: string, areaHeight: number,
     onChange: (value: string) => void) {
     Column({ space: 6 }) {
       Text(label)
-        .fontSize(13.5)
+        .fontSize(14)
         .fontColor($r('sys.color.font_primary'))
         .width('100%')
       TextArea({ text: value, placeholder: hint })
         .width('100%')
         .height(areaHeight)
-        .fontSize(12.5)
+        .fontSize(13)
         .fontColor($r('sys.color.font_primary'))
         .placeholderColor($r('sys.color.font_tertiary'))
         .backgroundColor($r('sys.color.comp_background_tertiary'))
@@ -410,34 +423,35 @@ export struct FqLegadoSourceEditSheet {
     .padding({ left: 14, right: 14, top: 10, bottom: 10 })
   }
 
-  /** 只读行（书源地址）。 */
+  /** 只读行（书源地址，行高与输入行一致）。 */
   @Builder
   private ReadonlyRow(label: string, value: string) {
-    Row({ space: 8 }) {
+    Row({ space: 12 }) {
       Text(label)
-        .fontSize(13.5)
+        .fontSize(14)
         .fontColor($r('sys.color.font_primary'))
-        .width(76)
+        .width(80)
       Text(value.length > 0 ? value : '（未填写）')
         .layoutWeight(1)
-        .fontSize(12.5)
+        .fontSize(13)
         .fontColor($r('sys.color.font_tertiary'))
         .maxLines(2)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .height(56)
+    .padding({ left: 14, right: 14 })
     .alignItems(VerticalAlign.Center)
   }
 
   /** 书源类型选择（文本/音频/漫画/视频，分段胶囊）。 */
   @Builder
   private TypeRow() {
-    Row({ space: 8 }) {
+    Row({ space: 12 }) {
       Text('类型')
-        .fontSize(13.5)
+        .fontSize(14)
         .fontColor($r('sys.color.font_primary'))
-        .width(76)
+        .width(80)
       Row({ space: 6 }) {
         ForEach(FQ_EDIT_TYPE_LABELS, (label: string, index: number) => {
           Text(label)
@@ -456,7 +470,8 @@ export struct FqLegadoSourceEditSheet {
       .layoutWeight(1)
     }
     .width('100%')
-    .padding({ left: 14, right: 14, top: 10, bottom: 10 })
+    .height(56)
+    .padding({ left: 14, right: 14 })
     .alignItems(VerticalAlign.Center)
   }
 

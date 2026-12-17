@@ -31,14 +31,18 @@ export struct FqBatchBar {
   @Param countText: string = '';
   /** 操作按钮（顺序即渲染顺序）。 */
   @Param actions: FqBatchBarAction[] = [];
-  @Param heightValue: Length = 116
+  /** 模糊层高度覆盖（0 = 按按钮行数自动计算，含底部安全区高度）。 */
+  @Param heightValue: number = 0;
+  /** 单排按钮上限：按钮文案较短时调大（如 6 个短按钮可单排）；超出上限仍按每排 3 个换行。 */
+  @Param maxPerRow: number = 4;
   /** 取消回调。 */
   @Param onCancel: () => void = (): void => {
   };
 
-  /** 每排按钮数：≤4 单排均分，>4 每排 3 个换行。 */
+  /** 每排按钮数：≤maxPerRow 单排均分，超出上限每排 3 个换行。 */
   private perRow(): number {
-    return this.actions.length <= 4 ? Math.max(this.actions.length, 1) : 3;
+    const limit: number = this.maxPerRow > 0 ? this.maxPerRow : 4;
+    return this.actions.length <= limit ? Math.max(this.actions.length, 1) : 3;
   }
 
   /** 按每排数量切分按钮行。 */
@@ -56,9 +60,19 @@ export struct FqBatchBar {
       ? 16 : appState.bottomRect;
   }
 
+  /** 底栏整体高度（顶边距 14 + 头部 20 + 间距 10 + 按钮行 + 行距 + 底部避让余量）。 */
+  private barHeight(): number {
+    const per: number = this.perRow();
+    const rowCount: number = Math.max(Math.ceil(this.actions.length / per), 1);
+    const rows: number = rowCount * 36 + (rowCount - 1) * 10;
+    return 14 + 20 + 10 + rows + this.bottomInset() + 6;
+  }
+
   build() {
-    Stack() {
-      CommonBlur({ heightValue: this.heightValue })
+    Stack({ alignContent: Alignment.Bottom }) {
+      // 模糊层覆盖整条底栏：高度按按钮行数 + 底部安全区自动计算，
+      // 避免默认固定高度小于底栏时安全区（手势条区域）露底色
+      CommonBlur({ heightValue: this.heightValue > 0 ? this.heightValue : this.barHeight() })
 
       Column({ space: 10 }) {
         Row() {
@@ -81,8 +95,11 @@ export struct FqBatchBar {
               Button(action.label)
                 .layoutWeight(1)
                 .height(36)
-                .fontSize(13)
-                .padding({ left: 4, right: 4 })
+                .fontSize(this.perRow() >= 6 ? 11 : (this.perRow() > 4 ? 12 : 13))
+                .padding({
+                  left: this.perRow() >= 6 ? 1 : (this.perRow() > 4 ? 2 : 4),
+                  right: this.perRow() >= 6 ? 1 : (this.perRow() > 4 ? 2 : 4)
+                })
                 .fontWeight(FontWeight.Medium)
                 .borderRadius(10)
                 .backgroundColor($r('sys.color.comp_background_secondary'))
@@ -109,6 +126,8 @@ export struct FqBatchBar {
     }
     .width('100%')
     .layoutGravity(LocalizedAlignment.BOTTOM_END)
+    // 底栏延伸绘制到系统底部安全区（模糊层随之下探到手势条区域）
+    .expandSafeArea([SafeAreaType.SYSTEM], [SafeAreaEdge.BOTTOM])
     .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
       .animation({ duration: 300, curve: Curve.EaseOut }))
   }

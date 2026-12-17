@@ -68,8 +68,8 @@ const FQ_LEGADO_INDEXER_MIN_ROWS: number = 30;
 /** 首字索引条块数上限（itemSize 24，18 块 432vp，常规屏高放得下）。 */
 const FQ_LEGADO_INDEXER_MAX_BLOCKS: number = 18;
 /** 批量模式底部操作栏高度（contentEndOffset 避让增量）。 */
-/** 批量底栏高度（公共 FqBatchBar：六按钮两排，含避让余量）。 */
-const FQ_LEGADO_BATCH_BAR_HEIGHT: number = 180;
+/** 批量底栏高度（公共 FqBatchBar：六按钮单排，含底部安全区与余量）。 */
+const FQ_LEGADO_BATCH_BAR_HEIGHT: number = 140;
 
 /** 书源行排序键：名称（空回退地址）小写归一，保证同首字相邻。 */
 function fqLegadoSortKey(entry: FqLegadoSourceEntry): string {
@@ -382,6 +382,8 @@ export struct LegadoSourcesPage {
           FqBatchBar({
             countText: `已选 ${this.selectedUrls.length} 项`,
             actions: this.batchBarActions(),
+            // 六个短按钮单排展示（文案短，避免换行占高度）
+            maxPerRow: 7,
             onCancel: (): void => {
               this.exitBatchMode();
             },
@@ -844,7 +846,7 @@ export struct LegadoSourcesPage {
     this.listSource.setItems(this.displayed);
   }
 
-  /** 批量操作按钮（公共 FqBatchBar：六操作自动两排显示）。 */
+  /** 批量操作按钮（公共 FqBatchBar：七个短按钮单排显示；「全不选」为短文案适配）。 */
   private batchBarActions(): FqBatchBarAction[] {
     return [
       new FqBatchBarAction('selectAll', this.allSourcesSelected() ? '取消全选' : '全选', false,
@@ -858,6 +860,10 @@ export struct LegadoSourcesPage {
       new FqBatchBarAction('export', '导出', false,
         (): void => {
           this.batchExportSelected();
+        }),
+      new FqBatchBarAction('share', '分享', false,
+        (): void => {
+          this.batchShareSelected();
         }),
       new FqBatchBarAction('enable', '启用', false,
         (): void => {
@@ -932,12 +938,8 @@ export struct LegadoSourcesPage {
   }
 
   /** 批量导出勾选的书源（Legado 书源数组 JSON，Download/<包名>/书源/）。 */
-  private async batchExportSelected(): Promise<void> {
-    if (this.selectedUrls.length === 0) {
-      this.getUIContext().getPromptAction()
-        .showToast({ message: '请先勾选要导出的书源', duration: 1500 });
-      return;
-    }
+  /** 勾选书源的导出 JSON 文本（无有效条目返回空串，与全部导出同格式）。 */
+  private selectedSourcesText(): string {
     const byUrl: Map<string, FqLegadoSourceEntry> = new Map<string, FqLegadoSourceEntry>();
     for (const entry of this.sources) {
       byUrl.set(entry.sourceUrl, entry);
@@ -949,22 +951,59 @@ export struct LegadoSourcesPage {
         jsons.push(entry.sourceJson);
       }
     }
-    if (jsons.length === 0) {
+    return jsons.length > 0 ? `[${jsons.join(',\n')}]` : '';
+  }
+
+  private async batchExportSelected(): Promise<void> {
+    if (this.selectedUrls.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要导出的书源', duration: 1500 });
+      return;
+    }
+    const text: string = this.selectedSourcesText();
+    if (text.length === 0) {
       this.getUIContext().getPromptAction()
         .showToast({ message: '所选书源已失效，请刷新后重试', duration: 1500 });
       return;
     }
-    const text: string = `[${jsons.join(',\n')}]`;
     try {
       await fqExportTextFileSubdir(getContext(this), '书源',
         `fqhouse-legado-sources-${Date.now()}.json`, text);
       this.getUIContext().getPromptAction().showToast({
-        message: `已导出 ${jsons.length} 个书源`,
+        message: `已导出 ${this.selectedUrls.length} 个书源`,
         duration: 1500,
       });
     } catch (error) {
       this.getUIContext().getPromptAction()
         .showToast({ message: '导出失败，请重试', duration: 2000 });
+    }
+  }
+
+  /** 批量分享勾选的书源：导出 JSON 到书源文件夹后拉起系统分享面板。 */
+  private async batchShareSelected(): Promise<void> {
+    if (this.selectedUrls.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要分享的书源', duration: 1500 });
+      return;
+    }
+    const text: string = this.selectedSourcesText();
+    if (text.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '所选书源已失效，请刷新后重试', duration: 1500 });
+      return;
+    }
+    try {
+      const path: string = await fqExportTextFileSubdir(getContext(this), '书源',
+        `fqhouse-legado-sources-${Date.now()}.json`, text);
+      const ok: boolean = FqShareKit.shareExportFile(path,
+        `Legado 书源·${this.selectedUrls.length} 个.json`, '番茄之家·Legado 书源');
+      if (!ok) {
+        this.getUIContext().getPromptAction()
+          .showToast({ message: '分享失败，请重试', duration: 2000 });
+      }
+    } catch (error) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '分享失败，请重试', duration: 2000 });
     }
   }
 
