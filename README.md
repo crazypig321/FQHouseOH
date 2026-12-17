@@ -85,7 +85,7 @@
 
 ### 开源协议
 
-- **`fq_legado` 引擎**：MIT License，Copyright (c) 2026 adc，基于 `hadc188/reader`（MIT License）；完整许可见 [`crates/fq_legado/LICENSE`](./crates/fq_legado/LICENSE)，应用内「关于 → 开源与条款 → Legado 书源开源声明」同步展示
+- **`fq_legado` 引擎**：MIT License，Copyright (c) 2026 adc，基于 `hadc188/reader`（MIT License）；完整许可声明见 [`THIRD_PARTY_LICENSES.md`](./THIRD_PARTY_LICENSES.md)（引擎源码位于私有子模块 `crates/fq_legado`），应用内「关于 → 开源与条款 → Legado 书源开源声明」同步展示
 - **本项目主体**：GNU General Public License v3.0（GPL-3.0）
 - **书源内容**：书源 JSON 的版权与使用条款归各书源作者及相关站点所有，使用须遵守来源站点条款与当地法律法规
 
