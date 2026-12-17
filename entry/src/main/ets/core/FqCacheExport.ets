@@ -284,6 +284,39 @@ export async function fqEnsureDownloadSubdir(context: common.Context, subdir: st
  * 通用文本导出：直接写入 Download/<包名>/<fileName>（复用缓存导出目录体系），
  * 返回文件路径。供日志页导出 TXT 使用。
  */
+/**
+ * 子目录文本导出：写入 Download/<包名>/<subdir>/<fileName>（如「书源」文件夹），
+ * 复用下载目录体系（DOWNLOAD 模式重建/持久化授权），返回文件路径。
+ */
+export async function fqExportTextFileSubdir(context: common.Context, subdir: string,
+  fileName: string, text: string): Promise<string> {
+  const root: string = await ensureExportRoot(context);
+  const dir: string = `${root}/${fqSanitizeName(subdir, 'exports')}`;
+  if (!probeWritable(dir)) {
+    throw new Error('创建导出目录失败，请重试');
+  }
+  const path: string = `${dir}/${fqSanitizeName(fileName, 'export.txt')}`;
+  let file: fs.File | null = null;
+  try {
+    file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+    fs.writeSync(file.fd, text);
+    fs.closeSync(file);
+    hilog.info(0x0001, TAG, `export text(subdir) ok: ${path} bytes=${text.length}`);
+    return path;
+  } catch (error) {
+    const err = error as BusinessError;
+    hilog.error(0x0001, TAG, `export text(subdir) failed: ${path} code=${err.code} msg=${err.message}`);
+    if (file !== null) {
+      try {
+        fs.closeSync(file);
+      } catch (closeError) {
+        // 忽略
+      }
+    }
+    throw new Error('导出失败，请重试');
+  }
+}
+
 export async function fqExportTextFile(context: common.Context, fileName: string,
   text: string): Promise<string> {
   const root: string = await ensureExportRoot(context);

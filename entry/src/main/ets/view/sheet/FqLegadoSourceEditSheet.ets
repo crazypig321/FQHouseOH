@@ -182,15 +182,15 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('名称', this.editName, '书源名称', (value: string): void => {
           this.editName = value;
         })
-        this.RowDivider()
+
         this.FieldRow('分组', this.editGroup, '多个分组用英文逗号分隔', (value: string): void => {
           this.editGroup = value;
         })
-        this.RowDivider()
+
         this.TypeRow()
-        this.RowDivider()
+
         this.ReadonlyRow('地址', this.sourceUrlText)
-        this.RowDivider()
+
         this.FieldRow('评论', this.editComment, '书源备注（可空）', (value: string): void => {
           this.editComment = value;
         })
@@ -212,7 +212,6 @@ export struct FqLegadoSourceEditSheet {
         this.MultilineRow('请求头', this.editHeader, 'JSON 或每行 Key: Value', 78, (value: string): void => {
           this.editHeader = value;
         })
-        this.RowDivider()
         this.FieldRow('登录地址', this.editLoginUrl, '登录页地址（可空）', (value: string): void => {
           this.editLoginUrl = value;
         })
@@ -234,31 +233,31 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('搜索地址', this.editSearchUrl, 'searchUrl', (value: string): void => {
           this.editSearchUrl = value;
         })
-        this.RowDivider()
+
         this.FieldRow('列表', this.editSearchList, 'ruleSearch.bookList', (value: string): void => {
           this.editSearchList = value;
         })
-        this.RowDivider()
+
         this.FieldRow('书名', this.editSearchName, 'ruleSearch.name', (value: string): void => {
           this.editSearchName = value;
         })
-        this.RowDivider()
+
         this.FieldRow('作者', this.editSearchAuthor, 'ruleSearch.author', (value: string): void => {
           this.editSearchAuthor = value;
         })
-        this.RowDivider()
+
         this.FieldRow('详情页', this.editSearchBookUrl, 'ruleSearch.bookUrl', (value: string): void => {
           this.editSearchBookUrl = value;
         })
-        this.RowDivider()
+
         this.FieldRow('封面', this.editSearchCover, 'ruleSearch.coverUrl', (value: string): void => {
           this.editSearchCover = value;
         })
-        this.RowDivider()
+
         this.FieldRow('简介', this.editSearchIntro, 'ruleSearch.intro', (value: string): void => {
           this.editSearchIntro = value;
         })
-        this.RowDivider()
+
         this.FieldRow('最新章', this.editSearchLastChapter, 'ruleSearch.lastChapter', (value: string): void => {
           this.editSearchLastChapter = value;
         })
@@ -280,15 +279,15 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('封面', this.editInfoCover, 'ruleBookInfo.coverUrl', (value: string): void => {
           this.editInfoCover = value;
         })
-        this.RowDivider()
+
         this.FieldRow('简介', this.editInfoIntro, 'ruleBookInfo.intro', (value: string): void => {
           this.editInfoIntro = value;
         })
-        this.RowDivider()
+
         this.FieldRow('目录地址', this.editInfoTocUrl, 'ruleBookInfo.tocUrl', (value: string): void => {
           this.editInfoTocUrl = value;
         })
-        this.RowDivider()
+
         this.FieldRow('最新章', this.editInfoLastChapter, 'ruleBookInfo.lastChapter', (value: string): void => {
           this.editInfoLastChapter = value;
         })
@@ -310,11 +309,11 @@ export struct FqLegadoSourceEditSheet {
         this.FieldRow('列表', this.editTocList, 'ruleToc.chapterList', (value: string): void => {
           this.editTocList = value;
         })
-        this.RowDivider()
+
         this.FieldRow('章节名', this.editTocName, 'ruleToc.chapterName', (value: string): void => {
           this.editTocName = value;
         })
-        this.RowDivider()
+
         this.FieldRow('章节地址', this.editTocUrl, 'ruleToc.chapterUrl', (value: string): void => {
           this.editTocUrl = value;
         })
@@ -336,7 +335,6 @@ export struct FqLegadoSourceEditSheet {
         this.MultilineRow('正文', this.editContent, 'ruleContent.content', 96, (value: string): void => {
           this.editContent = value;
         })
-        this.RowDivider()
         this.FieldRow('下一页', this.editContentNext, 'ruleContent.nextContentUrl', (value: string): void => {
           this.editContentNext = value;
         })
@@ -367,15 +365,6 @@ export struct FqLegadoSourceEditSheet {
     .padding({ left: 4 })
   }
 
-  /** 行内分割线（与设置页行一致）。 */
-  @Builder
-  private RowDivider() {
-    Divider()
-      .strokeWidth(0.5)
-      .color($r('sys.color.comp_divider'))
-      .margin({ left: 14, right: 14 })
-  }
-
   /** 单行输入（左侧标签 + 透明输入框）。 */
   @Builder
   private FieldRow(label: string, value: string, hint: string, onChange: (value: string) => void) {
@@ -386,18 +375,16 @@ export struct FqLegadoSourceEditSheet {
         .width(76)
       TextInput({ text: value, placeholder: hint })
         .layoutWeight(1)
-        .height(44)
+        .height(40)
         .fontSize(13)
         .fontColor($r('sys.color.font_primary'))
         .placeholderColor($r('sys.color.font_tertiary'))
-        .backgroundColor(Color.Transparent)
-        .padding({ left: 0, right: 0 })
         .onChange((input: string): void => {
           onChange(input);
         })
     }
     .width('100%')
-    .padding({ left: 14, right: 14 })
+    .padding({ left: 14, right: 14, top: 2, bottom: 2 })
     .alignItems(VerticalAlign.Center)
   }
 

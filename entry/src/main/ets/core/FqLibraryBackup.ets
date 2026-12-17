@@ -797,11 +797,16 @@ export class FqLibraryBackupRestoreResult {
   readonly playbackApplied: boolean;
   /** 书架分组段是否已随恢复应用（旧备份无分组段时为 false）。 */
   readonly groupsApplied: boolean;
+  /** Legado 书源新增条数（旧备份无书源段/全部已存在时为 0）。 */
+  readonly legadoSourcesAdded: number;
+  /** Legado 书源书收藏新增条数（旧备份无此段/全部已存在时为 0）。 */
+  readonly legadoShelfAdded: number;
 
   constructor(shelfAdded: number, browseAdded: number, listenAdded: number,
     readerAdded: number, episodesAdded: number, progressAdded: number,
     settingsApplied: boolean, playbackApplied: boolean = false,
-    groupsApplied: boolean = false) {
+    groupsApplied: boolean = false, legadoSourcesAdded: number = 0,
+    legadoShelfAdded: number = 0) {
     this.shelfAdded = shelfAdded;
     this.browseAdded = browseAdded;
     this.listenAdded = listenAdded;
@@ -811,6 +816,8 @@ export class FqLibraryBackupRestoreResult {
     this.settingsApplied = settingsApplied;
     this.playbackApplied = playbackApplied;
     this.groupsApplied = groupsApplied;
+    this.legadoSourcesAdded = legadoSourcesAdded;
+    this.legadoShelfAdded = legadoShelfAdded;
   }
 }
 
@@ -2280,15 +2287,17 @@ export class FqLibraryBackup {
     }
     // Legado 书源段（旧备份无此段跳过）：按 bookSourceUrl 合并
     // （已存在的覆盖更新，新书源追加；达上限静默停止）。
+    let legadoSourcesAdded: number = 0;
     if (data.legadoSources !== null && data.legadoSources.length > 0) {
       const records: Record<string, Object>[] = [];
       for (const entry of data.legadoSources) {
         records.push(entry.toRecord());
       }
-      fqLegadoSources().importRecords(records);
+      legadoSourcesAdded = fqLegadoSources().importRecords(records);
     }
     // Legado 书源书收藏段（旧备份无此段跳过）：按 id 合并，只补本机缺失的
     // （本机已有记录不覆盖，保持合并语义）。
+    let legadoShelfAdded: number = 0;
     if (data.legadoShelf !== null && data.legadoShelf.length > 0) {
       const records: Record<string, Object>[] = [];
       for (const record of data.legadoShelf) {
@@ -2296,7 +2305,7 @@ export class FqLibraryBackup {
           records.push(record.toRecord());
         }
       }
-      fqLegadoShelf().importRecords(records);
+      legadoShelfAdded = fqLegadoShelf().importRecords(records);
     }
     let settingsApplied: boolean = false;
     let playbackApplied: boolean = false;
@@ -2485,7 +2494,8 @@ export class FqLibraryBackup {
       settingsApplied = true;
     }
     return new FqLibraryBackupRestoreResult(shelfAdded, browseAdded, listenAdded,
-      readerAdded, episodesAdded, progressAdded, settingsApplied, playbackApplied, groupsApplied);
+      readerAdded, episodesAdded, progressAdded, settingsApplied, playbackApplied, groupsApplied,
+      legadoSourcesAdded, legadoShelfAdded);
   }
 
   /** 当前应用版本号（备份元信息；获取失败返回空串）。 */

@@ -384,10 +384,10 @@ export struct WebdavPage {
         summary += '\n分角色朗读方案已同步（同配置覆盖，选中方案随播放设置恢复）。';
       }
       if (data.legadoSources !== null && data.legadoSources.length > 0) {
-        summary += '\nLegado 书源已同步（相同书源覆盖更新，新书源追加）。';
+        summary += `\nLegado 书源已同步（新增 ${restoreResult.legadoSourcesAdded} 个，相同书源覆盖更新）。`;
       }
       if (data.legadoShelf !== null && data.legadoShelf.length > 0) {
-        summary += '\n书源书收藏已同步（只补缺失，本机已有收藏保持不变）。';
+        summary += `\n书源书收藏已同步（新增 ${restoreResult.legadoShelfAdded} 条，本机已有收藏保持不变）。`;
       }
       this.message = summary;
     } catch (error) {

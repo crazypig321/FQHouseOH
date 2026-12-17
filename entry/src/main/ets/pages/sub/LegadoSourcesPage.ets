@@ -38,7 +38,7 @@ import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqCacheEmptyView } from '../../view/FqCacheCommon';
 import { CommonSearch } from '../../view/CommonCom';
 import { FqBatchBar, FqBatchBarAction } from '../../view/FqBatchBar';
-import { fqExportTextFile } from '../../core/FqCacheExport';
+import { fqExportTextFileSubdir } from '../../core/FqCacheExport';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { appState } from '../../entryability/AppState';
@@ -930,7 +930,7 @@ export struct LegadoSourcesPage {
     });
   }
 
-  /** 批量导出勾选的书源（Legado 书源数组 JSON，Download/<包名>/）。 */
+  /** 批量导出勾选的书源（Legado 书源数组 JSON，Download/<包名>/书源/）。 */
   private async batchExportSelected(): Promise<void> {
     if (this.selectedUrls.length === 0) {
       this.getUIContext().getPromptAction()
@@ -955,7 +955,7 @@ export struct LegadoSourcesPage {
     }
     const text: string = `[${jsons.join(',\n')}]`;
     try {
-      await fqExportTextFile(getContext(this),
+      await fqExportTextFileSubdir(getContext(this), '书源',
         `fqhouse-legado-sources-${Date.now()}.json`, text);
       this.getUIContext().getPromptAction().showToast({
         message: `已导出 ${jsons.length} 个书源`,

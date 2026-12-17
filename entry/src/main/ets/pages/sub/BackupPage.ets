@@ -265,7 +265,9 @@ export struct BackupPage {
       let summary: string = `备份已保存到 ${FQ_BACKUP_DIR_TEXT}/${name}\n` +
         `收录收藏 ${data.shelf.length} 条、浏览 ${data.browse.length} 条、收听 ${data.listen.length} 条、` +
         `阅读进度 ${data.reader.length} 本、书签 ${data.bookmarks !== null ? data.bookmarks.length : 0} 条、已看剧集 ${data.episodeCount()} 集` +
-        `${this.themeSummary(data)}。\n` +
+        `${this.themeSummary(data)}` +
+        `${data.legadoSources !== null && data.legadoSources.length > 0
+          ? `、Legado 书源 ${data.legadoSources.length} 个` : ''}。\n` +
         '将文件传到新设备，在本页选择导入即可。';
       if (data.excludedLocalRecords > 0) {
         summary += `\n已排除 ${data.excludedLocalRecords} 条本地书籍相关记录。`;
@@ -350,10 +352,10 @@ export struct BackupPage {
         summary += '\n分角色朗读方案已同步（同配置覆盖，选中方案随播放设置恢复）。';
       }
       if (data.legadoSources !== null && data.legadoSources.length > 0) {
-        summary += '\nLegado 书源已同步（相同书源覆盖更新，新书源追加）。';
+        summary += `\nLegado 书源已同步（新增 ${result.legadoSourcesAdded} 个，相同书源覆盖更新）。`;
       }
       if (data.legadoShelf !== null && data.legadoShelf.length > 0) {
-        summary += '\n书源书收藏已同步（只补缺失，本机已有收藏保持不变）。';
+        summary += `\n书源书收藏已同步（新增 ${result.legadoShelfAdded} 条，本机已有收藏保持不变）。`;
       }
       if (data.bookmarks !== null) {
         summary += '\n阅读书签已同步（已有书签保持不变）。';
