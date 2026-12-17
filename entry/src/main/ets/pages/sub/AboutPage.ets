@@ -33,12 +33,29 @@ const FQ_REPO_URL: string = 'https://github.com/crazypig321/FQHouseOH.git';
 const FQ_ORIG_REPO_URL: string = 'https://github.com/ch6vip/fqapp';
 const FQ_AUTHOR_URL: string = 'https://github.com/crazypig321';
 const FQ_GPL_URL: string = 'https://www.gnu.org/licenses/gpl-3.0.html';
+/** MIT 协议文本地址（Legado 书源引擎声明用）。 */
+const FQ_MIT_URL: string = 'https://opensource.org/license/mit';
+
+/** Legado 书源开源声明（引擎移植自 MIT 参考实现；书源内容由用户自行导入）。 */
+const FQ_LEGADO_LICENSE_PARAGRAPHS: string[] = [
+  '本应用的 Legado 书源功能（书源导入与管理、聚合搜索、发现页、书籍详情、目录与正文解析、换源等）由本地书源引擎实现；该引擎移植自 MIT 许可的开源项目 hadc188/reader（Legado 书源规则引擎的开源参考实现）。',
+  '书源 JSON 的格式、规则语法与字段约定遵循开源阅读 Legado（gedoor/legado）项目。本应用仅提供书源解析能力，不内置、不提供、不托管任何书源内容或作品。',
+  '书源内容均由用户自行导入，书源 JSON 的版权与使用条款归各书源作者及相关站点所有；使用书源获取内容时请遵守来源站点的使用条款与所在地法律法规。',
+  '—— MIT License ——',
+  'Copyright (c) 2026 adc',
+  'Based on hadc188/reader (MIT License).',
+  'Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:',
+  'The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.',
+  'THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.',
+];
 
 /** 关于页半模态种类（单 bindSheet 内切换内容，规避同节点多 bindSheet 互斥闪关）。 */
 class FqAboutSheetKind {
   public static readonly none: string = '';
   public static readonly changelog: string = 'changelog';
   public static readonly license: string = 'license';
+  /** Legado 书源开源声明（MIT）。 */
+  public static readonly legadoLicense: string = 'legadoLicense';
   public static readonly disclaimer: string = 'disclaimer';
   public static readonly libraries: string = 'libraries';
   public static readonly support: string = 'support';
@@ -262,6 +279,10 @@ export struct AboutPage {
         (): void => {
           this.openSheet(FqAboutSheetKind.license);
         }),
+      new FqAboutItem($r('sys.symbol.book_pages'), '#FF0EA5E9', 'Legado 书源开源声明', 'MIT 许可与来源说明', '', true,
+        (): void => {
+          this.openSheet(FqAboutSheetKind.legadoLicense);
+        }),
       new FqAboutItem($r('sys.symbol.hand_raised_hexagon'), '#FFF43F5E', '免责声明', '使用前请仔细阅读', '', true,
         (): void => {
           this.openSheet(FqAboutSheetKind.disclaimer);
@@ -445,6 +466,8 @@ export struct AboutPage {
       this.ChangelogSheetBuilder()
     } else if (this.activeSheet === FqAboutSheetKind.license) {
       this.LicenseSheetBuilder()
+    } else if (this.activeSheet === FqAboutSheetKind.legadoLicense) {
+      this.LegadoLicenseSheetBuilder()
     } else if (this.activeSheet === FqAboutSheetKind.disclaimer) {
       this.DisclaimerSheetBuilder()
     } else if (this.activeSheet === FqAboutSheetKind.libraries) {
@@ -505,6 +528,45 @@ export struct AboutPage {
       .width('100%')
       .height('100%')
       .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+    }
+  }
+
+  /** Legado 书源开源声明 sheet：引擎移植来源（MIT）+ 书源内容免责 + 完整 MIT 声明。 */
+  @Builder
+  private LegadoLicenseSheetBuilder() {
+    CommonSheet({
+      sheetTitle: 'Legado 书源开源声明',
+      showClose: true,
+      closeClick: (): void => {
+        this.closeSheet();
+      },
+    }) {
+      List({ space: 12 }) {
+        ForEach(FQ_LEGADO_LICENSE_PARAGRAPHS, (paragraph: string) => {
+          ListItem() {
+            Text(paragraph)
+              .fontSize(13.5)
+              .fontColor($r('sys.color.font_secondary'))
+              .lineHeight(22)
+          }
+        }, (paragraph: string) => paragraph)
+        ListItem() {
+          Text(FQ_MIT_URL)
+            .fontSize(13)
+            .fontColor(appState.accentColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .onClick((): void => {
+              this.openExternal(FQ_MIT_URL);
+            })
+        }
+      }
+      .padding({ left: 20, right: 20 })
+      .width('100%')
+      .height('100%')
+      .scrollBar(BarState.Off)
+      .contentEndOffset(24)
       .edgeEffect(EdgeEffect.Spring)
     }
   }
