@@ -185,8 +185,23 @@ export class FqLegadoSourcesStore {
   }
 
   /** 启停书源；不存在返回 false。 */
-  public setEnabled(sourceUrl: string, enabled: boolean): boolean {
+  /** 可视化编辑保存：替换书源 JSON（名称/分组同步派生；地址不可改，避免级联数据脱钩）。 */
+  public updateJson(sourceUrl: string, sourceJson: string): boolean {
     this.ensureLoaded();
+    const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(sourceUrl.trim());
+    const rec: Record<string, Object> | null = fqParseObject(sourceJson);
+    if (entry === undefined || rec === null) {
+      return false;
+    }
+    entry.sourceJson = sourceJson;
+    entry.name = fqStr(rec, 'bookSourceName');
+    entry.group = fqStr(rec, 'bookSourceGroup');
+    this.save();
+    fqStoreBus.legadoSourceVersion++;
+    return true;
+  }
+
+  public setEnabled(sourceUrl: string, enabled: boolean): boolean {    this.ensureLoaded();
     const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(sourceUrl.trim());
     if (entry === undefined || entry.enabled === enabled) {
       return false;

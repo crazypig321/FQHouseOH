@@ -45,6 +45,7 @@ import { fqComicDownloader } from '../core/FqComicDownloader';
 import { FqWebDavConfigStore } from '../core/FqWebDavConfigStore';
 import { FqWebDav } from '../core/FqWebDav';
 import { FqLegadoSourcesStore } from '../core/FqLegadoSources';
+import { FqLegadoLogin } from '../core/FqLegadoLogin';
 import { fqLegadoShelf } from '../core/FqLegadoShelf';
 import { appState } from './AppState';
 import { themeUtils } from '../utils/ThemeUtils';
@@ -92,6 +93,7 @@ export default class EntryAbility extends UIAbility {
     FqSmartReach.setup();
     // 章节缓存/剧集缓存（阅读即缓存 + 离线播放）初始化
     FqChapterCacheStore.init(this.context);
+    FqLegadoLogin.init(this.context);
     FqDramaCacheStore.init(this.context);
     fqDramaDownloader.init(this.context);
     // 听书音频缓存（离线播放 + 缓存下载）初始化

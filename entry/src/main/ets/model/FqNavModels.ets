@@ -113,6 +113,16 @@ export const ROUTE_LEGADO_SOURCES: string = 'legadoSources';
 /** 发现页路由（书源管理页点击书源、「发现页签」未开启时路由直达发现页）。 */
 export const ROUTE_LEGADO_EXPLORE: string = 'legadoExplore';
 
+/** 书源登录页（长按书源「登录」：应用内 WebView 打开 loginUrl，完成抓 Cookie）。 */
+export const ROUTE_LEGADO_LOGIN: string = 'legadoLogin';
+
+/** 书源登录页参数（进入时写入，登录页消费后复位）。 */
+export class LegadoLoginParams {
+  static sourceUrl: string = '';
+  static sourceName: string = '';
+  static loginUrl: string = '';
+}
+
 /** 发现页跳转参数（书源管理页点击书源行预选该书源；发现页消费后复位）。 */
 export class LegadoExploreTabParams {
   static pendingSourceUrl: string = '';

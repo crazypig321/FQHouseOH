@@ -72,6 +72,15 @@ function fqBackupCheckId(id: string): string {
   return id;
 }
 
+/** 剧集标识校验：legado 书源章节 itemId 即章节地址（URL，含 / ? : 等字符），
+ *  不能套作品标识白名单，只限非空 + 长度（2026-12-14 修复 legado 已看/续播记录导致整份恢复被拒）。 */
+function fqBackupCheckEpisodeId(raw: Object | undefined): string {
+  if (typeof raw !== 'string' || raw.length === 0 || raw.length > FQ_BACKUP_MAX_TEXT) {
+    throw new Error('备份剧集标识无效');
+  }
+  return raw;
+}
+
 /** 作品类型白名单校验。 */
 function fqBackupCheckKind(kind: string): void {
   if (FQ_BACKUP_KINDS.indexOf(kind) < 0) {
@@ -1502,8 +1511,7 @@ export class FqLibraryBackup {
         if (typeof episodeValue !== 'string') {
           throw new Error('备份已看集记录无效');
         }
-        fqBackupCheckId(episodeValue);
-        episodes.push(episodeValue);
+        episodes.push(fqBackupCheckEpisodeId(episodeValue));
       }
       episodeTotal += episodes.length;
       if (episodeTotal > FQ_BACKUP_MAX_EPISODES) {
@@ -1516,7 +1524,7 @@ export class FqLibraryBackup {
         if (progressRec === null) {
           throw new Error('备份续播进度格式无效');
         }
-        progress = new FqWatchedProgress(fqBackupCheckId(fqStr(progressRec, 'episodeId')),
+        progress = new FqWatchedProgress(fqBackupCheckEpisodeId(progressRec['episodeId']),
           fqBackupCheckNumber(progressRec, 'position', 1e12),
           fqBackupCheckNumber(progressRec, 'duration', 1e12),
           fqBackupDecodePercent(progressRec));

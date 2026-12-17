@@ -5,7 +5,7 @@
  * - 全部 preferences KV：浏览 / 搜索 / 收听 / 观看记录、阅读统计、书架收藏（含布局偏好 / 更新基线 / 连载状态）、
  *   阅读进度与阅读设置、应用设置（深色模式 / 后台播放 / 代理下载）、首页缓存、剧集 / 听书 / 漫画缓存索引、
  *   本地书籍索引、阅读书签、WebDAV 配置、个性化推荐设备快照、TTS 引擎配置、分角色朗读方案、
- *   书源管理页排序/分组偏好与发现页浏览偏好（书源/分类/筛选/布局）；
+ *   书源管理页排序/分组偏好与发现页浏览偏好（书源/分类/筛选/布局）、书源登录 Cookie；
  * - 登录信息：红果收藏导入的账号会话（hongguo_import_session.json）、番茄书架导入的账号采集快照
  *   （fanqie_library_capture.json）与网页登录 Cookie（WebCookieManager 全清，对齐各导入页「退出登录」）；
  * - filesDir 下各数据目录：chapter_cache（章节缓存）、detail_cache（详情缓存）、home_feed_cache（首页流缓存）、
@@ -32,6 +32,7 @@ import preferences from '@ohos.data.preferences';
 import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqLlmModel } from './FqLlmModel';
+import { FqLegadoLogin } from './FqLegadoLogin';
 
 const FQ_DATA_CLEAN_TAG: string = 'FqDataCleaner';
 
@@ -61,6 +62,7 @@ const FQ_PREF_NAMES: string[] = [
   'fq_tts_engines',
   'fq_voice_casts',
   'fq_legado_prefs',
+  'fq_legado_login',
 ];
 
 /** filesDir 下需删除的数据目录名（新增数据目录时需同步维护）。 */
@@ -97,8 +99,9 @@ export class FqDataCleaner {
         hilog.error(0x0000, FQ_DATA_CLEAN_TAG, `clear pref ${name} failed: ${JSON.stringify(error)}`);
       }
     }
-    for (const dirName of FQ_DATA_DIR_NAMES) {
-      if (!FqDataCleaner.removeDir(`${context.filesDir}/${dirName}`)) {
+    // 登录 Cookie 内存缓存同步清空（prefs 已清，避免本次会话仍带旧登录态）
+    FqLegadoLogin.clearAllMemory();
+    for (const dirName of FQ_DATA_DIR_NAMES) {      if (!FqDataCleaner.removeDir(`${context.filesDir}/${dirName}`)) {
         ok = false;
       }
     }

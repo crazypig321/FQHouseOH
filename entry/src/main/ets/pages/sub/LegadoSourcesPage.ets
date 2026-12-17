@@ -28,6 +28,7 @@ import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { fqAsArray } from '../../core/FqJson';
+import { FqLegadoSourceEditSheet } from '../../view/sheet/FqLegadoSourceEditSheet';
 import { FqTitleBarThreeMenusOptions, LegadoExploreTabParams, ROUTE_LEGADO_EXPLORE } from '../../model/FqNavModels';
 import { EXPLORE_TAB_INDEX } from '../../model/FqTabsModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
@@ -222,6 +223,11 @@ export struct LegadoSourcesPage {
   @Local savedGroups: string[] = [];
   /** 「分组排序」半模态 sheet。 */
   @Local groupSortSheetVisible: boolean = false;
+  /** 「编辑书源」半模态 sheet（长按书源菜单）。 */
+  @Local editSheetVisible: boolean = false;
+  /** 编辑中的书源地址（保存定位用）与原始 JSON。 */
+  private editSourceUrl: string = '';
+  @Local editSourceJson: string = '';
 
   aboutToAppear(): void {
     // 排序偏好（书架页 fq_shelf_prefs 同款轻量 KV，页面级 UI 偏好不进备份链路）
@@ -362,6 +368,14 @@ export struct LegadoSourcesPage {
           FqSheetOptions((): void => {
             this.groupSortSheetVisible = false;
           }, 520))
+
+        // 「编辑书源」sheet（独立宿主：长按书源菜单进入，可视化编辑常用字段）
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet(this.editSheetVisible, this.EditSheetHost(), FqSheetOptions((): void => {
+            this.editSheetVisible = false;
+          }, 620))
 
         if (this.batchMode) {
           FqBatchBar({
@@ -1403,7 +1417,7 @@ export struct LegadoSourcesPage {
     return entry.enabled ? base : `${base}（已停用）`;
   }
 
-  /** 长按书源：启停 / 查看 JSON / 删除菜单。 */
+  /** 长按书源：启停 / 编辑书源 / 查看 JSON / 删除菜单（登录入口暂隐藏）。 */
   private openSourceMenu(entry: FqLegadoSourceEntry): void {
     const items: FqMenuItem[] = [];
     const toggleItem: FqMenuItem = new FqMenuItem();
@@ -1414,6 +1428,13 @@ export struct LegadoSourcesPage {
       this.toggleSource(entry);
     };
     items.push(toggleItem);
+    const editItem: FqMenuItem = new FqMenuItem();
+    editItem.label = '编辑书源';
+    editItem.icon = $r('sys.symbol.gearshape');
+    editItem.onAction = (): void => {
+      this.openEditSource(entry);
+    };
+    items.push(editItem);
     const jsonItem: FqMenuItem = new FqMenuItem();
     jsonItem.label = '查看 JSON';
     jsonItem.icon = $r('sys.symbol.doc_text');
@@ -1430,6 +1451,41 @@ export struct LegadoSourcesPage {
     items.push(deleteItem);
     FqMenu.open(this.getUIContext(), `legado_row_${entry.sourceUrl}`, items);
   }
+
+  /** 打开可视化编辑 sheet（长按书源菜单）。 */
+  private openEditSource(entry: FqLegadoSourceEntry): void {
+    this.editSourceUrl = entry.sourceUrl;
+    this.editSourceJson = entry.sourceJson;
+    this.editSheetVisible = true;
+  }
+
+  /** 编辑 sheet 内容（独立组件：view/sheet/FqLegadoSourceEditSheet）。 */
+  @Builder
+  private EditSheetHost() {
+    FqLegadoSourceEditSheet({
+      sourceJson: this.editSourceJson,
+      onSave: (json: string): void => {
+        this.saveEditedSource(json);
+      },
+      onCancel: (): void => {
+        this.editSheetVisible = false;
+      },
+    })
+  }
+
+  /** 保存编辑：回写书源 JSON（名称/分组同步），重建列表并提示。 */
+  private saveEditedSource(json: string): void {
+    const ok: boolean = fqLegadoSources().updateJson(this.editSourceUrl, json);
+    this.editSheetVisible = false;
+    if (ok) {
+      this.refresh();
+      this.getUIContext().getPromptAction().showToast({ message: '书源已保存', duration: 1500 });
+    } else {
+      this.getUIContext().getPromptAction().showToast({ message: '保存失败，书源 JSON 无效', duration: 1800 });
+    }
+  }
+
+  /** 长按菜单登录：已登录则退出，未登录进入应用内登录页。 */
 
   /** 启停书源。 */
   private toggleSource(entry: FqLegadoSourceEntry): void {

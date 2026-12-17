@@ -35,6 +35,7 @@ import {
   fqSubtitleUnavailable,
 } from './FqAudioParser';
 import { fqParseObject } from './FqJson';
+import { FqLegadoLogin } from './FqLegadoLogin';
 import { FqLog } from './FqLogStore';
 import { FqAppSettingsStore } from './FqAppSettingsStore';
 import { HgHealth } from './HgHealth';
@@ -642,7 +643,51 @@ export class FqBackend {
   /** legado 请求体拼接：sourceJson 由调用方保证为合法书源 JSON 原样嵌入，
    * 其余字符串字段经 JSON.stringify 转义。 */
   private legadoBody(sourceJson: string, extra: string): string {
-    return `{"source":${sourceJson}${extra}}`;
+    return `{"source":${this.legadoSourceWithLogin(sourceJson)}${extra}}`;
+  }
+
+  /** 书源请求体注入登录 Cookie：有登录态时把 Cookie 合并进 source.header
+   *  （header 为 JSON 字符串/对象/分行文本三种写法均兼容），全链路（搜索/发现/
+   *  详情/目录/正文）统一生效；无登录态原样返回，避免无谓字符串改写。 */
+  private legadoSourceWithLogin(sourceJson: string): string {
+    const rec: Record<string, Object> | null = fqParseObject(sourceJson);
+    if (rec === null) {
+      return sourceJson;
+    }
+    const sourceUrl: string = typeof rec['bookSourceUrl'] === 'string' ? rec['bookSourceUrl'] : '';
+    const cookie: string = FqLegadoLogin.cookieOf(sourceUrl);
+    if (cookie.length === 0) {
+      return sourceJson;
+    }
+    const existing: Object | undefined = rec['header'];
+    let headerText: string = '';
+    if (typeof existing === 'string') {
+      headerText = existing;
+    }
+    const headerMap: Record<string, string> = {};
+    if (headerText.trim().length > 0) {
+      const parsed: Record<string, Object> | null = fqParseObject(headerText.trim());
+      if (parsed !== null) {
+        for (const key of Object.keys(parsed)) {
+          const value: Object | undefined = parsed[key];
+          if (typeof value === 'string') {
+            headerMap[key] = value;
+          }
+        }
+      } else {
+        // 分行 "Key: Value" 文本写法
+        for (const line of headerText.split('\n')) {
+          const trimmed: string = line.trim();
+          const sep: number = trimmed.indexOf(':');
+          if (sep > 0) {
+            headerMap[trimmed.substring(0, sep).trim()] = trimmed.substring(sep + 1).trim();
+          }
+        }
+      }
+    }
+    headerMap['Cookie'] = cookie;
+    rec['header'] = JSON.stringify(headerMap);
+    return JSON.stringify(rec);
   }
 
   /** 取消在途请求（fq.cancel → 后端 499；requestId 为空或已结算时无副作用）。 */
