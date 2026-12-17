@@ -192,6 +192,8 @@ export class ListenNavParams {
   static previewNoSave: boolean = false;
   /** 书源听书上下文（详情页注入，听书页消费后复位；null 非书源听书）。 */
   static legadoCtx: FqLegadoAudioContext | null = null;
+  /** 书源小说朗读上下文（详情页/阅读页注入，听书页消费后复位；非空走离线朗读/TTS/分角色朗读）。 */
+  static legadoTextCtx: FqLegadoReaderContext | null = null;
 }
 
 /** 播放页跳转参数（短剧/漫剧，mpv 播放器）。 */

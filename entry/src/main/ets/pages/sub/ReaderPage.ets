@@ -596,19 +596,17 @@ export struct ReaderPage {
     const isLocalBook: boolean = FqLocalBookStore.isLocalBookId(this.bookId);
     if (this.readOnly) {
       // 只读来源：书签 + 分享（链接直达）+ 应用流转接续；听书走离线朗读
-      // （书源书听书未接入：听书页无书源书链路，菜单项隐藏）
+      // （书旗/七猫/书源小说均可离线朗读：书源正文由上下文加载器提供）
       const roMenus: Array<HdsNavigationMenuItemOptions> = [];
-      if (!fqIsLegadoShelfId(this.bookId)) {
-        roMenus.push({
-          content: {
-            icon: $r('sys.symbol.waveform_headphones'),
-            label: '听书',
-            action: (): void => {
-              this.openListenFromReader();
-            },
+      roMenus.push({
+        content: {
+          icon: $r('sys.symbol.waveform_headphones'),
+          label: '听书',
+          action: (): void => {
+            this.openListenFromReader();
           },
-        });
-      }
+        },
+      });
       roMenus.push({
         content: {
           icon: $r('sys.symbol.bookmark'),
@@ -794,6 +792,8 @@ export struct ReaderPage {
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = this.chapterIndex;
     ListenNavParams.startCueText = this.currentReadingParaText();
+    // 书源小说：注入书源正文上下文（听书页离线朗读/TTS 按章拉正文）
+    ListenNavParams.legadoTextCtx = this.legadoCtx;
     // 覆盖跳转前复位本页手动隐藏的播控球（听书页自身经 CommonNav 隐藏球，先复位不冲突）
     if (this.ballHidByReader) {
       this.ballHidByReader = false;

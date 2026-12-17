@@ -27,7 +27,7 @@ import {
 } from '../../model/FqNavModels';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession, FqChapterOpenOptions, FqTtsVoice } from '../../core/FqAudioSession';
-import { FqLegadoAudioContext } from '../../core/FqLegadoReader';
+import { FqLegadoAudioContext, FqLegadoReaderContext } from '../../core/FqLegadoReader';
 import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
 import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
@@ -124,6 +124,8 @@ export struct ListenPage {
   @Local aiBadgeOpacity: number = 1;
   /** 书源听书上下文（详情页注入；非空即外部音源模式）。 */
   private legadoCtx: FqLegadoAudioContext | null = null;
+  /** 书源小说朗读上下文（详情页/阅读页注入；非空走离线朗读/TTS/分角色朗读）。 */
+  private legadoTextCtx: FqLegadoReaderContext | null = null;
 
   aboutToAppear(): void {
     FqShelfStore.init(getContext(this));
@@ -136,6 +138,16 @@ export struct ListenPage {
         (itemId: string): Promise<FqAudioSource> => this.loadLegadoAudioSource(ctx, itemId));
     } else {
       fqAudioSession.setExternalSourceProvider(null);
+    }
+    // 书源小说朗读上下文（详情页/阅读页注入）：正文走书源端点，系统 TTS/httpTTS/分角色朗读通用
+    this.legadoTextCtx = ListenNavParams.legadoTextCtx;
+    ListenNavParams.legadoTextCtx = null;
+    if (this.legadoTextCtx !== null) {
+      const textCtx: FqLegadoReaderContext = this.legadoTextCtx;
+      fqAudioSession.setTtsTextProvider(
+        (chapter: FqChapter): Promise<string> => textCtx.loadText(chapter));
+    } else {
+      fqAudioSession.setTtsTextProvider(null);
     }
     // 详情/阅读目录点击定位章节（-1 跟随会话/历史）：会话就绪后跳播对应章并复位参数
     const startChapter: number = ListenNavParams.chapterIndex;
@@ -1918,11 +1930,32 @@ export struct ListenPage {
       return;
     }
     if (fqIsLegadoShelfId(fqAudioSession.bookId)) {
-      // 书源听书：正文规则只返回音频直链，无章节文字可跟读
-      promptAction.showToast({
-        message: '书源听书仅提供音频，没有正文可跟读',
-        duration: 1800,
-      });
+      if (fqAudioSession.externalMode) {
+        // 书源听书：正文规则只返回音频直链，无章节文字可跟读
+        promptAction.showToast({
+          message: '书源听书仅提供音频，没有正文可跟读',
+          duration: 1800,
+        });
+        return;
+      }
+      // 书源小说（离线朗读/TTS）：只读阅读页跟读，注入书源正文加载器
+      const ctx: FqLegadoReaderContext | null = this.legadoTextCtx !== null
+        ? this.legadoTextCtx : FqLegadoReaderContext.fromShelfId(fqAudioSession.bookId);
+      if (ctx === null) {
+        promptAction.showToast({ message: '书源上下文缺失，请重新进入本书', duration: 1800 });
+        return;
+      }
+      ReaderNavParams.id = fqAudioSession.bookId;
+      ReaderNavParams.kind = 'book';
+      ReaderNavParams.title = fqAudioSession.title;
+      ReaderNavParams.cover = fqAudioSession.cover;
+      ReaderNavParams.chapterIndex = fqAudioSession.index;
+      ReaderNavParams.listenAlong = true;
+      ReaderNavParams.readOnly = true;
+      ReaderNavParams.presetChapters = fqAudioSession.chapters;
+      ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => ctx.loadText(chapter);
+      ReaderNavParams.legadoCtx = ctx;
+      NavPathUtils.replace(ROUTE_READER2);
       return;
     }
     if (fqIsShuqiBookId(fqAudioSession.bookId)) {

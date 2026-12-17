@@ -280,6 +280,9 @@ export class FqAudioSession {
   /** 外部音源提供者（书源听书：按章节取音频直链）。非空即外部模式：
    *  跳过后端目录/音色/字幕等在线装饰，取源直接问自定义提供者。 */
   private externalProvider: ((itemId: string) => Promise<FqAudioSource>) | null = null;
+  /** 离线朗读正文提供者（书源小说：按章节取正文，走系统 TTS / httpTTS / 分角色朗读）。
+   *  非空即「书源小说朗读」模式：强制 ttsMode，章正文由提供者拉取。 */
+  private ttsTextProvider: ((chapter: FqChapter) => Promise<string>) | null = null;
   /** 自渲染渲染器格式（framePos→字节换算；渲染器释放后归零待重建）。 */
   private ttsRendererRate: number = 0;
   private ttsRendererChannels: number = 1;
@@ -375,6 +378,16 @@ export class FqAudioSession {
     this.externalProvider = provider;
   }
 
+  /** 设置/清除离线朗读正文提供者（书源小说进入前置位；非空即书源朗读模式）。 */
+  public setTtsTextProvider(provider: ((chapter: FqChapter) => Promise<string>) | null): void {
+    this.ttsTextProvider = provider;
+  }
+
+  /** 书源小说朗读模式（无在线音源，只能离线朗读/TTS）。 */
+  get legadoTextMode(): boolean {
+    return this.ttsTextProvider !== null;
+  }
+
   /** 外部音源模式（书源听书）。 */
   get externalMode(): boolean {
     return this.externalProvider !== null;
@@ -392,6 +405,8 @@ export class FqAudioSession {
     }
     // 外部音源模式（书源听书）：无后端目录/音色/字幕，目录由详情页预载、取源走提供者
     const isExternal: boolean = this.externalProvider !== null;
+    // 书源小说朗读模式：无在线音源，强制离线朗读（正文由提供者拉取）
+    const isLegadoText: boolean = this.ttsTextProvider !== null;
     // 进程级单会话仲裁：叠栈在视频/听视频页之上打开听书时，底层视频页不释放会话
     // 会永久占住进程唯一 AVSession 槽位（create 永远报 session is existed）。
     // 先让路全部视频类持有者（暂停 + 释放会话/长时任务），再建听书会话。
@@ -450,6 +465,8 @@ export class FqAudioSession {
         chapters = presetChapters.slice();
       } else if (isExternal) {
         throw new Error('书源听书目录缺失，请从详情页重新进入');
+      } else if (isLegadoText) {
+        throw new Error('书源小说目录缺失，请从详情页重新进入');
       } else if (isShuqiBook) {
         // 书旗分享/流转目标端直达：无预载目录时拉书旗目录兜底
         const toc: FqShuqiToc = await FqBackend.get().shuqiToc(fqShuqiRawBookId(bookId));
@@ -504,6 +521,13 @@ export class FqAudioSession {
       // 书源听书：在线音源模式，跳过音色/相关作品等在线装饰，只装封面
       this.ttsMode = false;
       this.loadCoverPixel(this.nextDecorationsGeneration());
+    } else if (isLegadoText) {
+      // 书源小说：无在线音源，强制离线朗读（系统 TTS / httpTTS / 分角色朗读），只装封面
+      this.ttsMode = true;
+      this.ttsVoicePerson = FqAppSettingsStore.getTtsPerson();
+      this.rate = FqAppSettingsStore.getTtsRate();
+      this.refreshTtsVoices(false);
+      this.loadCoverPixel(this.nextDecorationsGeneration());
     } else if (isLocalBook || isShuqiBook || isQimaoBook) {
       // 本地书/书旗/七猫：跳过在线装饰（音色/相关作品），只装封面像素；强制离线朗读续读
       this.ttsMode = true;
@@ -547,8 +571,9 @@ export class FqAudioSession {
     this.sleepMinutesChoice = 0;
     this.tonesPromise = null;
     this.voicesPromise = null;
-    // 书源听书外部音源随会话关闭清除（下次进入由听书页重新置位）
+    // 书源听书外部音源/书源小说正文提供者随会话关闭清除（下次进入由听书页重新置位）
     this.externalProvider = null;
+    this.ttsTextProvider = null;
     this.ttsMode = false;
     this.ttsProgress = 0;
     this.ttsCueText = '';
@@ -977,9 +1002,9 @@ export class FqAudioSession {
     if (!this.hasSession || !this.ttsMode) {
       return;
     }
-    // 本地书/书旗/七猫无在线音源：不切回在线
+    // 本地书/书旗/七猫/书源小说无在线音源：不切回在线
     if (FqLocalBookStore.isLocalBookId(this.bookId) || fqIsShuqiBookId(this.bookId)
-      || fqIsQimaoBookId(this.bookId)) {
+      || fqIsQimaoBookId(this.bookId) || this.ttsTextProvider !== null) {
       return;
     }
     this.stopTtsSpeak();
@@ -1229,6 +1254,23 @@ export class FqAudioSession {
     }
     if (FqLocalBookStore.isLocalBookId(this.bookId)) {
       return FqLocalBookStore.chapterText(this.bookId, index);
+    }
+    if (this.ttsTextProvider !== null) {
+      // 书源小说：正文由书源上下文加载器拉取（legado 端点），成功写章节缓存（与阅读页共享）
+      try {
+        const text: string = await this.ttsTextProvider(chapter);
+        if (text.trim().length === 0) {
+          throw new Error('本章暂无正文，无法离线朗读');
+        }
+        FqChapterCacheStore.write(this.bookId, chapter.itemId, chapter.title, text);
+        return text;
+      } catch (error) {
+        const cached: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
+        if (cached.trim().length > 0) {
+          return cached;
+        }
+        throw new Error(fqErrorMessage(error));
+      }
     }
     if (fqIsShuqiBookId(this.bookId)) {
       // 书旗：正文 shuqiChapterText，成功写章节缓存（'shuqi:' 键与阅读页共享），失败回退缓存

@@ -1373,6 +1373,10 @@ export struct DetailPage {
         this.openLegadoListen(-1);
         return;
       }
+      if (key === '听书' && this.legadoKind === 'book') {
+        this.openLegadoListenText(-1);
+        return;
+      }
       if (key === '观看' && this.legadoKind === 'video') {
         this.openLegadoVideo(-1);
         return;
@@ -1715,6 +1719,27 @@ export struct DetailPage {
     ListenNavParams.startPositionSec = -1;
     ListenNavParams.previewNoSave = false;
     ListenNavParams.legadoCtx = ctx;
+    NavPathUtils.push(ROUTE_LISTEN);
+  }
+
+  /** 书源小说进听书页（离线朗读/TTS）：注入正文上下文 + 预载目录，
+   *  系统朗读 / httpTTS 引擎 / 分角色朗读通用（无在线音源，ui 与书旗/七猫同款降级）。 */
+  private openLegadoListenText(chapterIndex: number): void {
+    const ctx: FqLegadoReaderContext | null = this.legadoReaderCtx;
+    if (this.chapters.length === 0 || ctx === null) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
+    ListenNavParams.bookId = this.itemId;
+    ListenNavParams.tab = fqKindToTab('book');
+    ListenNavParams.title = this.detail.title;
+    ListenNavParams.cover = this.legadoCover();
+    ListenNavParams.chapters = this.chapters;
+    ListenNavParams.chapterIndex = chapterIndex;
+    ListenNavParams.startCueText = '';
+    ListenNavParams.startPositionSec = -1;
+    ListenNavParams.previewNoSave = false;
+    ListenNavParams.legadoTextCtx = ctx;
     NavPathUtils.push(ROUTE_LISTEN);
   }
 
