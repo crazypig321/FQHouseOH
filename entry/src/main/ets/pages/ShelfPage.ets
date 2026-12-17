@@ -8,7 +8,8 @@
 
 import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, DetailNavParams, fqPushBookOrDetail, ReaderNavParams } from '../model/FqNavModels';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
-import { CommonSearch, CommonBlur } from '../view/CommonCom';
+import { CommonSearch } from '../view/CommonCom';
+import { FqBatchBar, FqBatchBarAction } from '../view/FqBatchBar';
 import { CommonSheet, FqSheetOptions } from '../view/sheet/CommonSheet';
 import { FqGroupPickSheet } from '../view/sheet/FqGroupPickSheet';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
@@ -438,94 +439,15 @@ export struct ShelfPage {
           this.EmptyHint()
         }
 
-        // 多选模式底部操作栏（musicfreeOH 批量底栏样式）
+        // 多选模式底部操作栏（公共组件 FqBatchBar：按钮 ForEach，超过 4 个自动多排）
         if (appState.isBatchMode) {
-          Stack(){
-            CommonBlur()
-
-            Column({ space: 10 }) {
-              Row() {
-                Text(`已选 ${appState.batchSelectedIds.length} 本`)
-                  .fontSize(13)
-                  .fontColor($r('sys.color.font_secondary'))
-                Blank()
-                Text('取消')
-                  .fontSize(16)
-                  .fontColor($r('sys.color.font_secondary'))
-                  .onClick(() => {
-                    this.exitBatchMode();
-                  })
-              }
-              .width('100%')
-
-              Row({ space: 8 }) {
-                Button(this.allSelected() ? '取消全选' : '全选')
-                  .layoutWeight(1)
-                  .height(36)
-                  .fontSize(13)
-                  .padding({ left: 8, right: 8 })
-                  .fontWeight(FontWeight.Medium)
-                  .borderRadius(10)
-                  .backgroundColor($r('sys.color.comp_background_tertiary'))
-                  .fontColor($r('sys.color.font_primary'))
-                  .onClick(() => {
-                    this.toggleSelectAll();
-                  })
-                // 多选分享：所选作品生成书单链接（目标端打开直接导入书架）
-                Button('分享')
-                  .layoutWeight(1)
-                  .height(36)
-                  .fontSize(13)
-                  .padding({ left: 8, right: 8 })
-                  .fontWeight(FontWeight.Medium)
-                  .borderRadius(10)
-                  .backgroundColor($r('sys.color.comp_background_tertiary'))
-                  .fontColor($r('sys.color.font_primary'))
-                  .onClick(() => {
-                    this.shareBatchSelected();
-                  })
-                // 批量归组：所选作品移入自定义分组（仅书架 tab）
-                if (this.currentTab === 0) {
-                  Button('分组')
-                    .layoutWeight(1)
-                    .height(36)
-                    .fontSize(13)
-                    .padding({ left: 8, right: 8 })
-                    .fontWeight(FontWeight.Medium)
-                    .borderRadius(10)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .fontColor($r('sys.color.font_primary'))
-                    .onClick(() => {
-                      this.openAssignSheet();
-                    })
-                }
-                Button(this.currentTab === 0 ? '移出书架' : '删除')
-                  .layoutWeight(1)
-                  .height(36)
-                  .fontSize(13)
-                  .padding({ left: 8, right: 8 })
-                  .fontWeight(FontWeight.Medium)
-                  .borderRadius(10)
-                  .backgroundColor($r('sys.color.comp_background_tertiary'))
-                  .fontColor($r('sys.color.font_primary'))
-                  .onClick(() => {
-                    this.batchClearSelected();
-                  })
-              }
-              .width('100%')
-            }
-            .width('100%')
-            .position({ bottom: 0 })
-            .padding({
-              top: 14,
-              left: 16,
-              right: 16,
-              // PC 侧边栏布局无底部手势条避让，固定留白 16；其余按手势条高度避让
-              bottom: useSidebarLayout(appState.WidthBp, appState.windowWidthVp, appState.displayWidthVp) ? 16 : appState.bottomRect,
-            })
-            .transition(TransitionEffect.OPACITY)
-          }.layoutGravity(LocalizedAlignment.BOTTOM_END)// stack组件中子组件对齐位置
-          .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 300, curve: Curve.EaseOut }))
+          FqBatchBar({
+            countText: `已选 ${appState.batchSelectedIds.length} 本`,
+            actions: this.batchBarActions(),
+            onCancel: (): void => {
+              this.exitBatchMode();
+            },
+          })
         }
 
 
@@ -1849,83 +1771,15 @@ export struct ShelfPage {
           })
           .contentEndOffset(appState.bottomRect + (this.groupBatchMode ? SHELF_GROUP_BATCH_BAR_HEIGHT : 0))
 
-          // 批量模式底部操作栏（对齐书架页批量底栏样式）
+          // 批量模式底部操作栏（公共 FqBatchBar：按钮 ForEach，超出 4 个自动多排）
           if (this.groupBatchMode) {
-            Stack() {
-              CommonBlur()
-              Column({ space: 10 }) {
-                Row() {
-                  Text(`已选 ${this.groupBatchIds.length} 个分组`)
-                    .fontSize(13)
-                    .fontColor($r('sys.color.font_secondary'))
-                  Blank()
-                  Text('取消')
-                    .fontSize(16)
-                    .fontColor($r('sys.color.font_secondary'))
-                    .onClick(() => {
-                      this.exitGroupBatchMode();
-                    })
-                }
-                .width('100%')
-
-                Row({ space: 8 }) {
-                  Button(this.allGroupsBatchSelected() ? '取消全选' : '全选')
-                    .layoutWeight(1)
-                    .height(36)
-                    .fontSize(13)
-                    .padding({ left: 8, right: 8 })
-                    .fontWeight(FontWeight.Medium)
-                    .borderRadius(10)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .fontColor($r('sys.color.font_primary'))
-                    .onClick(() => {
-                      this.toggleGroupBatchSelectAll();
-                    })
-                  Button('加锁')
-                    .layoutWeight(1)
-                    .height(36)
-                    .fontSize(13)
-                    .padding({ left: 8, right: 8 })
-                    .fontWeight(FontWeight.Medium)
-                    .borderRadius(10)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .fontColor($r('sys.color.font_primary'))
-                    .onClick(() => {
-                      this.batchLockSelectedGroups();
-                    })
-                  Button('取消加锁')
-                    .layoutWeight(1)
-                    .height(36)
-                    .fontSize(13)
-                    .padding({ left: 8, right: 8 })
-                    .fontWeight(FontWeight.Medium)
-                    .borderRadius(10)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .fontColor($r('sys.color.font_primary'))
-                    .onClick(() => {
-                      this.batchUnlockSelectedGroups();
-                    })
-                  Button('删除')
-                    .layoutWeight(1)
-                    .height(36)
-                    .fontSize(13)
-                    .padding({ left: 8, right: 8 })
-                    .fontWeight(FontWeight.Medium)
-                    .borderRadius(10)
-                    .backgroundColor($r('sys.color.comp_background_tertiary'))
-                    .fontColor($r('sys.color.font_primary'))
-                    .onClick(() => {
-                      this.batchDeleteSelectedGroups();
-                    })
-                }
-                .width('100%')
-              }
-              .width('100%')
-              .position({ bottom: 0 })
-              .padding({ top: 14, left: 16, right: 16, bottom: appState.bottomRect })
-              .transition(TransitionEffect.OPACITY)
-            }
-            .transition(TransitionEffect.move(TransitionEdge.BOTTOM).animation({ duration: 300, curve: Curve.EaseOut }))
+            FqBatchBar({
+              countText: `已选 ${this.groupBatchIds.length} 个分组`,
+              actions: this.groupBatchBarActions(),
+              onCancel: (): void => {
+                this.exitGroupBatchMode();
+              },
+            })
           }
         }
         .width('100%')
@@ -2401,6 +2255,53 @@ export struct ShelfPage {
 
   private allSelected(): boolean {
     return this.visibleCount > 0 && appState.batchSelectedIds.length === this.visibleCount;
+  }
+
+  /** 分组管理批量操作按钮（公共 FqBatchBar：4 个单排均分）。 */
+  private groupBatchBarActions(): FqBatchBarAction[] {
+    return [
+      new FqBatchBarAction('selectAll', this.allGroupsBatchSelected() ? '取消全选' : '全选', false,
+        (): void => {
+          this.toggleGroupBatchSelectAll();
+        }),
+      new FqBatchBarAction('lock', '加锁', false,
+        (): void => {
+          this.batchLockSelectedGroups();
+        }),
+      new FqBatchBarAction('unlock', '取消加锁', false,
+        (): void => {
+          this.batchUnlockSelectedGroups();
+        }),
+      new FqBatchBarAction('delete', '删除', false,
+        (): void => {
+          this.batchDeleteSelectedGroups();
+        }),
+    ];
+  }
+
+  /** 书架/浏览历史批量操作按钮（公共 FqBatchBar：≤4 单排，超出多排）。 */
+  private batchBarActions(): FqBatchBarAction[] {
+    const actions: FqBatchBarAction[] = [
+      new FqBatchBarAction('selectAll', this.allSelected() ? '取消全选' : '全选', true,
+        (): void => {
+          this.toggleSelectAll();
+        }),
+      new FqBatchBarAction('share', '分享', false,
+        (): void => {
+          this.shareBatchSelected();
+        }),
+    ];
+    if (this.currentTab === 0) {
+      actions.push(new FqBatchBarAction('group', '分组', false,
+        (): void => {
+          this.openAssignSheet();
+        }));
+    }
+    actions.push(new FqBatchBarAction('remove', this.currentTab === 0 ? '移出书架' : '删除', false,
+      (): void => {
+        this.batchClearSelected();
+      }));
+    return actions;
   }
 
   private toggleSelectAll(): void {

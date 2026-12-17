@@ -35,7 +35,8 @@ import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqCacheEmptyView } from '../../view/FqCacheCommon';
-import { CommonBlur, CommonSearch } from '../../view/CommonCom';
+import { CommonSearch } from '../../view/CommonCom';
+import { FqBatchBar, FqBatchBarAction } from '../../view/FqBatchBar';
 import { fqExportTextFile } from '../../core/FqCacheExport';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
@@ -65,7 +66,8 @@ const FQ_LEGADO_INDEXER_MIN_ROWS: number = 30;
 /** 首字索引条块数上限（itemSize 24，18 块 432vp，常规屏高放得下）。 */
 const FQ_LEGADO_INDEXER_MAX_BLOCKS: number = 18;
 /** 批量模式底部操作栏高度（contentEndOffset 避让增量）。 */
-const FQ_LEGADO_BATCH_BAR_HEIGHT: number = 130;
+/** 批量底栏高度（公共 FqBatchBar：六按钮两排，含避让余量）。 */
+const FQ_LEGADO_BATCH_BAR_HEIGHT: number = 180;
 
 /** 书源行排序键：名称（空回退地址）小写归一，保证同首字相邻。 */
 function fqLegadoSortKey(entry: FqLegadoSourceEntry): string {
@@ -362,7 +364,13 @@ export struct LegadoSourcesPage {
           }, 520))
 
         if (this.batchMode) {
-          this.BatchBottomBar()
+          FqBatchBar({
+            countText: `已选 ${this.selectedUrls.length} 项`,
+            actions: this.batchBarActions(),
+            onCancel: (): void => {
+              this.exitBatchMode();
+            },
+          })
         }
 
         // 导入菜单锚点（对齐标题栏右上角 + 按钮：+ 在批量/更多按钮左侧，右缘偏移两个菜单位 96 + 16）
@@ -783,118 +791,6 @@ export struct LegadoSourcesPage {
     NavPathUtils.push(ROUTE_LEGADO_EXPLORE);
   }
 
-  /** 批量模式底部操作栏（分角色朗读页批量底栏样式）：已选数/取消 + 六操作。 */
-  @Builder
-  private BatchBottomBar() {
-    Stack() {
-      CommonBlur()
-
-      Column({ space: 10 }) {
-        Row() {
-          Text(`已选 ${this.selectedUrls.length} 项`)
-            .fontSize(13)
-            .fontColor($r('sys.color.font_secondary'))
-          Blank()
-          Text('取消')
-            .fontSize(16)
-            .fontColor($r('sys.color.font_secondary'))
-            .onClick((): void => {
-              this.exitBatchMode();
-            })
-        }
-        .width('100%')
-
-        Row({ space: 8 }) {
-          Button(this.allSourcesSelected() ? '取消全选' : '全选')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .padding({ left: 4, right: 4 })
-            .fontWeight(FontWeight.Medium)
-            .borderRadius(10)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .fontColor($r('sys.color.font_primary'))
-            .onClick((): void => {
-              this.toggleSelectAllSources();
-            })
-          Button('分组')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .padding({ left: 4, right: 4 })
-            .fontWeight(FontWeight.Medium)
-            .borderRadius(10)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .fontColor($r('sys.color.font_primary'))
-            .onClick((): void => {
-              this.batchMoveGroup();
-            })
-          Button('导出')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .padding({ left: 4, right: 4 })
-            .fontWeight(FontWeight.Medium)
-            .borderRadius(10)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .fontColor($r('sys.color.font_primary'))
-            .onClick((): void => {
-              this.batchExportSelected();
-            })
-          Button('启用')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .padding({ left: 4, right: 4 })
-            .fontWeight(FontWeight.Medium)
-            .borderRadius(10)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .fontColor($r('sys.color.font_primary'))
-            .onClick((): void => {
-              this.batchSetEnabled(true);
-            })
-          Button('停用')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .padding({ left: 4, right: 4 })
-            .fontWeight(FontWeight.Medium)
-            .borderRadius(10)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .fontColor($r('sys.color.font_primary'))
-            .onClick((): void => {
-              this.batchSetEnabled(false);
-            })
-          Button('删除')
-            .layoutWeight(1)
-            .height(36)
-            .fontSize(13)
-            .padding({ left: 4, right: 4 })
-            .fontWeight(FontWeight.Medium)
-            .borderRadius(10)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .fontColor($r('sys.color.font_primary'))
-            .onClick((): void => {
-              this.batchDeleteSelected();
-            })
-        }
-        .width('100%')
-      }
-      .width('100%')
-      .position({ bottom: 0 })
-      .padding({
-        top: 14,
-        left: 16,
-        right: 16,
-        bottom: appState.bottomRect,
-      })
-      .transition(TransitionEffect.OPACITY)
-    }
-    .width('100%')
-    .layoutGravity(LocalizedAlignment.BOTTOM_END)
-    .transition(TransitionEffect.move(TransitionEdge.BOTTOM)
-      .animation({ duration: 300, curve: Curve.EaseOut }))
-  }
 
   /** 进入/退出批量模式（右上角按钮切换，进入清空勾选并重建行）。 */
   private toggleBatchMode(): void {
@@ -931,6 +827,36 @@ export struct LegadoSourcesPage {
       this.selectedUrls.push(sourceUrl);
     }
     this.listSource.setItems(this.displayed);
+  }
+
+  /** 批量操作按钮（公共 FqBatchBar：六操作自动两排显示）。 */
+  private batchBarActions(): FqBatchBarAction[] {
+    return [
+      new FqBatchBarAction('selectAll', this.allSourcesSelected() ? '取消全选' : '全选', false,
+        (): void => {
+          this.toggleSelectAllSources();
+        }),
+      new FqBatchBarAction('group', '分组', false,
+        (): void => {
+          this.batchMoveGroup();
+        }),
+      new FqBatchBarAction('export', '导出', false,
+        (): void => {
+          this.batchExportSelected();
+        }),
+      new FqBatchBarAction('enable', '启用', false,
+        (): void => {
+          this.batchSetEnabled(true);
+        }),
+      new FqBatchBarAction('disable', '停用', false,
+        (): void => {
+          this.batchSetEnabled(false);
+        }),
+      new FqBatchBarAction('delete', '删除', false,
+        (): void => {
+          this.batchDeleteSelected();
+        }),
+    ];
   }
 
   /** 是否已全选（批量模式，按当前显示列表计）。 */
