@@ -70,6 +70,25 @@
 | 🎵 **真人听书解密加固**    | 真人讲书音频自动整章解密后播放，离线缓存不落坏文件；CDN 调度异常时自动换线路、换签名重试，不再播出电流音或直接失败                                                    |
 | 🛡️ **取流自愈**       | 平台风控控空时自动换身份、换线路并走 SDK 兜底恢复，播放间歇性失败大多可自行恢复，无需手动重启或等窗口期                                                         |
 | 📱 **鸿蒙生态原生**      | 应用流转接续（进度接续到其他鸿蒙设备续看续听）、碰一碰 / 隔空手势分享、播控中心 / 实况窗显示、sheet 与弹窗沉浸光感模糊、HDS 系统组件原生 UI                                |
+| 📖 **Legado 书源**    | 支持导入开源阅读（Legado）书源，书源书可搜索、发现、阅读 / 听书 / 看漫画 / 看视频，支持换源、缓存、分享与备份，详见下方「Legado 书源」章节 |
+
+---
+
+## 📖 Legado 书源（技术实现与开源协议）
+
+### 技术实现
+
+- **规则引擎**：`crates/fq_legado`（Rust，私有子模块），移植自 MIT 参考实现 `hadc188/reader`，结构对齐上游以便同步；负责解析 Legado `BookSource` 规则（`ruleSearch` / `ruleExplore` / `ruleBookInfo` / `ruleToc` / `ruleContent`，含 JS 规则），由本地 Rust 核心进程内执行
+- **后端接口**：本地后端提供 `/api/v1/legado/*`（search / explore / exploreKinds / bookInfo / toc / content），请求体随行携带书源 JSON；ArkTS 侧统一经 `FqBackend` 调用
+- **ArkTS 集成**：书源库（来源、分组、启用状态）以 JSON 文件持久化，由 `FqLegadoSourcesStore` 管理并广播变更；统一详情页按书源 `bookSourceType` 分流，正文 / 图片 / 音频 / 视频分别经 `FqLegadoReaderContext` 等上下文注入对应页面
+- **书源格式**：兼容开源阅读（gedoor/legado）的 `BookSource` JSON，不修改书源本身；书源由用户自行导入，应用不内置、不托管任何书源内容
+
+### 开源协议
+
+- **`fq_legado` 引擎**：MIT License，Copyright (c) 2026 adc，基于 `hadc188/reader`（MIT License）；完整许可见 [`crates/fq_legado/LICENSE`](./crates/fq_legado/LICENSE)，应用内「关于 → 开源与条款 → Legado 书源开源声明」同步展示
+- **本项目主体**：GNU General Public License v3.0（GPL-3.0）
+- **书源内容**：书源 JSON 的版权与使用条款归各书源作者及相关站点所有，使用须遵守来源站点条款与当地法律法规
+
 
 ---
 
@@ -81,6 +100,7 @@
 | **HDS 组件库**（`@kit.UIDesignKit`） | 标题栏 / 底部页签 / 半模态等系统级 UI 组件 |
 | **Rust 核心**（vendored `fqapi_core`） | 进程内本地 HTTP 服务（`127.0.0.1:8080`）|
 | **Node-API 绑定**（`crates/fqapi_napi`） | 手写 `libfqapi_napi.so` 适配层，ArkTS 经其驱动 Rust 核心 |
+| **fq_legado**（Rust） | Legado 书源规则引擎（MIT，移植自 `hadc188/reader`）：搜索 / 发现 / 详情 / 目录 / 正文解析，本地后端 `/api/v1/legado/*` 提供 |
 | **mpv-arkts**（`@mpv-ohos/mpv-arkts`） | HarmonyOS libmpv 绑定，视频 / 听书播放内核 |
 | **@keke/color-picker** | HSB 颜色选择器组件，主题色 / 阅读主题自定义取色 |
 | **Asset Store Kit**（`@kit.AssetStoreKit`） | 设备池密钥安全存储，不可用时降级明文池 |
@@ -126,6 +146,8 @@ hvigorw assembleHap
 ## 💖 致谢
 
 - [fqapp](https://github.com/ch6vip/fqapp) 及其作者 **ch6vip** —— 本项目移植自该项目
+- [Legado / 开源阅读](https://github.com/gedoor/legado) —— 书源格式与规则体系
+- [hadc188/reader](https://github.com/hadc188/reader) —— Legado 书源规则引擎（MIT），本项目的 `fq_legado` 引擎移植自该实现
 - [mpv-arkts](https://gitcode.com/openharmony-tpc/mpv-arkts) —— HarmonyOS libmpv 绑定
 - [@keke/color-picker](https://gitee.com/oh_keke/keke/blob/main/packages/ColorPicker/README.md) —— HSB 颜色选择器组件
 - [musicfreeOH](https://github.com/crazypig321/MusicFreeOH) —— UI 大框架与组件设计参考
