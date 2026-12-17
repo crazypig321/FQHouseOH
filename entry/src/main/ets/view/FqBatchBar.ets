@@ -112,9 +112,11 @@ export struct FqBatchBar {
           .width('100%')
           .alignItems(VerticalAlign.Center)
         }, (row: FqBatchBarAction[], rowIndex: number): string => {
+          // 键必须包含按钮文案：外层 Row 键不变会复用旧行、内层 ForEach 不重建，
+          // 导致「全选/全不选」这类随状态改文案的按钮文本不刷新
           let key: string = `fq_batch_row_${rowIndex}`;
           for (const action of row) {
-            key += `_${action.key}`;
+            key += `_${action.key}_${action.label}`;
           }
           return key;
         })

@@ -39,6 +39,7 @@ import { FQ_QIMAO_BOOK_ID_PREFIX } from '../../model/FqQimaoModels';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
+import { fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
@@ -60,6 +61,7 @@ import {
   ListenVideoNavParams,
   ComicNavParams,
   ROUTE_READER2,
+  ROUTE_LEGADO_SOURCES,
   ROUTE_LISTEN,
   ROUTE_PLAYER,
   ROUTE_LISTEN_VIDEO,
@@ -84,6 +86,8 @@ const FQ_SHARE_SCENE_VIDEO: string = 'video';
 const FQ_SHARE_SCENE_LISTEN_VIDEO: string = 'listenVideo';
 /** 场景：书架书单（目标端导入书架）。 */
 const FQ_SHARE_SCENE_SHELF: string = 'shelf';
+/** 场景：Legado 书源（链接载荷 src=书源 JSON 串数组，目标端打开即导入）。 */
+const FQ_SHARE_SCENE_LEGADO: string = 'legadoSources';
 /** 分享进度短键：章下标（阅读/漫画/听书目录序，0 起）。 */
 const FQ_SHARE_KEY_CHAPTER: string = 'ci';
 /** 分享进度短键：段定位（阅读 p段:字符 / 漫画 img:N；缺省章首）。 */
@@ -246,6 +250,66 @@ export class FqShareKit {
     }
   }
 
+  /**
+   * Legado 书源链接分享：把书源 JSON 压进 fqhouse:// 链接（按体积预算截断），
+   * 目标端打开链接即导入书源并跳转书源管理页；返回实际分享数量（0 = 全部超限）。
+   */
+  public static shareLegadoSources(sourceJsons: string[]): number {
+    if (sourceJsons.length === 0) {
+      return 0;
+    }
+    const items: string[] = [];
+    let budget: number = 0;
+    for (const json of sourceJsons) {
+      if (json.trim().length === 0) {
+        continue;
+      }
+      const enc: number = encodeURIComponent(json).length + 2;
+      if (budget + enc > FQ_SHARE_SHELF_LINK_MAX) {
+        break;
+      }
+      budget += enc;
+      items.push(json);
+    }
+    if (items.length === 0) {
+      return 0;
+    }
+    const payload: Record<string, Object> = fqEmptyRecord();
+    payload['s'] = FQ_SHARE_SCENE_LEGADO;
+    payload['src'] = items;
+    const record: systemShare.SharedRecord = {
+      utd: utd.UniformDataType.HYPERLINK,
+      content: FqShareKit.buildUri(payload),
+      title: `Legado 书源·${items.length} 个`,
+      description: '番茄之家·Legado 书源（用番茄之家打开自动导入）',
+    };
+    return FqShareKit.showRecord(record) ? items.length : 0;
+  }
+
+  /** Legado 书源分享接收：导入书源并跳转书源管理页（同地址幂等覆盖）。 */
+  private static applyLegadoSources(rec: Record<string, Object>): void {
+    const list: Object[] | null = fqAsArray(rec['src']);
+    if (list === null || list.length === 0) {
+      return;
+    }
+    const jsons: string[] = [];
+    for (const item of list) {
+      if (typeof item === 'string' && item.trim().length > 0) {
+        jsons.push(item);
+      }
+    }
+    if (jsons.length === 0) {
+      return;
+    }
+    try {
+      const added: number = fqLegadoSources().importText(`[${jsons.join(',')}]`);
+      FqShareKit.toast(added > 0 ? `已导入 ${added} 个书源` : '书源已存在，未重复导入');
+    } catch (error) {
+      FqShareKit.toast('书源导入失败');
+    }
+    NavPathUtils.push(ROUTE_LEGADO_SOURCES);
+  }
+
   /** 书架分享记录集：在线作品书单链接 + 本地导入书正文文件（各自上限截断）。 */
   private static buildShelfRecords(items: FqShelfItem[],
     title: string): systemShare.SharedRecord[] {
@@ -379,6 +443,10 @@ export class FqShareKit {
     const scene: string = fqStr(rec, 's');
     if (scene === FQ_SHARE_SCENE_SHELF) {
       FqShareKit.applyShelf(rec);
+      return;
+    }
+    if (scene === FQ_SHARE_SCENE_LEGADO) {
+      FqShareKit.applyLegadoSources(rec);
       return;
     }
     if (scene === FQ_VOICECAST_SHARE_SCENE) {
