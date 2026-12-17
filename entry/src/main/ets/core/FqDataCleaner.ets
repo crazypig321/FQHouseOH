@@ -6,6 +6,7 @@
  *   阅读进度与阅读设置、应用设置（深色模式 / 后台播放 / 代理下载）、首页缓存、剧集 / 听书 / 漫画缓存索引、
  *   本地书籍索引、阅读书签、WebDAV 配置、个性化推荐设备快照、TTS 引擎配置、分角色朗读方案、
  *   书源管理页排序/分组偏好与发现页浏览偏好（书源/分类/筛选/布局）、书源登录 Cookie；
+ *   阅读正文替换规则（filesDir/replace_rules）；
  * - 登录信息：红果收藏导入的账号会话（hongguo_import_session.json）、番茄书架导入的账号采集快照
  *   （fanqie_library_capture.json）与网页登录 Cookie（WebCookieManager 全清，对齐各导入页「退出登录」）；
  * - filesDir 下各数据目录：chapter_cache（章节缓存）、detail_cache（详情缓存）、home_feed_cache（首页流缓存）、
@@ -77,6 +78,7 @@ const FQ_DATA_DIR_NAMES: string[] = [
   'fq_reader_bg',
   'category_front',
   'legado',
+  'replace_rules',
 ];
 
 /** filesDir 下需删除的登录数据文件（新增账号会话/采集文件时需同步维护）。 */

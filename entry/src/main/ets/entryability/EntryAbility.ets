@@ -36,6 +36,7 @@ import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
 import { FqTtsEngineStore } from '../core/FqTtsEngineStore';
 import { FqVoiceCastStore } from '../core/FqVoiceCast';
 import { FqChapterCacheStore } from '../core/FqChapterCacheStore';
+import { FqReplaceRules } from '../core/FqReplaceRules';
 import { FqDramaCacheStore } from '../core/FqDramaCacheStore';
 import { fqDramaDownloader } from '../core/FqDramaDownloader';
 import { FqAudioCacheStore } from '../core/FqAudioCacheStore';
@@ -94,6 +95,7 @@ export default class EntryAbility extends UIAbility {
     // 章节缓存/剧集缓存（阅读即缓存 + 离线播放）初始化
     FqChapterCacheStore.init(this.context);
     FqLegadoLogin.init(this.context);
+    FqReplaceRules.init(this.context);
     FqDramaCacheStore.init(this.context);
     fqDramaDownloader.init(this.context);
     // 听书音频缓存（离线播放 + 缓存下载）初始化

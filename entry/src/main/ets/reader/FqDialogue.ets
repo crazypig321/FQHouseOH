@@ -113,6 +113,118 @@ export function fqDialogueRanges(text: string): FqDialogueRange[] {
 }
 
 /**
+ * 整章对话区间（支持「引号跨段」：前一段开引号未闭合时，后续段落从段首延续高亮，
+ * 直到遇到闭引号；整段无闭引号则整段高亮并继续向下延续）。
+ * 返回与 paragraphs 等长的区间数组，供阅读页逐段渲染使用。
+ */
+export function fqDialogueChapterRanges(paragraphs: string[]): FqDialogueRange[][] {
+  const out: FqDialogueRange[][] = [];
+  let pendingClose: number = -1;
+  for (const paragraph of paragraphs) {
+    const ranges: FqDialogueRange[] = [];
+    let cursor: number = 0;
+    if (pendingClose >= 0) {
+      const end: number = fqDialogueFindClose(paragraph, 0, pendingClose);
+      if (end < 0) {
+        ranges.push(new FqDialogueRange(0, paragraph.length));
+        out.push(ranges);
+        continue;
+      }
+      ranges.push(new FqDialogueRange(0, end + 1));
+      cursor = end + 1;
+      pendingClose = -1;
+    }
+    const open: FqDialogueOpen[] = [];
+    const pairs: FqDialogueRange[] = [];
+    fqDialogueScan(paragraph, cursor, open, pairs);
+    for (const pair of pairs) {
+      ranges.push(pair);
+    }
+    if (open.length > 0) {
+      // 未闭合：取最外层开引号，整段余下高亮，并把闭引号延续到后段
+      const frame: FqDialogueOpen = open[0];
+      ranges.push(new FqDialogueRange(frame.start, paragraph.length));
+      pendingClose = frame.close;
+    }
+    out.push(fqDialogueMergeRanges(ranges));
+  }
+  return out;
+}
+
+/** 从 from 起扫描配对引号（转义 " 跳过）。 */
+function fqDialogueScan(text: string, from: number, open: FqDialogueOpen[],
+  pairs: FqDialogueRange[]): void {
+  let escaped: boolean = false;
+  for (let index: number = from; index < text.length; index++) {
+    const unit: number = text.charCodeAt(index);
+    if (unit === 0x005C) {
+      escaped = !escaped;
+      continue;
+    }
+    const escapedQuote: boolean = escaped && unit === 0x0022;
+    escaped = false;
+    if (escapedQuote) {
+      continue;
+    }
+    if (open.length > 0) {
+      const frame: FqDialogueOpen = open[open.length - 1];
+      if (unit === frame.close) {
+        open.pop();
+        pairs.push(new FqDialogueRange(frame.start, index + 1));
+        continue;
+      }
+    }
+    const close: number | undefined = FQ_DIALOGUE_CLOSING.get(unit);
+    if (close !== undefined) {
+      open.push(new FqDialogueOpen(index, close));
+    }
+  }
+}
+
+/** 查找指定闭引号位置（无则 -1；转义 " 跳过）。 */
+function fqDialogueFindClose(text: string, from: number, close: number): number {
+  let escaped: boolean = false;
+  for (let index: number = from; index < text.length; index++) {
+    const unit: number = text.charCodeAt(index);
+    if (unit === 0x005C) {
+      escaped = !escaped;
+      continue;
+    }
+    const escapedQuote: boolean = escaped && unit === 0x0022;
+    escaped = false;
+    if (escapedQuote) {
+      continue;
+    }
+    if (unit === close) {
+      return index;
+    }
+  }
+  return -1;
+}
+
+/** 区间排序 + 重叠/相邻合并。 */
+function fqDialogueMergeRanges(ranges: FqDialogueRange[]): FqDialogueRange[] {
+  if (ranges.length <= 1) {
+    return ranges;
+  }
+  ranges.sort((a: FqDialogueRange, b: FqDialogueRange): number => a.start - b.start);
+  const merged: FqDialogueRange[] = [];
+  for (const range of ranges) {
+    if (merged.length === 0) {
+      merged.push(range);
+      continue;
+    }
+    const last: FqDialogueRange = merged[merged.length - 1];
+    if (range.start > last.end) {
+      merged.push(range);
+    } else if (range.end > last.end) {
+      merged[merged.length - 1] = new FqDialogueRange(last.start, range.end);
+    }
+  }
+  return merged;
+}
+
+/**
  * 文本按对话区间分段：text 为段落的可见子串（起于段内 baseOffset，UTF-16 code unit）。
  * 无交集时返回单个普通段（text 整体、dialogue=false），保证调用方恒有可渲染内容。
  */

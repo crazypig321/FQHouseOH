@@ -34,6 +34,8 @@ export class FqStoreBus {
   @Trace legadoSourceVersion: number = 0;
   /** Legado 书源书架收藏数据版本（FqLegadoShelfStore 每次变更 +1）。 */
   @Trace legadoShelfVersion: number = 0;
+  /** 阅读正文替换规则版本（FqReplaceRules 每次变更 +1；阅读页据此重排版当前章）。 */
+  @Trace replaceRuleVersion: number = 0;
 }
 
 export const fqStoreBus: FqStoreBus = new FqStoreBus();

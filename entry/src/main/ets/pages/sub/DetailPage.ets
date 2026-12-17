@@ -27,7 +27,8 @@ import {
 import { FqShelfStore, FqShelfItem } from '../../core/FqShelfStore';
 import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqBrowseStore, FqBrowseItem } from '../../core/FqBrowseStore';
-import { FqDetailCacheEntry, fqDetailCacheGet, fqDetailCacheInit, fqDetailCachePut } from '../../core/FqDetailCache';
+import { FqDetailCacheEntry, fqDetailCacheGet, fqDetailCacheInit, fqDetailCachePut,
+  fqDetailCacheRemove } from '../../core/FqDetailCache';
 import { FqChapterCacheStore } from '../../core/FqChapterCacheStore';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
@@ -44,6 +45,7 @@ import { FQ_LEGADO_MAX_SHELF_BOOKS, FqLegadoShelfRecord, fqLegadoShelf, fqLegado
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqLegadoAudioContext, FqLegadoComicContext, FqLegadoReaderContext,
   FqLegadoVideoContext } from '../../core/FqLegadoReader';
+import { fqAsArray, fqAsInt, fqBool, fqParseObject, fqStr } from '../../core/FqJson';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav } from '../../view/CommonNav';
 import { CommonLoading } from '../../view/CommonCom';
@@ -124,6 +126,8 @@ export struct DetailPage {
   private legadoSourceJson: string = '';
   /** 目录原始章节（带 rawJson，漫画/听书/视频上下文随行注入免重拉目录用）。 */
   private legadoTocChapters: FqLegadoChapter[] = [];
+  /** 目录原始章节 JSON（详情缓存持久化；书架书命中缓存时恢复阅读/播放上下文）。 */
+  private legadoTocJsonForCache: string = '';
   /** 书源子类型（book/audio/manga/video）：按来源书源 JSON 的 bookSourceType 推导，
    *  详情页标题/底部操作条/章节单位/目录定位按此分化（对齐番茄源）。 */
   @Local legadoKind: string = 'book';
@@ -1747,6 +1751,9 @@ export struct DetailPage {
             this.detail.title, this.legadoCover()));
         }
       }
+      // 换源：清掉旧源详情缓存（含目录），新源详情重新加载后回写，
+      // 避免下次打开命中旧源内容
+      fqDetailCacheRemove(FQ_LEGADO_CACHE_KIND, this.itemId);
       // 以新源上下文替换当前详情页（同书新源详情，来源行显示新书源）
       DetailNavParams.id = newId;
       DetailNavParams.kind = 'book';
@@ -1761,6 +1768,59 @@ export struct DetailPage {
     } finally {
       this.switchApplying = false;
     }
+  }
+
+  /** 书架书详情命中缓存：用收藏记录 + 缓存目录原始章节恢复书源上下文。 */
+  private restoreLegadoCtxFromCache(cached: FqDetailCacheEntry): void {
+    const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(this.itemId);
+    if (record === null) {
+      return;
+    }
+    const entry: FqLegadoSourceEntry | null = fqLegadoSources().bySourceUrl(record.sourceUrl);
+    if (entry === null) {
+      return;
+    }
+    this.legadoSourceUrl = record.sourceUrl;
+    this.legadoSourceName = entry.name;
+    this.legadoSourceJson = entry.sourceJson;
+    this.legadoBookJson = record.bookJson;
+    this.legadoBookRawJson = record.bookJson;
+    this.legadoKind = fqLegadoSourceKind(entry.sourceJson);
+    this.headerTitle = this.legadoHeaderTitle();
+    const chapters: FqLegadoChapter[] = this.parseLegadoChapters(cached.legadoChaptersJson);
+    this.legadoTocChapters = chapters;
+    this.legadoTocJsonForCache = cached.legadoChaptersJson;
+    const ctx: FqLegadoReaderContext = new FqLegadoReaderContext(entry.sourceJson, record.bookJson);
+    ctx.setChapters(chapters);
+    this.legadoReaderCtx = ctx;
+  }
+
+  /** 缓存里的目录原始章节 JSON → FqLegadoChapter（解析失败返回空）。 */
+  private parseLegadoChapters(raw: string): FqLegadoChapter[] {
+    const rows: FqLegadoChapter[] = [];
+    if (raw.length === 0) {
+      return rows;
+    }
+    let parsed: Object | null = null;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (error) {
+      return rows;
+    }
+    const arr: Object[] | null = fqAsArray(parsed);
+    if (arr === null) {
+      return rows;
+    }
+    for (const value of arr) {
+      const rec: Record<string, Object> | null = fqParseObject(JSON.stringify(value));
+      if (rec === null) {
+        continue;
+      }
+      rows.push(new FqLegadoChapter(fqStr(rec, 'title'), fqStr(rec, 'url'),
+        fqAsInt(rec['index'], 0), fqStr(rec, 'tag'), fqBool(rec, 'isVip'),
+        fqBool(rec, 'isPay'), fqBool(rec, 'isVolume'), fqStr(rec, 'rawJson')));
+    }
+    return rows;
   }
 
   /** 书源书进阅读器（只读模式）：legado:{hash} 书架 id + 预载目录 + 注入阅读上下文，
@@ -1963,6 +2023,8 @@ export struct DetailPage {
    *  可点标题栏刷新重试）；无书评/试读预览；成功回写详情缓存（legado_book 虚拟 kind）；
    *  来源书源缺失/被删显式报错；silent：静默刷新，不展示 loading/错误，失败保持缓存画面。 */
   private async loadLegado(silent: boolean): Promise<void> {
+    // 目录原始章节缓存随本次加载结果回写（失败为空，不回写过期目录）
+    this.legadoTocJsonForCache = '';
     if (this.legadoSourceUrl.length === 0 || this.legadoBookJson.length === 0) {
       if (!silent) {
         this.errorMsg = '书源书记录缺失，请重新从书源搜索进入';
@@ -2016,6 +2078,7 @@ export struct DetailPage {
         }
         this.legadoReaderCtx.setChapters(toc.chapters);
         this.legadoTocChapters = toc.chapters;
+        this.legadoTocJsonForCache = JSON.stringify(toc.chapters);
         chapters = fqLegadoChaptersToReaderChapters(toc.chapters);
         // 声明类型缺失且名称/规则无信号：后台嗅探首章内容形态兜底纠正类型
         if (fqLegadoShouldSniff(entry.sourceJson)) {
@@ -2031,7 +2094,7 @@ export struct DetailPage {
       this.commentTotal = 0;
       // 回写详情缓存：下次复进秒开
       fqDetailCachePut(FQ_LEGADO_CACHE_KIND, this.itemId, new FqDetailCacheEntry(
-        this.detail, this.chapters, this.previews, [], 0));
+        this.detail, this.chapters, this.previews, [], 0, this.legadoTocJsonForCache));
     } catch (error) {
       if (token !== this.loadToken) {
         return;
@@ -2126,7 +2189,12 @@ export struct DetailPage {
           this.errorMsg = '';
           this.loadingState = false;
           this.refreshShelfState();
-          this.load(true, true);
+          // 书架书：从缓存恢复书源上下文（源 JSON + 目录原始章节），阅读/听书/漫画/视频可直接进入
+          this.restoreLegadoCtxFromCache(cached);
+          // 书架书：详情与目录已缓存，直接展示不再后台重载（下拉/标题栏刷新可强制更新）
+          if (!this.inShelf) {
+            this.load(true, true);
+          }
           return;
         }
       }

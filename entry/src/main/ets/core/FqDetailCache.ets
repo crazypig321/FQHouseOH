@@ -23,14 +23,17 @@ export class FqDetailCacheEntry {
   readonly previews: Map<string, string>;
   readonly previewComments: FqBookComment[];
   readonly commentTotal: number;
+  /** 书源书目录原始章节 JSON（含章节 rawJson；旧缓存为空串，命中时回退在线刷新）。 */
+  readonly legadoChaptersJson: string;
 
   constructor(detail: FqBookDetail, chapters: FqChapter[], previews: Map<string, string>,
-    previewComments: FqBookComment[], commentTotal: number) {
+    previewComments: FqBookComment[], commentTotal: number, legadoChaptersJson: string = '') {
     this.detail = detail;
     this.chapters = chapters;
     this.previews = previews;
     this.previewComments = previewComments;
     this.commentTotal = commentTotal;
+    this.legadoChaptersJson = legadoChaptersJson;
   }
 }
 
@@ -194,6 +197,7 @@ function entryToRecord(entry: FqDetailCacheEntry): Record<string, Object> {
     'previews': previewPairs,
     'previewComments': commentRecs,
     'commentTotal': entry.commentTotal,
+    'legadoChaptersJson': entry.legadoChaptersJson,
   };
 }
 
@@ -250,7 +254,7 @@ function entryFromRecord(rec: Record<string, Object>): FqDetailCacheEntry | null
     }
   }
   return new FqDetailCacheEntry(detailFromRecord(detailRec), chapters, previews,
-    previewComments, fqNum(rec, 'commentTotal'));
+    previewComments, fqNum(rec, 'commentTotal'), fqStr(rec, 'legadoChaptersJson'));
 }
 
 function readDisk(kind: string, id: string): FqDetailCacheEntry | null {
@@ -324,6 +328,24 @@ export function fqDetailCacheGet(kind: string, id: string): FqDetailCacheEntry |
     cache.delete(oldestKey);
   }
   return diskEntry;
+}
+
+/** 删除缓存（换源后清掉旧源详情，避免下次打开命中旧内容）。 */
+export function fqDetailCacheRemove(kind: string, id: string): void {
+  const key: string = keyOf(kind, id);
+  cache.delete(key);
+  const index: number = order.indexOf(key);
+  if (index >= 0) {
+    order.splice(index, 1);
+  }
+  if (filesDir.length === 0 || !FQ_SAFE_ID.test(kind) || !FQ_SAFE_ID.test(id)) {
+    return;
+  }
+  try {
+    fs.unlinkSync(diskPath(kind, id));
+  } catch (error) {
+    // 无磁盘缓存
+  }
 }
 
 /** 写缓存：内存 LRU + 磁盘同步落盘。 */

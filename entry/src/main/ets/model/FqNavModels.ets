@@ -116,6 +116,15 @@ export const ROUTE_LEGADO_EXPLORE: string = 'legadoExplore';
 /** 书源登录页（长按书源「登录」：应用内 WebView 打开 loginUrl，完成抓 Cookie）。 */
 export const ROUTE_LEGADO_LOGIN: string = 'legadoLogin';
 
+/** 正文替换规则页（设置-书源；阅读页「正文替换」共用）。 */
+export const ROUTE_REPLACE_RULES: string = 'replaceRules';
+
+/** 正文替换规则页参数（阅读页带入当前书，用于默认范围「本书」）。 */
+export class ReplaceRulesNavParams {
+  static bookId: string = '';
+  static bookTitle: string = '';
+}
+
 /** 书源登录页参数（进入时写入，登录页消费后复位）。 */
 export class LegadoLoginParams {
   static sourceUrl: string = '';

@@ -15,7 +15,7 @@ import { FqMenu, FqMenuItem } from '../view/CommonMenu';
 import { FqLegadoPrefs, FQ_LEGADO_CHAPTER_PRELOAD_OPTIONS, FQ_LEGADO_CONCURRENCY_OPTIONS,
   FQ_LEGADO_DEFAULT_CHAPTER_PRELOAD, FQ_LEGADO_DEFAULT_CONCURRENCY } from '../core/FqLegadoPrefs';
 import { common, Want } from '@kit.AbilityKit';
-import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS, ROUTE_LEGADO_SOURCES } from '../model/FqNavModels';
+import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS, ROUTE_LEGADO_SOURCES, ROUTE_REPLACE_RULES } from '../model/FqNavModels';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import {
   FQ_THEME_DARK,
@@ -262,6 +262,12 @@ export struct SettingsPage {
             this.LegadoConcurrencyRow()
             this.RowDivider()
             this.LegadoChapterPreloadRow()
+            this.RowDivider()
+            this.SettingRow($r('sys.symbol.textformat'), '#FF8B5CF6', '正文规则',
+              '阅读时按规则替换正文内容（支持正则）', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_REPLACE_RULES);
+              })
           }
         }
 

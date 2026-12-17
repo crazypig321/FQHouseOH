@@ -30,6 +30,7 @@ import { FqVoiceAiConfig, FqVoiceCast, FqVoiceCastStore, FQ_VOICE_AI_URL_MAX,
   FQ_VOICE_NAME_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_POOL_MAX } from './FqVoiceCast';
 import { FqLegadoSourceEntry, fqLegadoSources } from './FqLegadoSources';
 import { FqLegadoShelfRecord, FQ_LEGADO_MAX_SHELF_BOOKS, fqLegadoShelf } from './FqLegadoShelf';
+import { FqReplaceRule, FqReplaceRules, FQ_REPLACE_RULE_MAX } from './FqReplaceRules';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
 /** 备份格式版本：v2 起包含应用设置段（外观/阅读偏好）；decode 兼容 v1（无设置段）。 */
@@ -742,6 +743,8 @@ export class FqLibraryBackupData {
   readonly legadoSources: FqLegadoSourceEntry[] | null;
   /** Legado 书源书收藏段（旧备份无此段时为 null，恢复时按 id 合并）。 */
   readonly legadoShelf: FqLegadoShelfRecord[] | null;
+  /** 阅读正文替换规则段（旧备份无此段时为 null，恢复时按 id 合并）。 */
+  readonly replaceRules: FqReplaceRule[] | null;
 
   constructor(createdAt: number, appVersion: string, shelf: FqShelfItem[],
     browse: FqBrowseItem[], listen: FqListenRecord[], watched: FqBackupWatched[],
@@ -753,7 +756,8 @@ export class FqLibraryBackupData {
     voiceCasts: FqVoiceCast[] | null = null,
     voiceCastAi: FqVoiceAiConfig | null = null,
     legadoSources: FqLegadoSourceEntry[] | null = null,
-    legadoShelf: FqLegadoShelfRecord[] | null = null) {
+    legadoShelf: FqLegadoShelfRecord[] | null = null,
+    replaceRules: FqReplaceRule[] | null = null) {
     this.createdAt = createdAt;
     this.appVersion = appVersion;
     this.shelf = shelf;
@@ -771,6 +775,7 @@ export class FqLibraryBackupData {
     this.voiceCastAi = voiceCastAi;
     this.legadoSources = legadoSources;
     this.legadoShelf = legadoShelf;
+    this.replaceRules = replaceRules;
   }
 
   /** 已看集总数（预览统计用）。 */
@@ -1061,9 +1066,15 @@ export class FqLibraryBackup {
     for (const record of fqLegadoShelf().all()) {
       legadoShelf.push(record);
     }
+    // 正文替换规则段：全量规则（恢复按 id 合并，本机已有不覆盖）。
+    const replaceRules: FqReplaceRule[] = [];
+    for (const rule of FqReplaceRules.all()) {
+      replaceRules.push(rule);
+    }
     return new FqLibraryBackupData(Date.now(), FqLibraryBackup.appVersion(),
       shelf, browse, listen, watched, reader, excluded, settings, groups, watchHistory,
-      bookmarks, ttsEngines, voiceCasts, voiceCastAi, legadoSources, legadoShelf);
+      bookmarks, ttsEngines, voiceCasts, voiceCastAi, legadoSources, legadoShelf,
+      replaceRules);
   }
 
   /** 序列化为备份 JSON 文本（体积超限抛错）。 */
@@ -1400,6 +1411,14 @@ export class FqLibraryBackup {
         legadoShelf.push(record.toRecord());
       }
       root['legadoShelf'] = legadoShelf;
+    }
+    // 正文替换规则段（旧备份无此段）
+    if (data.replaceRules !== null) {
+      const rules: Object[] = [];
+      for (const rule of data.replaceRules) {
+        rules.push(rule.toRecord());
+      }
+      root['replaceRules'] = rules;
     }
     const text: string = JSON.stringify(root);
     if (fqBackupUtf8Length(text) > FQ_BACKUP_MAX_BYTES) {
@@ -2187,9 +2206,32 @@ export class FqLibraryBackup {
       }
       legadoShelf = records;
     }
+    // 正文替换规则段（旧备份无此段为 null；无效/重复 id 跳过，数量超限截断）
+    let replaceRules: FqReplaceRule[] | null = null;
+    if (root['replaceRules'] !== undefined) {
+      const ruleRecs: Object[] = fqBackupCheckList(root['replaceRules']);
+      const rules: FqReplaceRule[] = [];
+      const seenRuleIds: Set<string> = new Set<string>();
+      for (const value of ruleRecs) {
+        if (rules.length >= FQ_REPLACE_RULE_MAX) {
+          break;
+        }
+        const rec: Record<string, Object> | null = fqAsRecord(value);
+        if (rec === null) {
+          continue;
+        }
+        const rule: FqReplaceRule | null = FqReplaceRule.fromRecord(rec);
+        if (rule === null || seenRuleIds.has(rule.id)) {
+          continue;
+        }
+        seenRuleIds.add(rule.id);
+        rules.push(rule);
+      }
+      replaceRules = rules;
+    }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks, ttsEngines,
-      voiceCasts, voiceCastAi, legadoSources, legadoShelf);
+      voiceCasts, voiceCastAi, legadoSources, legadoShelf, replaceRules);
   }
 
   /** 合并恢复到本机（只补缺失，绝不覆盖本机已有记录）。 */
@@ -2306,6 +2348,10 @@ export class FqLibraryBackup {
         }
       }
       legadoShelfAdded = fqLegadoShelf().importRecords(records);
+    }
+    // 正文替换规则段（旧备份无此段跳过）：按 id 合并，只补本机缺失的规则。
+    if (data.replaceRules !== null && data.replaceRules.length > 0) {
+      FqReplaceRules.merge(data.replaceRules);
     }
     let settingsApplied: boolean = false;
     let playbackApplied: boolean = false;

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 自定义小说阅读页（ReaderPage，CommonNav 框架，不依赖 Reader Kit）：
  * 与 ReaderPage（官方 ReadPageComponent 版）UI 保持一致，正文由自研分页排版
  * 引擎渲染（FqPagination）：
@@ -29,7 +29,9 @@ import { HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, Titl
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
-import { fqStoreBus } from '../../core/FqStoreBus';
+import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
+import { FqReplaceRules } from '../../core/FqReplaceRules';
+import { fqDetailCacheRemove } from '../../core/FqDetailCache';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
@@ -40,7 +42,8 @@ import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { FqChapterCacheStore, FqCachedCatalog } from '../../core/FqChapterCacheStore';
 import { FqShelfUpdateStore } from '../../core/FqShelfUpdateStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
-import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
+import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL,
+  ReplaceRulesNavParams, ROUTE_REPLACE_RULES } from '../../model/FqNavModels';
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
 import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
@@ -82,7 +85,7 @@ import {
   FqReaderPageData,
 } from '../../reader/ReaderTypes';
 import { FqPageCanvas } from '../../reader/FqPageCanvas';
-import { FqDialogueSegment, fqDialogueRanges, fqDialogueSegments } from '../../reader/FqDialogue';
+import { FqDialogueRange, FqDialogueSegment, fqDialogueChapterRanges, fqDialogueSegments } from '../../reader/FqDialogue';
 import { FqReaderFlip } from '../../reader/FqReaderFlip';
 import { FqFlipTurnController } from '../../reader/FqFlipTurn';
 import { drawing } from '@kit.ArkGraphics2D';
@@ -311,6 +314,8 @@ export struct ReaderPage {
   /** 阅读时手势条避让高（menuVisible=false 时记录，避免工具栏呼出/关闭导致眉脚跳高）。 */
   @Local readingBottomRect: number = 0;
   @Local chapterIndex: number = 0;
+  /** store 版本总线（正文替换规则变更时重排当前章）。 */
+  @Local storeBus: FqStoreBus = fqStoreBus;
   @Local totalChapters: number = 0;
   @Local fontSize: number = 19;
   @Local lineHeight: number = 1.9;
@@ -619,9 +624,18 @@ export struct ReaderPage {
           },
         },
       });
+      // 正文替换规则（阅读时应用；进入规则页可添加/启停，当前书可选「本书」范围）
+      roMenus.push({
+        content: {
+          icon: $r('sys.symbol.textformat'),
+          label: '正文替换',
+          action: (): void => {
+            this.openReplaceRules();
+          },
+        },
+      });
       // 换源（仅书源书）：其他启用书源里搜索同名书，可原地切换源继续读
-      if (fqIsLegadoShelfId(this.bookId)) {
-        roMenus.push({
+      if (fqIsLegadoShelfId(this.bookId)) {        roMenus.push({
           content: {
             icon: $r('sys.symbol.arrow_left_arrow_right'),
             label: '换源',
@@ -700,6 +714,16 @@ export struct ReaderPage {
           label: '书签',
           action: (): void => {
             this.openBookmarkSheet();
+          },
+        },
+      });
+      // 正文替换规则（阅读时应用；进入规则页可添加/启停，当前书可选「本书」范围）
+      menus.push({
+        content: {
+          icon: $r('sys.symbol.textformat'),
+          label: '正文替换',
+          action: (): void => {
+            this.openReplaceRules();
           },
         },
       });
@@ -783,6 +807,13 @@ export struct ReaderPage {
 
   /** 标题栏听书：携当前章进入听书页，从当前正在看的段落开始听（字幕定位失败回退章首）；
    *  覆盖跳转（替换栈顶）：返回不再回到旧阅读页，避免阅读页重建后进度与听书不一致。 */
+  /** 打开正文替换规则页（带入当前书，添加规则时默认可选「本书」范围）。 */
+  private openReplaceRules(): void {
+    ReplaceRulesNavParams.bookId = this.bookId;
+    ReplaceRulesNavParams.bookTitle = this.bookTitle;
+    NavPathUtils.push(ROUTE_REPLACE_RULES);
+  }
+
   private openListenFromReader(): void {
     if (this.chapters.length === 0) {
       promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
@@ -1545,14 +1576,26 @@ export struct ReaderPage {
     return 0;
   }
 
-  /** 上下滚动段落按对话区间分段（整段 offset 0；无引号返回单个普通段保证可渲染）。 */
+  /** 上下滚动段落按对话区间分段（整章级区间：支持引号跨段延续；无引号返回单个普通段）。 */
   private verticalSegments(item: FqVerticalTextItem): FqDialogueSegment[] {
     if (item.paraIndex < 0 || item.paraIndex >= item.layout.paragraphs.length) {
       return [];
     }
     const paragraph: string = item.layout.paragraphs[item.paraIndex];
-    return fqDialogueSegments(paragraph, 0, fqDialogueRanges(paragraph));
+    let box: FqDialogueRange[][] | undefined = this.dialogueChapterCache.get(item.layout);
+    if (box === undefined) {
+      if (this.dialogueChapterCache.size > 8) {
+        this.dialogueChapterCache.clear();
+      }
+      box = fqDialogueChapterRanges(item.layout.paragraphs);
+      this.dialogueChapterCache.set(item.layout, box);
+    }
+    const ranges: FqDialogueRange[] = item.paraIndex < box.length ? box[item.paraIndex] : [];
+    return fqDialogueSegments(paragraph, 0, ranges);
   }
+
+  /** 整章对话区间缓存（引号跨段；布局对象为键，超 8 章清空）。 */
+  private dialogueChapterCache: Map<FqChapterLayout, FqDialogueRange[][]> = new Map<FqChapterLayout, FqDialogueRange[][]>();
 
   /** 上下滚动跟读段落高亮（仅当前章生效，邻章不串高亮；暂停保留，
    *  手动翻离朗读章时同章守卫隐藏旧高亮，回章恢复）。 */
@@ -1806,7 +1849,9 @@ export struct ReaderPage {
 
   /** 章节文本 → 段落数组（首段章题不加缩进，其余段加 '\u3000\u3000' 前缀，幂等）。 */
   private buildParagraphs(text: string): string[] {
-    const lines: string[] = text.split('\n');
+    // 正文替换规则（阅读时应用：全局 + 本书，按序执行；无规则原样返回）
+    const ruled: string = FqReplaceRules.apply(text, this.bookId);
+    const lines: string[] = ruled.split('\n');
     const paragraphs: string[] = [];
     for (const line of lines) {
       const trimmed: string = line.trim();
@@ -2013,6 +2058,12 @@ export struct ReaderPage {
   @Computed
   get systemDark(): boolean {
     return appState.isDark;
+  }
+
+  /** 正文替换规则变更：重排当前章（新规则即时生效）。 */
+  @Monitor('storeBus.replaceRuleVersion')
+  onReplaceRulesChanged(): void {
+    void this.openChapter(this.chapterIndex, '');
   }
 
   @Monitor('systemDark')
@@ -4962,6 +5013,8 @@ export struct ReaderPage {
       }
       // 先关弹窗（同时停止后台搜索），再切换上下文
       this.closeSwitchSheet();
+      // 换源：旧源详情缓存（含目录）清掉，避免下次打开命中旧内容
+      fqDetailCacheRemove('legado_book', this.bookId);
       // 旧书在途预下载作废（bookId 即将切换）
       this.preloadOfflineToken++;
       // 旧书进度先落盘（bookId 即将切换）
