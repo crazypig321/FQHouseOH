@@ -128,6 +128,8 @@ export struct SearchPage {
   private legadoBooksById: Map<string, FqLegadoSearchBook> = new Map<string, FqLegadoSearchBook>();
   private seen: Set<string> = new Set<string>();
   private loadToken: number = 0;
+  /** 页面存活标记：离开搜索页置 false，书源聚合 worker/高分链不再续发请求。 */
+  private pageActive: boolean = true;
   /** 高分排序链式拉取进行中（防重入；切筛选/分类/来源时每轮重校验自然中断）。 */
   private scoreChainRunning: boolean = false;
   private historyStore: preferences.Preferences | null = null;
@@ -166,6 +168,16 @@ export struct SearchPage {
       }
     });
     this.loadHotSearch();
+  }
+
+  /** 退出搜索页：作废在途搜索（token/存活标记双重失效）——
+   *  书源聚合逐个书源请求与高分翻页链不再续发，避免退到其他页面后
+   *  仍有后台请求占用网络与主线程，导致列表滑动掉帧。 */
+  aboutToDisappear(): void {
+    this.pageActive = false;
+    this.loadToken += 1;
+    this.loadingState = false;
+    this.loadingMore = false;
   }
 
   build() {
@@ -1127,7 +1139,7 @@ export struct SearchPage {
    *  翻页跳过枯竭源不再重试死源；本轮有新结果且仍有未枯竭源时才允许继续翻页。 */
   private async loadLegado(reset: boolean): Promise<void> {
     const query: string = this.submittedQuery;
-    if (query.length === 0) {
+    if (query.length === 0 || !this.pageActive) {
       return;
     }
     if (reset) {
@@ -1192,7 +1204,7 @@ export struct SearchPage {
       };
       // 滑动窗口：N 个 worker 共享游标，跳过枯竭源，完成一个补一个
       const worker = async (): Promise<void> => {
-        while (token === this.loadToken) {
+        while (token === this.loadToken && this.pageActive) {
           while (cursor < entries.length && this.legadoExhausted.has(entries[cursor].sourceUrl)) {
             cursor += 1;
           }
@@ -1370,7 +1382,7 @@ export struct SearchPage {
     }
     this.scoreChainRunning = true;
     try {
-      while (this.scoreFilterIndex === 1 && this.hasMore && this.errorMsg.length === 0
+      while (this.pageActive && this.scoreFilterIndex === 1 && this.hasMore && this.errorMsg.length === 0
         && this.allItems.length < FQ_SCORE_SORT_MAX_ITEMS) {
         const before: number = this.allItems.length;
         await this.load();
