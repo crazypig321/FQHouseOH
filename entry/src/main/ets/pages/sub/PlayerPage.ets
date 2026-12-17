@@ -3984,6 +3984,11 @@ export struct PlayerPage {
 
   /** 打开同系列列表（PC 详情侧边栏在场则内容页切换；横屏全屏走右侧边栏深色面板，其余底部半模态）。 */
   private openRelatedSeries(): void {
+    // 书源视频：同系列依赖番茄/红果剧集关系接口，书源链路无此数据
+    if (this.legadoCtx !== null) {
+      promptAction.showToast({ message: '书源视频暂不支持查看同系列', duration: 1800 });
+      return;
+    }
     this.loadRelatedSeries();
     if (this.pcSidebarOn()) {
       this.pcPanel = 'related';
