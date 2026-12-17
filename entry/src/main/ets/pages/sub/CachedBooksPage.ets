@@ -15,6 +15,8 @@ import { ROUTE_READER2, ReaderNavParams } from '../../model/FqNavModels';
 import { FqCacheEmptyView, FqCacheStatsCard, fqFormatCacheBytes } from '../../view/FqCacheCommon';
 import { FqChapterCacheStore, FqCachedBookSummary, FqCachedCatalog } from '../../core/FqChapterCacheStore';
 import { FqBackend } from '../../core/FqBackend';
+import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
+import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
 import { FqChapter } from '../../model/FqModels';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqExportCachedBook, fqExportDirName, FqExportedBook } from '../../core/FqCacheExport';
@@ -294,6 +296,12 @@ export struct CachedBooksPage {
       this.openQimaoBook(row);
       return;
     }
+    // 书源小说缓存书（legado:{hash}）：只读阅读器 + 缓存目录预载；
+    // 有收藏记录时在线拉最新正文（失败回退缓存），无记录则直接读缓存正文离线续读
+    if (fqIsLegadoShelfId(row.summary.bookId)) {
+      this.openLegadoBook(row);
+      return;
+    }
     ReaderNavParams.id = row.summary.bookId;
     ReaderNavParams.kind = row.summary.kind.length > 0 ? row.summary.kind : 'book';
     ReaderNavParams.title = row.summary.title;
@@ -345,6 +353,34 @@ export struct CachedBooksPage {
     ReaderNavParams.presetChapters = catalog.chapters;
     ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
       return FqBackend.get().qimaoChapterText(rawBookId, chapter.itemId, chapter.title);
+    };
+    NavPathUtils.push(ROUTE_READER2);
+  }
+
+  /** 书源缓存书离线续读：缓存目录预载 + 加载器（有书源上下文在线拉最新，
+   *  失败/无上下文回退缓存正文；无上下文也完全可离线读已缓存章节）。 */
+  private openLegadoBook(row: CachedBookRow): void {
+    const bookId: string = row.summary.bookId;
+    const catalog: FqCachedCatalog | null = FqChapterCacheStore.catalog(bookId);
+    if (catalog === null || catalog.chapters.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '缓存目录不可用，无法续读', duration: 1500 });
+      return;
+    }
+    const ctx: FqLegadoReaderContext | null = FqLegadoReaderContext.fromShelfId(bookId);
+    ReaderNavParams.id = bookId;
+    ReaderNavParams.kind = 'book';
+    ReaderNavParams.title = row.summary.title;
+    ReaderNavParams.cover = row.summary.cover;
+    ReaderNavParams.chapterIndex = -1;
+    ReaderNavParams.listenAlong = false;
+    ReaderNavParams.readOnly = true;
+    ReaderNavParams.presetChapters = catalog.chapters;
+    ReaderNavParams.legadoCtx = ctx;
+    ReaderNavParams.chapterLoader = (chapter: FqChapter): Promise<string> => {
+      if (ctx !== null) {
+        return ctx.loadText(chapter);
+      }
+      return Promise.resolve(FqChapterCacheStore.read(bookId, chapter.itemId));
     };
     NavPathUtils.push(ROUTE_READER2);
   }

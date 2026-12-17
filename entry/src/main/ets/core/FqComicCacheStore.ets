@@ -16,7 +16,7 @@ import { common } from '@kit.AbilityKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { fqNum, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
-import { FQ_CHAPTER_KEY_PREFIX, FQ_SAFE_ID } from './FqCacheConst';
+import { FQ_CHAPTER_KEY_PREFIX, fqSafeCacheId } from './FqCacheConst';
 
 const FQ_COMIC_CACHE_STORE_NAME: string = 'fq_comic_cache';
 const FQ_LIST_KEY_PREFIX: string = 'list.';
@@ -115,10 +115,11 @@ export class FqComicCacheStore {
 
   /** 复合键（bookId__itemId）；任一段非法返回空串（不支持缓存）。 */
   public static key(bookId: string, itemId: string): string {
-    if (!FQ_SAFE_ID.test(bookId) || !FQ_SAFE_ID.test(itemId)) {
+    // 书源书籍/章节 id 可能是 URL/带前缀 id：统一转文件安全 id（安全 id 原样，兼容存量）
+    if (bookId.trim().length === 0 || itemId.trim().length === 0) {
       return '';
     }
-    return `${bookId}__${itemId}`;
+    return `${fqSafeCacheId(bookId)}__${fqSafeCacheId(itemId)}`;
   }
 
   private static loadAll(): void {

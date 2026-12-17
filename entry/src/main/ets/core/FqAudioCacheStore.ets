@@ -17,7 +17,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { fqNum, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
-import { FQ_CHAPTER_KEY_PREFIX, FQ_PART_SUFFIX, FQ_SAFE_ID } from './FqCacheConst';
+import { FQ_CHAPTER_KEY_PREFIX, FQ_PART_SUFFIX, fqSafeCacheId } from './FqCacheConst';
 
 const FQ_AUDIO_CACHE_STORE_NAME: string = 'fq_audio_cache';
 const FQ_AUDIO_DIR: string = 'offline_audio';
@@ -106,10 +106,11 @@ export class FqAudioCacheStore {
   /** 复合键（bookId__itemId__toneId）；任一段非法返回空串（不支持缓存）。 */
   public static key(bookId: string, itemId: string, toneId: string): string {
     const tone: string = toneId.trim().length > 0 ? toneId.trim() : '0';
-    if (!FQ_SAFE_ID.test(bookId) || !FQ_SAFE_ID.test(itemId) || !FQ_SAFE_ID.test(tone)) {
+    // 书源书籍/章节 id 可能是 URL/带前缀 id：统一转文件安全 id（安全 id 原样，兼容存量）
+    if (bookId.trim().length === 0 || itemId.trim().length === 0) {
       return '';
     }
-    return `${bookId}__${itemId}__${tone}`;
+    return `${fqSafeCacheId(bookId)}__${fqSafeCacheId(itemId)}__${fqSafeCacheId(tone)}`;
   }
 
   public static filePath(key: string): string {

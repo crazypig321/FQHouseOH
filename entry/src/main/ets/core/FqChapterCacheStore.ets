@@ -20,6 +20,7 @@ import { FqBackend } from './FqBackend';
 import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 import { FqAppSettingsStore } from './FqAppSettingsStore';
+import { fqSafeCacheId } from './FqCacheConst';
 
 const TAG: string = 'FqChapterCache';
 const FQ_CACHE_DIR: string = 'chapter_cache';
@@ -28,6 +29,8 @@ const FQ_CATALOG_FILE: string = 'catalog.json';
 const FQ_SAFE_ID: RegExp = /^[A-Za-z0-9_:-]{1,128}$/;
 /** 整本下载 pin 标记文件名（pin 的书在自动缓存大小限制外，不受限）。 */
 const FQ_PINNED_FILE: string = 'pinned';
+/** 非安全章节 id 的哈希文件名 → 原始 id 映射文件（缓存页展示/去重用）。 */
+const FQ_KEYS_FILE: string = 'keys.json';
 
 /** 缓存书目录元数据（catalog.json 反解；离线打开缓存书的兜底数据）。 */
 export class FqCachedCatalog {
@@ -102,7 +105,62 @@ export class FqChapterCacheStore {
   }
 
   private static chapterPath(bookId: string, chapterId: string): string {
-    return `${FqChapterCacheStore.bookDir(bookId)}/${chapterId}.txt`;
+    // 章节 id 可能是书源章节 URL（含 / : ?）：文件名为确定性哈希安全 id
+    return `${FqChapterCacheStore.bookDir(bookId)}/${fqSafeCacheId(chapterId)}.txt`;
+  }
+
+  /** 章节 id → 文件名映射（仅非安全 id 需要；缓存页展示/整本下载去重用）。 */
+  private static keysPath(bookId: string): string {
+    return `${FqChapterCacheStore.bookDir(bookId)}/${FQ_KEYS_FILE}`;
+  }
+
+  private static readKeys(bookId: string): Record<string, string> {
+    const map: Record<string, string> = {};
+    try {
+      const text: string = fs.readTextSync(FqChapterCacheStore.keysPath(bookId));
+      const rec: Record<string, Object> | null = fqParseObject(text);
+      if (rec === null) {
+        return map;
+      }
+      for (const key of Object.keys(rec)) {
+        const value: Object | undefined = rec[key];
+        if (typeof value === 'string') {
+          map[key] = value;
+        }
+      }
+    } catch (error) {
+      // 无映射文件（旧缓存/安全 id）按空处理
+    }
+    return map;
+  }
+
+  /** 记录哈希文件名 → 原始章节 id（安全 id 原样文件名，无需记录）。 */
+  private static recordKey(bookId: string, chapterId: string): void {
+    const safe: string = fqSafeCacheId(chapterId);
+    if (safe === chapterId) {
+      return;
+    }
+    const map: Record<string, string> = FqChapterCacheStore.readKeys(bookId);
+    if (map[safe] === chapterId) {
+      return;
+    }
+    map[safe] = chapterId;
+    let file: fs.File | null = null;
+    try {
+      file = fs.openSync(FqChapterCacheStore.keysPath(bookId),
+        fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
+      fs.writeSync(file.fd, JSON.stringify(map));
+    } catch (error) {
+      // 映射写入失败不影响正文缓存
+    } finally {
+      if (file !== null) {
+        try {
+          fs.closeSync(file);
+        } catch (error) {
+          // 忽略关闭失败
+        }
+      }
+    }
   }
 
   private static ensureBookDir(bookId: string): boolean {
@@ -126,7 +184,7 @@ export class FqChapterCacheStore {
   /** 写入一章正文（阅读自动缓存/整本下载共用）；成功返回 true。 */
   public static write(bookId: string, chapterId: string, title: string, text: string): boolean {
     if (chapterId.length === 0 || text.trim().length === 0
-      || !FQ_SAFE_ID.test(chapterId) || !FqChapterCacheStore.ensureBookDir(bookId)) {
+      || !FqChapterCacheStore.ensureBookDir(bookId)) {
       hilog.warn(0x0001, TAG,
         `write rejected: bookId=${bookId} chapterId=${chapterId} textLen=${text.length} filesDir=${FqChapterCacheStore.filesDir}`);
       return false;
@@ -137,6 +195,7 @@ export class FqChapterCacheStore {
       file = fs.openSync(path, fs.OpenMode.READ_WRITE | fs.OpenMode.CREATE | fs.OpenMode.TRUNC);
       fs.writeSync(file.fd, text);
       fs.closeSync(file);
+      FqChapterCacheStore.recordKey(bookId, chapterId);
       hilog.info(0x0001, TAG, `write ok: ${path} bytes=${text.length}`);
       fqStoreBus.chapterCacheVersion++;
       return true;
@@ -157,7 +216,7 @@ export class FqChapterCacheStore {
 
   /** 读一章缓存正文（未命中返回空串；命中刷新 mtime 作为 LRU「最近读取」依据）。 */
   public static read(bookId: string, chapterId: string): string {
-    if (!FQ_SAFE_ID.test(bookId) || !FQ_SAFE_ID.test(chapterId)) {
+    if (!FQ_SAFE_ID.test(bookId) || chapterId.length === 0) {
       return '';
     }
     const path: string = FqChapterCacheStore.chapterPath(bookId, chapterId);
@@ -187,10 +246,15 @@ export class FqChapterCacheStore {
     const dir: string = FqChapterCacheStore.bookDir(bookId);
     try {
       const names: string[] = fs.listFileSync(dir);
+      // 非安全章节 id（书源章节 URL）文件名为哈希：按映射文件还原原始 itemId
+      const keys: Record<string, string> = FqChapterCacheStore.readKeys(bookId);
       for (const name of names) {
-        if (name.endsWith('.txt')) {
-          ids.add(name.substring(0, name.length - 4));
+        if (!name.endsWith('.txt')) {
+          continue;
         }
+        const fileId: string = name.substring(0, name.length - 4);
+        const original: string | undefined = keys[fileId];
+        ids.add(original !== undefined ? original : fileId);
       }
     } catch (error) {
       // 无缓存目录
