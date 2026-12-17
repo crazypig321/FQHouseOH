@@ -224,6 +224,28 @@ export class FqShareKit {
     return FqShareKit.showRecord(record);
   }
 
+  /**
+   * 导出文件分享（书源 JSON 等）：拉起系统分享面板，接收方可保存/转发送该文件。
+   * path 为公共下载目录或沙箱内已有文件路径。
+   */
+  public static shareExportFile(path: string, title: string, description: string): boolean {
+    if (path.length === 0) {
+      return false;
+    }
+    try {
+      const record: systemShare.SharedRecord = {
+        utd: utd.UniformDataType.PLAIN_TEXT,
+        uri: fileUri.getUriFromPath(path),
+        title,
+        description,
+      };
+      return FqShareKit.showRecord(record);
+    } catch (error) {
+      hilog.error(DOMAIN, 'FqShare', 'share export file failed: %{public}s', `${error}`);
+      return false;
+    }
+  }
+
   /** 书架分享记录集：在线作品书单链接 + 本地导入书正文文件（各自上限截断）。 */
   private static buildShelfRecords(items: FqShelfItem[],
     title: string): systemShare.SharedRecord[] {

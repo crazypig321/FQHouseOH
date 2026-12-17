@@ -32,6 +32,7 @@ import { FqLegadoSourceEditSheet } from '../../view/sheet/FqLegadoSourceEditShee
 import { FqTitleBarThreeMenusOptions, LegadoExploreTabParams, ROUTE_LEGADO_EXPLORE } from '../../model/FqNavModels';
 import { EXPLORE_TAB_INDEX } from '../../model/FqTabsModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
+import { FqShareKit } from '../../utils/share/FqShareKit';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
@@ -967,6 +968,52 @@ export struct LegadoSourcesPage {
     }
   }
 
+  /** 全部书源导出 JSON 文本（与批量导出同格式）。 */
+  private allSourcesExportText(): string {
+    const jsons: string[] = [];
+    for (const entry of this.sources) {
+      jsons.push(entry.sourceJson);
+    }
+    return `[${jsons.join(',\n')}]`;
+  }
+
+  /** 更多菜单·导出全部：写入 Download/<包名>/书源/ 并提示。 */
+  private async exportAllSources(): Promise<void> {
+    if (this.sources.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '暂无书源可导出', duration: 1500 });
+      return;
+    }
+    try {
+      await fqExportTextFileSubdir(getContext(this), '书源',
+        `fqhouse-legado-sources-all-${Date.now()}.json`, this.allSourcesExportText());
+      this.getUIContext().getPromptAction().showToast({
+        message: `已导出 ${this.sources.length} 个书源到「书源」文件夹`,
+        duration: 1500,
+      });
+    } catch (error) {
+      this.getUIContext().getPromptAction().showToast({ message: '导出失败，请重试', duration: 2000 });
+    }
+  }
+
+  /** 更多菜单·分享全部：先导出到书源文件夹再拉起系统分享面板。 */
+  private async shareAllSources(): Promise<void> {
+    if (this.sources.length === 0) {
+      this.getUIContext().getPromptAction().showToast({ message: '暂无书源可分享', duration: 1500 });
+      return;
+    }
+    try {
+      const path: string = await fqExportTextFileSubdir(getContext(this), '书源',
+        `fqhouse-legado-sources-all-${Date.now()}.json`, this.allSourcesExportText());
+      const ok: boolean = FqShareKit.shareExportFile(path,
+        `Legado 书源·${this.sources.length} 个.json`, '番茄之家·Legado 书源');
+      if (!ok) {
+        this.getUIContext().getPromptAction().showToast({ message: '分享失败，请重试', duration: 2000 });
+      }
+    } catch (error) {
+      this.getUIContext().getPromptAction().showToast({ message: '分享失败，请重试', duration: 2000 });
+    }
+  }
+
   /** 批量删除勾选的书源（确认弹窗；删除后退出批量模式）。 */
   private batchDeleteSelected(): void {
     if (this.selectedUrls.length === 0) {
@@ -1003,6 +1050,20 @@ export struct LegadoSourcesPage {
     groupOpItem.subItems = this.buildGroupOpSubItems();
     items.push(groupOpItem);
 
+    const exportAllItem: FqMenuItem = new FqMenuItem();
+    exportAllItem.icon = $r('sys.symbol.download');
+    exportAllItem.label = '导出书源';
+    exportAllItem.onAction = (): void => {
+      this.exportAllSources();
+    };
+    items.push(exportAllItem);
+    const shareAllItem: FqMenuItem = new FqMenuItem();
+    shareAllItem.icon = $r('sys.symbol.share');
+    shareAllItem.label = '分享书源';
+    shareAllItem.onAction = (): void => {
+      this.shareAllSources();
+    };
+    items.push(shareAllItem);
     const clearItem: FqMenuItem = new FqMenuItem();
     clearItem.icon = $r('sys.symbol.trash');
     clearItem.label = '清空书源';

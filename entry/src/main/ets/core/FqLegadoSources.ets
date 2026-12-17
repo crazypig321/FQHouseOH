@@ -479,10 +479,29 @@ export class FqLegadoSourcesStore {
     }
   }
 
+  /** 确保 legado 目录存在：清除所有数据会整目录删除，
+   *  备份恢复等写入前必须重建父目录（否则写文件静默失败，冷启后书源丢失，2026-12-17 修复）。 */
+  private ensureDir(): void {
+    const dir: string = this.filePath.substring(0, this.filePath.lastIndexOf('/'));
+    if (dir.length === 0 || fileIo.accessSync(dir)) {
+      return;
+    }
+    try {
+      fileIo.mkdirSync(dir, true);
+    } catch (error) {
+      // 并发创建/已存在：以最终状态为准，写文件时仍会再校验
+    }
+  }
+
   /** 原子写：先落 tmp 再 rename，写一半崩溃不损坏原库。 */
   private save(): void {
     if (this.filePath.length === 0) {
       return;
+    }
+    try {
+      this.ensureDir();
+    } catch (error) {
+      // 目录探测失败也继续尝试写文件
     }
     const records: Object[] = [];
     for (const entry of this.entries) {

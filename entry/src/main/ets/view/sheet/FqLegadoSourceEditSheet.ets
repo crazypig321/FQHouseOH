@@ -197,8 +197,8 @@ export struct FqLegadoSourceEditSheet {
       }
 .width('100%')
       .borderRadius(16)
-      .backgroundColor(('sys.color.comp_background_list_card'))
-      .border({ width: 0.6, color: appState.isDark ? ('sys.color.comp_divider') : Color.Transparent })
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
     }
     .width('100%')
   }
@@ -218,8 +218,8 @@ export struct FqLegadoSourceEditSheet {
       }
 .width('100%')
       .borderRadius(16)
-      .backgroundColor(('sys.color.comp_background_list_card'))
-      .border({ width: 0.6, color: appState.isDark ? ('sys.color.comp_divider') : Color.Transparent })
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
     }
     .width('100%')
   }
@@ -264,8 +264,8 @@ export struct FqLegadoSourceEditSheet {
       }
 .width('100%')
       .borderRadius(16)
-      .backgroundColor(('sys.color.comp_background_list_card'))
-      .border({ width: 0.6, color: appState.isDark ? ('sys.color.comp_divider') : Color.Transparent })
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
     }
     .width('100%')
   }
@@ -294,8 +294,8 @@ export struct FqLegadoSourceEditSheet {
       }
 .width('100%')
       .borderRadius(16)
-      .backgroundColor(('sys.color.comp_background_list_card'))
-      .border({ width: 0.6, color: appState.isDark ? ('sys.color.comp_divider') : Color.Transparent })
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
     }
     .width('100%')
   }
@@ -320,8 +320,8 @@ export struct FqLegadoSourceEditSheet {
       }
 .width('100%')
       .borderRadius(16)
-      .backgroundColor(('sys.color.comp_background_list_card'))
-      .border({ width: 0.6, color: appState.isDark ? ('sys.color.comp_divider') : Color.Transparent })
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
     }
     .width('100%')
   }
@@ -341,8 +341,8 @@ export struct FqLegadoSourceEditSheet {
       }
 .width('100%')
       .borderRadius(16)
-      .backgroundColor(('sys.color.comp_background_list_card'))
-      .border({ width: 0.6, color: appState.isDark ? ('sys.color.comp_divider') : Color.Transparent })
+      .backgroundColor($r('sys.color.comp_background_list_card'))
+      .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
     }
     .width('100%')
   }
