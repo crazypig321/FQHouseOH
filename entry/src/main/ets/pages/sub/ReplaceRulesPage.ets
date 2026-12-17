@@ -15,8 +15,12 @@ import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
 import { FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { FqReplaceRuleEditorSheet } from '../../view/sheet/FqReplaceRuleEditorSheet';
 import { DialogManager } from '../../utils/DialogUtils';
+import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { appState } from '../../entryability/AppState';
 import { FQ_TITLE_BAR_INSET } from '../../view/FqPageConst';
+
+/** 规则行 FqMenu 锚点前缀（长按弹「编辑/删除」）。 */
+const REPLACE_RULE_ROW_PREFIX: string = 'replace_rule_row_';
 
 @ComponentV2
 export struct ReplaceRulesPage {
@@ -24,6 +28,12 @@ export struct ReplaceRulesPage {
   @Local rules: FqReplaceRule[] = [];
   @Local storeBus: FqStoreBus = fqStoreBus;
   @Local editorVisible: boolean = false;
+  /** 编辑中的规则 id（空 = 新增）。 */
+  private editingId: string = '';
+  private editInitPattern: string = '';
+  private editInitReplacement: string = '';
+  private editInitRegex: boolean = false;
+  private editInitScopeBook: boolean = false;
   /** 阅读页带入的当前书（默认范围可选「本书」；空 = 仅全局）。 */
   private bookId: string = '';
   private bookTitle: string = '';
@@ -134,13 +144,14 @@ export struct ReplaceRulesPage {
     .backgroundColor($r('sys.color.comp_background_list_card'))
     .border({ width: 0.6, color: appState.isDark ? $r('sys.color.comp_divider') : Color.Transparent })
     .alignItems(VerticalAlign.Center)
+    .id(REPLACE_RULE_ROW_PREFIX + rule.id)
     .onClick((): void => {
       // 行点击：快速开关（与右侧开关一致，方便单手操作）
       FqReplaceRules.setEnabled(rule.id, !rule.enabled);
     })
     .gesture(LongPressGesture({ repeat: false, duration: 400 })
       .onAction((): void => {
-        this.confirmDelete(rule);
+        this.openRuleMenu(rule);
       }))
   }
 
@@ -154,6 +165,26 @@ export struct ReplaceRulesPage {
       .backgroundColor($r('sys.color.comp_background_tertiary'))
   }
 
+  /** 长按规则：弹出「编辑 / 删除」菜单。 */
+  private openRuleMenu(rule: FqReplaceRule): void {
+    const items: FqMenuItem[] = [];
+    const editItem: FqMenuItem = new FqMenuItem();
+    editItem.label = '编辑';
+    editItem.icon = $r('sys.symbol.gearshape');
+    editItem.onAction = (): void => {
+      this.openEditor(rule);
+    };
+    items.push(editItem);
+    const deleteItem: FqMenuItem = new FqMenuItem();
+    deleteItem.label = '删除';
+    deleteItem.icon = $r('sys.symbol.trash');
+    deleteItem.onAction = (): void => {
+      this.confirmDelete(rule);
+    };
+    items.push(deleteItem);
+    FqMenu.open(this.getUIContext(), REPLACE_RULE_ROW_PREFIX + rule.id, items);
+  }
+
   private confirmDelete(rule: FqReplaceRule): void {
     DialogManager.ShowConfirm('删除替换规则',
       `确定删除「${rule.pattern.length > 20 ? `${rule.pattern.substring(0, 20)}…` : rule.pattern}」？`,
@@ -164,14 +195,20 @@ export struct ReplaceRulesPage {
       });
   }
 
-  private openEditor(): void {
-    if (FqReplaceRules.all().length >= FQ_REPLACE_RULE_MAX) {
+  /** 打开编辑/新增半模态（rule 为空 = 新增）。 */
+  private openEditor(rule: FqReplaceRule | null = null): void {
+    if (rule === null && FqReplaceRules.all().length >= FQ_REPLACE_RULE_MAX) {
       this.getUIContext().getPromptAction().showToast({
         message: `最多 ${FQ_REPLACE_RULE_MAX} 条规则`,
         duration: 1500,
       });
       return;
     }
+    this.editingId = rule !== null ? rule.id : '';
+    this.editInitPattern = rule !== null ? rule.pattern : '';
+    this.editInitReplacement = rule !== null ? rule.replacement : '';
+    this.editInitRegex = rule !== null ? rule.isRegex : false;
+    this.editInitScopeBook = rule !== null && rule.bookId.length > 0;
     this.editorVisible = true;
   }
 
@@ -180,10 +217,28 @@ export struct ReplaceRulesPage {
     FqReplaceRuleEditorSheet({
       bookId: this.bookId,
       bookTitle: this.bookTitle,
+      isEdit: this.editingId.length > 0,
+      initPattern: this.editInitPattern,
+      initReplacement: this.editInitReplacement,
+      initRegex: this.editInitRegex,
+      initScopeBook: this.editInitScopeBook,
       onSave: (pattern: string, replacement: string, isRegex: boolean, bookId: string): void => {
-        const rule: FqReplaceRule | null =
-          FqReplaceRules.add(pattern, replacement, isRegex, bookId);
         this.editorVisible = false;
+        if (this.editingId.length > 0) {
+          const ok: boolean = FqReplaceRules.update(this.editingId, pattern, replacement, isRegex, bookId);
+          this.editingId = '';
+          if (!ok) {
+            this.getUIContext().getPromptAction().showToast({
+              message: '保存失败：内容为空或正则无效',
+              duration: 1800,
+            });
+            return;
+          }
+          this.refresh();
+          this.getUIContext().getPromptAction().showToast({ message: '规则已更新', duration: 1200 });
+          return;
+        }
+        const rule: FqReplaceRule | null = FqReplaceRules.add(pattern, replacement, isRegex, bookId);
         if (rule === null) {
           this.getUIContext().getPromptAction().showToast({
             message: isRegex ? '正则表达式无效或内容为空' : '内容为空或已达规则上限',
@@ -195,6 +250,7 @@ export struct ReplaceRulesPage {
         this.getUIContext().getPromptAction().showToast({ message: '规则已添加', duration: 1200 });
       },
       onCancel: (): void => {
+        this.editingId = '';
         this.editorVisible = false;
       },
     })

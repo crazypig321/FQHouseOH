@@ -1,7 +1,8 @@
 /**
- * 正文替换规则编辑半模态（正文规则页右上角添加）：
+ * 正文替换规则编辑半模态（正文规则页右上角添加 / 长按编辑）：
  * 匹配内容 / 替换为 / 正则开关 / 生效范围（全局或本书）。
- * 保存回调交给页面调用 FqReplaceRules.add 持久化。
+ * 小标题与「选项」分区一致（无额外卡片底色），输入组件自带底色与圆角；
+ * 保存回调交给页面调用 FqReplaceRules.add / update。
  */
 
 import { appState } from '../../entryability/AppState';
@@ -12,6 +13,12 @@ export struct FqReplaceRuleEditorSheet {
   /** 当前书 id（阅读页进入时带入；空串仅可建全局规则）。 */
   @Param bookId: string = '';
   @Param bookTitle: string = '';
+  /** 编辑模式（初值来自已有规则）。 */
+  @Param isEdit: boolean = false;
+  @Param initPattern: string = '';
+  @Param initReplacement: string = '';
+  @Param initRegex: boolean = false;
+  @Param initScopeBook: boolean = false;
   @Param onSave: (pattern: string, replacement: string, isRegex: boolean, bookId: string) => void =
     (_pattern: string, _replacement: string, _isRegex: boolean, _bookId: string): void => {
     };
@@ -24,9 +31,19 @@ export struct FqReplaceRuleEditorSheet {
   /** 仅本书生效（bookId 为空时恒为 false）。 */
   @Local scopeBook: boolean = false;
 
+  aboutToAppear(): void {
+    if (!this.isEdit) {
+      return;
+    }
+    this.editPattern = this.initPattern;
+    this.editReplacement = this.initReplacement;
+    this.editRegex = this.initRegex;
+    this.scopeBook = this.initScopeBook && this.bookId.length > 0;
+  }
+
   build() {
     CommonSheet({
-      sheetTitle: '添加正文替换规则',
+      sheetTitle: this.isEdit ? '编辑正文替换规则' : '添加正文替换规则',
       sheetSubtitle: '对阅读正文按规则替换；正则需符合标准语法',
       showClose: true,
       closeClick: (): void => {
@@ -49,9 +66,6 @@ export struct FqReplaceRuleEditorSheet {
                 })
             }
             .width('100%')
-            .padding({ left: 14, right: 14, top: 10, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor($r('sys.color.comp_background_list_card'))
           }
           ListItem() {
             Column({ space: 8 }) {
@@ -67,9 +81,6 @@ export struct FqReplaceRuleEditorSheet {
                 })
             }
             .width('100%')
-            .padding({ left: 14, right: 14, top: 10, bottom: 12 })
-            .borderRadius(16)
-            .backgroundColor($r('sys.color.comp_background_list_card'))
           }
           ListItem() {
             Column({ space: 8 }) {
@@ -93,8 +104,7 @@ export struct FqReplaceRuleEditorSheet {
                     })
                 }
                 .width('100%')
-                .height(56)
-                .padding({ left: 14, right: 14 })
+                .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                 .alignItems(VerticalAlign.Center)
 
                 if (this.bookId.length > 0) {
@@ -131,11 +141,10 @@ export struct FqReplaceRuleEditorSheet {
                           this.scopeBook = true;
                         })
                     }
-                    .layoutWeight(1)
+                    .layoutWeight(1).justifyContent(FlexAlign.End)
                   }
                   .width('100%')
-                  .height(56)
-                  .padding({ left: 14, right: 14 })
+                  .padding({ left: 14, right: 14, top: 12, bottom: 12 })
                   .alignItems(VerticalAlign.Center)
                 }
               }
@@ -151,7 +160,7 @@ export struct FqReplaceRuleEditorSheet {
                 .fontSize(11.5)
                 .fontColor($r('sys.color.font_tertiary'))
                 .width('100%')
-                .padding({ left: 4 })
+                .textAlign(TextAlign.Center)
             }
           }
         }
@@ -213,7 +222,6 @@ export struct FqReplaceRuleEditorSheet {
     .width('100%')
     .padding({ left: 4 })
   }
-
 
   private save(): void {
     const pattern: string = this.editPattern.trim();
