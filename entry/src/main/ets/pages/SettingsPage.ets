@@ -299,7 +299,7 @@ export struct SettingsPage {
         }
       }
       .cachedCount(4)
-      .padding({ left: 16, right: 16, top: 10, bottom: 40 })
+      .padding({ left: 16, right: 16 })
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET)
