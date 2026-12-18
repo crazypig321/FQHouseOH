@@ -113,12 +113,16 @@ export class FqChapterOpenOptions {
   readonly autoplay: boolean;
   /** 恢复播完态（seek 至末尾、不自动播）。 */
   readonly completed: boolean;
+  /** 离线朗读显式定位章节：不从旧朗读进度续读（从章首/原文 cue 起播）。 */
+  readonly restartTts: boolean;
 
-  constructor(toneId: string, positionSec: number, autoplay: boolean, completed: boolean) {
+  constructor(toneId: string, positionSec: number, autoplay: boolean, completed: boolean,
+    restartTts: boolean = false) {
     this.toneId = toneId;
     this.positionSec = positionSec;
     this.autoplay = autoplay;
     this.completed = completed;
+    this.restartTts = restartTts;
   }
 }
 
@@ -395,14 +399,21 @@ export class FqAudioSession {
 
   /**
    * 打开一本书（页面进入时调用）。同书重进不清状态（续播）。
+   * ttsStartIndex：离线朗读显式定位章（阅读页/目录带入）；>=0 时不在 open 内预装历史章，
+   * 交给调用方紧接着的 openChapter(restartTts) 一次装载，避免「先装旧章再换章」的重复耗时。
    */
   public async open(bookId: string, tab: string, title: string, cover: string,
-    presetChapters?: FqChapter[]): Promise<void> {
+    presetChapters?: FqChapter[], ttsStartIndex: number = -1): Promise<void> {
     // 复位预览模式（上次分享预览不应影响本次正常进入；听书页按需在 .then 重新置位）
     this.noPersist = false;
-    if (this.hasSession && this.bookId === bookId) {
+    // 同书重进续播：但预载目录与会话内目录不一致（书源换源后书架 id 撞车/目录被替换）时
+    // 不能续播——旧会话章节配新正文提供者，朗读会卡在旧进度并报「上下文缺失」，须重建会话
+    if (this.hasSession && this.bookId === bookId && !this.fqPresetChaptersDiffer(presetChapters)) {
+      hilog.info(0x0001, TAG, `open reuse bookId=${bookId} ttsMode=${this.ttsMode}`);
       return;
     }
+    hilog.info(0x0001, TAG,
+      `open bookId=${bookId} prev=${this.bookId} hasSession=${this.hasSession} preset=${presetChapters !== undefined ? presetChapters.length : -1} ttsProvider=${this.ttsTextProvider !== null} external=${this.externalProvider !== null}`);
     // 外部音源模式（书源听书）：无后端目录/音色/字幕，目录由详情页预载、取源走提供者
     const isExternal: boolean = this.externalProvider !== null;
     // 书源小说朗读模式：无在线音源，强制离线朗读（正文由提供者拉取）
@@ -539,10 +550,32 @@ export class FqAudioSession {
       this.loadDecorations(this.nextDecorationsGeneration());
     }
     if (this.ttsMode) {
+      if (ttsStartIndex >= 0 && ttsStartIndex < this.chapters.length) {
+        // 显式定位章：只登记目标章，正文由调用方随即的 openChapter 装一次
+        this.index = ttsStartIndex;
+        this.itemId = this.chapters[ttsStartIndex].itemId;
+        this.loading = true;
+        hilog.info(0x0001, TAG, `open tts defer index=${ttsStartIndex} bookId=${bookId}`);
+        return;
+      }
       await this.openTtsChapter(openIndex, autoplay, completed ? 1 : 0, '');
       return;
     }
     await this.openChapter(openIndex, new FqChapterOpenOptions(toneId, positionSec, autoplay, completed));
+  }
+
+  /** 预载目录是否与会话内目录不同（空预载视为不校验，续播入口不带目录）。 */
+  private fqPresetChaptersDiffer(preset: FqChapter[] | undefined): boolean {
+    if (preset === undefined || preset.length === 0) {
+      return false;
+    }
+    if (preset.length !== this.chapters.length) {
+      return true;
+    }
+    const firstOld: FqChapter = this.chapters[0];
+    const lastOld: FqChapter = this.chapters[this.chapters.length - 1];
+    return firstOld.itemId !== preset[0].itemId
+      || lastOld.itemId !== preset[preset.length - 1].itemId;
   }
 
   /** 装饰代际：open/close/switchBookVersion 递增，openChapter 不递增。 */
@@ -837,7 +870,7 @@ export class FqAudioSession {
     // 异章切换秒级位置不适用，从章首朗读
     if (this.ttsMode) {
       let startFraction: number = 0;
-      if (index === this.index && !this.completed && this.ttsText.length > 0) {
+      if (!options.restartTts && index === this.index && !this.completed && this.ttsText.length > 0) {
         startFraction = this.ttsProgress;
       }
       await this.openTtsChapter(index, options.autoplay || this.wantPlay, startFraction, '');
@@ -1169,6 +1202,8 @@ export class FqAudioSession {
     }
     const gen: number = ++this.generation;
     const wantAutoplay: boolean = autoplay || this.wantPlay;
+    hilog.info(0x0001, TAG,
+      `openTtsChapter index=${index}/${this.chapters.length} startFraction=${startFraction.toFixed(3)} cue=${pendingCue.length} bookId=${this.bookId}`);
     this.index = index;
     this.itemId = chapter.itemId;
     this.completed = startFraction >= 1;
@@ -1254,6 +1289,12 @@ export class FqAudioSession {
     }
     if (FqLocalBookStore.isLocalBookId(this.bookId)) {
       return FqLocalBookStore.chapterText(this.bookId, index);
+    }
+    // 章节缓存优先：阅读页/上次朗读已落盘的正文直接复用（换源后新 id 下的当前章已在阅读时缓存），
+    // 不重复跑书源正文规则，切章秒开；网络仅在未缓存时兜底
+    const cachedText: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
+    if (cachedText.trim().length > 0) {
+      return cachedText;
     }
     if (this.ttsTextProvider !== null) {
       // 书源小说：正文由书源上下文加载器拉取（legado 端点），成功写章节缓存（与阅读页共享）

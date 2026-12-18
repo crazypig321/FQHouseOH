@@ -162,7 +162,7 @@ export struct ListenPage {
     const previewNoSave: boolean = ListenNavParams.previewNoSave;
     ListenNavParams.previewNoSave = false;
     fqAudioSession.open(ListenNavParams.bookId, ListenNavParams.tab,
-      ListenNavParams.title, ListenNavParams.cover, ListenNavParams.chapters)
+      ListenNavParams.title, ListenNavParams.cover, ListenNavParams.chapters, startChapter)
       .then(async (): Promise<void> => {
         ListenNavParams.chapterIndex = -1;
         fqAudioSession.noPersist = previewNoSave;
@@ -170,7 +170,7 @@ export struct ListenPage {
           // 离线朗读：目录定位按朗读模式续读，原文 cue 字符定位（装载中自动延后）
           if (startChapter >= 0 && startChapter < fqAudioSession.chapters.length) {
             fqAudioSession.openChapter(startChapter,
-              new FqChapterOpenOptions(fqAudioSession.requestedToneId, 0, true, false));
+              new FqChapterOpenOptions(fqAudioSession.requestedToneId, 0, true, false, true));
           }
           if (startCueText.trim().length > 0) {
             fqAudioSession.seekTtsByText(startCueText);

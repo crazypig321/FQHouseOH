@@ -5094,6 +5094,13 @@ export struct ReaderPage {
       fqDetailCacheRemove('legado_book', this.bookId);
       // 旧书在途预下载作废（bookId 即将切换）
       this.preloadOfflineToken++;
+      // 换源前本机听书会话仍挂在这本旧书时（听书页退出后会话常驻，播控球可再进），
+      // 先释放会话：否则新听听书页可能复用旧会话（旧章节 + 新正文提供者），
+      // 表现为朗读卡在换源前进度且不出声
+      const previousBookId: string = this.bookId;
+      if (fqAudioSession.hasSession && fqAudioSession.bookId === previousBookId) {
+        fqAudioSession.close();
+      }
       // 旧书进度先落盘（bookId 即将切换）
       if (!this.previewNoSave) {
         this.saveProgressNow();
@@ -5101,6 +5108,8 @@ export struct ReaderPage {
       this.migrateShelfOnSwitch(entry, book);
       this.bookId = fqLegadoShelfId(entry.sourceUrl,
         book.bookUrl.length > 0 ? book.bookUrl : candidate.bookUrl);
+      hilog.info(0x0001, 'ReaderPage',
+        `switchSource ${previousBookId} -> ${this.bookId} target=${target}/${chapters.length}`);
       this.bookTitle = book.name.length > 0 ? book.name : candidate.name;
       this.readerCover = book.coverUrl.length > 0 ? book.coverUrl : this.readerCover;
       this.legadoCtx = ctx;

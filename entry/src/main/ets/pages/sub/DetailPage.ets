@@ -10,6 +10,7 @@
 import pasteboard from '@ohos.pasteboard';
 import { promptAction } from '@kit.ArkUI';
 import { FqBackend, FQ_COMMENT_SORT_HOT, FQ_SHORT_TIMEOUT_MS, fqErrorMessage } from '../../core/FqBackend';
+import { fqAudioSession } from '../../core/FqAudioSession';
 import {
   FqBookComment,
   FqBookCommentPage,
@@ -1754,6 +1755,11 @@ export struct DetailPage {
       // 换源：清掉旧源详情缓存（含目录），新源详情重新加载后回写，
       // 避免下次打开命中旧源内容
       fqDetailCacheRemove(FQ_LEGADO_CACHE_KIND, this.itemId);
+      // 旧书的听书会话先释放：否则从新源进阅读页/听书页时可能复用旧会话
+      //（旧章节 + 新正文提供者），朗读卡在换源前进度且不出声
+      if (fqAudioSession.hasSession && fqAudioSession.bookId === this.itemId) {
+        fqAudioSession.close();
+      }
       // 以新源上下文替换当前详情页（同书新源详情，来源行显示新书源）
       DetailNavParams.id = newId;
       DetailNavParams.kind = 'book';
