@@ -19,6 +19,7 @@ import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { CommonSearch } from '../../view/CommonCom';
 import { FqBatchBar, FqBatchBarAction } from '../../view/FqBatchBar';
+import { FqCacheEmptyView } from '../../view/FqCacheCommon';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { fqExportTextFileSubdir } from '../../core/FqCacheExport';
 import { appState } from '../../entryability/AppState';
@@ -184,47 +185,55 @@ export struct ReplaceRulesPage {
       },
     }) {
       Stack({ alignContent: Alignment.Top }) {
-        List({ space: 12, scroller: this.scroller }) {
-          ForEach(this.visibleRules(), (rule: FqReplaceRule) => {
-            ListItem() {
-              this.RuleRow(rule)
-            }
-          }, (rule: FqReplaceRule): string =>
-            `${rule.id}_${rule.enabled}_${this.batchMode && this.isSelected(rule.id) ? '1' : '0'}`)
-          if (this.visibleRules().length === 0) {
-            ListItem() {
-              Column({ space: 8 }) {
-                Text(this.rules.length === 0 ? '暂无正文替换规则' : '没有匹配的规则')
-                  .fontSize(14)
-                  .fontColor($r('sys.color.font_secondary'))
-                Text(this.rules.length === 0
-                  ? '点击右上角「+」添加：匹配内容与替换为，支持正则'
-                  : '换个关键字试试，或清空搜索')
-                  .fontSize(12)
-                  .fontColor($r('sys.color.font_tertiary'))
+        if (this.rules.length === 0) {
+          // 空态：与章节缓存页共用 FqCacheEmptyView，保持 UI 一致
+          FqCacheEmptyView({
+            icon: $r('sys.symbol.plus'),
+            tint: '#FF3B82F6',
+            title: '暂无正文替换规则',
+            subtitle: '点击右上角「+」输入添加或从文件导入；规则支持正则与按书生效。',
+          })
+        } else {
+          List({ space: 12, scroller: this.scroller }) {
+            ForEach(this.visibleRules(), (rule: FqReplaceRule) => {
+              ListItem() {
+                this.RuleRow(rule)
               }
-              .width('100%')
-              .padding({ top: 80, left: 24, right: 24 })
-              .alignItems(HorizontalAlign.Center)
+            }, (rule: FqReplaceRule): string =>
+              `${rule.id}_${rule.enabled}_${this.batchMode && this.isSelected(rule.id) ? '1' : '0'}`)
+            if (this.visibleRules().length === 0) {
+              ListItem() {
+                Column({ space: 8 }) {
+                  Text('没有匹配的规则')
+                    .fontSize(14)
+                    .fontColor($r('sys.color.font_secondary'))
+                  Text('换个关键字试试，或清空搜索')
+                    .fontSize(12)
+                    .fontColor($r('sys.color.font_tertiary'))
+                }
+                .width('100%')
+                .padding({ top: 80, left: 24, right: 24 })
+                .alignItems(HorizontalAlign.Center)
+              }
             }
           }
+          .width('100%')
+          .height('100%')
+          .padding({ left: 16, right: 16 })
+          .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET
+            + (this.showSearchBox ? REPLACE_RULES_SEARCH_ROW_HEIGHT : 0))
+          .contentEndOffset(appState.bottomRect + 24
+            + (this.batchMode ? REPLACE_RULES_BATCH_BAR_HEIGHT : 0))
+          .scrollBar(BarState.Off)
+          .edgeEffect(EdgeEffect.Spring)
         }
-        .width('100%')
-        .height('100%')
-        .padding({ left: 16, right: 16 })
-        .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET
-          + (this.showSearchBox ? REPLACE_RULES_SEARCH_ROW_HEIGHT : 0))
-        .contentEndOffset(appState.bottomRect + 24
-          + (this.batchMode ? REPLACE_RULES_BATCH_BAR_HEIGHT : 0))
-        .scrollBar(BarState.Off)
-        .edgeEffect(EdgeEffect.Spring)
 
         // 批量操作底栏（公共组件：全选/分享/导出/删除）
         if (this.batchMode) {
           FqBatchBar({
             countText: `已选 ${this.selectedIds.length} 条`,
             actions: this.batchBarActions(),
-            maxPerRow: 4,
+            maxPerRow: 6,
             onCancel: (): void => {
               this.exitBatchMode();
             },
@@ -335,13 +344,19 @@ export struct ReplaceRulesPage {
     });
   }
 
-  /** 批量底栏按钮（全选/分享/导出/删除）。 */
+  /** 批量底栏按钮（全选/启用/停用/分享/导出/删除）。 */
   private batchBarActions(): FqBatchBarAction[] {
     return [
       new FqBatchBarAction('selectAll', this.allVisibleSelected() ? '取消全选' : '全选', false,
         (): void => {
           this.toggleSelectAll();
         }),
+      new FqBatchBarAction('enable', '启用', false, (): void => {
+        this.batchSetEnabled(true);
+      }),
+      new FqBatchBarAction('disable', '停用', false, (): void => {
+        this.batchSetEnabled(false);
+      }),
       new FqBatchBarAction('share', '分享', false, (): void => {
         this.shareRules(this.selectedRules());
       }),
@@ -352,6 +367,26 @@ export struct ReplaceRulesPage {
         this.confirmDeleteSelected();
       }),
     ];
+  }
+
+  /** 批量启用/停用勾选规则（一次落盘，保持批量模式与勾选）。 */
+  private batchSetEnabled(enabled: boolean): void {
+    const rows: FqReplaceRule[] = this.selectedRules();
+    if (rows.length === 0) {
+      this.toast('请先勾选要操作的规则');
+      return;
+    }
+    const ids: string[] = [];
+    for (const rule of rows) {
+      ids.push(rule.id);
+    }
+    const changed: number = FqReplaceRules.setEnabledMany(ids, enabled);
+    this.refresh();
+    if (changed === 0) {
+      this.toast(enabled ? '所选规则均已启用' : '所选规则均已停用');
+      return;
+    }
+    this.toast(enabled ? `已启用 ${changed} 条规则` : `已停用 ${changed} 条规则`);
   }
 
   private allVisibleSelected(): boolean {
@@ -553,10 +588,17 @@ export struct ReplaceRulesPage {
     }
   }
 
-  /** 分享规则：导出 JSON 文件后拉起系统分享面板。 */
+  /** 分享规则：优先分享「对方打开即导入」的链接；体积超限回退 JSON 文件分享。 */
   private async shareRules(rows: FqReplaceRule[]): Promise<void> {
     if (rows.length === 0) {
       this.toast('暂无可分享的规则');
+      return;
+    }
+    const sent: number = FqShareKit.shareReplaceRules(rows);
+    if (sent > 0) {
+      if (sent < rows.length) {
+        this.toast(`规则体积较大，已分享前 ${sent} 条（对方打开链接自动导入）`);
+      }
       return;
     }
     try {
@@ -564,7 +606,7 @@ export struct ReplaceRulesPage {
         `fqhouse-replace-rules-${Date.now()}.json`, this.rulesExportText(rows));
       const ok: boolean = FqShareKit.shareExportFile(path, `正文替换规则·${rows.length} 条.json`,
         '番茄之家·正文替换规则（可在正文规则页导入）');
-      this.toast(ok ? '已打开分享面板' : '分享失败，请重试');
+      this.toast(ok ? '规则体积较大，已改为文件分享' : '分享失败，请重试');
     } catch (error) {
       this.toast('分享失败，请重试');
     }
@@ -666,8 +708,8 @@ export struct ReplaceRulesPage {
         this.toggleSelected(rule.id);
         return;
       }
-      // 行点击：快速开关（与右侧开关一致，方便单手操作）
-      FqReplaceRules.setEnabled(rule.id, !rule.enabled);
+      // 点击条目进入编辑；启用开关只在右侧开关组件处切换
+      this.openEditor(rule);
     })
     .gesture(LongPressGesture({ repeat: false, duration: 400 })
       .onAction((): void => {

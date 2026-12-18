@@ -40,6 +40,7 @@ import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { fqLegadoSources } from '../../core/FqLegadoSources';
+import { FqReplaceRule, FqReplaceRules } from '../../core/FqReplaceRules';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
@@ -62,6 +63,7 @@ import {
   ComicNavParams,
   ROUTE_READER2,
   ROUTE_LEGADO_SOURCES,
+  ROUTE_REPLACE_RULES,
   ROUTE_LISTEN,
   ROUTE_PLAYER,
   ROUTE_LISTEN_VIDEO,
@@ -88,6 +90,8 @@ const FQ_SHARE_SCENE_LISTEN_VIDEO: string = 'listenVideo';
 const FQ_SHARE_SCENE_SHELF: string = 'shelf';
 /** 场景：Legado 书源（链接载荷 src=书源 JSON 串数组，目标端打开即导入）。 */
 const FQ_SHARE_SCENE_LEGADO: string = 'legadoSources';
+/** 场景：正文替换规则（链接载荷 rr=规则记录数组，目标端打开即导入并跳转规则页）。 */
+const FQ_SHARE_SCENE_REPLACE_RULES: string = 'replaceRules';
 /** 分享进度短键：章下标（阅读/漫画/听书目录序，0 起）。 */
 const FQ_SHARE_KEY_CHAPTER: string = 'ci';
 /** 分享进度短键：段定位（阅读 p段:字符 / 漫画 img:N；缺省章首）。 */
@@ -286,9 +290,68 @@ export class FqShareKit {
     return FqShareKit.showRecord(record) ? items.length : 0;
   }
 
+  /**
+   * 正文替换规则链接分享：把规则记录压进 fqhouse:// 链接（按体积预算截断），
+   * 目标端打开链接即导入规则并跳转正文规则页；返回实际分享条数（0 = 全部超限）。
+   */
+  public static shareReplaceRules(rules: FqReplaceRule[]): number {
+    if (rules.length === 0) {
+      return 0;
+    }
+    const items: Record<string, Object>[] = [];
+    let budget: number = 0;
+    for (const rule of rules) {
+      const rec: Record<string, Object> = rule.toRecord();
+      const enc: number = encodeURIComponent(JSON.stringify(rec)).length + 2;
+      if (budget + enc > FQ_SHARE_SHELF_LINK_MAX) {
+        break;
+      }
+      budget += enc;
+      items.push(rec);
+    }
+    if (items.length === 0) {
+      return 0;
+    }
+    const payload: Record<string, Object> = fqEmptyRecord();
+    payload['s'] = FQ_SHARE_SCENE_REPLACE_RULES;
+    payload['rr'] = items;
+    const record: systemShare.SharedRecord = {
+      utd: utd.UniformDataType.HYPERLINK,
+      content: FqShareKit.buildUri(payload),
+      title: `正文替换规则·${items.length} 条`,
+      description: '番茄之家·正文替换规则（用番茄之家打开自动导入）',
+    };
+    return FqShareKit.showRecord(record) ? items.length : 0;
+  }
+
+  /** 正文替换规则分享接收：按 id 合并导入并跳转正文规则页。 */
+  private static applyReplaceRules(rec: Record<string, Object>): void {
+    const list: Object[] | null = fqAsArray(rec['rr']);
+    if (list === null || list.length === 0) {
+      return;
+    }
+    const rules: FqReplaceRule[] = [];
+    for (const value of list) {
+      const record: Record<string, Object> | null = fqAsRecord(value);
+      if (record === null) {
+        continue;
+      }
+      const rule: FqReplaceRule | null = FqReplaceRule.fromRecord(record);
+      if (rule !== null) {
+        rules.push(rule);
+      }
+    }
+    if (rules.length === 0) {
+      FqShareKit.toast('未找到有效的替换规则');
+      return;
+    }
+    const added: number = FqReplaceRules.merge(rules);
+    FqShareKit.toast(added > 0 ? `已导入 ${added} 条正文替换规则` : '规则已存在，未重复导入');
+    NavPathUtils.push(ROUTE_REPLACE_RULES);
+  }
+
   /** Legado 书源分享接收：导入书源并跳转书源管理页（同地址幂等覆盖）。 */
-  private static applyLegadoSources(rec: Record<string, Object>): void {
-    const list: Object[] | null = fqAsArray(rec['src']);
+  private static applyLegadoSources(rec: Record<string, Object>): void {    const list: Object[] | null = fqAsArray(rec['src']);
     if (list === null || list.length === 0) {
       return;
     }
@@ -447,6 +510,10 @@ export class FqShareKit {
     }
     if (scene === FQ_SHARE_SCENE_LEGADO) {
       FqShareKit.applyLegadoSources(rec);
+      return;
+    }
+    if (scene === FQ_SHARE_SCENE_REPLACE_RULES) {
+      FqShareKit.applyReplaceRules(rec);
       return;
     }
     if (scene === FQ_VOICECAST_SHARE_SCENE) {

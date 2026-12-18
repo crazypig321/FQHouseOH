@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 听书会话（对齐 fqapp AudioPlaybackController + AudioPlaybackScope 语义）。
  *
  * 应用级持久单例：页面 pop 不停播；close 仅由 AVSession stop 命令 /
@@ -32,6 +32,7 @@ import { FqAppSettingsStore } from './FqAppSettingsStore';
 import { FqBackend, fqErrorMessage } from './FqBackend';
 import { FqAudioCacheStore } from './FqAudioCacheStore';
 import { FqChapterCacheStore } from './FqChapterCacheStore';
+import { FqReplaceRules } from './FqReplaceRules';
 import { FqLocalBookStore } from './FqLocalBookStore';
 import { FqAvArbiter } from './FqAvArbiter';
 import { FqChapter } from '../model/FqModels';
@@ -1288,13 +1289,13 @@ export class FqAudioSession {
       return '';
     }
     if (FqLocalBookStore.isLocalBookId(this.bookId)) {
-      return FqLocalBookStore.chapterText(this.bookId, index);
+      return FqReplaceRules.apply(FqLocalBookStore.chapterText(this.bookId, index), this.bookId);
     }
     // 章节缓存优先：阅读页/上次朗读已落盘的正文直接复用（换源后新 id 下的当前章已在阅读时缓存），
     // 不重复跑书源正文规则，切章秒开；网络仅在未缓存时兜底
     const cachedText: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
     if (cachedText.trim().length > 0) {
-      return cachedText;
+      return FqReplaceRules.apply(cachedText, this.bookId);
     }
     if (this.ttsTextProvider !== null) {
       // 书源小说：正文由书源上下文加载器拉取（legado 端点），成功写章节缓存（与阅读页共享）
@@ -1304,11 +1305,11 @@ export class FqAudioSession {
           throw new Error('本章暂无正文，无法离线朗读');
         }
         FqChapterCacheStore.write(this.bookId, chapter.itemId, chapter.title, text);
-        return text;
+        return FqReplaceRules.apply(text, this.bookId);
       } catch (error) {
         const cached: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
         if (cached.trim().length > 0) {
-          return cached;
+          return FqReplaceRules.apply(cached, this.bookId);
         }
         throw new Error(fqErrorMessage(error));
       }
@@ -1322,11 +1323,11 @@ export class FqAudioSession {
           throw new Error('本章暂无正文，无法离线朗读');
         }
         FqChapterCacheStore.write(this.bookId, chapter.itemId, chapter.title, text);
-        return text;
+        return FqReplaceRules.apply(text, this.bookId);
       } catch (error) {
         const cached: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
         if (cached.trim().length > 0) {
-          return cached;
+          return FqReplaceRules.apply(cached, this.bookId);
         }
         throw new Error(fqErrorMessage(error));
       }
@@ -1340,11 +1341,11 @@ export class FqAudioSession {
           throw new Error('本章暂无正文，无法离线朗读');
         }
         FqChapterCacheStore.write(this.bookId, chapter.itemId, chapter.title, text);
-        return text;
+        return FqReplaceRules.apply(text, this.bookId);
       } catch (error) {
         const cached: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
         if (cached.trim().length > 0) {
-          return cached;
+          return FqReplaceRules.apply(cached, this.bookId);
         }
         throw new Error(fqErrorMessage(error));
       }
@@ -1356,11 +1357,11 @@ export class FqAudioSession {
         throw new Error('本章暂无正文，无法离线朗读');
       }
       FqChapterCacheStore.write(this.bookId, chapter.itemId, chapter.title, normalized.text);
-      return normalized.text;
+      return FqReplaceRules.apply(normalized.text, this.bookId);
     } catch (error) {
       const cached: string = FqChapterCacheStore.read(this.bookId, chapter.itemId);
       if (cached.trim().length > 0) {
-        return cached;
+        return FqReplaceRules.apply(cached, this.bookId);
       }
       throw new Error(fqErrorMessage(error));
     }
