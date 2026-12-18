@@ -14,7 +14,7 @@
  *   底部操作栏全选/转移分组（分组弹窗）/导出/启用/停用/删除；
  * - 更多菜单：右上角更多按钮（对齐书架页模式）——排序方式（6 档级联，
  *   fq_legado_prefs 持久化）+ 分组操作（添加分组 / 分组排序 sheet 上移下移
- *   实时生效并持久化 / 重命名 / 删除）+ 清空书源（确认弹窗）；
+ *   实时生效并持久化 / 重命名 / 删除（多选删除含全选、全部删除））+ 清空书源（确认弹窗）；
  * - 点击书源行：「书源发现页签」开启时预选该书源并切换到「发现」页签，
  *   未开启时路由直达发现页（ROUTE_LEGADO_EXPLORE）；
  * - 首次进入弹「书源使用说明」弹窗（legadoSourcesIntroShown 首启簿记，之后不再弹）。
@@ -224,6 +224,10 @@ export struct LegadoSourcesPage {
   @Local savedGroups: string[] = [];
   /** 「分组排序」半模态 sheet。 */
   @Local groupSortSheetVisible: boolean = false;
+  /** 「多选删除分组」半模态 sheet。 */
+  @Local groupRemoveSheetVisible: boolean = false;
+  /** 多选删除分组已勾选分组。 */
+  @Local groupRemoveIds: string[] = [];
   /** 「编辑书源」半模态 sheet（长按书源菜单）。 */
   @Local editSheetVisible: boolean = false;
   /** 编辑中的书源地址（保存定位用）与原始 JSON。 */
@@ -369,6 +373,15 @@ export struct LegadoSourcesPage {
           FqSheetOptions((): void => {
             this.groupSortSheetVisible = false;
           }, 520))
+
+        // 「多选删除分组」sheet（独立宿主：勾选分组 + 全选/取消全选 + 批量删除）
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet(this.groupRemoveSheetVisible, this.GroupRemoveSheetBuilder(),
+            FqSheetOptions((): void => {
+              this.groupRemoveSheetVisible = false;
+            }, 520))
 
         // 「编辑书源」sheet（独立宿主：长按书源菜单进入，可视化编辑常用字段）
         Column()
@@ -1268,11 +1281,28 @@ export struct LegadoSourcesPage {
     subItems.push(renameSub);
     const removeSub: FqMenuItem = new FqMenuItem();
     removeSub.label = '删除分组';
-    removeSub.onAction = (): void => {
-      FqMenu.dismiss();
-      this.pickGroupToRemove();
-    };
+    removeSub.subItems = this.buildGroupRemoveSubItems();
     subItems.push(removeSub);
+    return subItems;
+  }
+
+  /** 「删除分组」二级菜单：多选删除（勾选 + 全选）/ 全部删除。 */
+  private buildGroupRemoveSubItems(): FqMenuItem[] {
+    const subItems: FqMenuItem[] = [];
+    const multiRemoveSub: FqMenuItem = new FqMenuItem();
+    multiRemoveSub.label = '多选删除';
+    multiRemoveSub.onAction = (): void => {
+      FqMenu.dismiss();
+      this.openGroupRemoveSheet();
+    };
+    subItems.push(multiRemoveSub);
+    const removeAllSub: FqMenuItem = new FqMenuItem();
+    removeAllSub.label = '全部删除';
+    removeAllSub.onAction = (): void => {
+      FqMenu.dismiss();
+      this.confirmRemoveAllGroups();
+    };
+    subItems.push(removeAllSub);
     return subItems;
   }
 
@@ -1404,28 +1434,97 @@ export struct LegadoSourcesPage {
       });
   }
 
-  /** 选分组删除（确认后从所有书源分组中移除该分组；书源本身保留）。
-   *  用户分组清单同步移除（空分组无源可删，仅清单移除）。 */
-  private pickGroupToRemove(): void {
-    DialogManager.ShowLegadoSourceGroups(this.allGroups, '', '',
-      (group: string): void => {
-        DialogManager.ShowConfirm('删除分组',
-          `确定删除分组「${group}」？分组内书源将移出该分组，书源本身保留。`,
-          '删除', (): void => {
-            const savedIndex: number = this.savedGroups.indexOf(group);
-            if (savedIndex >= 0) {
-              this.savedGroups.splice(savedIndex, 1);
-              this.saveGroupsPref();
-            }
-            const changed: number = fqLegadoSources().removeGroupToken(group);
-            this.refresh();
-            this.getUIContext().getPromptAction().showToast({
-              message: changed > 0 || savedIndex >= 0
-                ? `已删除分组「${group}」` : '分组未变化',
-              duration: 1500,
-            });
-          });
+  /** 打开「多选删除分组」sheet（进入清空勾选；无分组时提示）。 */
+  private openGroupRemoveSheet(): void {
+    if (this.allGroups.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '暂无可删除的分组', duration: 1500 });
+      return;
+    }
+    this.groupRemoveIds = [];
+    this.groupRemoveSheetVisible = true;
+  }
+
+  /** 分组是否已勾选（多选删除 sheet）。 */
+  private isGroupRemoveChecked(group: string): boolean {
+    return this.groupRemoveIds.indexOf(group) >= 0;
+  }
+
+  /** 勾选/取消勾选分组（多选删除 sheet）。 */
+  private toggleGroupRemoveChecked(group: string): void {
+    const index: number = this.groupRemoveIds.indexOf(group);
+    if (index >= 0) {
+      this.groupRemoveIds.splice(index, 1);
+    } else {
+      this.groupRemoveIds.push(group);
+    }
+  }
+
+  /** 是否已全选（多选删除 sheet）。 */
+  private allGroupRemoveSelected(): boolean {
+    return this.allGroups.length > 0 && this.groupRemoveIds.length === this.allGroups.length;
+  }
+
+  /** 全选/取消全选（多选删除 sheet）。 */
+  private toggleSelectAllGroupRemove(): void {
+    if (this.allGroupRemoveSelected()) {
+      this.groupRemoveIds = [];
+      return;
+    }
+    this.groupRemoveIds = this.allGroups.slice();
+  }
+
+  /** 确认删除勾选的分组（先关 sheet 再弹确认，避免弹层叠加）。 */
+  private confirmRemoveSelectedGroups(): void {
+    const targets: string[] = this.groupRemoveIds.slice();
+    if (targets.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要删除的分组', duration: 1500 });
+      return;
+    }
+    this.groupRemoveSheetVisible = false;
+    DialogManager.ShowConfirm('删除分组',
+      `确定删除选中的 ${targets.length} 个分组？分组内书源将移出该分组，书源本身保留。`,
+      '删除', (): void => {
+        this.removeGroupTargets(targets);
       });
+  }
+
+  /** 全部删除确认（一次清空所有分组）。 */
+  private confirmRemoveAllGroups(): void {
+    if (this.allGroups.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '暂无可删除的分组', duration: 1500 });
+      return;
+    }
+    const targets: string[] = this.allGroups.slice();
+    DialogManager.ShowConfirm('删除全部分组',
+      `确定删除全部 ${targets.length} 个分组？分组内书源将移出该分组，书源本身保留。`,
+      '全部删除', (): void => {
+        this.removeGroupTargets(targets);
+      });
+  }
+
+  /** 批量删除分组：用户分组清单同步移除 + 从所有书源分组中移除（书源保留）。 */
+  private removeGroupTargets(targets: string[]): void {
+    let removed: number = 0;
+    for (const group of targets) {
+      const savedIndex: number = this.savedGroups.indexOf(group);
+      if (savedIndex >= 0) {
+        this.savedGroups.splice(savedIndex, 1);
+        this.saveGroupsPref();
+      }
+      const changed: number = fqLegadoSources().removeGroupToken(group);
+      if (changed > 0 || savedIndex >= 0) {
+        removed++;
+      }
+    }
+    this.groupRemoveIds = [];
+    this.refresh();
+    this.getUIContext().getPromptAction().showToast({
+      message: removed > 0 ? `已删除 ${removed} 个分组` : '分组未变化',
+      duration: 1500,
+    });
   }
 
   /** 清空全部书源（确认弹窗；批量态同步退出，版本总线自动刷新列表）。 */
@@ -1513,6 +1612,89 @@ export struct LegadoSourcesPage {
         endMargin: 20
       })
       .contentEndOffset(appState.bottomRect + 12)
+    }
+  }
+
+  /** 「多选删除分组」半模态（勾选分组 + 全选/取消全选 + 底部批量删除）。 */
+  @Builder
+  private GroupRemoveSheetBuilder() {
+    CommonSheet({
+      sheetTitle: '删除分组',
+      sheetSubtitle: '分组内书源会移出该分组，书源本身保留',
+      showClose: true,
+      closeClick: (): void => {
+        this.groupRemoveSheetVisible = false;
+      },
+    }) {
+      Column() {
+        Row() {
+          Text(`已选 ${this.groupRemoveIds.length} 个分组`)
+            .fontSize(13)
+            .fontColor($r('sys.color.font_secondary'))
+            .layoutWeight(1)
+          Button(this.allGroupRemoveSelected() ? '取消全选' : '全选', { type: ButtonType.Capsule })
+            .fontSize(13)
+            .fontColor(appState.accentColor)
+            .backgroundColor(Color.Transparent)
+            .height(32)
+            .padding({ left: 12, right: 12 })
+            .onClick((): void => {
+              this.toggleSelectAllGroupRemove();
+            })
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 20, right: 10 })
+
+        Grid() {
+          ForEach(this.allGroups, (group: string) => {
+            GridItem() {
+              Text(group)
+                .fontSize(13)
+                .fontWeight(this.isGroupRemoveChecked(group) ? 600 : 400)
+                .fontColor(this.isGroupRemoveChecked(group)
+                  ? appState.accentColor : $r('sys.color.font_primary'))
+                .textAlign(TextAlign.Center)
+                .maxLines(1)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .width('100%')
+                .constraintSize({ minHeight: 34 })
+                .padding({ left: 4, right: 4, top: 8, bottom: 8 })
+                .borderRadius(10)
+                .backgroundColor(this.isGroupRemoveChecked(group)
+                  ? FqColorUtils.withOpacity(appState.accentColor, 0.18)
+                  : $r('sys.color.comp_background_tertiary'))
+                .onClick((): void => {
+                  this.toggleGroupRemoveChecked(group);
+                })
+            }
+          }, (group: string): string => group + '_' + (this.isGroupRemoveChecked(group) ? '1' : '0'))
+        }
+        .columnsTemplate('1fr 1fr 1fr')
+        .width('100%')
+        .layoutWeight(1)
+        .columnsGap(10)
+        .rowsGap(10)
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .padding({ left: 16, right: 16, top: 4, bottom: 4 })
+
+        Button(this.groupRemoveIds.length > 0
+          ? `删除所选分组（${this.groupRemoveIds.length}）` : '删除所选分组',
+          { type: ButtonType.Capsule })
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .fontColor(Color.White)
+          .backgroundColor(appState.accentColor)
+          .width('calc(100% - 40vp)')
+          .height(44)
+          .margin({ top: 8, bottom: appState.bottomRect + 12 })
+          .onClick((): void => {
+            this.confirmRemoveSelectedGroups();
+          })
+      }
+      .width('100%')
+      .height('100%')
     }
   }
 
