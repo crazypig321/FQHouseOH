@@ -1101,9 +1101,20 @@ export struct LegadoSourcesPage {
       return;
     }
     this.debugging = false;
+    let groupChanged: boolean = false;
     if (failed.length > 0) {
       // 调试不连通的书源自动归入「失效书源」分组，方便集中查看（保留原分组）
       fqLegadoSources().addGroupTokenMany(failed, FQ_LEGADO_INVALID_GROUP);
+      groupChanged = true;
+    }
+    if (passed.length > 0) {
+      // 本次调试通过的书源自动移出「失效书源」分组（保留其余分组）
+      const removed: number = fqLegadoSources().removeGroupTokenMany(passed, FQ_LEGADO_INVALID_GROUP);
+      if (removed > 0) {
+        groupChanged = true;
+      }
+    }
+    if (groupChanged) {
       this.refresh();
     } else if (this.sortMode >= 6) {
       // 按调试状态排序时，结果变化后重排列表
