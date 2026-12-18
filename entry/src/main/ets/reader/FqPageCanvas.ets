@@ -43,10 +43,10 @@ export struct FqPageCanvas {
   @Event onParaDoubleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
   /** 段落单击转发（窗口全局 x，vp；宿主转发现有触区分发）。 */
   @Event onParaZoneTap: (globalXVp: number) => void = (_globalXVp: number): void => {};
+  /** 长按段落文本 → 呼出正文替换编辑框（保留单点翻页/菜单手势）。 */
+  @Event onParaLongPress: (text: string) => void = (_text: string): void => {};
   /** 长按选中正文 → 「加入正文替换规则」（翻页正文由行 Text 渲染，可选文本）。 */
-  @Event onAddReplaceRule: (text: string) => void = (_text: string): void => {};
-  /** 当前选中文本（行内；自定义选择菜单用）。 */
-  @Local selectedText: string = '';
+
 
   /** 手势事件首个触点窗口全局 x（vp；无触点回退 0）。 */
   private tapGlobalXVp(event?: GestureEvent): number {
@@ -56,26 +56,7 @@ export struct FqPageCanvas {
     return 0;
   }
 
-  /** 长按选中正文的自定义菜单：加入正文替换规则。 */
-  @Builder
-  private SelectionMenuBuilder() {
-    Row() {
-      Text('加入正文替换')
-        .fontSize(14)
-        .fontColor($r('sys.color.font_primary'))
-        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-        .borderRadius(8)
-        .backgroundColor($r('sys.color.comp_background_list_card'))
-        .onClick((): void => {
-          const selected: string = this.selectedText.trim();
-          if (selected.length > 0) {
-            this.onAddReplaceRule(selected);
-          }
-          this.selectedText = '';
-        })
-    }
-    .padding(6)
-  }
+
 
   /** 双页模式取指定栏的片段（单栏路径不经此，渲染与引擎装页同序）。 */
   private fragsOfColumn(column: number): FqPageFragment[] {
@@ -120,9 +101,10 @@ export struct FqPageCanvas {
           onParaZoneTap: (globalXVp: number): void => {
             this.onParaZoneTap(globalXVp);
           },
-          onAddReplaceRule: (text: string): void => {
-            this.onAddReplaceRule(text);
+          onParaLongPress: (text: string): void => {
+            this.onParaLongPress(text);
           },
+
         })
           .layoutWeight(1)
           .height('100%')
@@ -154,9 +136,10 @@ export struct FqPageCanvas {
           onParaZoneTap: (globalXVp: number): void => {
             this.onParaZoneTap(globalXVp);
           },
-          onAddReplaceRule: (text: string): void => {
-            this.onAddReplaceRule(text);
+          onParaLongPress: (text: string): void => {
+            this.onParaLongPress(text);
           },
+
         })
           .layoutWeight(1)
           .height('100%')
@@ -276,18 +259,13 @@ export struct FqPageCanvas {
       .textAlign(TextAlign.Start)
       .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
       .width('100%')
-      // 长按选中正文 → 自定义菜单「加入正文替换」（翻页模式同样可选文本）
-      .copyOption(CopyOptions.LocalDevice)
-      .onTextSelectionChange((start: number, end: number): void => {
-        const from: number = Math.max(0, Math.min(start, line.length));
-        const to: number = Math.max(from, Math.min(end, line.length));
-        this.selectedText = line.substring(from, to);
-      })
-      .bindSelectionMenu(TextSpanType.TEXT, this.SelectionMenuBuilder(), TextResponseType.LONG_PRESS, {
-        onDisappear: (): void => {
-          this.selectedText = '';
-        },
-      })
+      // 长按段落 → 呼出正文替换编辑框（仅长按手势，不启用文本选择，保证单点翻页/菜单可用）
+      .gesture(LongPressGesture({ repeat: false, duration: 400 })
+        .onAction((): void => {
+          const text: string = frag.paraIndex >= 0 && frag.paraIndex < this.paragraphs.length
+            ? this.paragraphs[frag.paraIndex] : '';
+          this.onParaLongPress(text);
+        }))
     }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
     // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
     if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
@@ -396,10 +374,10 @@ struct FqPageColumnCanvas {
   @Event onParaDoubleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
   /** 段落单击转发（窗口全局 x，vp；宿主转发现有触区分发）。 */
   @Event onParaZoneTap: (globalXVp: number) => void = (_globalXVp: number): void => {};
+  /** 长按段落文本 → 呼出正文替换编辑框（保留单点翻页/菜单手势）。 */
+  @Event onParaLongPress: (text: string) => void = (_text: string): void => {};
   /** 长按选中正文 → 「加入正文替换规则」（翻页正文由行 Text 渲染，可选文本）。 */
-  @Event onAddReplaceRule: (text: string) => void = (_text: string): void => {};
-  /** 当前选中文本（行内；自定义选择菜单用）。 */
-  @Local selectedText: string = '';
+
 
   /** 手势事件首个触点窗口全局 x（vp；无触点回退 0）。 */
   private tapGlobalXVp(event?: GestureEvent): number {
@@ -409,26 +387,7 @@ struct FqPageColumnCanvas {
     return 0;
   }
 
-  /** 长按选中正文的自定义菜单：加入正文替换规则。 */
-  @Builder
-  private SelectionMenuBuilder() {
-    Row() {
-      Text('加入正文替换')
-        .fontSize(14)
-        .fontColor($r('sys.color.font_primary'))
-        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-        .borderRadius(8)
-        .backgroundColor($r('sys.color.comp_background_list_card'))
-        .onClick((): void => {
-          const selected: string = this.selectedText.trim();
-          if (selected.length > 0) {
-            this.onAddReplaceRule(selected);
-          }
-          this.selectedText = '';
-        })
-    }
-    .padding(6)
-  }
+
 
   build() {
     Flex({ direction: FlexDirection.Column, justifyContent: FlexAlign.Start, alignItems: ItemAlign.Center }) {
@@ -524,18 +483,13 @@ struct FqPageColumnCanvas {
       .textAlign(TextAlign.Start)
       .maxLines(this.lineHasBubble(frag, lineIdx) ? 2 : 1)
       .width('100%')
-      // 长按选中正文 → 自定义菜单「加入正文替换」（翻页模式同样可选文本）
-      .copyOption(CopyOptions.LocalDevice)
-      .onTextSelectionChange((start: number, end: number): void => {
-        const from: number = Math.max(0, Math.min(start, line.length));
-        const to: number = Math.max(from, Math.min(end, line.length));
-        this.selectedText = line.substring(from, to);
-      })
-      .bindSelectionMenu(TextSpanType.TEXT, this.SelectionMenuBuilder(), TextResponseType.LONG_PRESS, {
-        onDisappear: (): void => {
-          this.selectedText = '';
-        },
-      })
+      // 长按段落 → 呼出正文替换编辑框（仅长按手势，不启用文本选择，保证单点翻页/菜单可用）
+      .gesture(LongPressGesture({ repeat: false, duration: 400 })
+        .onAction((): void => {
+          const text: string = frag.paraIndex >= 0 && frag.paraIndex < this.paragraphs.length
+            ? this.paragraphs[frag.paraIndex] : '';
+          this.onParaLongPress(text);
+        }))
     }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
     // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
     if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {

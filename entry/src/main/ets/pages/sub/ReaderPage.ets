@@ -1235,7 +1235,7 @@ export struct ReaderPage {
       onParaZoneTap: (globalXVp: number): void => {
         this.onParaZoneTap(globalXVp);
       },
-      onAddReplaceRule: (text: string): void => {
+      onParaLongPress: (text: string): void => {
         this.addSelectedTextToReplaceRule(text);
       },
     })
@@ -1573,19 +1573,11 @@ export struct ReaderPage {
     .fontFamily(this.readerFontFamily)
     .textAlign(TextAlign.JUSTIFY)
     .width('100%')
-    // 长按选中正文 → 自定义菜单「加入正文替换」（上下滚动模式支持；翻页画布无法选择）
-    .copyOption(CopyOptions.LocalDevice)
-    .onTextSelectionChange((start: number, end: number): void => {
-      const paraText: string = item.layout.paragraphs[item.paraIndex];
-      const from: number = Math.max(0, Math.min(start, paraText.length));
-      const to: number = Math.max(from, Math.min(end, paraText.length));
-      this.selectedText = paraText.substring(from, to);
-    })
-    .bindSelectionMenu(TextSpanType.TEXT, this.ReplaceSelectionMenu(), TextResponseType.LONG_PRESS, {
-      onDisappear: (): void => {
-        this.selectedText = '';
-      },
-    })
+    // 长按段落 → 呼出正文替换编辑框（预填本段文本；不在正文上启用选择，保证单点手势正常）
+    .gesture(LongPressGesture({ repeat: false, duration: 400 })
+      .onAction((): void => {
+        this.addSelectedTextToReplaceRule(item.layout.paragraphs[item.paraIndex]);
+      }))
     .margin({
       top: item.paraIndex === 0 ? this.cachedMetrics.titleTopVp
         : this.cachedMetrics.paraGapVp,
@@ -1604,29 +1596,7 @@ export struct ReaderPage {
     return 0;
   }
 
-  /** 选中文本自定义菜单：加入正文替换规则（上下滚动模式）。 */
-  @Builder
-  private ReplaceSelectionMenu() {
-    Row() {
-      Text('加入正文替换')
-        .fontSize(14)
-        .fontColor(('sys.color.font_primary'))
-        .padding({ left: 14, right: 14, top: 8, bottom: 8 })
-        .borderRadius(8)
-        .backgroundColor(('sys.color.comp_background_list_card'))
-        .onClick((): void => {
-          this.addSelectionToReplaceRule();
-        })
-    }
-    .padding(6)
-  }
-
-  /** 把当前选中文本加入正文替换规则（替换内容留空，可在规则页编辑）。 */
-  private addSelectionToReplaceRule(): void {
-    this.addSelectedTextToReplaceRule(this.selectedText);
-  }
-
-  /** 把指定选中文本加入正文替换规则（上下滚动/翻页选择菜单共用）。 */
+  /** 打开正文替换编辑框（预填长按段落文本；用户可编辑/在输入框内选择片段）。 */
   private addSelectedTextToReplaceRule(rawText: string): void {
     const selected: string = rawText.trim();
     if (selected.length === 0) {
@@ -1643,10 +1613,9 @@ export struct ReaderPage {
       });
       return;
     }
-    // 呼出编辑 sheet 预填选中文本，由用户填写替换内容后保存（不再直接加入）
+    // 呼出编辑 sheet 预填段落文本，由用户填写替换内容后保存
     this.replaceEditorPattern = selected;
     this.replaceEditorVisible = true;
-    this.selectedText = '';
   }
 
   /** 选中正文 → 添加正文替换规则半模态（预填选中文本）。 */
@@ -1699,9 +1668,6 @@ export struct ReaderPage {
     const ranges: FqDialogueRange[] = item.paraIndex < box.length ? box[item.paraIndex] : [];
     return fqDialogueSegments(paragraph, 0, ranges);
   }
-
-  /** 上下滚动模式选中的正文（长按菜单「加入正文替换」使用）。 */
-  private selectedText: string = '';
 
   /** 整章对话区间缓存（引号跨段；布局对象为键，超 8 章清空）。 */
   private dialogueChapterCache: Map<FqChapterLayout, FqDialogueRange[][]> = new Map<FqChapterLayout, FqDialogueRange[][]>();
