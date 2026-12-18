@@ -291,8 +291,9 @@ export class FqShareKit {
   }
 
   /**
-   * 正文替换规则链接分享：把规则记录压进 fqhouse:// 链接（按体积预算截断），
-   * 目标端打开链接即导入规则并跳转正文规则页；返回实际分享条数（0 = 全部超限）。
+   * 正文替换规则链接分享：把规则记录压进 fqhouse:// 链接；目标端打开链接即导入规则
+   * 并跳转正文规则页。链接体积装不下全部规则时返回 0 且不弹分享面板（调用方回退
+   * JSON 文件分享，避免只分享出前 N 条造成条数缺失）。
    */
   public static shareReplaceRules(rules: FqReplaceRule[]): number {
     if (rules.length === 0) {
@@ -309,7 +310,7 @@ export class FqShareKit {
       budget += enc;
       items.push(rec);
     }
-    if (items.length === 0) {
+    if (items.length < rules.length) {
       return 0;
     }
     const payload: Record<string, Object> = fqEmptyRecord();

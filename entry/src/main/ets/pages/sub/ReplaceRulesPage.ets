@@ -596,9 +596,6 @@ export struct ReplaceRulesPage {
     }
     const sent: number = FqShareKit.shareReplaceRules(rows);
     if (sent > 0) {
-      if (sent < rows.length) {
-        this.toast(`规则体积较大，已分享前 ${sent} 条（对方打开链接自动导入）`);
-      }
       return;
     }
     try {
