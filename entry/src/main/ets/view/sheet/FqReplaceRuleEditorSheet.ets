@@ -65,7 +65,9 @@ export struct FqReplaceRuleEditorSheet {
               TextArea({ text: this.editPattern, placeholder: '需要替换的文字或正则表达式' })
                 .width('100%')
                 .height(96)
-                .fontSize(13)
+                .fontSize(16)
+                .placeholderFont({ size: 14 })
+                .placeholderColor($r('sys.color.font_tertiary'))
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
                 .borderRadius(10)
                 .onChange((value: string): void => {
@@ -80,7 +82,9 @@ export struct FqReplaceRuleEditorSheet {
               TextArea({ text: this.editReplacement, placeholder: '留空表示删除匹配到的内容' })
                 .width('100%')
                 .height(76)
-                .fontSize(13)
+                .fontSize(16)
+                .placeholderFont({ size: 14 })
+                .placeholderColor($r('sys.color.font_tertiary'))
                 .backgroundColor($r('sys.color.comp_background_tertiary'))
                 .borderRadius(10)
                 .onChange((value: string): void => {
