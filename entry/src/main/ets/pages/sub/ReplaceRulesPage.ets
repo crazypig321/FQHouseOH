@@ -18,6 +18,8 @@ import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { appState } from '../../entryability/AppState';
 import { FQ_TITLE_BAR_INSET } from '../../view/FqPageConst';
+import { common } from '@kit.AbilityKit';
+import { fqApplyImmersiveSystemBar } from '../../utils/FqImmersiveBar';
 
 /** 规则行 FqMenu 锚点前缀（长按弹「编辑/删除」）。 */
 const REPLACE_RULE_ROW_PREFIX: string = 'replace_rule_row_';
@@ -51,6 +53,13 @@ export struct ReplaceRulesPage {
     this.refresh();
   }
 
+  /** 本页常驻状态栏：从阅读页（沉浸隐藏状态栏）进入时恢复显示；返回阅读页由阅读页 onShown 重新隐藏。 */
+  private ensureStatusBarShown(): void {
+    const context: common.UIAbilityContext =
+      this.getUIContext().getHostContext() as common.UIAbilityContext;
+    fqApplyImmersiveSystemBar(context, true);
+  }
+
   private refresh(): void {
     this.rules = FqReplaceRules.all().slice();
   }
@@ -62,6 +71,10 @@ export struct ReplaceRulesPage {
       }, `共 ${this.rules.length} 条`),
       scroller: this.scroller,
       doubleTapToTop: true,
+      // 页面可见时常驻状态栏（从阅读页沉浸进入时状态栏原为隐藏，需主动恢复）
+      onShown: (): void => {
+        this.ensureStatusBarShown();
+      },
     }) {
       Stack({ alignContent: Alignment.Top }) {
         List({ space: 12, scroller: this.scroller }) {

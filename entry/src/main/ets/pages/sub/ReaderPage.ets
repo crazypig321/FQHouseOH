@@ -2855,7 +2855,9 @@ export struct ReaderPage {
     // 状态栏隐藏延迟窗口（进场/返回转场）内不动状态栏，由 deferSystemBarHide 定时器统一收口：
     // 一是避免 aboutToAppear 的设置赋值触发本 @Monitor 在转场中途直隐状态栏，
     // 二是保证转场期间避让区稳定、底层书架不跳。
-    if (this.systemBarDeferTimer < 0) {
+    // 页面不可见（被正文规则页等上层页覆盖）时也不动系统栏：
+    // 上层页常驻状态栏，阅读页后台重排版（如替换规则开关触发）不得把状态栏隐藏掉。
+    if (this.pageShown && this.systemBarDeferTimer < 0) {
       this.applySystemBar(this.menuVisible);
     }
     this.syncVolumeKeyConsumer();
