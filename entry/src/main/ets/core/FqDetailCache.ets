@@ -14,7 +14,7 @@ import { fileIo as fs } from '@kit.CoreFileKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqBookComment, FqBookDetail, FqChapter } from '../model/FqModels';
 import { fqAsArray, fqAsRecord, fqBool, fqNum, fqParseObject, fqStr } from './FqJson';
-import { FQ_SAFE_ID } from './FqCacheConst';
+import { FQ_SAFE_ID, fqSafeCacheId } from './FqCacheConst';
 
 /** 一份详情页快照。 */
 export class FqDetailCacheEntry {
@@ -258,7 +258,7 @@ function entryFromRecord(rec: Record<string, Object>): FqDetailCacheEntry | null
 }
 
 function readDisk(kind: string, id: string): FqDetailCacheEntry | null {
-  if (filesDir.length === 0 || !FQ_SAFE_ID.test(kind) || !FQ_SAFE_ID.test(id)) {
+  if (filesDir.length === 0 || !FQ_SAFE_ID.test(kind) || id.length === 0) {
     return null;
   }
   let text: string = '';
@@ -275,7 +275,7 @@ function readDisk(kind: string, id: string): FqDetailCacheEntry | null {
 }
 
 function writeDisk(kind: string, id: string, entry: FqDetailCacheEntry): void {
-  if (filesDir.length === 0 || !FQ_SAFE_ID.test(kind) || !FQ_SAFE_ID.test(id)) {
+  if (filesDir.length === 0 || !FQ_SAFE_ID.test(kind) || id.length === 0) {
     return;
   }
   const path: string = diskPath(kind, id);
@@ -338,7 +338,7 @@ export function fqDetailCacheRemove(kind: string, id: string): void {
   if (index >= 0) {
     order.splice(index, 1);
   }
-  if (filesDir.length === 0 || !FQ_SAFE_ID.test(kind) || !FQ_SAFE_ID.test(id)) {
+  if (filesDir.length === 0 || !FQ_SAFE_ID.test(kind) || id.length === 0) {
     return;
   }
   try {

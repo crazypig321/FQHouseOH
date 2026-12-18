@@ -32,9 +32,16 @@ export struct FqReplaceRuleEditorSheet {
   @Local scopeBook: boolean = false;
 
   aboutToAppear(): void {
-    if (!this.isEdit) {
-      return;
-    }
+    this.applyInitValues();
+  }
+
+  /** 外部初值变化（同一 sheet 实例复用于不同选中文本/规则）时同步到编辑字段。 */
+  @Monitor('initPattern', 'initReplacement', 'initRegex', 'initScopeBook', 'isEdit')
+  onInitValuesChanged(): void {
+    this.applyInitValues();
+  }
+
+  private applyInitValues(): void {
     this.editPattern = this.initPattern;
     this.editReplacement = this.initReplacement;
     this.editRegex = this.initRegex;

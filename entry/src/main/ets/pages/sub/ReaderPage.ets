@@ -30,7 +30,8 @@ import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
 import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
-import { FqReplaceRule, FqReplaceRules } from '../../core/FqReplaceRules';
+import { FQ_REPLACE_RULE_MAX, FqReplaceRule, FqReplaceRules } from '../../core/FqReplaceRules';
+import { FqReplaceRuleEditorSheet } from '../../view/sheet/FqReplaceRuleEditorSheet';
 import { fqDetailCacheRemove } from '../../core/FqDetailCache';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
@@ -293,6 +294,9 @@ export struct ReaderPage {
   private paraLoadGen: number = 0;
   /** 书签半模态（标题栏「书签」呼出；条目由本页持有，增删后刷新）。 */
   @Local bookmarkSheetVisible: boolean = false;
+  /** 选中正文 → 添加替换规则半模态（预填选中文本，填写替换内容后保存）。 */
+  @Local replaceEditorVisible: boolean = false;
+  @Local replaceEditorPattern: string = '';
   /** 换源半模态（书源书）：状态与搜索执行在 FqLegadoSwitchSheet（view/sheet 独立文件），
    *  页面只持有实例与显隐；关闭即停止后台搜索。 */
   @Local switchSheetVisible: boolean = false;
@@ -1061,6 +1065,14 @@ export struct ReaderPage {
             this.onBookmarkSheetClose();
           }, this.bookmarkSheetHeightVp()))
 
+        // 正文替换编辑半模态宿主（0 尺寸稳定节点；选中文本预填）
+        Column()
+          .width(0)
+          .height(0)
+          .bindSheet(this.replaceEditorVisible, this.ReplaceEditorHost(), FqSheetOptions((): void => {
+            this.replaceEditorVisible = false;
+          }, 620))
+
         // 换源半模态宿主（0 尺寸稳定节点；关闭即停止后台搜索，避免残留请求拖慢翻页）
         Column()
           .width(0)
@@ -1222,6 +1234,9 @@ export struct ReaderPage {
       },
       onParaZoneTap: (globalXVp: number): void => {
         this.onParaZoneTap(globalXVp);
+      },
+      onAddReplaceRule: (text: string): void => {
+        this.addSelectedTextToReplaceRule(text);
       },
     })
   }
@@ -1608,7 +1623,12 @@ export struct ReaderPage {
 
   /** 把当前选中文本加入正文替换规则（替换内容留空，可在规则页编辑）。 */
   private addSelectionToReplaceRule(): void {
-    const selected: string = this.selectedText.trim();
+    this.addSelectedTextToReplaceRule(this.selectedText);
+  }
+
+  /** 把指定选中文本加入正文替换规则（上下滚动/翻页选择菜单共用）。 */
+  private addSelectedTextToReplaceRule(rawText: string): void {
+    const selected: string = rawText.trim();
     if (selected.length === 0) {
       return;
     }
@@ -1616,16 +1636,50 @@ export struct ReaderPage {
       this.getUIContext().getPromptAction().showToast({ message: '选中文本过长，请分段添加', duration: 1800 });
       return;
     }
-    const rule: FqReplaceRule | null = FqReplaceRules.addFromSelection(selected, '', this.bookId);
-    if (rule === null) {
-      this.getUIContext().getPromptAction().showToast({ message: '添加失败，请检查规则数量上限', duration: 1800 });
+    if (FqReplaceRules.all().length >= FQ_REPLACE_RULE_MAX) {
+      this.getUIContext().getPromptAction().showToast({
+        message: `最多 ${FQ_REPLACE_RULE_MAX} 条规则`,
+        duration: 1800,
+      });
       return;
     }
-    this.getUIContext().getPromptAction().showToast({
-      message: '已加入正文替换，替换内容可在规则页修改',
-      duration: 2000,
-    });
+    // 呼出编辑 sheet 预填选中文本，由用户填写替换内容后保存（不再直接加入）
+    this.replaceEditorPattern = selected;
+    this.replaceEditorVisible = true;
     this.selectedText = '';
+  }
+
+  /** 选中正文 → 添加正文替换规则半模态（预填选中文本）。 */
+  @Builder
+  private ReplaceEditorHost() {
+    FqReplaceRuleEditorSheet({
+      bookId: this.bookId,
+      bookTitle: this.bookTitle,
+      isEdit: false,
+      initPattern: this.replaceEditorPattern,
+      initReplacement: '',
+      initRegex: false,
+      initScopeBook: true,
+      onSave: (pattern: string, replacement: string, isRegex: boolean, bookId: string): void => {
+        const rule: FqReplaceRule | null =
+          FqReplaceRules.add(pattern, replacement, isRegex, bookId);
+        this.replaceEditorVisible = false;
+        if (rule === null) {
+          this.getUIContext().getPromptAction().showToast({
+            message: '添加失败：正则无效、内容为空或已达上限',
+            duration: 1800,
+          });
+          return;
+        }
+        this.getUIContext().getPromptAction().showToast({
+          message: '已添加正文替换规则',
+          duration: 1500,
+        });
+      },
+      onCancel: (): void => {
+        this.replaceEditorVisible = false;
+      },
+    })
   }
 
   /** 上下滚动段落按对话区间分段（整章级区间：支持引号跨段延续；无引号返回单个普通段）。 */
