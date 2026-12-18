@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 正文替换规则页（设置 → 书源 → 正文规则；阅读页右上角「正文替换」共用）：
  * 列表展示全部规则（匹配 → 替换为，正则/范围标记，启用开关），右上角「+」添加；
  * 规则由 FqReplaceRules 引擎持久化，阅读页排版时按序应用，变更经 store 总线实时刷新。
@@ -741,6 +741,22 @@ export struct ReplaceRulesPage {
       this.openEditor(rule);
     };
     items.push(editItem);
+    const shareItem: FqMenuItem = new FqMenuItem();
+    shareItem.label = '分享';
+    shareItem.icon = $r('sys.symbol.share');
+    shareItem.onAction = (): void => {
+      FqMenu.dismiss();
+      this.shareRules([rule]);
+    };
+    items.push(shareItem);
+    const exportItem: FqMenuItem = new FqMenuItem();
+    exportItem.label = '导出';
+    exportItem.icon = $r('sys.symbol.download');
+    exportItem.onAction = (): void => {
+      FqMenu.dismiss();
+      this.exportRules([rule]);
+    };
+    items.push(exportItem);
     const deleteItem: FqMenuItem = new FqMenuItem();
     deleteItem.label = '删除';
     deleteItem.icon = $r('sys.symbol.trash');

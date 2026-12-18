@@ -1,4 +1,4 @@
-/**
+﻿/**
  * Legado 书源管理页（设置-服务-Legado 书源）：
  * - 书源列表：Legado（开源阅读）书源 JSON 导入（粘贴/本地文件/网络订阅），
  *   长按弹菜单启停/查看 JSON/删除；大列表 LazyForEach 懒加载，
@@ -752,11 +752,12 @@ export struct LegadoSourcesPage {
           .combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
           .animation({ duration: 180, curve: Curve.EaseOut }))
       } else {
-        if (entry.enabled) {
-          SymbolGlyph($r('sys.symbol.checkmark'))
-            .fontSize(15)
-            .fontColor([appState.accentColor])
-        }
+        // 启用/停用开关（右侧；开关自身消费点击，不触发行进入发现页）
+        Toggle({ type: ToggleType.Switch, isOn: entry.enabled })
+          .selectedColor(appState.accentColor)
+          .onChange((isOn: boolean): void => {
+            this.toggleSource(entry, isOn);
+          })
       }
     }
     .width('100%')
@@ -791,7 +792,7 @@ export struct LegadoSourcesPage {
   private openSourcePage(entry: FqLegadoSourceEntry): void {
     if (!entry.enabled) {
       this.getUIContext().getPromptAction().showToast({
-        message: '书源已停用，长按行可启用',
+        message: '书源已停用，可打开右侧开关启用',
         duration: 1500,
       });
       return;
@@ -1555,14 +1556,6 @@ export struct LegadoSourcesPage {
   /** 长按书源：启停 / 编辑书源 / 查看 JSON / 删除菜单（登录入口暂隐藏）。 */
   private openSourceMenu(entry: FqLegadoSourceEntry): void {
     const items: FqMenuItem[] = [];
-    const toggleItem: FqMenuItem = new FqMenuItem();
-    toggleItem.label = entry.enabled ? '停用' : '启用';
-    toggleItem.icon = entry.enabled
-      ? $r('sys.symbol.pause') : $r('sys.symbol.play');
-    toggleItem.onAction = (): void => {
-      this.toggleSource(entry);
-    };
-    items.push(toggleItem);
     const editItem: FqMenuItem = new FqMenuItem();
     editItem.label = '编辑书源';
     editItem.icon = $r('sys.symbol.gearshape');
@@ -1662,8 +1655,7 @@ export struct LegadoSourcesPage {
   /** 长按菜单登录：已登录则退出，未登录进入应用内登录页。 */
 
   /** 启停书源。 */
-  private toggleSource(entry: FqLegadoSourceEntry): void {
-    const enabled: boolean = !entry.enabled;
+  private toggleSource(entry: FqLegadoSourceEntry, enabled: boolean): void {
     fqLegadoSources().setEnabled(entry.sourceUrl, enabled);
     this.getUIContext().getPromptAction().showToast({
       message: enabled ? '已启用' : '已停用',
