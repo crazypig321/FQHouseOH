@@ -34,6 +34,7 @@ import { webview } from '@kit.ArkWeb';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqLlmModel } from './FqLlmModel';
 import { FqLegadoLogin } from './FqLegadoLogin';
+import { FqReplaceRules } from './FqReplaceRules';
 
 const FQ_DATA_CLEAN_TAG: string = 'FqDataCleaner';
 
@@ -103,6 +104,8 @@ export class FqDataCleaner {
     }
     // 登录 Cookie 内存缓存同步清空（prefs 已清，避免本次会话仍带旧登录态）
     FqLegadoLogin.clearAllMemory();
+    // 正文替换规则内存态同步清空（随后的目录删除会移除 rules.json；重启前也不残留规则）
+    FqReplaceRules.clear();
     for (const dirName of FQ_DATA_DIR_NAMES) {      if (!FqDataCleaner.removeDir(`${context.filesDir}/${dirName}`)) {
         ok = false;
       }

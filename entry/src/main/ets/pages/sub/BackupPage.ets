@@ -212,7 +212,7 @@ export struct BackupPage {
               Text(`包含书架收藏（含自定义分组）、浏览记录、收听进度、阅读进度、阅读书签、已看剧集（含续播进度）、短剧观看历史与外观、阅读设置（含账号个性化推荐开关与推荐账号），` +
                 '以及播放设置（弹幕样式、清晰度偏好、解码方式、取密方式、边看边缓存、画中画、跨季续播、朗读音色语速）、' +
                 'TTS 在线朗读引擎（含选中引擎）与分角色朗读方案（含选中方案与 AI 说话人识别配置）、' +
-                'Legado 书源与书源书收藏（书架「书源」角标条目）。\n\n' +
+                '正文替换规则、Legado 书源与书源书收藏（书架「书源」角标条目）。\n\n' +
                 '不含本地 TXT 书籍、下载缓存、阅读时长统计与搜索历史，这些需要另行保留。\n\n' +
                 `导出的备份保存在 ${FQ_BACKUP_DIR_TEXT} 目录，可跨设备传输；` +
                 '恢复采用合并方式，只补充缺失记录，不会覆盖本机已有数据，可重复导入。')
@@ -243,7 +243,7 @@ export struct BackupPage {
     }
     DialogManager.ShowConfirm('导出备份',
       `备份将保存到 ${FQ_BACKUP_DIR_TEXT} 目录，包含书架收藏（含自定义分组）、浏览记录、收听进度、` +
-      '阅读进度、阅读书签、已看剧集、短剧观看历史与外观、阅读、播放设置。将文件传到新设备，在本页选择导入即可恢复。',
+      '阅读进度、阅读书签、已看剧集、短剧观看历史与外观、阅读、播放设置与正文替换规则。将文件传到新设备，在本页选择导入即可恢复。',
       '导出', (): void => {
         this.runExport();
       });
@@ -267,7 +267,9 @@ export struct BackupPage {
         `阅读进度 ${data.reader.length} 本、书签 ${data.bookmarks !== null ? data.bookmarks.length : 0} 条、已看剧集 ${data.episodeCount()} 集` +
         `${this.themeSummary(data)}` +
         `${data.legadoSources !== null && data.legadoSources.length > 0
-          ? `、Legado 书源 ${data.legadoSources.length} 个` : ''}。\n` +
+          ? `、Legado 书源 ${data.legadoSources.length} 个` : ''}` +
+        `${data.replaceRules !== null && data.replaceRules.length > 0
+          ? `、正文规则 ${data.replaceRules.length} 条` : ''}。\n` +
         '将文件传到新设备，在本页选择导入即可。';
       if (data.excludedLocalRecords > 0) {
         summary += `\n已排除 ${data.excludedLocalRecords} 条本地书籍相关记录。`;
@@ -356,6 +358,9 @@ export struct BackupPage {
       }
       if (data.legadoShelf !== null && data.legadoShelf.length > 0) {
         summary += `\n书源书收藏已同步（新增 ${result.legadoShelfAdded} 条，本机已有收藏保持不变）。`;
+      }
+      if (data.replaceRules !== null && data.replaceRules.length > 0) {
+        summary += `\n正文替换规则已同步（新增 ${result.replaceRulesAdded} 条，本机已有规则保持不变）。`;
       }
       if (data.bookmarks !== null) {
         summary += '\n阅读书签已同步（已有书签保持不变）。';
@@ -581,6 +586,9 @@ export struct BackupPage {
         }
         if (data.groups !== null && data.groups.length > 0) {
           this.StatCell(`${data.groups.length}`, '书架分组')
+        }
+        if (data.replaceRules !== null && data.replaceRules.length > 0) {
+          this.StatCell(`${data.replaceRules.length}`, '正文规则')
         }
       }
       .width('100%')

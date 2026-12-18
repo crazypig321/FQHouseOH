@@ -806,12 +806,14 @@ export class FqLibraryBackupRestoreResult {
   readonly legadoSourcesAdded: number;
   /** Legado 书源书收藏新增条数（旧备份无此段/全部已存在时为 0）。 */
   readonly legadoShelfAdded: number;
+  /** 正文替换规则新增条数（旧备份无此段/全部已存在时为 0）。 */
+  readonly replaceRulesAdded: number;
 
   constructor(shelfAdded: number, browseAdded: number, listenAdded: number,
     readerAdded: number, episodesAdded: number, progressAdded: number,
     settingsApplied: boolean, playbackApplied: boolean = false,
     groupsApplied: boolean = false, legadoSourcesAdded: number = 0,
-    legadoShelfAdded: number = 0) {
+    legadoShelfAdded: number = 0, replaceRulesAdded: number = 0) {
     this.shelfAdded = shelfAdded;
     this.browseAdded = browseAdded;
     this.listenAdded = listenAdded;
@@ -823,6 +825,7 @@ export class FqLibraryBackupRestoreResult {
     this.groupsApplied = groupsApplied;
     this.legadoSourcesAdded = legadoSourcesAdded;
     this.legadoShelfAdded = legadoShelfAdded;
+    this.replaceRulesAdded = replaceRulesAdded;
   }
 }
 
@@ -2350,8 +2353,9 @@ export class FqLibraryBackup {
       legadoShelfAdded = fqLegadoShelf().importRecords(records);
     }
     // 正文替换规则段（旧备份无此段跳过）：按 id 合并，只补本机缺失的规则。
+    let replaceRulesAdded: number = 0;
     if (data.replaceRules !== null && data.replaceRules.length > 0) {
-      FqReplaceRules.merge(data.replaceRules);
+      replaceRulesAdded = FqReplaceRules.merge(data.replaceRules);
     }
     let settingsApplied: boolean = false;
     let playbackApplied: boolean = false;
@@ -2541,7 +2545,7 @@ export class FqLibraryBackup {
     }
     return new FqLibraryBackupRestoreResult(shelfAdded, browseAdded, listenAdded,
       readerAdded, episodesAdded, progressAdded, settingsApplied, playbackApplied, groupsApplied,
-      legadoSourcesAdded, legadoShelfAdded);
+      legadoSourcesAdded, legadoShelfAdded, replaceRulesAdded);
   }
 
   /** 当前应用版本号（备份元信息；获取失败返回空串）。 */

@@ -226,7 +226,7 @@ export struct WebdavPage {
                 .fontWeight(FontWeight.Medium)
                 .fontColor($r('sys.color.font_primary'))
                 .width('100%')
-              Text('备份内容与本机导出一致：书架收藏（含自定义分组）、浏览记录、收听进度、阅读进度、阅读书签、已看剧集、短剧观看历史与外观、阅读、播放设置、TTS 在线朗读引擎、分角色朗读方案（含 AI 说话人识别配置）与 Legado 书源及书源书收藏，' +
+              Text('备份内容与本机导出一致：书架收藏（含自定义分组）、浏览记录、收听进度、阅读进度、阅读书签、已看剧集、短剧观看历史与外观、阅读、播放设置、TTS 在线朗读引擎、分角色朗读方案（含 AI 说话人识别配置）、正文替换规则与 Legado 书源及书源书收藏，' +
                 '不含本地 TXT 书籍与缓存。\n\n' +
                 `每次备份在服务器的 ${FqWebDav.BACKUP_DIRNAME}/ 目录生成独立文件（文件名含时间与设备名），` +
                 '超出保留数量时自动删除最老备份；恢复采用合并方式，只补充缺失记录，' +
@@ -389,6 +389,9 @@ export struct WebdavPage {
       }
       if (data.legadoShelf !== null && data.legadoShelf.length > 0) {
         summary += `\n书源书收藏已同步（新增 ${restoreResult.legadoShelfAdded} 条，本机已有收藏保持不变）。`;
+      }
+      if (data.replaceRules !== null && data.replaceRules.length > 0) {
+        summary += `\n正文替换规则已同步（新增 ${restoreResult.replaceRulesAdded} 条，本机已有规则保持不变）。`;
       }
       this.message = summary;
     } catch (error) {
