@@ -773,37 +773,42 @@ export class FqBackend {
   }
 
   /** legado 书源发现页分类列表（/api/v1/legado/exploreKinds）。
-   *  requestId 由调用方传入时可用于 cancelRequest 中断在途请求。 */
+   *  requestId 由调用方传入时可用于 cancelRequest 中断在途请求；
+   *  timeoutMs 可收紧（调试探测传短超时，避免死源长时间占用）。 */
   public async legadoExploreKinds(sourceJson: string,
-    requestId: string = ''): Promise<FqLegadoExploreKind[]> {
+    requestId: string = '', timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<FqLegadoExploreKind[]> {
     const payload: Record<string, Object> = await this.postJson(
       requestId.length > 0 ? requestId : this.nextRequestId(),
-      '/api/v1/legado/exploreKinds', this.legadoBody(sourceJson, ''));
+      '/api/v1/legado/exploreKinds', this.legadoBody(sourceJson, ''), timeoutMs);
     return fqParseLegadoExploreKinds(payload);
   }
 
-  /** legado 书籍详情（/api/v1/legado/bookInfo；bookJson 为搜索结果条目 JSON 上下文）。 */
-  public async legadoBookInfo(sourceJson: string, bookJson: string): Promise<FqLegadoBook> {
+  /** legado 书籍详情（/api/v1/legado/bookInfo；bookJson 为搜索结果条目 JSON 上下文）。
+   *  timeoutMs 可收紧（书源调试全链探测传短超时）。 */
+  public async legadoBookInfo(sourceJson: string, bookJson: string,
+    timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<FqLegadoBook> {
     const body: string = this.legadoBody(sourceJson, `,"book":${bookJson}`);
     const payload: Record<string, Object> =
-      await this.postJson(this.nextRequestId(), '/api/v1/legado/bookInfo', body);
+      await this.postJson(this.nextRequestId(), '/api/v1/legado/bookInfo', body, timeoutMs);
     return fqParseLegadoBook(payload);
   }
 
   /** legado 目录（/api/v1/legado/toc；后端自动跟进目录分页，超时放宽到 60s）。 */
-  public async legadoToc(sourceJson: string, bookJson: string): Promise<FqLegadoToc> {
+  public async legadoToc(sourceJson: string, bookJson: string,
+    timeoutMs: number = LEGADO_TOC_CONTENT_TIMEOUT_MS): Promise<FqLegadoToc> {
     const body: string = this.legadoBody(sourceJson, `,"book":${bookJson}`);
     const payload: Record<string, Object> = await this.postJson(
-      this.nextRequestId(), '/api/v1/legado/toc', body, LEGADO_TOC_CONTENT_TIMEOUT_MS);
+      this.nextRequestId(), '/api/v1/legado/toc', body, timeoutMs);
     return fqParseLegadoToc(payload);
   }
 
   /** legado 章节正文（/api/v1/legado/content；后端自动拼接正文分页并剥重复标题，超时放宽到 60s）。 */
-  public async legadoContent(sourceJson: string, bookJson: string, chapterJson: string): Promise<string> {
+  public async legadoContent(sourceJson: string, bookJson: string, chapterJson: string,
+    timeoutMs: number = LEGADO_TOC_CONTENT_TIMEOUT_MS): Promise<string> {
     const body: string = this.legadoBody(sourceJson,
       `,"book":${bookJson},"chapter":${chapterJson}`);
     const payload: Record<string, Object> = await this.postJson(
-      this.nextRequestId(), '/api/v1/legado/content', body, LEGADO_TOC_CONTENT_TIMEOUT_MS);
+      this.nextRequestId(), '/api/v1/legado/content', body, timeoutMs);
     return fqParseLegadoContent(payload);
   }
 

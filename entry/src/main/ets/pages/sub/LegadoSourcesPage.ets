@@ -1,7 +1,7 @@
 ﻿/**
  * Legado 书源管理页（设置-服务-Legado 书源）：
  * - 书源列表：Legado（开源阅读）书源 JSON 导入（粘贴/本地文件/网络订阅），
- *   长按弹菜单启停/查看 JSON/删除；大列表 LazyForEach 懒加载，
+ *   长按弹菜单调试/编辑/查看 JSON/分享/导出/删除；大列表 LazyForEach 懒加载，
  *   显示条目 ≥30 时右缘出 AlphabetIndexer 首字索引条（选块滚动到块起点，
  *   列表滚动反向同步选中块；首字分组超上限退化为等距块，标签取块起点首字）；
  * - 搜索：标题栏下方常驻搜索行，按名称/分组/地址过滤书源；
@@ -11,10 +11,11 @@
  * - 导入：右上角 + 按钮打开菜单——粘贴/手动输入、导入本地 JSON 文件、
  *   网络导入（输入书源订阅网址自动下载）；
  * - 批量管理：右上角批量按钮进入批量模式（标题显已选数），行点选勾选，
- *   底部操作栏全选/转移分组（分组弹窗）/导出/启用/停用/删除；
- * - 更多菜单：右上角更多按钮（对齐书架页模式）——排序方式（6 档级联，
+ *   底部操作栏全选/转移分组（分组弹窗）/导出/启用/停用/调试/删除；
+ * - 更多菜单：右上角更多按钮（对齐书架页模式）——排序方式（8 档级联，
  *   fq_legado_prefs 持久化）+ 分组操作（添加分组 / 分组排序 sheet 上移下移
- *   实时生效并持久化 / 重命名 / 删除（多选删除含全选、全部删除））+ 清空书源（确认弹窗）；
+ *   实时生效并持久化 / 重命名 / 删除（多选删除含全选、全部删除））+ 调试书源
+ *   （并发搜索检测可用性，开关前绿点/灰点标记）+ 清空书源（确认弹窗）；
  * - 点击书源行：「书源发现页签」开启时预选该书源并切换到「发现」页签，
  *   未开启时路由直达发现页（ROUTE_LEGADO_EXPLORE）；
  * - 首次进入弹「书源使用说明」弹窗（legadoSourcesIntroShown 首启簿记，之后不再弹）。
@@ -27,7 +28,8 @@ import { picker, fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
-import { fqAsArray } from '../../core/FqJson';
+import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from '../../core/FqJson';
+import { FqLegadoSearchBook } from '../../model/FqLegadoModels';
 import { FqLegadoSourceEditSheet } from '../../view/sheet/FqLegadoSourceEditSheet';
 import { FqTitleBarThreeMenusOptions, LegadoExploreTabParams, ROUTE_LEGADO_EXPLORE } from '../../model/FqNavModels';
 import { EXPLORE_TAB_INDEX } from '../../model/FqTabsModels';
@@ -37,10 +39,12 @@ import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqCacheEmptyView } from '../../view/FqCacheCommon';
-import { CommonSearch } from '../../view/CommonCom';
+import { CommonLoading, CommonSearch } from '../../view/CommonCom';
 import { FqBatchBar, FqBatchBarAction } from '../../view/FqBatchBar';
 import { fqExportTextFileSubdir } from '../../core/FqCacheExport';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
+import { FqBackend, FQ_SHORT_TIMEOUT_MS } from '../../core/FqBackend';
+import { FqLegadoPrefs } from '../../core/FqLegadoPrefs';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
@@ -61,6 +65,12 @@ const FQ_LEGADO_PREF_NAME: string = 'fq_legado_prefs';
 const FQ_LEGADO_PREF_SORT: string = 'sort';
 /** 用户分组清单键（JSON 数组串：分组条/弹窗展示顺序，含无源空分组）。 */
 const FQ_LEGADO_PREF_GROUPS: string = 'groups';
+/** 调试通过书源地址清单键（JSON 数组串；绿点标记，未在清单内 = 未通过灰点）。 */
+const FQ_LEGADO_PREF_DEBUG_PASSED: string = 'debugPassed';
+/** 书源调试默认搜索关键词（书源自带 ruleSearch.checkKeyWord 时优先用它）。 */
+const FQ_LEGADO_DEBUG_KEYWORD: string = '我的';
+/** 调试通过小圆点颜色（绿色）。 */
+const FQ_LEGADO_DEBUG_PASS_COLOR: string = '#FF22C55E';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
 const FQ_LEGADO_PASTE_MAX_CHARS: number = 200000;
 /** 首字索引条显示门槛（显示条目不足不显示）。 */
@@ -186,6 +196,8 @@ export struct LegadoSourcesPage {
   @Local storeBus: FqStoreBus = fqStoreBus;
   /** 书源列表快照（store 版本变化时刷新）。 */
   @Local sources: FqLegadoSourceEntry[] = [];
+  /** 首帧数据就绪（书源读取/分组/排序延后到转场首帧之后，未就绪时列表区显示加载态）。 */
+  @Local ready: boolean = false;
   /** 显示中书源（分组 + 关键字过滤 + 按名称排序；索引条映射与定位用）。 */
   private displayed: FqLegadoSourceEntry[] = [];
   /** 懒加载列表数据源。 */
@@ -216,7 +228,8 @@ export struct LegadoSourcesPage {
   private groupBarScroller: Scroller = new Scroller();
   /** 分组条懒加载数据源（与 allGroups 同步，rebuildGroups 时整体通知）。 */
   private groupBarSource: FqGroupChipSource = new FqGroupChipSource();
-  /** 排序方式（0 名称正序/1 名称倒序/2 分组正序/3 分组倒序/4 启用优先/5 停用优先）。 */
+  /** 排序方式（0 名称正序/1 名称倒序/2 分组正序/3 分组倒序/4 启用优先/
+   *  5 停用优先/6 调试连通优先/7 调试失败优先）。 */
   @Local sortMode: number = 0;
   /** 排序偏好 KV（fq_legado_prefs；加载失败保持默认名称正序）。 */
   private sortPref: preferences.Preferences | null = null;
@@ -228,6 +241,16 @@ export struct LegadoSourcesPage {
   @Local groupRemoveSheetVisible: boolean = false;
   /** 多选删除分组已勾选分组。 */
   @Local groupRemoveIds: string[] = [];
+  /** 调试通过的书源地址清单（开关前绿点；不在清单内显示灰点）。 */
+  @Local debugPassed: string[] = [];
+  /** 调试进行中（标题副标题显示进度，防重复触发）。 */
+  @Local debugging: boolean = false;
+  @Local debugProgress: number = 0;
+  @Local debugTotal: number = 0;
+  /** 调试并发游标（多 worker 共享取下一个书源）。 */
+  private debugCursor: number = 0;
+  /** 调试令牌：离开书源页/重新调试时自增，worker 见令牌变化立即停止发起新请求。 */
+  private debugToken: number = 0;
   /** 「编辑书源」半模态 sheet（长按书源菜单）。 */
   @Local editSheetVisible: boolean = false;
   /** 编辑中的书源地址（保存定位用）与原始 JSON。 */
@@ -239,7 +262,7 @@ export struct LegadoSourcesPage {
     try {
       this.sortPref = preferences.getPreferencesSync(getContext(this), { name: FQ_LEGADO_PREF_NAME });
       const rawSort: preferences.ValueType = this.sortPref.getSync(FQ_LEGADO_PREF_SORT, 0);
-      if (typeof rawSort === 'number' && rawSort >= 0 && rawSort <= 5) {
+      if (typeof rawSort === 'number' && rawSort >= 0 && rawSort <= 7) {
         this.sortMode = rawSort;
       }
       // 用户分组清单（JSON 数组串；解析失败按未定制回退字母序）
@@ -260,9 +283,25 @@ export struct LegadoSourcesPage {
           this.savedGroups = groups;
         }
       }
+      // 调试通过书源清单（JSON 数组串；用于开关前绿/灰点，解析失败按全部未通过）
+      const rawDebug: preferences.ValueType = this.sortPref.getSync(FQ_LEGADO_PREF_DEBUG_PASSED, '');
+      if (typeof rawDebug === 'string' && rawDebug.length > 0) {
+        const parsedDebug: Object | null = JSON.parse(rawDebug);
+        const debugRows: Object[] | null = Array.isArray(parsedDebug) ? fqAsArray(parsedDebug) : null;
+        if (debugRows !== null) {
+          const passed: string[] = [];
+          for (const row of debugRows) {
+            if (typeof row === 'string' && row.length > 0 && passed.indexOf(row) < 0) {
+              passed.push(row);
+            }
+          }
+          this.debugPassed = passed;
+        }
+      }
     } catch (error) {
       this.sortPref = null;
       this.savedGroups = [];
+      this.debugPassed = [];
     }
     this.refresh();
     // 首次进入弹「书源使用说明」（首启簿记，之后不再弹）
@@ -274,9 +313,17 @@ export struct LegadoSourcesPage {
     }
   }
 
+  /** 离开书源页立即停止调试：令牌自增后 worker 不再取下一个书源、不再刷新页面状态，
+   *  避免后台继续跑调试请求造成掉帧卡顿；已完成的单源结果照常落盘。 */
+  aboutToDisappear(): void {
+    this.debugToken += 1;
+    this.debugging = false;
+  }
+
   @Monitor('storeBus.legadoSourceVersion')
   onSourceStoreChange(): void {
     this.refresh();
+    this.ready = true;
   }
 
   build() {
@@ -294,7 +341,8 @@ export struct LegadoSourcesPage {
           this.openMoreMenu();
         },
         // 副标题实时显示书源总数（标题文本可实时刷新）
-        `共 ${this.sources.length} 个书源`, {
+        this.debugging ? `正在调试 ${this.debugProgress}/${this.debugTotal}`
+          : (this.ready ? `共 ${this.sources.length} 个书源` : '加载中…'), {
           builder: (): void => {
             this.TitleBottomArea();
           },
@@ -324,10 +372,20 @@ export struct LegadoSourcesPage {
               }
             }, (entry: FqLegadoSourceEntry): string =>
               `legado_src_${entry.sourceUrl}_${entry.enabled}`
+              + `_${this.isSourceDebugPassed(entry.sourceUrl) ? 1 : 0}`
               + `_${this.batchMode ? 1 : 0}_${this.isSourceChecked(entry.sourceUrl) ? 1 : 0}`)
             if (this.displayed.length === 0) {
               ListItem() {
-                this.EmptyRow()
+                if (this.ready) {
+                  this.EmptyRow()
+                } else {
+                  Row() {
+                    CommonLoading({ sizeValue: 24 })
+                  }
+                  .width('100%')
+                  .height(120)
+                  .justifyContent(FlexAlign.Center)
+                }
               }
             }
           }
@@ -395,8 +453,8 @@ export struct LegadoSourcesPage {
           FqBatchBar({
             countText: `已选 ${this.selectedUrls.length} 项`,
             actions: this.batchBarActions(),
-            // 六个短按钮单排展示（文案短，避免换行占高度）
-            maxPerRow: 7,
+            // 八个短按钮单排展示（文案短，8 个仍可单排）
+            maxPerRow: 8,
             onCancel: (): void => {
               this.exitBatchMode();
             },
@@ -765,12 +823,17 @@ export struct LegadoSourcesPage {
           .combine(TransitionEffect.scale({ x: 0.6, y: 0.6 }))
           .animation({ duration: 180, curve: Curve.EaseOut }))
       } else {
-        // 启用/停用开关（右侧；开关自身消费点击，不触发行进入发现页）
-        Toggle({ type: ToggleType.Switch, isOn: entry.enabled })
-          .selectedColor(appState.accentColor)
-          .onChange((isOn: boolean): void => {
-            this.toggleSource(entry, isOn);
-          })
+        // 调试通过绿点 + 启用/停用开关（右侧；开关自身消费点击，不触发行进入发现页）
+        Row({ space: 8 }) {
+          Circle({ width: 8, height: 8 })
+            .fill(this.isSourceDebugPassed(entry.sourceUrl)
+              ? FQ_LEGADO_DEBUG_PASS_COLOR : $r('sys.color.icon_tertiary'))
+          Toggle({ type: ToggleType.Switch, isOn: entry.enabled })
+            .selectedColor(appState.accentColor)
+            .onChange((isOn: boolean): void => {
+              this.toggleSource(entry, isOn);
+            })
+        }
       }
     }
     .width('100%')
@@ -844,6 +907,11 @@ export struct LegadoSourcesPage {
     this.listSource.setItems(this.displayed);
   }
 
+  /** 书源是否调试通过（开关前绿点；未调试/失败为灰点）。 */
+  private isSourceDebugPassed(sourceUrl: string): boolean {
+    return this.debugPassed.indexOf(sourceUrl) >= 0;
+  }
+
   /** 书源是否已勾选（批量模式）。 */
   private isSourceChecked(sourceUrl: string): boolean {
     return this.selectedUrls.indexOf(sourceUrl) >= 0;
@@ -886,6 +954,10 @@ export struct LegadoSourcesPage {
       new FqBatchBarAction('disable', '停用', false,
         (): void => {
           this.batchSetEnabled(false);
+        }),
+      new FqBatchBarAction('debug', '调试', false,
+        (): void => {
+          this.debugSelectedSources();
         }),
       new FqBatchBarAction('delete', '删除', false,
         (): void => {
@@ -949,6 +1021,245 @@ export struct LegadoSourcesPage {
         : '所选书源状态未变化',
       duration: 1500,
     });
+  }
+
+  /** 批量操作栏·调试勾选的书源。 */
+  private debugSelectedSources(): void {
+    if (this.debugging) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '正在调试中，请稍候', duration: 1500 });
+      return;
+    }
+    const entries: FqLegadoSourceEntry[] = [];
+    for (const entry of this.sources) {
+      if (this.selectedUrls.indexOf(entry.sourceUrl) >= 0) {
+        entries.push(entry);
+      }
+    }
+    if (entries.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '请先勾选要调试的书源', duration: 1500 });
+      return;
+    }
+    // 先退出批量模式（清勾选/恢复开关列），再开始调试
+    this.exitBatchMode();
+    this.debugSources(entries);
+  }
+
+  /** 调试书源：并发做全链探测（搜索/发现 → 详情 → 目录 → 首章正文），全链有实际数据才算通过（绿点）。 */
+  private async debugSources(entries: FqLegadoSourceEntry[]): Promise<void> {
+    if (this.debugging) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '正在调试中，请稍候', duration: 1500 });
+      return;
+    }
+    if (entries.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '暂无可调试的书源', duration: 1500 });
+      return;
+    }
+    const context = appState.abilityContext;
+    if (context !== null) {
+      try {
+        await FqBackend.get().start(context);
+      } catch (error) {
+        this.getUIContext().getPromptAction()
+          .showToast({ message: '后端未就绪，请稍后重试', duration: 2000 });
+        return;
+      }
+    }
+    this.debugging = true;
+    this.debugProgress = 0;
+    this.debugTotal = entries.length;
+    this.debugCursor = 0;
+    const token: number = ++this.debugToken;
+    const passed: string[] = [];
+    let concurrency: number = 4;
+    if (context !== null) {
+      concurrency = Math.max(1, Math.min(8, FqLegadoPrefs.concurrency(context)));
+    }
+    const workerCount: number = Math.min(concurrency, entries.length);
+    const workers: Promise<void>[] = [];
+    for (let i: number = 0; i < workerCount; i++) {
+      workers.push(this.debugWorker(entries, token, passed));
+    }
+    await Promise.all(workers);
+    if (token !== this.debugToken) {
+      // 调试期间已离开书源页：不再刷新 UI / 弹提示（结果已逐条落盘）
+      return;
+    }
+    this.debugging = false;
+    if (this.sortMode >= 6) {
+      // 按调试状态排序时，结果变化后重排列表
+      this.refreshDisplayed();
+    }
+    this.getUIContext().getPromptAction().showToast({
+      message: `已调试 ${entries.length} 个书源，通过 ${passed.length} 个`,
+      duration: 2000,
+    });
+  }
+
+  /** 调试工作协程：共享游标取下一个书源，单源完成立即补位；令牌变化即停止。 */
+  private async debugWorker(entries: FqLegadoSourceEntry[], token: number,
+    passed: string[]): Promise<void> {
+    while (true) {
+      if (token !== this.debugToken) {
+        return;
+      }
+      const index: number = this.debugCursor;
+      this.debugCursor += 1;
+      if (index >= entries.length) {
+        return;
+      }
+      const entry: FqLegadoSourceEntry = entries[index];
+      const ok: boolean = await this.probeSource(entry, token);
+      if (token !== this.debugToken) {
+        // 调试链中途已离开页面：丢弃结果，不再写状态
+        return;
+      }
+      this.recordDebugResult(entry.sourceUrl, ok);
+      if (ok) {
+        passed.push(entry.sourceUrl);
+      }
+      if (token !== this.debugToken) {
+        return;
+      }
+      this.debugProgress += 1;
+    }
+  }
+
+  /** 书源调试全链探测（对齐上游 validateSource）：搜索/发现 → 详情 → 目录 → 首章正文，
+   *  任一阶段拿不到实际数据即判定失败，避免「接口不报错但返回空」的假通过。 */
+  private async probeSource(entry: FqLegadoSourceEntry, token: number): Promise<boolean> {
+    if (token !== this.debugToken) {
+      return false;
+    }
+    let book: FqLegadoSearchBook | null = null;
+    if (this.sourceSupportsSearch(entry.sourceJson)) {
+      try {
+        const books: FqLegadoSearchBook[] = await FqBackend.get()
+          .legadoSearchHttp(entry.sourceJson, this.debugKeywordOf(entry.sourceJson), 1);
+        if (books.length > 0) {
+          book = books[0];
+        }
+      } catch (error) {
+        book = null;
+      }
+    }
+    if (token !== this.debugToken) {
+      return false;
+    }
+    if (book === null) {
+      // 搜索未配置/无结果：走发现分类 → 首个分类列表
+      try {
+        const kinds = await FqBackend.get()
+          .legadoExploreKinds(entry.sourceJson, '', FQ_SHORT_TIMEOUT_MS);
+        if (token !== this.debugToken) {
+          return false;
+        }
+        if (kinds.length > 0) {
+          const books: FqLegadoSearchBook[] = await FqBackend.get()
+            .legadoExplore(entry.sourceJson, kinds[0].url, 1);
+          if (books.length > 0) {
+            book = books[0];
+          }
+        }
+      } catch (error) {
+        book = null;
+      }
+    }
+    if (token !== this.debugToken) {
+      return false;
+    }
+    if (book === null) {
+      return false;
+    }
+    try {
+      const detail = await FqBackend.get()
+        .legadoBookInfo(entry.sourceJson, book.rawJson, FQ_SHORT_TIMEOUT_MS);
+      if (token !== this.debugToken) {
+        return false;
+      }
+      const toc = await FqBackend.get()
+        .legadoToc(entry.sourceJson, detail.rawJson, FQ_SHORT_TIMEOUT_MS);
+      if (token !== this.debugToken) {
+        return false;
+      }
+      if (toc.chapters.length === 0) {
+        return false;
+      }
+      const content: string = await FqBackend.get()
+        .legadoContent(entry.sourceJson, detail.rawJson, toc.chapters[0].rawJson, FQ_SHORT_TIMEOUT_MS);
+      if (token !== this.debugToken) {
+        return false;
+      }
+      return content.trim().length > 0;
+    } catch (error) {
+      return false;
+    }
+  }
+
+  /** 书源是否配置了搜索规则（searchUrl + ruleSearch.bookList 非空）。 */
+  private sourceSupportsSearch(sourceJson: string): boolean {
+    const rec: Record<string, Object> | null = fqParseObject(sourceJson);
+    if (rec === null) {
+      return false;
+    }
+    const search: Record<string, Object> | null = fqAsRecord(rec['ruleSearch']);
+    if (search === null) {
+      return false;
+    }
+    return fqStr(rec, 'searchUrl').trim().length > 0
+      && fqStr(search, 'bookList').trim().length > 0;
+  }
+
+  /** 调试搜索关键词：优先书源自带的 ruleSearch.checkKeyWord，未配置用默认词。 */
+  private debugKeywordOf(sourceJson: string): string {
+    const rec: Record<string, Object> | null = fqParseObject(sourceJson);
+    if (rec !== null) {
+      const search: Record<string, Object> | null = fqAsRecord(rec['ruleSearch']);
+      if (search !== null) {
+        const key: string = fqStr(search, 'checkKeyWord').trim();
+        if (key.length > 0) {
+          return key;
+        }
+      }
+    }
+    return FQ_LEGADO_DEBUG_KEYWORD;
+  }
+
+  /** 单源结果即时落盘：通过加入绿点清单，失败移出（未调试/失败均为灰点）。 */
+  private recordDebugResult(sourceUrl: string, passed: boolean): void {
+    const index: number = this.debugPassed.indexOf(sourceUrl);
+    if (passed) {
+      if (index < 0) {
+        this.debugPassed = this.debugPassed.concat(sourceUrl);
+        this.saveDebugPassedPref();
+      }
+      return;
+    }
+    if (index >= 0) {
+      const next: string[] = this.debugPassed.slice();
+      next.splice(index, 1);
+      this.debugPassed = next;
+      this.saveDebugPassedPref();
+    }
+  }
+
+  /** 调试通过清单落盘（fq_legado_prefs debugPassed 键，JSON 数组串）。 */
+  private saveDebugPassedPref(): void {
+    const pref: preferences.Preferences | null = this.sortPref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_LEGADO_PREF_DEBUG_PASSED, JSON.stringify(this.debugPassed));
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
   }
 
   /** 批量导出勾选的书源（Legado 书源数组 JSON，Download/<包名>/书源/）。 */
@@ -1126,7 +1437,7 @@ export struct LegadoSourcesPage {
   private openMoreMenu(): void {
     const items: FqMenuItem[] = [];
 
-    // 排序方式：级联二级菜单（6 档，当前项打勾）
+    // 排序方式：级联二级菜单（8 档，当前项打勾）
     const sortItem: FqMenuItem = new FqMenuItem();
     sortItem.label = '排序方式';
     sortItem.subItems = this.buildSortSubItems();
@@ -1137,6 +1448,14 @@ export struct LegadoSourcesPage {
     groupOpItem.label = '分组操作';
     groupOpItem.subItems = this.buildGroupOpSubItems();
     items.push(groupOpItem);
+
+    const debugItem: FqMenuItem = new FqMenuItem();
+    debugItem.icon = $r('sys.symbol.checkmark_circle');
+    debugItem.label = '调试书源';
+    debugItem.onAction = (): void => {
+      this.debugSources(this.sources);
+    };
+    items.push(debugItem);
 
     const exportAllItem: FqMenuItem = new FqMenuItem();
     exportAllItem.icon = $r('sys.symbol.download');
@@ -1164,10 +1483,11 @@ export struct LegadoSourcesPage {
     FqMenu.open(this.getUIContext(), LEGADO_MORE_TITLE_ANCHOR_ID, items);
   }
 
-  /** 排序方式二级菜单（6 档，当前项打勾）。 */
+  /** 排序方式二级菜单（8 档，当前项打勾）。 */
   private buildSortSubItems(): FqMenuItem[] {
     const labels: string[] =
-      ['名称（正序）', '名称（倒序）', '分组（正序）', '分组（倒序）', '启用优先', '停用优先'];
+      ['名称（正序）', '名称（倒序）', '分组（正序）', '分组（倒序）', '启用优先', '停用优先',
+        '调试连通优先', '调试失败优先'];
     const subItems: FqMenuItem[] = [];
     for (let mode: number = 0; mode < labels.length; mode++) {
       const sub: FqMenuItem = new FqMenuItem();
@@ -1218,9 +1538,25 @@ export struct LegadoSourcesPage {
         return this.compareByEnabled(a, b, true);
       case 5:
         return this.compareByEnabled(a, b, false);
+      case 6:
+        return this.compareByDebug(a, b, true);
+      case 7:
+        return this.compareByDebug(a, b, false);
       default:
         return fqLegadoCompareEntry(a, b);
     }
+  }
+
+  /** 调试状态比较：调试通过/未通过分组在前，次级键名称正序。 */
+  private compareByDebug(a: FqLegadoSourceEntry, b: FqLegadoSourceEntry,
+    passedFirst: boolean): number {
+    const pa: boolean = this.isSourceDebugPassed(a.sourceUrl);
+    const pb: boolean = this.isSourceDebugPassed(b.sourceUrl);
+    if (pa !== pb) {
+      const aFirst: boolean = passedFirst ? pa : !pa;
+      return aFirst ? -1 : 1;
+    }
+    return fqLegadoCompareEntry(a, b);
   }
 
   /** 分组比较：空分组排最后，次级键名称正序。 */
@@ -1425,7 +1761,12 @@ export struct LegadoSourcesPage {
               this.saveGroupsPref();
             }
             fqLegadoSources().renameGroupToken(group, target);
-            this.refresh();
+    // 先让页面骨架进入转场，书源文件读取/JSON 解析/分组排序放到下一帧执行，
+    // 避免大书源包同步解析卡住路由动画首帧（进入卡片顿一下）
+    setTimeout((): void => {
+      this.refresh();
+      this.ready = true;
+    }, 0);
             this.getUIContext().getPromptAction().showToast({
               message: `已重命名分组「${group}」为「${target}」`,
               duration: 1500,
@@ -1766,6 +2107,13 @@ export struct LegadoSourcesPage {
       this.exportSingleSource(entry);
     };
     items.push(exportItem);
+    const debugItem: FqMenuItem = new FqMenuItem();
+    debugItem.label = '调试书源';
+    debugItem.icon = $r('sys.symbol.checkmark_circle');
+    debugItem.onAction = (): void => {
+      this.debugSources([entry]);
+    };
+    items.push(debugItem);
     const deleteItem: FqMenuItem = new FqMenuItem();
     deleteItem.label = '删除';
     deleteItem.icon = $r('sys.symbol.trash');
