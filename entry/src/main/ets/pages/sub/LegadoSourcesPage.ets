@@ -71,6 +71,8 @@ const FQ_LEGADO_PREF_DEBUG_PASSED: string = 'debugPassed';
 const FQ_LEGADO_DEBUG_KEYWORD: string = '我的';
 /** 调试通过小圆点颜色（绿色）。 */
 const FQ_LEGADO_DEBUG_PASS_COLOR: string = '#FF22C55E';
+/** 调试失败书源自动归入的分组名（方便集中查看/处理）。 */
+const FQ_LEGADO_INVALID_GROUP: string = '失效书源';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
 const FQ_LEGADO_PASTE_MAX_CHARS: number = 200000;
 /** 首字索引条显示门槛（显示条目不足不显示）。 */
@@ -812,15 +814,20 @@ export struct LegadoSourcesPage {
       .layoutWeight(1)
 
       if (this.batchMode) {
-        // 批量模式：勾选圈（分角色朗读页批量样式）；仅进出批量模式带缩放淡入淡出，勾选切换走行 key 重建
-        Stack() {
-          SymbolGlyph($r('sys.symbol.circle'))
-            .fontSize(21)
-            .fontColor([$r('sys.color.icon_tertiary')])
-          if (this.isSourceChecked(entry.sourceUrl)) {
-            SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+        // 批量模式：调试绿点保留 + 勾选圈（分角色朗读页批量样式）；仅进出批量模式带缩放淡入淡出，勾选切换走行 key 重建
+        Row({ space: 8 }) {
+          Circle({ width: 8, height: 8 })
+            .fill(this.isSourceDebugPassed(entry.sourceUrl)
+              ? FQ_LEGADO_DEBUG_PASS_COLOR : $r('sys.color.icon_tertiary'))
+          Stack() {
+            SymbolGlyph($r('sys.symbol.circle'))
               .fontSize(21)
-              .fontColor([appState.accentColor])
+              .fontColor([$r('sys.color.icon_tertiary')])
+            if (this.isSourceChecked(entry.sourceUrl)) {
+              SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
+                .fontSize(21)
+                .fontColor([appState.accentColor])
+            }
           }
         }
         .transition(TransitionEffect.OPACITY
@@ -1078,6 +1085,7 @@ export struct LegadoSourcesPage {
     this.debugCursor = 0;
     const token: number = ++this.debugToken;
     const passed: string[] = [];
+    const failed: string[] = [];
     let concurrency: number = 4;
     if (context !== null) {
       concurrency = Math.max(1, Math.min(8, FqLegadoPrefs.concurrency(context)));
@@ -1085,7 +1093,7 @@ export struct LegadoSourcesPage {
     const workerCount: number = Math.min(concurrency, entries.length);
     const workers: Promise<void>[] = [];
     for (let i: number = 0; i < workerCount; i++) {
-      workers.push(this.debugWorker(entries, token, passed));
+      workers.push(this.debugWorker(entries, token, passed, failed));
     }
     await Promise.all(workers);
     if (token !== this.debugToken) {
@@ -1093,19 +1101,25 @@ export struct LegadoSourcesPage {
       return;
     }
     this.debugging = false;
-    if (this.sortMode >= 6) {
+    if (failed.length > 0) {
+      // 调试不连通的书源自动归入「失效书源」分组，方便集中查看（保留原分组）
+      fqLegadoSources().addGroupTokenMany(failed, FQ_LEGADO_INVALID_GROUP);
+      this.refresh();
+    } else if (this.sortMode >= 6) {
       // 按调试状态排序时，结果变化后重排列表
       this.refreshDisplayed();
     }
     this.getUIContext().getPromptAction().showToast({
-      message: `已调试 ${entries.length} 个书源，通过 ${passed.length} 个`,
-      duration: 2000,
+      message: failed.length > 0
+        ? `已调试 ${entries.length} 个书源，通过 ${passed.length} 个，${failed.length} 个已归入「${FQ_LEGADO_INVALID_GROUP}」`
+        : `已调试 ${entries.length} 个书源，全部通过`,
+      duration: 2500,
     });
   }
 
   /** 调试工作协程：共享游标取下一个书源，单源完成立即补位；令牌变化即停止。 */
   private async debugWorker(entries: FqLegadoSourceEntry[], token: number,
-    passed: string[]): Promise<void> {
+    passed: string[], failed: string[]): Promise<void> {
     while (true) {
       if (token !== this.debugToken) {
         return;
@@ -1124,6 +1138,8 @@ export struct LegadoSourcesPage {
       this.recordDebugResult(entry.sourceUrl, ok);
       if (ok) {
         passed.push(entry.sourceUrl);
+      } else {
+        failed.push(entry.sourceUrl);
       }
       if (token !== this.debugToken) {
         return;

@@ -255,6 +255,36 @@ export class FqLegadoSourcesStore {
     return changed;
   }
 
+  /** 批量追加分组 token（保留书源原有分组；书源调试失败自动归入「失效书源」用）；
+   *  单次落盘 + 单次版本广播；返回实际修改条数。 */
+  public addGroupTokenMany(sourceUrls: string[], token: string): number {
+    this.ensureLoaded();
+    const key: string = token.trim();
+    if (key.length === 0) {
+      return 0;
+    }
+    let changed: number = 0;
+    for (const url of sourceUrls) {
+      const entry: FqLegadoSourceEntry | undefined = this.byUrl.get(url.trim());
+      if (entry === undefined) {
+        continue;
+      }
+      const tokens: string[] = this.splitGroupTokens(entry.group);
+      if (tokens.indexOf(key) >= 0) {
+        continue;
+      }
+      tokens.push(key);
+      if (this.applyGroupTokens(entry, tokens)) {
+        changed++;
+      }
+    }
+    if (changed > 0) {
+      this.save();
+      fqStoreBus.legadoSourceVersion++;
+    }
+    return changed;
+  }
+
   /** 批量启停书源（单次落盘 + 单次版本广播）；返回实际修改条数。 */
   public setEnabledMany(sourceUrls: string[], enabled: boolean): number {
     this.ensureLoaded();
