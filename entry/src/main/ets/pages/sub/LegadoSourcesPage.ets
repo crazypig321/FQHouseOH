@@ -243,6 +243,8 @@ export struct LegadoSourcesPage {
   @Local groupRemoveIds: string[] = [];
   /** 调试通过的书源地址清单（开关前绿点；不在清单内显示灰点）。 */
   @Local debugPassed: string[] = [];
+  /** 调试通过清单的 O(1) 查找副本（排序/行 key 高频查询用，避免 @Local 数组反复 indexOf）。 */
+  private debugPassedLookup: Set<string> = new Set<string>();
   /** 调试进行中（标题副标题显示进度，防重复触发）。 */
   @Local debugging: boolean = false;
   @Local debugProgress: number = 0;
@@ -296,12 +298,14 @@ export struct LegadoSourcesPage {
             }
           }
           this.debugPassed = passed;
+          this.debugPassedLookup = new Set<string>(passed);
         }
       }
     } catch (error) {
       this.sortPref = null;
       this.savedGroups = [];
       this.debugPassed = [];
+      this.debugPassedLookup = new Set<string>();
     }
     this.refresh();
     // 首次进入弹「书源使用说明」（首启簿记，之后不再弹）
@@ -342,7 +346,7 @@ export struct LegadoSourcesPage {
         },
         // 副标题实时显示书源总数（标题文本可实时刷新）
         this.debugging ? `正在调试 ${this.debugProgress}/${this.debugTotal}`
-          : (this.ready ? `共 ${this.sources.length} 个书源` : '加载中…'), {
+          : `共 ${this.sources.length} 个书源`, {
           builder: (): void => {
             this.TitleBottomArea();
           },
@@ -909,7 +913,7 @@ export struct LegadoSourcesPage {
 
   /** 书源是否调试通过（开关前绿点；未调试/失败为灰点）。 */
   private isSourceDebugPassed(sourceUrl: string): boolean {
-    return this.debugPassed.indexOf(sourceUrl) >= 0;
+    return this.debugPassedLookup.has(sourceUrl);
   }
 
   /** 书源是否已勾选（批量模式）。 */
@@ -1234,6 +1238,7 @@ export struct LegadoSourcesPage {
     if (passed) {
       if (index < 0) {
         this.debugPassed = this.debugPassed.concat(sourceUrl);
+        this.debugPassedLookup.add(sourceUrl);
         this.saveDebugPassedPref();
       }
       return;
@@ -1242,6 +1247,7 @@ export struct LegadoSourcesPage {
       const next: string[] = this.debugPassed.slice();
       next.splice(index, 1);
       this.debugPassed = next;
+      this.debugPassedLookup.delete(sourceUrl);
       this.saveDebugPassedPref();
     }
   }
