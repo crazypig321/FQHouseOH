@@ -202,14 +202,6 @@ export struct SettingsPage {
             this.RowDivider()
             this.ListenControlRow()
             this.RowDivider()
-            this.PipVideoRow()
-            this.RowDivider()
-            this.CrossSeasonRow()
-            this.RowDivider()
-            this.VideoSourceRow()
-            this.RowDivider()
-            this.HgSignRow()
-            this.RowDivider()
             this.SettingRow($r('sys.symbol.waveform_headphones'), '#FF8B5CF6', '离线朗读',
               '朗读音色下载与语速设置', '', true,
               (): void => {
@@ -221,6 +213,14 @@ export struct SettingsPage {
               (): void => {
                 NavPathUtils.push(ROUTE_TTS_ENGINES);
               })
+            this.RowDivider()
+            this.PipVideoRow()
+            this.RowDivider()
+            this.CrossSeasonRow()
+            this.RowDivider()
+            this.VideoSourceRow()
+            this.RowDivider()
+            this.HgSignRow()
           }
         }
 
