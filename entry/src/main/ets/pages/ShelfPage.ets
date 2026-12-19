@@ -75,6 +75,8 @@ const SHELF_PREF_FILTER_KIND: string = 'filter_kind';
 const SHELF_FILTER_KIND_LABELS: string[] = ['全部', '小说', '短剧', '漫剧', '漫画', '听书'];
 /** 书架筛选偏好：分组（''=全部，其余分组 id）。 */
 const SHELF_PREF_FILTER_GROUP: string = 'filter_group';
+/** 分组标签行固定「未分组」哨兵 id（不属于分组库；仅作筛选值，不参与分组管理）。 */
+const SHELF_FILTER_GROUP_UNGROUPED: string = '__ungrouped__';
 /** 书架筛选 pill 锚点 id。 */
 const SHELF_FILTER_ANCHOR_ID: string = 'shelf_filter_anchor';
 /** 分组管理 sheet 内分组行菜单锚点 id 前缀。 */
@@ -326,10 +328,11 @@ export struct ShelfPage {
         this.filterKind = rawKind;
       }
       const rawGroup: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_FILTER_GROUP, '');
-      // 加锁分组不随偏好恢复（每次进入都需重新验证），保持「全部」
+      // 加锁分组不随偏好恢复（每次进入都需重新验证），保持「全部」；未分组为固定哨兵
       if (typeof rawGroup === 'string' && rawGroup.length > 0
-        && FqShelfGroupStore.groupById(rawGroup) !== null
-        && !FqShelfGroupStore.isLocked(rawGroup)) {
+        && (rawGroup === SHELF_FILTER_GROUP_UNGROUPED
+          || (FqShelfGroupStore.groupById(rawGroup) !== null
+            && !FqShelfGroupStore.isLocked(rawGroup)))) {
         this.filterGroupId = rawGroup;
       }
     } catch (error) {
@@ -702,7 +705,12 @@ export struct ShelfPage {
     if (groupId.length > 0 && groupId !== this.filterGroupId && FqShelfGroupStore.isLocked(groupId)) {
       return false;
     }
-    if (this.filterGroupId.length > 0 && groupId !== this.filterGroupId) {
+    // 未分组固定标签：只显示不属于任何分组的作品
+    if (this.filterGroupId === SHELF_FILTER_GROUP_UNGROUPED) {
+      if (groupId.length > 0) {
+        return false;
+      }
+    } else if (this.filterGroupId.length > 0 && groupId !== this.filterGroupId) {
       return false;
     }
     return true;
@@ -2541,8 +2549,8 @@ export struct ShelfPage {
       .width('100%')
       .padding({ left: 16, right: 16 })
 
-      // 分组标签行（书架 tab 且有分组）：横向滑动，「全部」+ 各分组；
-      // 点击切换分组筛选，长按分组标签呼出重命名/删除菜单。
+      // 分组标签行（书架 tab 且有分组）：横向滑动，「全部」+ 各分组 + 固定「未分组」；
+      // 点击切换分组筛选，长按分组标签呼出重命名/删除菜单（「未分组」无菜单）。
       // 标签 UI 直接内联（@Builder 值传参不随 filterGroupId 变化重渲染，会选中不变色）
       if (this.groupTagsVisible()) {
         List({ space: 22 }) {
@@ -2568,6 +2576,34 @@ export struct ShelfPage {
             .id(SHELF_GROUP_TAG_ANCHOR_PREFIX + 'all')
             .onClick(() => {
               this.setFilterGroupId('');
+            })
+          }
+          // 固定「未分组」标签（紧随「全部」）：书架里不属于任何分组的作品
+          ListItem() {
+            Column() {
+              Text('未分组')
+                .fontSize(this.filterGroupId === SHELF_FILTER_GROUP_UNGROUPED ? 17 : 15)
+                .fontWeight(this.filterGroupId === SHELF_FILTER_GROUP_UNGROUPED
+                  ? FontWeight.Bold : FontWeight.Normal)
+                .fontColor(this.filterGroupId === SHELF_FILTER_GROUP_UNGROUPED
+                  ? appState.accentColor : $r('sys.color.font_secondary'))
+                .maxLines(1)
+                .animation({ duration: 180, curve: Curve.EaseOut })
+              Row()
+                .width(14)
+                .height(3)
+                .borderRadius(1.5)
+                .backgroundColor(appState.accentColor)
+                .margin({ top: 3 })
+                .opacity(this.filterGroupId === SHELF_FILTER_GROUP_UNGROUPED ? 1 : 0)
+                .animation({ duration: 180, curve: Curve.EaseOut })
+            }
+            .justifyContent(FlexAlign.Center)
+            .height(36)
+            .id(SHELF_GROUP_TAG_ANCHOR_PREFIX + 'ungrouped')
+            .onClick(() => {
+              this.setFilterGroupId(this.filterGroupId === SHELF_FILTER_GROUP_UNGROUPED
+                ? '' : SHELF_FILTER_GROUP_UNGROUPED);
             })
           }
           ForEach(this.sheetGroups, (group: FqShelfGroup) => {
