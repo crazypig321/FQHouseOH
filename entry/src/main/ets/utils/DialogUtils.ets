@@ -134,6 +134,11 @@ export class DialogManager {
   public static legadoGroupEmptyLabel: string = '全部';
   /** 选分组回调（点分组词后触发；取消/关闭不触发）。 */
   private static legadoGroupPick: ((group: string) => void) | null = null;
+  /** 点选后的待执行回调（弹窗完全消失后由宿主 onDidDisappear 执行；
+   *  回调内可安全打开下一个弹窗——同控制器关闭中重开会得到空白内容）。 */
+  private static legadoGroupPendingPick: ((group: string) => void) | null = null;
+  /** 待执行回调携带的分组名。 */
+  private static legadoGroupPendingGroup: string = '';
 
   // ===== 免责声明弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
   /** 免责声明同意回调（点「同意」后执行；不同意/关闭不触发）。 */
@@ -453,13 +458,27 @@ export class DialogManager {
     DialogManager.legadoGroupCurrent = current;
     DialogManager.legadoGroupEmptyLabel = emptyLabel;
     DialogManager.legadoGroupPick = onPick;
+    DialogManager.legadoGroupPendingPick = null;
+    DialogManager.legadoGroupPendingGroup = '';
     DialogManager.OpenDialog('书源分组');
   }
 
-  /** 书源分组弹窗选分组（弹窗内点分组词触发）：先关弹窗再回调。 */
+  /** 书源分组弹窗选分组（弹窗内点分组词触发）：先关弹窗，回调暂存到
+   *  弹窗完全消失后（宿主 onDidDisappear → RunPendingLegadoGroupPick）再执行，
+   *  避免「关闭中立即重开下一个弹窗」导致新弹窗空白（2026-12-19 修复重命名分组空白）。 */
   public static PickLegadoSourceGroup(group: string): void {
-    const cb: ((group: string) => void) | null = DialogManager.legadoGroupPick;
+    DialogManager.legadoGroupPendingPick = DialogManager.legadoGroupPick;
+    DialogManager.legadoGroupPendingGroup = group;
     DialogManager.CloseDialog();
+  }
+
+  /** 书源分组弹窗完全消失后执行暂存选组回调（宿主 onDidDisappear 调用；
+   *  回调内可再开「分组命名」等下一个弹窗，此时控制器已关闭完毕）。 */
+  public static RunPendingLegadoGroupPick(): void {
+    const cb: ((group: string) => void) | null = DialogManager.legadoGroupPendingPick;
+    const group: string = DialogManager.legadoGroupPendingGroup;
+    DialogManager.legadoGroupPendingPick = null;
+    DialogManager.legadoGroupPendingGroup = '';
     if (cb !== null) {
       cb(group);
     }

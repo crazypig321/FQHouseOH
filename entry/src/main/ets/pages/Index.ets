@@ -482,6 +482,8 @@ struct Index {
     onDidDisappear: (): void => {
       // 「删除该主题」暂存回调：等编辑弹窗完全消失后再开通用确认（避免同控制器关闭中重开导致空白）
       DialogManager.RunPendingReaderThemeDelete();
+      // 书源分组选组暂存回调：等弹窗完全消失后再回调（重命名分组需要紧接打开「分组命名」）
+      DialogManager.RunPendingLegadoGroupPick();
     }
   });
 

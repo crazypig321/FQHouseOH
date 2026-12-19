@@ -65,12 +65,16 @@ const FQ_LEGADO_PREF_NAME: string = 'fq_legado_prefs';
 const FQ_LEGADO_PREF_SORT: string = 'sort';
 /** 用户分组清单键（JSON 数组串：分组条/弹窗展示顺序，含无源空分组）。 */
 const FQ_LEGADO_PREF_GROUPS: string = 'groups';
-/** 调试通过书源地址清单键（JSON 数组串；绿点标记，未在清单内 = 未通过灰点）。 */
+/** 调试通过书源地址清单键（JSON 数组串；绿点标记）。 */
 const FQ_LEGADO_PREF_DEBUG_PASSED: string = 'debugPassed';
+/** 调试失败书源地址清单键（JSON 数组串；红点标记）。 */
+const FQ_LEGADO_PREF_DEBUG_FAILED: string = 'debugFailed';
 /** 书源调试默认搜索关键词（书源自带 ruleSearch.checkKeyWord 时优先用它）。 */
 const FQ_LEGADO_DEBUG_KEYWORD: string = '我的';
 /** 调试通过小圆点颜色（绿色）。 */
 const FQ_LEGADO_DEBUG_PASS_COLOR: string = '#FF22C55E';
+/** 调试失败小圆点颜色（红色）。 */
+const FQ_LEGADO_DEBUG_FAIL_COLOR: string = '#FFEF4444';
 /** 调试失败书源自动归入的分组名（方便集中查看/处理）。 */
 const FQ_LEGADO_INVALID_GROUP: string = '失效书源';
 /** 分组筛选固定「未分组」哨兵（紧随「全部」；不属于分组库，仅作筛选值）。 */
@@ -249,6 +253,10 @@ export struct LegadoSourcesPage {
   @Local debugPassed: string[] = [];
   /** 调试通过清单的 O(1) 查找副本（排序/行 key 高频查询用，避免 @Local 数组反复 indexOf）。 */
   private debugPassedLookup: Set<string> = new Set<string>();
+  /** 调试失败清单（红点；与通过清单互斥）。 */
+  @Local debugFailed: string[] = [];
+  /** 调试失败清单的 O(1) 查找副本。 */
+  private debugFailedLookup: Set<string> = new Set<string>();
   /** 调试进行中（标题副标题显示进度，防重复触发）。 */
   @Local debugging: boolean = false;
   @Local debugProgress: number = 0;
@@ -305,11 +313,30 @@ export struct LegadoSourcesPage {
           this.debugPassedLookup = new Set<string>(passed);
         }
       }
+      // 调试失败书源清单（红点；解析失败按未调试处理）
+      const rawFailed: preferences.ValueType = this.sortPref.getSync(FQ_LEGADO_PREF_DEBUG_FAILED, '');
+      if (typeof rawFailed === 'string' && rawFailed.length > 0) {
+        const parsedFailed: Object | null = JSON.parse(rawFailed);
+        const failedRows: Object[] | null = Array.isArray(parsedFailed) ? fqAsArray(parsedFailed) : null;
+        if (failedRows !== null) {
+          const failed: string[] = [];
+          for (const row of failedRows) {
+            if (typeof row === 'string' && row.length > 0 && failed.indexOf(row) < 0
+              && !this.debugPassedLookup.has(row)) {
+              failed.push(row);
+            }
+          }
+          this.debugFailed = failed;
+          this.debugFailedLookup = new Set<string>(failed);
+        }
+      }
     } catch (error) {
       this.sortPref = null;
       this.savedGroups = [];
       this.debugPassed = [];
       this.debugPassedLookup = new Set<string>();
+      this.debugFailed = [];
+      this.debugFailedLookup = new Set<string>();
     }
     this.refresh();
     // 首次进入弹「书源使用说明」（首启簿记，之后不再弹）
@@ -378,10 +405,10 @@ export struct LegadoSourcesPage {
               ListItem() {
                 this.SourceRow(entry)
               }
-            }, (entry: FqLegadoSourceEntry): string =>
-              `legado_src_${entry.sourceUrl}_${entry.enabled}`
-              + `_${this.isSourceDebugPassed(entry.sourceUrl) ? 1 : 0}`
-              + `_${this.batchMode ? 1 : 0}_${this.isSourceChecked(entry.sourceUrl) ? 1 : 0}`)
+    }, (entry: FqLegadoSourceEntry): string =>
+    `legado_src_${entry.sourceUrl}_${entry.enabled}`
+    + `_${this.sourceDebugState(entry.sourceUrl)}`
+    + `_${this.batchMode ? 1 : 0}_${this.isSourceChecked(entry.sourceUrl) ? 1 : 0}`)
             if (this.displayed.length === 0) {
               ListItem() {
                 if (this.ready) {
@@ -833,8 +860,7 @@ export struct LegadoSourcesPage {
         // 批量模式：调试绿点保留 + 勾选圈（分角色朗读页批量样式）；仅进出批量模式带缩放淡入淡出，勾选切换走行 key 重建
         Row({ space: 8 }) {
           Circle({ width: 8, height: 8 })
-            .fill(this.isSourceDebugPassed(entry.sourceUrl)
-              ? FQ_LEGADO_DEBUG_PASS_COLOR : $r('sys.color.icon_tertiary'))
+            .fill(this.sourceDebugDotColor(entry.sourceUrl))
           Stack() {
             SymbolGlyph($r('sys.symbol.circle'))
               .fontSize(21)
@@ -853,8 +879,7 @@ export struct LegadoSourcesPage {
         // 调试通过绿点 + 启用/停用开关（右侧；开关自身消费点击，不触发行进入发现页）
         Row({ space: 8 }) {
           Circle({ width: 8, height: 8 })
-            .fill(this.isSourceDebugPassed(entry.sourceUrl)
-              ? FQ_LEGADO_DEBUG_PASS_COLOR : $r('sys.color.icon_tertiary'))
+            .fill(this.sourceDebugDotColor(entry.sourceUrl))
           Toggle({ type: ToggleType.Switch, isOn: entry.enabled })
             .selectedColor(appState.accentColor)
             .onChange((isOn: boolean): void => {
@@ -934,9 +959,36 @@ export struct LegadoSourcesPage {
     this.listSource.setItems(this.displayed);
   }
 
-  /** 书源是否调试通过（开关前绿点；未调试/失败为灰点）。 */
+  /** 书源是否调试通过（绿点）。 */
   private isSourceDebugPassed(sourceUrl: string): boolean {
     return this.debugPassedLookup.has(sourceUrl);
+  }
+
+  /** 书源是否调试失败（红点；与通过互斥）。 */
+  private isSourceDebugFailed(sourceUrl: string): boolean {
+    return this.debugFailedLookup.has(sourceUrl);
+  }
+
+  /** 调试状态（2 通过 / 1 失败 / 0 未调试；行 key 与圆点共用）。 */
+  private sourceDebugState(sourceUrl: string): number {
+    if (this.debugPassedLookup.has(sourceUrl)) {
+      return 2;
+    }
+    if (this.debugFailedLookup.has(sourceUrl)) {
+      return 1;
+    }
+    return 0;
+  }
+
+  /** 调试状态圆点颜色：通过绿 / 失败红 / 未调试灰。 */
+  private sourceDebugDotColor(sourceUrl: string): ResourceColor {
+    if (this.debugPassedLookup.has(sourceUrl)) {
+      return FQ_LEGADO_DEBUG_PASS_COLOR;
+    }
+    if (this.debugFailedLookup.has(sourceUrl)) {
+      return FQ_LEGADO_DEBUG_FAIL_COLOR;
+    }
+    return $r('sys.color.icon_tertiary');
   }
 
   /** 书源是否已勾选（批量模式）。 */
@@ -1275,34 +1327,49 @@ export struct LegadoSourcesPage {
     return FQ_LEGADO_DEBUG_KEYWORD;
   }
 
-  /** 单源结果即时落盘：通过加入绿点清单，失败移出（未调试/失败均为灰点）。 */
+  /** 单源结果即时落盘：通过 → 绿点（移出失败清单）；失败 → 红点（移出通过清单）。 */
   private recordDebugResult(sourceUrl: string, passed: boolean): void {
-    const index: number = this.debugPassed.indexOf(sourceUrl);
-    if (passed) {
-      if (index < 0) {
+    let changed: boolean = false;
+    // 先清理与本次结果相反的清单（通过/失败互斥）
+    const opposite: string[] = passed ? this.debugFailed : this.debugPassed;
+    const oppositeIndex: number = opposite.indexOf(sourceUrl);
+    if (oppositeIndex >= 0) {
+      const nextOpposite: string[] = opposite.slice();
+      nextOpposite.splice(oppositeIndex, 1);
+      if (passed) {
+        this.debugFailed = nextOpposite;
+        this.debugFailedLookup.delete(sourceUrl);
+      } else {
+        this.debugPassed = nextOpposite;
+        this.debugPassedLookup.delete(sourceUrl);
+      }
+      changed = true;
+    }
+    const own: string[] = passed ? this.debugPassed : this.debugFailed;
+    if (own.indexOf(sourceUrl) < 0) {
+      if (passed) {
         this.debugPassed = this.debugPassed.concat(sourceUrl);
         this.debugPassedLookup.add(sourceUrl);
-        this.saveDebugPassedPref();
+      } else {
+        this.debugFailed = this.debugFailed.concat(sourceUrl);
+        this.debugFailedLookup.add(sourceUrl);
       }
-      return;
+      changed = true;
     }
-    if (index >= 0) {
-      const next: string[] = this.debugPassed.slice();
-      next.splice(index, 1);
-      this.debugPassed = next;
-      this.debugPassedLookup.delete(sourceUrl);
-      this.saveDebugPassedPref();
+    if (changed) {
+      this.saveDebugPrefs();
     }
   }
 
-  /** 调试通过清单落盘（fq_legado_prefs debugPassed 键，JSON 数组串）。 */
-  private saveDebugPassedPref(): void {
+  /** 调试通过/失败清单落盘（fq_legado_prefs debugPassed / debugFailed 键，JSON 数组串）。 */
+  private saveDebugPrefs(): void {
     const pref: preferences.Preferences | null = this.sortPref;
     if (pref === null) {
       return;
     }
     try {
       pref.putSync(FQ_LEGADO_PREF_DEBUG_PASSED, JSON.stringify(this.debugPassed));
+      pref.putSync(FQ_LEGADO_PREF_DEBUG_FAILED, JSON.stringify(this.debugFailed));
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });
@@ -1810,12 +1877,8 @@ export struct LegadoSourcesPage {
               this.saveGroupsPref();
             }
             fqLegadoSources().renameGroupToken(group, target);
-    // 先让页面骨架进入转场，书源文件读取/JSON 解析/分组排序放到下一帧执行，
-    // 避免大书源包同步解析卡住路由动画首帧（进入卡片顿一下）
-    setTimeout((): void => {
-      this.refresh();
-      this.ready = true;
-    }, 0);
+            // 分组条即时刷新（空分组无源时不会触发版本总线）
+            this.rebuildGroups();
             this.getUIContext().getPromptAction().showToast({
               message: `已重命名分组「${group}」为「${target}」`,
               duration: 1500,
