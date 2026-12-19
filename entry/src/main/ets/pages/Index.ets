@@ -10,8 +10,7 @@ import { bundleManager, common } from '@kit.AbilityKit';
 import { AppState, appState } from '../entryability/AppState';
 import { MainTabPagesBuilder, PageMapBuilder } from '../view/FqAppPages';
 import { DialogManager } from '../utils/DialogUtils';
-import { FqReaderSettingsHandler, fqReaderSettingsBus } from '../core/FqReaderSettingsBus';
-import { fqEffectiveReaderTheme, ReaderSettingsDialogContent } from '../view/dialog/ReaderSettingsDialogContent';
+import { ReaderSettingsDialog } from '../view/dialog/ReaderSettingsDialog';
 import { ReaderThemeEditorContent } from '../view/dialog/ReaderThemeEditorContent';
 import { FqComicSettingsHandler, fqComicSettingsBus } from '../core/FqComicSettingsBus';
 import { ComicSettingsDialogContent } from '../view/dialog/ComicSettingsDialogContent';
@@ -41,13 +40,13 @@ import { FqGroupPickSheet } from '../view/sheet/FqGroupPickSheet';
 import { FqShelfAdd, fqShelfPickBus } from '../utils/FqShelfAdd';
 import { FqAppSettingsStore, FQ_MINE_STYLE_MINE_WITH_SETTINGS } from '../core/FqAppSettingsStore';
 import { FqReaderStore } from '../core/FqReaderStore';
-import { HSBColorPicker, HSBColorPickerLayout } from '@keke/color-picker';
 import { useSidebarLayout } from '../utils/BreakpointUtils';
 import { PcMainLayout } from '../view/pcUI/PcMainLayout';
 import { FqContinueKit } from '../utils/continue/FqContinueKit';
 import { FqShareKit } from '../utils/share/FqShareKit';
 import { fqPhysicalIndexOf, fqVisibleTabIndexes, fqIsDramaDarkSurfaceActive } from '../model/FqTabsModels';
 import { FqWindowManager } from '../utils/FqWindowManager';
+import { FQColorPicker } from '../view/dialog/FQColorPicker';
 
 @Entry
 @ComponentV2
@@ -178,40 +177,16 @@ struct Index {
     DialogManager.Register((): void => {
       if (DialogManager.dialogChangeKey === '阅读设置' || DialogManager.dialogChangeKey === '漫画设置') {
         this.settingsDialog.open()
-      } else if (DialogManager.dialogChangeKey === '自定义主题编辑') {
-        this.readerThemeEditorDialog.open()
-      } else if (DialogManager.dialogChangeKey === '首页分类') {
-        this.homeCategoryDialog.open()
-      } else if (DialogManager.dialogChangeKey === '发现分类') {
-        this.exploreCategoryDialog.open()
-      } else if (DialogManager.dialogChangeKey === '发现书源') {
-        this.exploreSourceDialog.open()
-      } else if (DialogManager.dialogChangeKey === '书源分组') {
-        this.legadoGroupDialog.open()
-      } else if (DialogManager.dialogChangeKey === '免责声明') {
-        this.disclaimerDialog.open()
       } else {
-        this.dataDialog.open()
+        this.centerDialog.open()
       }
     }, (message: string): void => {
       this.getUIContext().getPromptAction().showToast({ message: message, duration: 2000 })
     }, (): void => {
       if (DialogManager.dialogChangeKey === '阅读设置' || DialogManager.dialogChangeKey === '漫画设置') {
         this.settingsDialog.close()
-      } else if (DialogManager.dialogChangeKey === '自定义主题编辑') {
-        this.readerThemeEditorDialog.close()
-      } else if (DialogManager.dialogChangeKey === '首页分类') {
-        this.homeCategoryDialog.close()
-      } else if (DialogManager.dialogChangeKey === '发现分类') {
-        this.exploreCategoryDialog.close()
-      } else if (DialogManager.dialogChangeKey === '发现书源') {
-        this.exploreSourceDialog.close()
-      } else if (DialogManager.dialogChangeKey === '书源分组') {
-        this.legadoGroupDialog.close()
-      } else if (DialogManager.dialogChangeKey === '免责声明') {
-        this.disclaimerDialog.close()
       } else {
-        this.dataDialog.close()
+        this.centerDialog.close()
       }
     })
     this.checkDisclaimerOnLaunch()
@@ -462,30 +437,47 @@ struct Index {
     PageMapBuilder(name)
   }
 
-  /** 公共弹窗（居中：标题+内容+按钮，参考 musicfreeOH Index dataDialog：参数/按钮集中在 DialogManager）。 */
-  private dataDialog: CustomDialogController = new CustomDialogController({
+  /** 居中弹窗内容边距：数据弹窗 15/24、分类类 6/12、主题编辑 18/12（键在 show 时读取）。 */
+  private dialogContentPadding(): Padding {
+    const key: string = DialogManager.dialogChangeKey;
+    if (key === '自定义主题编辑') {
+      return { top: 18, bottom: 12, left: 22, right: 22 };
+    }
+    if (key === '首页分类' || key === '发现分类' || key === '发现书源' || key === '书源分组') {
+      return { top: 6, bottom: 10, left: 12, right: 12 };
+    }
+    return { top: 15, bottom: 15, left: 24, right: 24 };
+  }
+
+  /** 公共居中弹窗（参数/按钮/标题集中在 DialogManager，键在 show 时读取）：
+   *  数据弹窗、自定义主题编辑、分类/选择书源/书源分组、免责声明共用本宿主。 */
+  private centerDialog: CustomDialogController = new CustomDialogController({
     builder: CustomContentDialog({
       primaryTitle: DialogManager.DialogTitle(DialogManager.dialogChangeKey),
       contentBuilder: (): void => {
         this.DialogContentBuilder(DialogManager.dialogChangeKey)
       },
       buttons: DialogManager.DialogButtons(DialogManager.dialogChangeKey),
-      contentAreaPadding: {
-        top: 15,
-        bottom: 15,
-        left: 24,
-        right: 24
-      },
+      contentAreaPadding: this.dialogContentPadding(),
     }),
     onWillDismiss: (dialog: DismissDialogAction): void => {
-      dialog.dismiss()
+      // 免责声明必须点「同意/不同意」，点外部/返回不关闭
+      if (DialogManager.dialogChangeKey !== '免责声明') {
+        dialog.dismiss()
+      }
     },
     onWillAppear: (): void => {
       appState.pushForegroundBlur()
     },
     onWillDisappear: (): void => {
+      const key: string = DialogManager.dialogChangeKey;
       appState.popForegroundBlur()
-      DialogManager.DisappearDialog(DialogManager.dialogChangeKey)
+      if (key === '自定义主题编辑') {
+        // 主题编辑叠在阅读设置之上：只清编辑态，保留外层弹窗键（与旧独立宿主一致）
+        DialogManager.ClearReaderThemeEditor();
+        return;
+      }
+      DialogManager.DisappearDialog(key);
     }
   });
 
@@ -508,135 +500,8 @@ struct Index {
     },
   });
 
-  /** 「自定义主题编辑」弹窗：叠加于「阅读设置」之上的独立宿主（保存/删除经 DialogManager 分发）。 */
-  private readerThemeEditorDialog: CustomDialogController = new CustomDialogController({
-    builder: CustomContentDialog({
-      primaryTitle: DialogManager.ReaderThemeEditorTitle(),
-      contentBuilder: (): void => {
-        this.DialogContentBuilder('自定义主题编辑')
-      },
-      buttons: DialogManager.DialogButtons('自定义主题编辑'),
-      contentAreaPadding: { top: 18, bottom: 12, left: 22, right: 22 },
-    }),
-    onWillDismiss: (dialog: DismissDialogAction): void => {
-      dialog.dismiss()
-    },
-    onWillAppear: (): void => {
-      appState.pushForegroundBlur()
-    },
-    onWillDisappear: (): void => {
-      appState.popForegroundBlur()
-      DialogManager.ClearReaderThemeEditor();
-    },
-  });
-
-  /** 「分类」弹窗（首页右上角分类按钮）：一级横向 tab + 左二级栏 + 右三级词网格。 */
-  private homeCategoryDialog: CustomDialogController = new CustomDialogController({
-    builder: CustomContentDialog({
-      primaryTitle: '分类',
-      contentBuilder: (): void => {
-        this.DialogContentBuilder('首页分类')
-      },
-      contentAreaPadding: { top: 6, bottom: 10, left: 12, right: 12 },
-    }),
-    onWillDismiss: (dialog: DismissDialogAction): void => {
-      dialog.dismiss()
-    },
-    onWillAppear: (): void => {
-      appState.pushForegroundBlur()
-    },
-    onWillDisappear: (): void => {
-      appState.popForegroundBlur()
-      DialogManager.DisappearDialog('首页分类')
-    },
-  });
-
-  /** 「发现分类」弹窗（发现页右上角分类按钮）：当前书源分类词三列网格。 */
-  private exploreCategoryDialog: CustomDialogController = new CustomDialogController({
-    builder: CustomContentDialog({
-      primaryTitle: '分类',
-      contentBuilder: (): void => {
-        this.DialogContentBuilder('发现分类')
-      },
-      contentAreaPadding: { top: 6, bottom: 10, left: 12, right: 12 },
-    }),
-    onWillDismiss: (dialog: DismissDialogAction): void => {
-      dialog.dismiss()
-    },
-    onWillAppear: (): void => {
-      appState.pushForegroundBlur()
-    },
-    onWillDisappear: (): void => {
-      appState.popForegroundBlur()
-      DialogManager.DisappearDialog('发现分类')
-    },
-  });
-
-  /** 「选择书源」弹窗（发现页筛选行书源入口）：搜索 + 分组 tab + 组内书源列表 + 首字索引条。 */
-  private exploreSourceDialog: CustomDialogController = new CustomDialogController({
-    builder: CustomContentDialog({
-      primaryTitle: '选择书源',
-      contentBuilder: (): void => {
-        this.DialogContentBuilder('发现书源')
-      },
-      contentAreaPadding: { top: 6, bottom: 10, left: 12, right: 12 },
-    }),
-    onWillDismiss: (dialog: DismissDialogAction): void => {
-      dialog.dismiss()
-    },
-    onWillAppear: (): void => {
-      appState.pushForegroundBlur()
-    },
-    onWillDisappear: (): void => {
-      appState.popForegroundBlur()
-      DialogManager.DisappearDialog('发现书源')
-    },
-  });
-
-  /** 「书源分组」弹窗（书源管理页分组条筛选 / 批量转移分组）：分组词三列网格（含空分组项）。 */
-  private legadoGroupDialog: CustomDialogController = new CustomDialogController({
-    builder: CustomContentDialog({
-      primaryTitle: '书源分组',
-      contentBuilder: (): void => {
-        this.DialogContentBuilder('书源分组')
-      },
-      contentAreaPadding: { top: 6, bottom: 10, left: 12, right: 12 },
-    }),
-    onWillDismiss: (dialog: DismissDialogAction): void => {
-      dialog.dismiss()
-    },
-    onWillAppear: (): void => {
-      appState.pushForegroundBlur()
-    },
-    onWillDisappear: (): void => {
-      appState.popForegroundBlur()
-      DialogManager.DisappearDialog('书源分组')
-    },
-  });
-
-  /** 「免责声明」弹窗（首次启动）：同意/不同意二选一，点外部/返回不关闭；
-   *  不同意走退出确认链路（confirmExitAfterDisagree）。 */
-  private disclaimerDialog: CustomDialogController = new CustomDialogController({
-    builder: CustomContentDialog({
-      primaryTitle: '免责声明',
-      contentBuilder: (): void => {
-        this.DialogContentBuilder('免责声明')
-      },
-      buttons: DialogManager.DialogButtons('免责声明'),
-      contentAreaPadding: { top: 15, bottom: 15, left: 24, right: 24 },
-    }),
-    autoCancel: false,
-    onWillDismiss: (dialog: DismissDialogAction): void => {
-      // 首次免责声明必须选择同意/不同意，返回键不关闭
-    },
-    onWillAppear: (): void => {
-      appState.pushForegroundBlur()
-    },
-    onWillDisappear: (): void => {
-      appState.popForegroundBlur()
-      DialogManager.DisappearDialog('免责声明')
-    },
-  });
+  /** 「自定义主题编辑」叠加在「阅读设置」之上，与分类/选择书源/书源分组/免责声明
+   *  均由公共 centerDialog 承载（各自标题/按钮/边距在 DialogManager 配置）。 */
 
   /** 弹窗中间自定义组件（按 DialogManager 标识分发）。 */
   @Builder
@@ -659,137 +524,7 @@ struct Index {
     } else if (key === '免责声明') {
       DisclaimerDialogContent()
     } else if (key === '阅读设置') {
-      ReaderSettingsDialogContent({
-        fontSize: fqReaderSettingsBus.fontSize,
-        lineHeight: fqReaderSettingsBus.lineHeight,
-        themeIndex: fqReaderSettingsBus.themeIndex,
-        flipIndex: fqReaderSettingsBus.flipIndex,
-        columnMode: fqReaderSettingsBus.columnMode,
-        fontIndex: fqReaderSettingsBus.fontIndex,
-        showParagraphComment: fqReaderSettingsBus.showParagraphComment,
-        dialogueHighlightColor: fqReaderSettingsBus.dialogueHighlightColor,
-        dialogueBgOn: fqReaderSettingsBus.dialogueBgOn,
-        dialogueUnderlineOn: fqReaderSettingsBus.dialogueUnderlineOn,
-        dialogueFontColorOn: fqReaderSettingsBus.dialogueFontColorOn,
-        dialogueUnderlineStyle: fqReaderSettingsBus.dialogueUnderlineStyle,
-        volumeKeyPaging: appState.volumeKeyPaging,
-        tapPagingMode: appState.tapPagingMode,
-        customThemes: fqReaderSettingsBus.customThemes,
-        customThemeId: fqReaderSettingsBus.customThemeId,
-        customFonts: fqReaderSettingsBus.customFonts,
-        customFontId: fqReaderSettingsBus.customFontId,
-        systemFontFamily: fqReaderSettingsBus.systemFontFamily,
-        followThemeBg: fqEffectiveReaderTheme(fqReaderSettingsBus.themeIndex, appState.isDark).background,
-        followThemeFont: fqEffectiveReaderTheme(fqReaderSettingsBus.themeIndex, appState.isDark).fontColor,
-        fontSizeChange: (delta: number): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeFontSize(delta);
-          }
-        },
-        lineHeightChange: (delta: number): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeLineHeight(delta);
-          }
-        },
-        themeChange: (index: number): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeTheme(index);
-          }
-        },
-        fontChange: (index: number): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeFont(index);
-          }
-        },
-        flipChange: (index: number): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeFlip(index);
-          }
-        },
-        columnModeChange: (mode: number): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeColumnMode(mode);
-          }
-        },
-        showParagraphCommentChange: (on: boolean): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeShowParagraphComment(on);
-          }
-        },
-        dialogueHighlightColorChange: (color: string): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeDialogueHighlightColor(color);
-          }
-        },
-        dialogueFormsChange: (bgOn: boolean, underlineOn: boolean, fontColorOn: boolean): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeDialogueForms(bgOn, underlineOn, fontColorOn);
-          }
-        },
-        dialogueUnderlineStyleChange: (style: number): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.changeDialogueUnderlineStyle(style);
-          }
-        },
-        volumeKeyPagingChange: (on: boolean): void => {
-          FqReaderStore.saveVolumeKeyPaging(on);
-        },
-        tapPagingModeChange: (mode: number): void => {
-          FqReaderStore.saveTapPagingMode(mode);
-        },
-        addCustomThemeChange: (): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.pickCustomTheme();
-          }
-        },
-        selectCustomThemeChange: (id: string): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.selectCustomTheme(id);
-          }
-        },
-        editCustomThemeChange: (id: string): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.editCustomTheme(id);
-          }
-        },
-        addCustomFontChange: (): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.pickCustomFont();
-          }
-        },
-        selectCustomFontChange: (id: string): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.selectCustomFont(id);
-          }
-        },
-        selectSystemFontChange: (family: string): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.selectSystemFont(family);
-          }
-        },
-        removeCustomFontChange: (id: string): void => {
-          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
-          if (handler !== null) {
-            handler.removeCustomFont(id);
-          }
-        },
-      })
+      ReaderSettingsDialog()
     } else if (key === '自定义主题编辑') {
       ReaderThemeEditorContent()
     } else if (key === '漫画设置') {
@@ -811,17 +546,7 @@ struct Index {
         },
       })
     } else if (key === '自定义颜色') {
-      HSBColorPicker({
-        color: DialogManager.customColorInitial,
-        layout: HSBColorPickerLayout.COLUMN,
-        radius: 8,
-        showAlpha: true,
-        onChange: (value: string): void => {
-          DialogManager.customColorPicked = value;
-        },
-      })
-      .width('100%')
-      .height(320)
+      FQColorPicker()
     } else if (key === '选择WebDAV备份') {
       WebDavBackupListDialogContent()
     } else if (key === '备份保留数量') {

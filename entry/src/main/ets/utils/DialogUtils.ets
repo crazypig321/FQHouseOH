@@ -780,6 +780,21 @@ export class DialogManager {
     if (key === '书源说明') {
       return '书源使用说明';
     }
+    if (key === '首页分类' || key === '发现分类') {
+      return '分类';
+    }
+    if (key === '发现书源') {
+      return '选择书源';
+    }
+    if (key === '书源分组') {
+      return '书源分组';
+    }
+    if (key === '免责声明') {
+      return '免责声明';
+    }
+    if (key === '自定义主题编辑') {
+      return DialogManager.ReaderThemeEditorTitle();
+    }
     return '';
   }
 
