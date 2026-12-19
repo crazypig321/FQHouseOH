@@ -10,6 +10,9 @@
 import { DialogManager } from '../../utils/DialogUtils';
 import { appState } from '../../entryability/AppState';
 
+/** 分组筛选「未分组」哨兵（与 LegadoSourcesPage 一致；仅筛选弹窗传入，显示为「未分组」）。 */
+const FQ_LEGADO_FILTER_UNGROUPED: string = '__ungrouped__';
+
 @ComponentV2
 export struct LegadoSourceGroupContent {
   build() {
@@ -21,7 +24,7 @@ export struct LegadoSourceGroupContent {
       }
       ForEach(DialogManager.legadoGroupEntries, (group: string) => {
         GridItem() {
-          this.GroupChip(group, group)
+          this.GroupChip(group === FQ_LEGADO_FILTER_UNGROUPED ? '未分组' : group, group)
         }
       }, (group: string): string => group)
     }

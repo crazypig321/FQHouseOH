@@ -73,6 +73,8 @@ const FQ_LEGADO_DEBUG_KEYWORD: string = '我的';
 const FQ_LEGADO_DEBUG_PASS_COLOR: string = '#FF22C55E';
 /** 调试失败书源自动归入的分组名（方便集中查看/处理）。 */
 const FQ_LEGADO_INVALID_GROUP: string = '失效书源';
+/** 分组筛选固定「未分组」哨兵（紧随「全部」；不属于分组库，仅作筛选值）。 */
+const FQ_LEGADO_FILTER_UNGROUPED: string = '__ungrouped__';
 /** 粘贴导入文本域长度上限（大书源包走文件/网络导入）。 */
 const FQ_LEGADO_PASTE_MAX_CHARS: number = 200000;
 /** 首字索引条显示门槛（显示条目不足不显示）。 */
@@ -541,7 +543,8 @@ export struct LegadoSourcesPage {
     this.allGroups = groups;
     // 分组条 LazyForEach 数据源整体刷新（分组清单序/内容变化）
     this.groupBarSource.setItems(groups);
-    if (this.groupFilter.length > 0 && !groups.includes(this.groupFilter)) {
+    if (this.groupFilter.length > 0 && this.groupFilter !== FQ_LEGADO_FILTER_UNGROUPED
+      && !groups.includes(this.groupFilter)) {
       this.groupFilter = '';
     }
   }
@@ -552,7 +555,12 @@ export struct LegadoSourcesPage {
     const group: string = this.groupFilter;
     const filtered: FqLegadoSourceEntry[] = [];
     for (const entry of this.sources) {
-      if (group.length > 0 && !fqLegadoGroupTokens(entry.group).includes(group)) {
+      // 「未分组」只显示没有分组词的书源；其余按分组词命中
+      if (group === FQ_LEGADO_FILTER_UNGROUPED) {
+        if (fqLegadoGroupTokens(entry.group).length > 0) {
+          continue;
+        }
+      } else if (group.length > 0 && !fqLegadoGroupTokens(entry.group).includes(group)) {
         continue;
       }
       if (search.length === 0
@@ -690,6 +698,10 @@ export struct LegadoSourcesPage {
         ListItem() {
           this.GroupChip('全部', '')
         }
+        // 固定「未分组」chip（紧随「全部」）：没有分组的书源
+        ListItem() {
+          this.GroupChip('未分组', FQ_LEGADO_FILTER_UNGROUPED)
+        }
         LazyForEach(this.groupBarSource, (group: string) => {
           ListItem() {
             this.GroupChip(group, group)
@@ -738,10 +750,11 @@ export struct LegadoSourcesPage {
       })
   }
 
-  /** 分组弹窗筛选（分组条 ⋯ 入口：全部 + 各分组词网格）。
+  /** 分组弹窗筛选（分组条 ⋯ 入口：全部 + 未分组 + 各分组词网格）。
    *  选中后横向条滚到该分组 chip 可见（弹窗选中的分组多在条尾屏外）。 */
   private openGroupFilterDialog(): void {
-    DialogManager.ShowLegadoSourceGroups(this.allGroups, this.groupFilter, '全部',
+    const entries: string[] = [FQ_LEGADO_FILTER_UNGROUPED].concat(this.allGroups);
+    DialogManager.ShowLegadoSourceGroups(entries, this.groupFilter, '全部',
       (group: string): void => {
         this.groupFilter = group;
         this.refreshDisplayed();
@@ -749,15 +762,18 @@ export struct LegadoSourcesPage {
       });
   }
 
-  /** 分组条滚到选中分组 chip（空串 = 全部 chip；分组不在列表中不滚动）。 */
+  /** 分组条滚到选中分组 chip（空串 = 全部 chip；「未分组」固定第 2 位；分组不在列表中不滚动）。 */
   private scrollGroupBarTo(group: string): void {
     let index: number = 0;
-    if (group.length > 0) {
+    if (group === FQ_LEGADO_FILTER_UNGROUPED) {
+      index = 1;
+    } else if (group.length > 0) {
       const groupIndex: number = this.allGroups.indexOf(group);
       if (groupIndex < 0) {
         return;
       }
-      index = groupIndex + 1;
+      // 「全部」「未分组」两个固定 chip 在前
+      index = groupIndex + 2;
     }
     this.groupBarScroller.scrollToIndex(index, true);
   }
