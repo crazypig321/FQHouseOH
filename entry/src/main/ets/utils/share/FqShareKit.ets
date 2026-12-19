@@ -26,10 +26,10 @@ import { common, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { systemShare, harmonyShare } from '@kit.ShareKit';
 import { uniformTypeDescriptor as utd } from '@kit.ArkData';
-import { fileUri } from '@kit.CoreFileKit';
+import { fileIo, fileUri } from '@kit.CoreFileKit';
 import { http } from '@kit.NetworkKit';
 import { image } from '@kit.ImageKit';
-import { url } from '@kit.ArkTS';
+import { url, util } from '@kit.ArkTS';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { appState } from '../../entryability/AppState';
@@ -44,6 +44,12 @@ import { FqReplaceRule, FqReplaceRules } from '../../core/FqReplaceRules';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
+import { fqReaderSettingsBus } from '../../core/FqReaderSettingsBus';
+import { fqStoreBus } from '../../core/FqStoreBus';
+import { FQ_THEME_FILE_MAGIC, FQ_THEME_FILE_SUFFIX, FqThemeImportResult,
+  fqImportThemeFile } from '../../core/FqReaderThemeFile';
+import { FqLibraryBackup, FqLibraryBackupData, FqLibraryBackupRestoreResult,
+  FQ_BACKUP_MAX_BYTES } from '../../core/FqLibraryBackup';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
 import { FqVoiceCast } from '../../core/FqVoiceCast';
@@ -72,6 +78,8 @@ import {
 import { NavPathUtils } from '../NavPathUtils';
 
 const DOMAIN = 0x0000;
+/** 文件打开文本类文件（主题）读取上限（含内嵌背景图 base64）。 */
+const FQ_FILE_OPEN_TEXT_MAX_BYTES: number = 16 * 1024 * 1024;
 /** 分享链接协议（module.json5 skills 注册）。 */
 const FQ_SHARE_SCHEME: string = 'fqhouse';
 /** 分享链接 host（与 skills 注册一致）。 */
@@ -464,8 +472,8 @@ export class FqShareKit {
   }
 
   /**
-   * 目标端：解析文件打开 want（本地书 .txt / .epub 文件分享接收，skills FileOpen）。
-   * 命中存为待处理文件 URI（仅消费一次），返回是否本地书文件。
+   * 目标端：解析文件打开 want（本地书 .txt/.epub、JSON 配置 .json、阅读主题 .fqtheme，
+   * skills FileOpen）。命中存为待处理文件 URI（仅消费一次），返回是否受支持文件。
    */
   public static parseFileUri(want: Want): boolean {
     const uri: string = want.uri ?? '';
@@ -473,7 +481,8 @@ export class FqShareKit {
       return false;
     }
     const lower: string = uri.toLowerCase();
-    if (!lower.endsWith('.txt') && !lower.endsWith('.epub')) {
+    if (!lower.endsWith('.txt') && !lower.endsWith('.epub') && !lower.endsWith('.json')
+      && !lower.endsWith(`.${FQ_THEME_FILE_SUFFIX}`)) {
       return false;
     }
     FqShareKit.pendingPayload = null;
@@ -485,7 +494,8 @@ export class FqShareKit {
   /**
    * 目标端：消费待处理分享载荷——五场景直达对应页面（内容按 id 自取；链接带
    * 分享进度且本机同场景有进度时弹窗二选一，详见 applyContent），书架书单幂等
-   * 导入书架并切换到书架 tab，本地书文件导入书架并直达阅读页。
+   * 导入书架并切换到书架 tab，本地书文件导入书架并直达阅读页，
+   * .fqtheme 导入手主题库，.json 按内容嗅探（主题文件 / 备份 / 书源文本）。
    * 冷启动由 Index aboutToAppear 延时调用，热启动由 EntryAbility onNewWant 延时调用；
    * 载荷消费即清空，重复调用安全。
    */
@@ -493,10 +503,7 @@ export class FqShareKit {
     const fileUriStr: string | null = FqShareKit.pendingFileUri;
     if (fileUriStr !== null) {
       FqShareKit.pendingFileUri = null;
-      FqShareKit.applyLocalBookFile(fileUriStr).catch((error: BusinessError): void => {
-        hilog.error(DOMAIN, 'FqShare', 'local book import failed: %{public}s', `${error.message}`);
-        FqShareKit.toast(`导入失败：${error.message}`);
-      });
+      FqShareKit.dispatchFileUri(fileUriStr);
       return;
     }
     const rec: Record<string, Object> | null = FqShareKit.pendingPayload;
@@ -1057,6 +1064,144 @@ export class FqShareKit {
     ReaderNavParams.initialDomPos = '';
     ReaderNavParams.previewNoSave = false;
     NavPathUtils.push(ROUTE_READER2);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 文件打开分发：本地书 / .fqtheme 主题 / .json 配置（书源、备份、主题）
+  // ---------------------------------------------------------------------------
+
+  /** 文件打开统一入口：按后缀分发（.json 还需按内容嗅探）。 */
+  private static dispatchFileUri(uri: string): void {
+    const lower: string = uri.toLowerCase();
+    if (lower.endsWith(`.${FQ_THEME_FILE_SUFFIX}`)) {
+      FqShareKit.applyThemeFileText(uri);
+      return;
+    }
+    if (lower.endsWith('.json')) {
+      FqShareKit.applyJsonFile(uri);
+      return;
+    }
+    FqShareKit.applyLocalBookFile(uri).catch((error: BusinessError): void => {
+      hilog.error(DOMAIN, 'FqShare', 'local book import failed: %{public}s', `${error.message}`);
+      FqShareKit.toast(`导入失败：${error.message}`);
+    });
+  }
+
+  /** 读取文件文本（UTF-8，去 BOM；超限抛错）。 */
+  private static readFileText(uri: string, maxBytes: number): string {
+    const file: fileIo.File = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+    try {
+      const stat: fileIo.Stat = fileIo.statSync(file.fd);
+      if (stat.size <= 0) {
+        throw new Error('文件内容为空');
+      }
+      if (stat.size > maxBytes) {
+        throw new Error('文件过大，无法导入');
+      }
+      const buf: ArrayBuffer = new ArrayBuffer(stat.size);
+      const read: number = fileIo.readSync(file.fd, buf);
+      const bytes: Uint8Array = new Uint8Array(buf.slice(0, read));
+      const decoder: util.TextDecoder = util.TextDecoder.create('utf-8', { fatal: false });
+      let text: string = decoder.decodeWithStream(bytes, { stream: false });
+      if (text.length > 0 && text.charCodeAt(0) === 0xFEFF) {
+        text = text.substring(1);
+      }
+      return text;
+    } finally {
+      fileIo.closeSync(file);
+    }
+  }
+
+  /** .fqtheme 主题文件（或内容为 fqtheme 的 JSON）导入主题库。 */
+  private static applyThemeFileText(uri: string): void {
+    let text: string = '';
+    try {
+      text = FqShareKit.readFileText(uri, FQ_FILE_OPEN_TEXT_MAX_BYTES);
+    } catch (error) {
+      FqShareKit.toast(error instanceof Error && error.message.length > 0
+        ? error.message : '读取主题文件失败，请重试');
+      return;
+    }
+    FqShareKit.importThemeText(text);
+  }
+
+  /** 主题文本导入 + 设置总线同步（等价主题页导入后的刷新链）。 */
+  private static importThemeText(text: string): void {
+    try {
+      const result: FqThemeImportResult = fqImportThemeFile(text);
+      fqReaderSettingsBus.customThemes = FqReaderStore.getSettings().customThemes.slice();
+      fqReaderSettingsBus.customThemeId = FqReaderStore.getSettings().customThemeId;
+      fqStoreBus.readerThemeVersion++;
+      if (result.added > 0) {
+        FqShareKit.toast(`已导入 ${result.added} 个主题，可在阅读设置中选用`);
+      } else {
+        FqShareKit.toast('未导入新主题（文件中没有可用主题）');
+      }
+    } catch (error) {
+      FqShareKit.toast(error instanceof Error && error.message.length > 0
+        ? error.message : '主题文件导入失败');
+    }
+  }
+
+  /** .json 文件：按内容嗅探——阅读主题 → 整库备份 → Legado 书源。 */
+  private static applyJsonFile(uri: string): void {
+    let text: string = '';
+    try {
+      text = FqShareKit.readFileText(uri, FQ_BACKUP_MAX_BYTES);
+    } catch (error) {
+      FqShareKit.toast(error instanceof Error && error.message.length > 0
+        ? error.message : '读取文件失败，请重试');
+      return;
+    }
+    const rec: Record<string, Object> | null = fqParseObject(text);
+    if (rec !== null && fqStr(rec, 'magic') === FQ_THEME_FILE_MAGIC) {
+      FqShareKit.importThemeText(text);
+      return;
+    }
+    if (rec !== null && fqStr(rec, 'format') === 'fqhouse.library-backup') {
+      FqShareKit.applyBackupText(text);
+      return;
+    }
+    FqShareKit.applyLegadoSourcesText(text);
+  }
+
+  /** 整库备份文件：确认后按合并语义恢复（不覆盖本机已有记录）。 */
+  private static applyBackupText(text: string): void {
+    let data: FqLibraryBackupData | null = null;
+    try {
+      data = FqLibraryBackup.decode(text);
+    } catch (error) {
+      FqShareKit.toast(error instanceof Error && error.message.length > 0
+        ? error.message : '备份文件校验失败');
+      return;
+    }
+    const backup: FqLibraryBackupData = data;
+    DialogManager.ShowConfirm('恢复备份',
+      `检测到一份备份（收藏 ${backup.shelf.length} 条、收听 ${backup.listen.length} 条、` +
+      `阅读进度 ${backup.reader.length} 本）。恢复采用合并方式，只补充缺失记录，不会覆盖本机已有数据。`,
+      '恢复', (): void => {
+        try {
+          const result: FqLibraryBackupRestoreResult = FqLibraryBackup.restore(backup);
+          FqShareKit.toast(`恢复完成：新增收藏 ${result.shelfAdded} 条、浏览 ${result.browseAdded} 条、` +
+            `收听 ${result.listenAdded} 条、阅读进度 ${result.readerAdded} 本`);
+        } catch (error) {
+          FqShareKit.toast(error instanceof Error && error.message.length > 0
+            ? error.message : '恢复失败，请重试');
+        }
+      });
+  }
+
+  /** 其余 JSON 按 Legado 书源导入（支持单对象与数组）。 */
+  private static applyLegadoSourcesText(text: string): void {
+    try {
+      const added: number = fqLegadoSources().importText(text);
+      FqShareKit.toast(added > 0 ? `已导入 ${added} 个书源` : '书源已存在，未重复导入');
+      NavPathUtils.push(ROUTE_LEGADO_SOURCES);
+    } catch (error) {
+      const message: string = error instanceof Error && error.message.length > 0
+        ? error.message : '';
+      FqShareKit.toast(message.length > 0 ? message : '无法识别的 JSON 文件');
+    }
   }
 
   // ---------------------------------------------------------------------------

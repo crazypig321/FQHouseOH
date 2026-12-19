@@ -1,0 +1,20 @@
+{
+  "UniformDataTypeDeclarations": [
+    {
+      "TypeId": "com.crazypig321.FQhouseOH.json",
+      "BelongingToTypes": ["general.file"],
+      "FilenameExtensions": [".json"],
+      "MIMETypes": ["application/json"],
+      "Description": "番茄之家 JSON 配置（书源 / 备份 / 阅读主题）",
+      "ReferenceURL": ""
+    },
+    {
+      "TypeId": "com.crazypig321.FQhouseOH.fqtheme",
+      "BelongingToTypes": ["general.file"],
+      "FilenameExtensions": [".fqtheme"],
+      "MIMETypes": ["application/x-fqtheme"],
+      "Description": "番茄之家阅读主题文件",
+      "ReferenceURL": ""
+    }
+  ]
+}

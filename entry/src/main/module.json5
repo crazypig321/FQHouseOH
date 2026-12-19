@@ -80,6 +80,26 @@
                 "scheme": "file",
                 "type": "general.epub",
                 "linkFeature": "FileOpen"
+              },
+              {
+                "scheme": "file",
+                "type": "general.json",
+                "linkFeature": "FileOpen"
+              },
+              {
+                "scheme": "file",
+                "type": "application/json",
+                "linkFeature": "FileOpen"
+              },
+              {
+                "scheme": "file",
+                "type": "com.crazypig321.FQhouseOH.json",
+                "linkFeature": "FileOpen"
+              },
+              {
+                "scheme": "file",
+                "type": "com.crazypig321.FQhouseOH.fqtheme",
+                "linkFeature": "FileOpen"
               }
             ]
           }
