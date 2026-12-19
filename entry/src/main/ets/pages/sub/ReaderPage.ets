@@ -27,7 +27,7 @@ import { batteryInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
-import { FqBookComment, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
+import { FqBookComment, FqBookCommentPage, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
 import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
 import { FQ_REPLACE_RULE_MAX, FqReplaceRule, FqReplaceRules } from '../../core/FqReplaceRules';
@@ -45,7 +45,7 @@ import { FqShelfUpdateStore } from '../../core/FqShelfUpdateStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { ReaderNavParams, ListenNavParams, ROUTE_LISTEN, DetailNavParams, ROUTE_DETAIL,
   ReplaceRulesNavParams, ROUTE_REPLACE_RULES } from '../../model/FqNavModels';
-import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
+import { FqShuqiCommentPage, FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../../model/FqShuqiModels';
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../../model/FqQimaoModels';
 import { FqLegadoReaderContext } from '../../core/FqLegadoReader';
 import { fqIsLegadoShelfId, fqLegadoShelf, fqLegadoShelfId, FqLegadoShelfRecord } from '../../core/FqLegadoShelf';
@@ -277,6 +277,10 @@ export struct ReaderPage {
   @Local commentSheetVisible: boolean = false;
   /** 章评打开令牌：每次打开 +1（公共 FqCommentSheet 据此重拉当前章章评）。 */
   @Local commentOpenToken: number = 0;
+  /** 书旗书评当前页（H5 页码，从 1 起；重开由加载器复位）。 */
+  private shuqiCommentPage: number = 1;
+  /** 书旗书评 authorId（首拉由后端补，后续翻页回传）。 */
+  private shuqiCommentAuthorId: string = '';
   /** 段评半模态（段尾气泡呼出）。 */
   @Local paraSheetVisible: boolean = false;
   @Local paraSheetParaIndex: number = -1;
@@ -610,6 +614,18 @@ export struct ReaderPage {
       // 只读来源：书签 + 分享（链接直达）+ 应用流转接续；听书走离线朗读
       // （书旗/七猫/书源小说均可离线朗读：书源正文由上下文加载器提供）
       const roMenus: Array<HdsNavigationMenuItemOptions> = [];
+      // 书旗只读源有整本书评（官网评论区），挂到标题栏；七猫/书源书无评论接口不显示
+      if (fqIsShuqiBookId(this.bookId)) {
+        roMenus.push({
+          content: {
+            icon: $r('sys.symbol.message'),
+            label: '书评',
+            action: (): void => {
+              this.openCommentSheet();
+            },
+          },
+        });
+      }
       roMenus.push({
         content: {
           icon: $r('sys.symbol.waveform_headphones'),
@@ -4853,12 +4869,34 @@ export struct ReaderPage {
     FqCommentSheet({
       bookId: this.bookId,
       fontColor: this.theme().fontColor,
-      commentLabel: '章评',
-      chapterItemId: this.currentChapterItemId(),
-      chapterVersion: this.currentChapterVersion(),
+      commentLabel: fqIsShuqiBookId(this.bookId) ? '书评' : '章评',
+      chapterItemId: fqIsShuqiBookId(this.bookId) ? '' : this.currentChapterItemId(),
+      chapterVersion: fqIsShuqiBookId(this.bookId) ? '' : this.currentChapterVersion(),
+      cursorLoader: this.makeShuqiCommentLoader(),
       openToken: this.commentOpenToken,
-      replyBookId: this.bookId,
+      replyBookId: fqIsShuqiBookId(this.bookId) ? '' : this.bookId,
     })
+  }
+
+  /** 书旗书评加载器：页码分页（H5 每页 20 条），refresh 回到第 1 页。 */
+  private makeShuqiCommentLoader(): ((refresh: boolean, sort: number) => Promise<FqBookCommentPage>) | undefined {
+    if (!fqIsShuqiBookId(this.bookId)) {
+      return undefined;
+    }
+    return (refresh: boolean, sort: number): Promise<FqBookCommentPage> =>
+      this.loadShuqiComments(refresh);
+  }
+
+  private async loadShuqiComments(refresh: boolean): Promise<FqBookCommentPage> {
+    if (refresh) {
+      this.shuqiCommentPage = 1;
+    }
+    const rawBookId: string = fqShuqiRawBookId(this.bookId);
+    const page: FqShuqiCommentPage = await FqBackend.get().shuqiComments(
+      rawBookId, this.shuqiCommentPage, this.shuqiCommentAuthorId);
+    this.shuqiCommentAuthorId = page.authorId;
+    this.shuqiCommentPage = page.nextPage > 0 ? page.nextPage : this.shuqiCommentPage + 1;
+    return page.toBookCommentPage();
   }
 
   /** 书签半模态：公共 FqBookmarkSheet（列表/空态自理；增删跳转回调本页处理）。 */

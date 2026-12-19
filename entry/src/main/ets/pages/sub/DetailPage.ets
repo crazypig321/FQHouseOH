@@ -36,7 +36,7 @@ import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
 import { DialogManager } from '../../utils/DialogUtils';
 import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_DETAIL, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
-import { FqShuqiBook, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
+import { FqShuqiBook, FqShuqiCommentPage, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
 import { FqLegadoBook, FqLegadoChapter, FqLegadoToc, FqLegadoRawExtras, FqLegadoSwitchBook,
   fqLegadoRawExtrasOf, fqLegadoAbsoluteUrl, fqLegadoBookToDetail, fqLegadoChaptersToReaderChapters,
@@ -142,6 +142,10 @@ export struct DetailPage {
   private scroller: Scroller = new Scroller();
   /** 剧评游标（/api/v1/series/{id}/comments 不透明续拉串；重开由加载器重置）。 */
   private seriesCommentCursor: string = '';
+  /** 书旗书评当前页（H5 页码，从 1 起；重开由加载器复位）。 */
+  private shuqiCommentPage: number = 1;
+  /** 书旗书评 authorId（首拉由后端补，后续翻页回传省一次书页抓取）。 */
+  private shuqiCommentAuthorId: string = '';
   /** 进入页面时捕获的顶部避让：阅读页隐藏状态栏期间 topRect 变小，
    * 用捕获值保持 List 顶部内边稳定（返回详情页内容位置与首进一致）。 */
   private stableTopInset: number = 0;
@@ -873,10 +877,11 @@ export struct DetailPage {
       bookId: this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId,
       fontColor: $r('sys.color.font_primary'),
       commentLabel: this.commentLabel(),
-      cursorLoader: this.makeSeriesCommentLoader(),
-      replyCursorLoader: this.makeSeriesReplyLoader(),
-      replyBookId: this.isDramaKind() ? '' : (this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId),
-      showSortTabs: true,
+      cursorLoader: this.shuqiMode ? this.makeShuqiCommentLoader() : this.makeSeriesCommentLoader(),
+      replyCursorLoader: this.shuqiMode ? undefined : this.makeSeriesReplyLoader(),
+      replyBookId: (this.isDramaKind() || this.shuqiMode) ? ''
+        : (this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId),
+      showSortTabs: !this.shuqiMode,
     })
   }
 
@@ -1074,6 +1079,26 @@ export struct DetailPage {
       return new FqCommentReplyPage([], 0, false);
     }
     return FqBackend.get().seriesCommentReplies(contentId, commentId, cursor);
+  }
+
+  /** 书旗书评加载器：页码分页（H5 每页 20 条），refresh 回到第 1 页。 */
+  private makeShuqiCommentLoader(): ((refresh: boolean, sort: number) => Promise<FqBookCommentPage>) | undefined {
+    if (!this.shuqiMode) {
+      return undefined;
+    }
+    return (refresh: boolean, sort: number): Promise<FqBookCommentPage> =>
+      this.loadShuqiComments(refresh);
+  }
+
+  private async loadShuqiComments(refresh: boolean): Promise<FqBookCommentPage> {
+    if (refresh) {
+      this.shuqiCommentPage = 1;
+    }
+    const page: FqShuqiCommentPage = await FqBackend.get().shuqiComments(
+      this.itemId, this.shuqiCommentPage, this.shuqiCommentAuthorId);
+    this.shuqiCommentAuthorId = page.authorId;
+    this.shuqiCommentPage = page.nextPage > 0 ? page.nextPage : this.shuqiCommentPage + 1;
+    return page.toBookCommentPage();
   }
 
   /** 评论类型文案：小说书评 / 短剧·漫剧剧评 / 漫画漫评。 */
@@ -2159,11 +2184,27 @@ export struct DetailPage {
       }
       this.chapters = chapters;
       this.previews = new Map<string, string>();
-      this.previewComments = [];
-      this.commentTotal = 0;
+      // 书评预览：前 3 条 + 总数（失败不阻断详情，仅隐藏评论区）
+      let previewComments: FqBookComment[] = [];
+      let commentTotal: number = 0;
+      try {
+        const page: FqShuqiCommentPage =
+          await FqBackend.get().shuqiComments(this.itemId, 1, this.shuqiCommentAuthorId, FQ_SHORT_TIMEOUT_MS);
+        if (token !== this.loadToken) {
+          return;
+        }
+        this.shuqiCommentAuthorId = page.authorId;
+        previewComments = page.comments.slice(0, FQ_PREVIEW_COMMENT_COUNT);
+        commentTotal = page.totalCount;
+      } catch (error) {
+        previewComments = [];
+        commentTotal = 0;
+      }
+      this.previewComments = previewComments;
+      this.commentTotal = commentTotal;
       // 回写详情缓存：下次复进秒开
       fqDetailCachePut(FQ_SHUQI_CACHE_KIND, this.itemId, new FqDetailCacheEntry(
-        this.detail, this.chapters, this.previews, [], 0));
+        this.detail, this.chapters, this.previews, this.previewComments, this.commentTotal));
     } catch (error) {
       if (token !== this.loadToken) {
         return;

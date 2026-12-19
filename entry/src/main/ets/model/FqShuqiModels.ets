@@ -4,7 +4,7 @@
  * 不再重做一遍字段兜底。这条链路是只读的：不写历史/书架/章节缓存/进度。
  */
 
-import { FqBookDetail, FqChapter, FqMediaItem } from './FqModels';
+import { FqBookComment, FqBookCommentPage, FqBookDetail, FqChapter, FqMediaItem } from './FqModels';
 import { fqAsArray, fqAsInt, fqAsRecord, fqBool, fqStr } from '../core/FqJson';
 
 /** FqMediaItem.source 的书旗取值（fqapp shuqiSourceId）。 */
@@ -302,4 +302,72 @@ export function fqParseShuqiChapterText(payload: Record<string, Object>): string
     return '';
   }
   return fqStr(data, 'content');
+}
+
+/**
+ * 书评一页（/api/v1/shuqi/comments 的 data；上游是书旗 PC 评论区 H5，
+ * 每页固定 20 条）。authorId 回传给后续翻页，省一次书页抓取。
+ */
+export class FqShuqiCommentPage {
+  readonly comments: FqBookComment[];
+  readonly totalCount: number;
+  readonly authorId: string;
+  readonly nextPage: number;
+  readonly hasMore: boolean;
+
+  constructor(comments: FqBookComment[], totalCount: number, authorId: string,
+    nextPage: number, hasMore: boolean) {
+    this.comments = comments;
+    this.totalCount = totalCount;
+    this.authorId = authorId;
+    this.nextPage = nextPage;
+    this.hasMore = hasMore;
+  }
+
+  /** 转公共书评页，供 FqCommentSheet 的 cursorLoader 复用。 */
+  toBookCommentPage(): FqBookCommentPage {
+    return new FqBookCommentPage(this.comments, this.totalCount, 0, '', this.hasMore, this.nextPage);
+  }
+}
+
+/** 书评响应 data → FqShuqiCommentPage；data 缺失返回空页。 */
+export function fqParseShuqiComments(payload: Record<string, Object>): FqShuqiCommentPage {
+  const data: Record<string, Object> | null = fqAsRecord(payload['data']);
+  if (data === null) {
+    return new FqShuqiCommentPage([], 0, '', 0, false);
+  }
+  const comments: FqBookComment[] = [];
+  const rows: Object[] | null = fqAsArray(data['comments']);
+  if (rows !== null) {
+    for (const row of rows) {
+      const rec: Record<string, Object> | null = fqAsRecord(row);
+      if (rec === null) {
+        continue;
+      }
+      const text: string = fqStr(rec, 'text');
+      if (text.length === 0) {
+        continue;
+      }
+      comments.push(new FqBookComment(
+        fqStr(rec, 'id'),
+        text,
+        [],
+        fqAsInt(rec['score'], 0),
+        fqAsInt(rec['diggCount'], 0),
+        fqAsInt(rec['replyCount'], 0),
+        fqAsInt(rec['readSeconds'], 0),
+        fqAsInt(rec['createdAtMs'], 0),
+        fqStr(rec, 'userName'),
+        fqStr(rec, 'userAvatar'),
+        fqBool(rec, 'isAuthor'),
+      ));
+    }
+  }
+  return new FqShuqiCommentPage(
+    comments,
+    fqAsInt(data['totalCount'], 0),
+    fqStr(data, 'authorId'),
+    fqAsInt(data['nextPage'], 0),
+    fqBool(data, 'hasMore'),
+  );
 }
