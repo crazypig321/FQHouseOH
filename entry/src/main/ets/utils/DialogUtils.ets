@@ -190,6 +190,10 @@ export class DialogManager {
   private static readerThemeEditId: string = '';
   /** 本次编辑会话新导入、尚未随保存落账的背景图文件（取消/关闭时删除清理）。 */
   private static readerThemeImportedFiles: string[] = [];
+  /** 待执行的删除（点「删除该主题」后先关编辑弹窗，等弹窗完全消失再弹确认——
+   *  立即重开会与关闭中的同一控制器冲突并撞 key 清理，出现空白确认弹窗）。 */
+  private static readerThemePendingDeleteId: string = '';
+  private static readerThemePendingDeleteCallback: ((id: string) => void) | null = null;
 
   // ===== 红果扫码登录弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
   /** 扫码成功回调（回传登录 cookie；取消/关闭不触发）。 */
@@ -684,11 +688,25 @@ export class DialogManager {
     cb(draft);
   }
 
-  /** 编辑弹窗删除：先关弹窗再触发回调（回调内可再开确认弹窗，避免弹窗键冲突）。 */
+  /** 编辑弹窗删除：暂存删除目标并关闭编辑弹窗，确认弹窗等弹窗完全消失后由宿主 onDidDisappear 触发
+   *  （关闭过程中立刻重开同一控制器会与 onWillDisappear 的 key 清理相撞，导致确认弹窗空白）。 */
   public static RequestReaderThemeEditorDelete(): void {
     const id: string = DialogManager.readerThemeEditId;
     const cb: ((id: string) => void) | null = DialogManager.readerThemeDeleteCallback;
+    if (cb === null || id.length === 0) {
+      return;
+    }
+    DialogManager.readerThemePendingDeleteId = id;
+    DialogManager.readerThemePendingDeleteCallback = cb;
     DialogManager.CloseDialog();
+  }
+
+  /** 编辑弹窗完全消失后执行暂存的删除回调（回调内可再开通用确认弹窗，键已复位不再冲突）。 */
+  public static RunPendingReaderThemeDelete(): void {
+    const id: string = DialogManager.readerThemePendingDeleteId;
+    const cb: ((id: string) => void) | null = DialogManager.readerThemePendingDeleteCallback;
+    DialogManager.readerThemePendingDeleteId = '';
+    DialogManager.readerThemePendingDeleteCallback = null;
     if (cb !== null && id.length > 0) {
       cb(id);
     }

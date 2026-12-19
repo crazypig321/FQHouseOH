@@ -36,6 +36,8 @@ export class FqStoreBus {
   @Trace legadoShelfVersion: number = 0;
   /** 阅读正文替换规则版本（FqReplaceRules 每次变更 +1；阅读页据此重排版当前章）。 */
   @Trace replaceRuleVersion: number = 0;
+  /** 阅读自定义主题版本（阅读主题管理页新建/编辑/删除后 +1；阅读页据此同步本地主题列表）。 */
+  @Trace readerThemeVersion: number = 0;
 }
 
 export const fqStoreBus: FqStoreBus = new FqStoreBus();

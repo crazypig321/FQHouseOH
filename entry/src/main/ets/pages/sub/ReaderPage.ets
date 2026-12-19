@@ -912,6 +912,8 @@ export struct ReaderPage {
         if (!this.menuVisible) {
           this.deferSystemBarHide();
         }
+        // 阅读主题管理页可能新建/编辑/删除过主题：以 store 为准同步（无变更时为空操作）
+        void this.syncCustomThemesFromStore();
       },
       onHidden: (): void => {
         this.pageShown = false;
@@ -2155,6 +2157,15 @@ export struct ReaderPage {
   @Monitor('storeBus.replaceRuleVersion')
   onReplaceRulesChanged(): void {
     void this.openChapter(this.chapterIndex, '');
+  }
+
+  /** 阅读主题管理页变更：页面可见时同步本地主题列表（PC 双栏等两页同时可见场景）。 */
+  @Monitor('storeBus.readerThemeVersion')
+  onExternalReaderThemesChanged(): void {
+    if (!this.pageShown) {
+      return;
+    }
+    void this.syncCustomThemesFromStore();
   }
 
   @Monitor('systemDark')
@@ -4046,6 +4057,50 @@ export struct ReaderPage {
       || `${this.effFontSize()}_${this.effLineHeight()}` !== beforeMetricsKey);
     fqReaderSettingsBus.themeIndex = this.themeIndex;
     fqReaderSettingsBus.customThemeId = this.customThemeId;
+  }
+
+  /**
+   * 从 store 同步自定义主题列表（阅读主题管理页新建/编辑/删除后）：
+   * store 数组被整体替换即视为有变更；当前生效主题参数/背景变化时保位重排。
+   */
+  private async syncCustomThemesFromStore(): Promise<void> {
+    const settings = FqReaderStore.getSettings();
+    if (this.customThemes === settings.customThemes
+      && this.customThemeId === settings.customThemeId
+      && this.themeIndex === settings.themeIndex) {
+      return;
+    }
+    const hadActive: boolean = this.activeCustomTheme() !== null;
+    const beforeBg: string = this.customBgPathOf();
+    const beforeBgColor: string = this.pageBg();
+    const beforeFontColor: string = this.effFontColor();
+    const beforeFontKey: string =
+      `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}`;
+    const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}`;
+    this.customThemes = settings.customThemes;
+    this.customThemeId = settings.customThemeId;
+    this.themeIndex = settings.themeIndex;
+    fqReaderSettingsBus.customThemes = this.customThemes;
+    fqReaderSettingsBus.customThemeId = this.customThemeId;
+    fqReaderSettingsBus.themeIndex = this.themeIndex;
+    if (!hadActive) {
+      return;
+    }
+    if (this.activeCustomTheme() === null) {
+      // 当前主题已被删除：store 已回退跟随系统，按普通设置变更刷新
+      this.applySettingChange(true);
+      return;
+    }
+    const fontChanged: boolean =
+      `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}` !== beforeFontKey;
+    if (fontChanged) {
+      await this.prepareReaderFont();
+    }
+    this.applySettingChange(fontChanged
+      || `${this.effFontSize()}_${this.effLineHeight()}` !== beforeMetricsKey
+      || this.customBgPathOf() !== beforeBg
+      || this.pageBg() !== beforeBgColor
+      || this.effFontColor() !== beforeFontColor);
   }
 
   /** 新建自定义主题：打开编辑弹窗新建模式（图片位点击选图，保存经回调流）。 */

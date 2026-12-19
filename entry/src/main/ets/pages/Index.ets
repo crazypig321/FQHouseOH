@@ -478,6 +478,10 @@ struct Index {
         return;
       }
       DialogManager.DisappearDialog(key);
+    },
+    onDidDisappear: (): void => {
+      // 「删除该主题」暂存回调：等编辑弹窗完全消失后再开通用确认（避免同控制器关闭中重开导致空白）
+      DialogManager.RunPendingReaderThemeDelete();
     }
   });
 
