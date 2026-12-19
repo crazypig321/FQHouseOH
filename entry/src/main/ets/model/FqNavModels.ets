@@ -119,6 +119,9 @@ export const ROUTE_LEGADO_LOGIN: string = 'legadoLogin';
 /** 正文替换规则页（设置-书源；阅读页「正文替换」共用）。 */
 export const ROUTE_REPLACE_RULES: string = 'replaceRules';
 
+/** 阅读页主题管理页（设置-外观-阅读页主题；自定义主题新建/导入导出/管理）。 */
+export const ROUTE_READER_THEMES: string = 'readerThemes';
+
 /** 正文替换规则页参数（阅读页带入当前书，用于默认范围「本书」）。 */
 export class ReplaceRulesNavParams {
   static bookId: string = '';

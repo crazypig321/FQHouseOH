@@ -75,9 +75,11 @@ import {
 } from '../model/FqAudioModels';
 import {
   FqShuqiBook,
+  FqShuqiCommentPage,
   FqShuqiToc,
   fqParseShuqiBook,
   fqParseShuqiChapterText,
+  fqParseShuqiComments,
   fqParseShuqiSearch,
   fqParseShuqiToc,
 } from '../model/FqShuqiModels';
@@ -588,6 +590,20 @@ export class FqBackend {
     const query: string = `book_id=${encodeURIComponent(bookId)}`;
     const payload: Record<string, Object> = await this.getJson('/api/v1/shuqi/toc', query);
     return fqParseShuqiToc(payload);
+  }
+
+  /**
+   * 书旗书评一页（/api/v1/shuqi/comments，后端抓官网评论区 H5，每页 20 条）。
+   * authorId 为空时后端先取书页补；拿到后由调用方回传，翻页不再多抓一次书页。
+   */
+  public async shuqiComments(bookId: string, page: number = 1, authorId: string = '',
+    timeoutMs: number = REQUEST_TIMEOUT_MS): Promise<FqShuqiCommentPage> {
+    const query: string = `book_id=${encodeURIComponent(bookId)}`
+      + `&page=${page < 1 ? 1 : page}`
+      + (authorId.length > 0 ? `&author_id=${encodeURIComponent(authorId)}` : '');
+    const payload: Record<string, Object> =
+      await this.getJson('/api/v1/shuqi/comments', query, timeoutMs);
+    return fqParseShuqiComments(payload);
   }
 
   /** 书旗章节正文（/api/v1/shuqi/chapter；失败抛错，无本地缓存回退）。
@@ -1258,7 +1274,7 @@ export class FqBackend {
    * 评论接口业务码校验：code 非 0/200（如上游瞬断 code=100）直接抛错，
    * 避免 parser 把异常载荷静默解析成空页、被 UI 当成「暂无评论」。
    */
-  private ensureCommentBizOk(payload: Record<string, Object>): void {
+  private ensureCommentBizOk(payload: Record<string, Object>, what: string = ''): void {
     const code: Object | undefined = payload['code'];
     let ok: boolean = false;
     if (typeof code === 'number') {
@@ -1267,6 +1283,17 @@ export class FqBackend {
       ok = code === '0' || code === '200';
     }
     if (!ok) {
+      // 排障：code 缺失/异常时把上游载荷首段落日志（不含正文用户信息之外的内容）
+      let brief: string = '';
+      try {
+        brief = JSON.stringify(payload);
+      } catch (error) {
+        brief = '';
+      }
+      if (brief.length > 800) {
+        brief = brief.substring(0, 800);
+      }
+      hilog.warn(0x0001, 'FqBackend', `comments biz failed ${what} payload=${brief}`);
       throw new FqRequestError(`评论服务暂时不可用（code=${code}），请重试`, 0);
     }
   }
@@ -1289,7 +1316,7 @@ export class FqBackend {
     }
     const payload: Record<string, Object> =
       await this.getJson(`/api/v1/books/${encodeURIComponent(bookId)}/reviews`, query);
-    this.ensureCommentBizOk(payload);
+    this.ensureCommentBizOk(payload, `paragraph book=${bookId} item=${itemId} para=${paraIndex}`);
     const page: FqParagraphCommentPage = fqParseParagraphCommentPage(payload);
     hilog.info(0x0001, 'FqBackend',
       `paragraphComments ver=${itemVersion} para=${paraIndex} code=${payload['code']} n=${page.comments.length} total=${page.totalCount} more=${page.hasMore}`);
@@ -1303,7 +1330,7 @@ export class FqBackend {
   public async chapterIdeaMeta(itemId: string): Promise<FqChapterIdeaMeta> {
     const payload: Record<string, Object> = await this.getJson(
       `/api/v1/chapters/${encodeURIComponent(itemId)}/reviews`, 'comment_source=3');
-    this.ensureCommentBizOk(payload);
+    this.ensureCommentBizOk(payload, `ideaMeta item=${itemId}`);
     return fqParseChapterIdeaMeta(payload);
   }
 
@@ -1325,7 +1352,7 @@ export class FqBackend {
     }
     const payload: Record<string, Object> =
       await this.getJson(`/api/v1/books/${encodeURIComponent(bookId)}/reviews`, query);
-    this.ensureCommentBizOk(payload);
+    this.ensureCommentBizOk(payload, `chapter book=${bookId} item=${itemId} para=${paraIndex}`);
     const page: FqBookCommentPage = fqParseChapterCommentPage(payload);
     hilog.info(0x0001, 'FqBackend',
       `chapterComments ver=${itemVersion} para=${paraIndex} code=${payload['code']} n=${page.comments.length} total=${page.totalCount}`);
@@ -1345,7 +1372,7 @@ export class FqBackend {
       + `&count=${count < 1 ? 20 : count}`;
     const payload: Record<string, Object> = await this.getJson(
       `/api/v1/comments/${encodeURIComponent(commentId)}/replies`, query);
-    this.ensureCommentBizOk(payload);
+    this.ensureCommentBizOk(payload, `replies cid=${commentId}`);
     const page: FqCommentReplyPage = fqParseCommentReplies(payload);
     hilog.info(0x0001, 'FqBackend',
       `commentReplies cid=${commentId} code=${payload['code']} n=${page.replies.length} total=${page.totalCount} more=${page.hasMore}`);
@@ -1365,7 +1392,7 @@ export class FqBackend {
     const payload: Record<string, Object> = await this.getJson(
       `/api/v1/series/${encodeURIComponent(seriesId)}/comments/${encodeURIComponent(commentId)}/replies`,
       query);
-    this.ensureCommentBizOk(payload);
+    this.ensureCommentBizOk(payload, `seriesReplies sid=${seriesId}`);
     const page: FqCommentReplyPage = fqParseCommentReplies(payload);
     hilog.info(0x0001, 'FqBackend',
       `seriesCommentReplies sid=${seriesId} cid=${commentId} code=${payload['code']} n=${page.replies.length} total=${page.totalCount} more=${page.hasMore}`);
