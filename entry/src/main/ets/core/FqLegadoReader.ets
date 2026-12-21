@@ -13,10 +13,13 @@ import { FqBackend } from './FqBackend';
 import { FqChapter } from '../model/FqModels';
 import { FqAudioSource } from '../model/FqAudioModels';
 import { FqLegadoChapter, FqLegadoToc, fqLegadoChaptersToReaderChapters,
-  fqLegadoParseAudioUrl, fqLegadoParseImages, fqLegadoParseVideoUrl } from '../model/FqLegadoModels';
+  fqLegadoParseAudioUrl, fqLegadoParseImageEntries,
+  fqLegadoParseVideoUrl, FqLegadoMediaEntry } from '../model/FqLegadoModels';
 import { fqNormalizeChapterText } from './FqParser';
 import { fqLegadoShelf } from './FqLegadoShelf';
 import { fqLegadoSources } from './FqLegadoSources';
+import { fqParseObject, fqStr } from './FqJson';
+import { FqLog } from './FqLogStore';
 
 export class FqLegadoReaderContext {
   private readonly sourceJson: string;
@@ -82,6 +85,9 @@ export class FqLegadoComicContext {
   private readonly bookJson: string;
   /** 章节地址 → 章节原始 JSON（图片请求上下文）。 */
   private readonly chapterJsons: Map<string, string> = new Map<string, string>();
+  /** 图片地址 → 书源随行请求头（legado `src="url,{headers}"`，防盗链必需）。 */
+  private readonly imageHeadersByUrl: Map<string, Record<string, string>> =
+    new Map<string, Record<string, string>>();
 
   constructor(sourceJson: string, bookJson: string) {
     this.sourceJson = sourceJson;
@@ -115,7 +121,7 @@ export class FqLegadoComicContext {
     return fqLegadoChaptersToReaderChapters(toc.chapters);
   }
 
-  /** 加载一话图片清单（相对地址按章节页补全）。 */
+  /** 加载一话图片清单（相对地址按章节页补全；保留书源随行请求头）。 */
   async loadImages(chapter: FqChapter): Promise<string[]> {
     const chapterJson: string | undefined = this.chapterJsons.get(chapter.itemId);
     if (chapterJson === undefined) {
@@ -123,8 +129,52 @@ export class FqLegadoComicContext {
     }
     const raw: string =
       await FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
-    return fqLegadoParseImages(raw, chapter.itemId);
+    const entries: FqLegadoMediaEntry[] = fqLegadoParseImageEntries(raw, chapter.itemId);
+    // 仅在解析不到图片时记录原始返回（正常加载不再刷日志）
+    if (entries.length === 0) {
+      FqLog.w('legado', `comic raw len=${raw.length} body=${raw.length > 400
+        ? raw.substring(0, 400) : raw}`);
+    }
+    this.imageHeadersByUrl.clear();
+    const urls: string[] = [];
+    for (const entry of entries) {
+      urls.push(entry.url);
+      if (Object.keys(entry.headers).length > 0) {
+        this.imageHeadersByUrl.set(entry.url, entry.headers);
+      }
+    }
+    return urls;
   }
+
+  /** 指定图片的请求头：书源随行头（含防盗链 Referer）优先，缺省 Referer=书源地址。 */
+  imageHeadersFor(url: string): Record<string, string> {
+    const headers: Record<string, string> = {};
+    const suited: Record<string, string> | undefined = this.imageHeadersByUrl.get(url);
+    if (suited !== undefined) {
+      for (const key of Object.keys(suited)) {
+        headers[key] = suited[key];
+      }
+    }
+    if (headers['Referer'] === undefined) {
+      const referer: string = FqLegadoComicContext.sourceReferer(this.sourceJson);
+      if (referer.length > 0) {
+        headers['Referer'] = referer;
+      }
+    }
+    if (headers['User-Agent'] === undefined) {
+      headers['User-Agent'] = FqLegadoComicContext.IMAGE_UA;
+    }
+    return headers;
+  }
+
+  /** 书源地址（Referer 兜底）。 */
+  private static sourceReferer(sourceJson: string): string {
+    const source: Record<string, Object> | null = fqParseObject(sourceJson);
+    return source !== null ? fqStr(source, 'bookSourceUrl').trim() : '';
+  }
+
+  private static readonly IMAGE_UA: string = 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 '
+    + '(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36';
 }
 
 /**

@@ -18,6 +18,7 @@ import { http } from '@kit.NetworkKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { batteryInfo, BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { FqLog } from '../../core/FqLogStore';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqLegadoComicContext } from '../../core/FqLegadoReader';
@@ -702,13 +703,18 @@ export struct ComicPage {
     }
   }
 
+  /** 图片请求头：书源漫画带随行头（防盗链 Referer 等）；普通漫画空头。 */
+  private pixelRequestHeaders(url: string): Record<string, string> {
+    return this.legadoCtx !== null ? this.legadoCtx.imageHeadersFor(url) : {};
+  }
+
   /** 预解码单图（缓存/在途去重；失败记录 + 日志 + 一次性 toast 诊断，可重试）。 */
   private ensurePixelMap(url: string): void {
     if (url.length === 0 || this.pixelCache.has(url) || this.pixelInflight.has(url)) {
       return;
     }
     this.pixelInflight.add(url);
-    ComicPage.fetchPixelMap(url).then((map: image.PixelMap) => {
+    ComicPage.fetchPixelMap(url, this.pixelRequestHeaders(url)).then((map: image.PixelMap) => {
       this.pixelInflight.delete(url);
       if (this.disposed) {
         this.releasePixelMapQuietly(map);
@@ -727,6 +733,18 @@ export struct ComicPage {
       this.pixelFailed.add(url);
       hilog.error(0x0000, FQ_COMIC_TAG, 'fetchPixelMap failed: %{public}s code=%{public}d message=%{public}s',
         url, error.code, error.message);
+      // 日志页留痕（hilog 在真机上不易取，排障时看应用内日志）
+      FqLog.w('comic', `图片加载失败 code=${error.code} ${error.message} url=${url.length > 180
+        ? url.substring(0, 180) : url}`);
+      // 本地缓存图片解码失败（历史缓存曾把非图片响应当图存盘）：删除该话缓存，
+      // 下次进入按在线重新拉取，避免一直读坏文件
+      if (url.startsWith('file://')) {
+        const current: FqChapter | undefined = this.chapters[this.chapterIndex];
+        if (current !== undefined) {
+          FqComicCacheStore.removeChapter(FqComicCacheStore.key(this.bookId, current.itemId));
+          FqLog.w('comic', `已清理坏图片缓存 chapter=${current.title}`);
+        }
+      }
       if (!this.decodeFailToastShown) {
         this.decodeFailToastShown = true;
         promptAction.showToast({ message: '图片预载失败，已回退在线加载', duration: 2000 });
@@ -747,7 +765,8 @@ export struct ComicPage {
 
   /** 下载并解码网络图片（http → ArrayBuffer → ImageSource → PixelMap）；
    *  本地离线图片（file://）直接读盘解码，不走网络。 */
-  private static async fetchPixelMap(url: string): Promise<image.PixelMap> {
+  private static async fetchPixelMap(url: string,
+    headers: Record<string, string> = {}): Promise<image.PixelMap> {
     if (url.startsWith('file://')) {
       return ComicPage.fetchLocalPixelMap(url.substring('file://'.length));
     }
@@ -759,6 +778,7 @@ export struct ComicPage {
         usingCache: true,
         connectTimeout: 15000,
         readTimeout: 30000,
+        header: headers,
       });
       if (response.responseCode < 200 || response.responseCode >= 300) {
         throw new Error(`HTTP ${response.responseCode}`);
@@ -1894,8 +1914,14 @@ export struct ComicPage {
       if (images.length > 0) {
         this.chapterImageCache.set(index, images);
         // 看过的这一话后台落盘，接入漫画缓存管理（失败静默，不阻断在线看图）
+        const headerMap: Map<string, Record<string, string>> = new Map<string, Record<string, string>>();
+        if (this.legadoCtx !== null) {
+          for (const imageUrl of images) {
+            headerMap.set(imageUrl, this.legadoCtx.imageHeadersFor(imageUrl));
+          }
+        }
         FqLegadoMediaCache.cacheComicChapter(this.bookId, chapter.itemId, chapter.title,
-          this.bookTitle, index + 1, images);
+          this.bookTitle, index + 1, images, headerMap);
       }
       return images;
     }

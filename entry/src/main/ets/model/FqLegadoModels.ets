@@ -328,6 +328,62 @@ export function fqLegadoAbsoluteUrl(rawUrl: string, baseUrl: string): string {
   return fqLegadoAbsoluteMediaUrl(rawUrl, baseUrl);
 }
 
+/** 漫画图片条目：图片地址 + 书源随行请求头（legado `src="url,{json}"` 写法，
+ *  json 里 `headers` 为图片请求头，典型防盗链站点要求 Referer=章节接口地址）。 */
+export class FqLegadoMediaEntry {
+  readonly url: string;
+  readonly headers: Record<string, string>;
+
+  constructor(url: string, headers: Record<string, string>) {
+    this.url = url;
+    this.headers = headers;
+  }
+}
+
+/** 解析 `url,{"headers":{...}}`：返回去头地址与请求头（无头返回空表）。 */
+function fqLegadoSplitMediaHeaders(candidate: string): FqLegadoMediaEntry {
+  const marker: number = candidate.indexOf(',{');
+  if (marker <= 0) {
+    return new FqLegadoMediaEntry(candidate, {});
+  }
+  const url: string = candidate.substring(0, marker).trim();
+  const jsonText: string = candidate.substring(marker + 1).trim();
+  const headers: Record<string, string> = {};
+  const parsed: Record<string, Object> | null = fqParseObject(jsonText);
+  if (parsed !== null) {
+    const headerRec: Record<string, Object> | null = fqAsRecord(parsed['headers']);
+    if (headerRec !== null) {
+      for (const key of Object.keys(headerRec)) {
+        const value: Object = headerRec[key];
+        if (typeof value === 'string') {
+          headers[key] = value;
+        }
+      }
+    }
+  }
+  return new FqLegadoMediaEntry(url, headers);
+}
+
+/** 漫画正文（ruleContent）→ 图片条目（地址 + 随行请求头），相对地址按章节页补全。 */
+export function fqLegadoParseImageEntries(raw: string, baseUrl: string): FqLegadoMediaEntry[] {
+  const entries: FqLegadoMediaEntry[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (const candidate of fqLegadoMediaCandidates(raw)) {
+    const split: FqLegadoMediaEntry = fqLegadoSplitMediaHeaders(candidate);
+    const cleaned: string = fqLegadoMediaUrlClean(split.url);
+    if (cleaned.length === 0 || cleaned.includes('<') || cleaned.includes(' ')) {
+      continue;
+    }
+    const absolute: string = fqLegadoAbsoluteMediaUrl(cleaned, baseUrl);
+    if (absolute.length === 0 || seen.has(absolute)) {
+      continue;
+    }
+    seen.add(absolute);
+    entries.push(new FqLegadoMediaEntry(absolute, split.headers));
+  }
+  return entries;
+}
+
 /** 漫画正文（ruleContent）→ 图片地址清单：支持 JSON 数组/对象、HTML img、换行分隔 URL，
  *  相对地址按章节页补全。 */
 export function fqLegadoParseImages(raw: string, baseUrl: string): string[] {

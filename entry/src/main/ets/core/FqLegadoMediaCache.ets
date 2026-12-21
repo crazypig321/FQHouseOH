@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 书源媒体自动缓存（看过的内容落盘，接入「缓存管理」）：
  * - 漫画：书源漫画看过的话，图片清单 + 逐图下载落盘 offline_comic，入库 FqComicCacheStore
  *   （漫画缓存管理页可见/可删）；
@@ -49,7 +49,8 @@ export class FqLegadoMediaCache {
    * 已整话缓存/在途时跳过；失败静默（下次进入重试）。
    */
   public static cacheComicChapter(bookId: string, itemId: string, title: string,
-    bookTitle: string, index: number, urls: string[]): void {
+    bookTitle: string, index: number, urls: string[],
+    headersByUrl: Map<string, Record<string, string>> = new Map<string, Record<string, string>>()): void {
     if (urls.length === 0) {
       return;
     }
@@ -58,7 +59,7 @@ export class FqLegadoMediaCache {
       return;
     }
     FqLegadoMediaCache.comicInflight.add(key);
-    FqLegadoMediaCache.runComicCache(key, bookId, itemId, title, bookTitle, index, urls)
+    FqLegadoMediaCache.runComicCache(key, bookId, itemId, title, bookTitle, index, urls, headersByUrl)
       .catch((error: Object): void => {
         hilog.warn(0x0001, TAG, 'comic cache failed: %{public}s', `${error}`);
       })
@@ -91,7 +92,8 @@ export class FqLegadoMediaCache {
   }
 
   private static async runComicCache(key: string, bookId: string, itemId: string,
-    title: string, bookTitle: string, index: number, urls: string[]): Promise<void> {
+    title: string, bookTitle: string, index: number, urls: string[],
+    headersByUrl: Map<string, Record<string, string>>): Promise<void> {
     // 列表缓存先落盘（秒开层 / 缓存管理展示用）
     FqComicCacheStore.saveImageList(bookId, itemId, urls);
     const dir: string = FqComicCacheStore.chapterDir(key);
@@ -112,7 +114,8 @@ export class FqLegadoMediaCache {
       } catch (error) {
         // 不存在则下载
       }
-      const imageBytes: number = await FqLegadoMediaCache.downloadToFile(urls[i], target);
+      const imageBytes: number = await FqLegadoMediaCache.downloadToFile(urls[i], target,
+        headersByUrl.get(urls[i]) ?? {}, true);
       if (imageBytes < 0) {
         // 单图失败：保留已落盘图，下次进入断点续传
         throw new Error(`图片下载失败（${i + 1}/${urls.length}）`);
@@ -150,8 +153,55 @@ export class FqLegadoMediaCache {
       FQ_LEGADO_AUDIO_TONE, title, bookTitle, cover, index, bytes, Date.now()));
   }
 
+  /** 下载请求头：默认浏览器 UA，调用方（书源漫画防盗链）可覆盖同名字段。 */
+  private static mergeDownloadHeaders(headers: Record<string, string>): Record<string, string> {
+    const merged: Record<string, string> = {
+      'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36',
+    };
+    for (const key of Object.keys(headers)) {
+      merged[key] = headers[key];
+    }
+    return merged;
+  }
+
+  /** 图片字节魔数校验（JPEG/PNG/GIF/WebP/BMP/AVIF）：漫画站异常响应（403 页/JSON/
+   *  空提示）绝不能当图片落盘，否则缓存管理里是坏图且阅读时解码失败。 */
+  private static isImageBytes(data: ArrayBuffer): boolean {
+    if (data.byteLength < 12) {
+      return false;
+    }
+    const head: Uint8Array = new Uint8Array(data.slice(0, 12));
+    // JPEG FF D8 FF
+    if (head[0] === 0xFF && head[1] === 0xD8 && head[2] === 0xFF) {
+      return true;
+    }
+    // PNG 89 50 4E 47
+    if (head[0] === 0x89 && head[1] === 0x50 && head[2] === 0x4E && head[3] === 0x47) {
+      return true;
+    }
+    // GIF "GIF8"
+    if (head[0] === 0x47 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x38) {
+      return true;
+    }
+    // BMP "BM"
+    if (head[0] === 0x42 && head[1] === 0x4D) {
+      return true;
+    }
+    // WebP: "RIFF"...."WEBP"
+    if (head[0] === 0x52 && head[1] === 0x49 && head[2] === 0x46 && head[3] === 0x46
+      && head[8] === 0x57 && head[9] === 0x45 && head[10] === 0x42 && head[11] === 0x50) {
+      return true;
+    }
+    // AVIF/HEIF: ...."ftyp"
+    if (head[4] === 0x66 && head[5] === 0x74 && head[6] === 0x79 && head[7] === 0x70) {
+      return true;
+    }
+    return false;
+  }
+
   /** 下载到文件（返回字节数，-1 失败）。 */
-  private static async downloadToFile(url: string, target: string): Promise<number> {
+  private static async downloadToFile(url: string, target: string,
+    headers: Record<string, string> = {}, expectImage: boolean = false): Promise<number> {
     const client: http.HttpRequest = http.createHttp();
     try {
       const response: http.HttpResponse = await client.request(url, {
@@ -160,7 +210,7 @@ export class FqLegadoMediaCache {
         usingCache: true,
         connectTimeout: 15000,
         readTimeout: 120000,
-        header: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36' },
+        header: FqLegadoMediaCache.mergeDownloadHeaders(headers),
       });
       if (response.responseCode < 200 || response.responseCode >= 300) {
         hilog.warn(0x0001, TAG, 'http %{public}d: %{public}s', response.responseCode, url);
@@ -168,6 +218,10 @@ export class FqLegadoMediaCache {
       }
       const result: string | Object | ArrayBuffer = response.result;
       if (!(result instanceof ArrayBuffer) || result.byteLength === 0) {
+        return -1;
+      }
+      if (expectImage && !FqLegadoMediaCache.isImageBytes(result)) {
+        hilog.warn(0x0001, TAG, 'not an image (skip cache): %{public}s', url);
         return -1;
       }
       const file: fs.File = fs.openSync(target,
