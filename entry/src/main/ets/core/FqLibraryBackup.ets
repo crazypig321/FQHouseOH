@@ -603,6 +603,8 @@ export class FqBackupAppSettings {
   readonly readerVolumeKeyPaging: boolean;
   /** 屏幕区域点击翻页模式（0 右翻页 / 1 左翻页 / 2 智感握姿；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerTapPagingMode: number;
+  /** 漫画阅读页屏幕方向（0 跟随系统 / 1 竖屏 / 2 横屏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
+  readonly readerComicScreenOrientation: number;
   /** 自定义阅读主题参数（旧备份缺省为空列表）。 */
   readonly readerCustomThemes: FqBackupCustomTheme[];
   /** 当前选中的自定义主题 id（旧备份缺省为空串）。 */
@@ -664,7 +666,8 @@ export class FqBackupAppSettings {
     directReadMode: number = -1,
     readerTapPagingMode: number = -1,
     addShelfPickGroup: boolean | null = null,
-    legadoExploreTabEnabled: boolean | null = null) {
+    legadoExploreTabEnabled: boolean | null = null,
+    readerComicScreenOrientation: number = -1) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -697,6 +700,7 @@ export class FqBackupAppSettings {
     this.readerTapPagingMode = readerTapPagingMode;
     this.addShelfPickGroup = addShelfPickGroup;
     this.legadoExploreTabEnabled = legadoExploreTabEnabled;
+    this.readerComicScreenOrientation = readerComicScreenOrientation;
     this.playback = playback;
   }
 }
@@ -1004,7 +1008,8 @@ export class FqLibraryBackup {
       FqAppSettingsStore.getDirectReadMode(),
       readerSettings.tapPagingMode,
       FqAppSettingsStore.isAddShelfPickGroupEnabled(),
-      FqAppSettingsStore.getLegadoExploreTabEnabled());
+      FqAppSettingsStore.getLegadoExploreTabEnabled(),
+      readerSettings.comicScreenOrientation);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1333,6 +1338,10 @@ export class FqLibraryBackup {
       // 屏幕区域点击翻页模式（旧备份无此字段跳过）
       if (data.settings.readerTapPagingMode >= 0) {
         settings['readerTapPagingMode'] = data.settings.readerTapPagingMode;
+      }
+      // 漫画屏幕方向（旧备份无此字段跳过）
+      if (data.settings.readerComicScreenOrientation >= 0) {
+        settings['readerComicScreenOrientation'] = data.settings.readerComicScreenOrientation;
       }
       // 加入书架时可选分组（旧备份无此字段跳过）
       if (data.settings.addShelfPickGroup !== null) {
@@ -1957,6 +1966,10 @@ export class FqLibraryBackup {
       // 屏幕区域点击翻页模式（旧备份无此字段：-1，恢复时跳过不重置本机；范围与 store 钳制一致 0-2）
       const readerTapPagingMode: number = settingsRec['readerTapPagingMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerTapPagingMode', 0, 2);
+      // 漫画屏幕方向（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-2）
+      const readerComicScreenOrientation: number =
+        settingsRec['readerComicScreenOrientation'] === undefined ? -1
+          : fqBackupCheckRange(settingsRec, 'readerComicScreenOrientation', 0, 2);
       // 加入书架时可选分组（旧备份无此字段：null，恢复时跳过不重置本机已有设置）
       const addShelfPickGroup: boolean | null = settingsRec['addShelfPickGroup'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'addShelfPickGroup');
@@ -2110,7 +2123,8 @@ export class FqLibraryBackup {
         directReadMode,
         readerTapPagingMode,
         addShelfPickGroup,
-        legadoExploreTabEnabled);
+        legadoExploreTabEnabled,
+        readerComicScreenOrientation);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2500,6 +2514,10 @@ export class FqLibraryBackup {
       // 屏幕区域点击翻页模式（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.readerTapPagingMode >= 0) {
         FqReaderStore.saveTapPagingMode(settings.readerTapPagingMode);
+      }
+      // 漫画屏幕方向（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerComicScreenOrientation >= 0) {
+        FqReaderStore.saveComicScreenOrientation(settings.readerComicScreenOrientation);
       }
       // 加入书架时可选分组（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.addShelfPickGroup !== null) {

@@ -538,6 +538,7 @@ struct Index {
         comicFlipIndex: fqComicSettingsBus.comicFlipIndex,
         volumeKeyPaging: appState.volumeKeyPaging,
         tapPagingMode: appState.tapPagingMode,
+        screenOrientation: fqComicSettingsBus.screenOrientation,
         flipChange: (index: number): void => {
           const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
           if (handler !== null) {
@@ -549,6 +550,14 @@ struct Index {
         },
         tapPagingModeChange: (mode: number): void => {
           FqReaderStore.saveTapPagingMode(mode);
+        },
+        screenOrientationChange: (mode: number): void => {
+          const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeScreenOrientation(mode);
+          } else {
+            FqReaderStore.saveComicScreenOrientation(mode);
+          }
         },
       })
     } else if (key === '自定义颜色') {

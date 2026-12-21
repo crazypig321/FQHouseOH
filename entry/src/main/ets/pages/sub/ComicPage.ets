@@ -128,6 +128,8 @@ export class FqComicImageSource implements IDataSource {
 @ComponentV2
 export struct ComicPage {
   @Local loadingState: boolean = true;
+  /** 邻页图片预载中（翻页门禁拒绝时亮起「加载中」提示，避免用户以为卡死）。 */
+  @Local flipWaiting: boolean = false;
   @Local errorMsg: string = '';
   @Local menuVisible: boolean = false;
   @Local sheetVisible: boolean = false;
@@ -268,6 +270,8 @@ export struct ComicPage {
     FqReaderStore.init(getContext(this));
     FqReadStatsStore.init(getContext(this));
     this.comicFlipIndex = FqReaderStore.getSettings().comicFlipIndex;
+    // 屏幕方向设置（0 跟随系统 / 1 竖屏 / 2 横屏）：进页应用，离页还原
+    this.applyScreenOrientation(FqReaderStore.getSettings().comicScreenOrientation);
     this.updateZones();
     this.refreshFooterStatus();
     this.clockTimer = setInterval((): void => {
@@ -284,6 +288,8 @@ export struct ComicPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    // 离页还原系统方向（避免竖屏/横屏设置泄漏到其他页面）
+    this.restoreScreenOrientation();
     this.releasePixelCache();
     this.cancelSystemBarHide();
     // 记录退出时刻（≈pop 转场起点，backpress 未走到的退出路径在此兜底记录）
@@ -540,6 +546,26 @@ export struct ComicPage {
             FqBookmarkRibbon({ color: appState.accentColor })
           }
 
+          // 邻页预载中提示（翻页门禁拒绝时显示；就绪自动消失，不拦截触摸）
+          if (this.flipWaiting && this.comicFlipIndex !== 2 && !this.loadingState
+            && this.errorMsg.length === 0) {
+            Row({ space: 8 }) {
+              LoadingProgress()
+                .width(18)
+                .height(18)
+                .color(Color.White)
+              Text('加载中…')
+                .fontSize(12)
+                .fontColor(Color.White)
+            }
+            .padding({ left: 14, right: 14, top: 7, bottom: 7 })
+            .backgroundColor('#66000000')
+            .borderRadius(18)
+            .layoutGravity(LocalizedAlignment.BOTTOM)
+            .margin({ bottom: 96 })
+            .hitTestBehavior(HitTestMode.None)
+          }
+
           // 漫评半模态宿主（0 尺寸稳定节点）
           Column()
             .width(0)
@@ -725,12 +751,16 @@ export struct ComicPage {
       this.pixelOrder.push(url);
       this.trimPixelCache();
       this.refreshSlotSources();
+      // 邻页预载完成：收起「加载中」提示（用户可直接再翻）
+      this.flipWaiting = false;
     }).catch((error: BusinessError) => {
       this.pixelInflight.delete(url);
       if (this.disposed) {
         return;
       }
       this.pixelFailed.add(url);
+      // 预载失败也收起提示（翻页已放行走 URL 兜底，不再假装加载中）
+      this.flipWaiting = false;
       hilog.error(0x0000, FQ_COMIC_TAG, 'fetchPixelMap failed: %{public}s code=%{public}d message=%{public}s',
         url, error.code, error.message);
       // 日志页留痕（hilog 在真机上不易取，排障时看应用内日志）
@@ -759,6 +789,8 @@ export struct ComicPage {
     if (url.length === 0 || this.pixelCache.has(url) || this.pixelFailed.has(url)) {
       return true;
     }
+    // 目标页未解码：亮「加载中」提示并触发预解码，就绪后用户再翻
+    this.flipWaiting = true;
     this.ensurePixelMap(url);
     return false;
   }
@@ -977,6 +1009,7 @@ export struct ComicPage {
 
   /** 翻页完成：章内翻图或跨章切换（邻章已预载时无缝，未就绪回退整章加载）。 */
   private onFlipTurn(isNext: boolean): void {
+    this.flipWaiting = false;
     if (isNext) {
       if (this.pageIndex + 1 < this.curImages.length) {
         this.pageIndex += 1;
@@ -1749,14 +1782,61 @@ export struct ComicPage {
   // 设置（fqComicSettingsBus 桥接「漫画设置」弹窗）
   // ---------------------------------------------------------------------------
 
-  /** 弹窗宿主在 Index：镜像翻页方式并注册变更处理器（弹窗内容实时刷新）。 */
+  /** 弹窗宿主在 Index：镜像翻页方式/屏幕方向并注册变更处理器（弹窗内容实时刷新）。 */
   private attachSettingsBus(): void {
     fqComicSettingsBus.comicFlipIndex = this.comicFlipIndex;
+    fqComicSettingsBus.screenOrientation = FqReaderStore.getSettings().comicScreenOrientation;
     fqComicSettingsBus.handler = {
       changeFlip: (index: number): void => {
         this.changeFlip(index);
       },
+      changeScreenOrientation: (mode: number): void => {
+        this.changeScreenOrientation(mode);
+      },
     };
+  }
+
+  /**
+   * 应用漫画屏幕方向：0 跟随系统（四向可转，受系统旋转锁定约束）/
+   * 1 竖屏 / 2 横屏；设置即时生效。
+   */
+  private applyScreenOrientation(mode: number): void {
+    const clamped: number = Math.min(2, Math.max(0, Math.trunc(mode)));
+    const target: window.Orientation = clamped === 1 ? window.Orientation.PORTRAIT
+      : clamped === 2 ? window.Orientation.LANDSCAPE
+        : window.Orientation.AUTO_ROTATION_RESTRICTED;
+    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      if (this.disposed) {
+        return;
+      }
+      win.setPreferredOrientation(target).catch((_error: BusinessError): void => {
+        // 方向切换失败不打断阅读
+      });
+    }).catch((_error: BusinessError): void => {
+      // 取窗口失败忽略
+    });
+  }
+
+  /** 离页还原系统默认方向（UNSPECIFIED，与播放页退出同款）。 */
+  private restoreScreenOrientation(): void {
+    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      win.setPreferredOrientation(window.Orientation.UNSPECIFIED).catch(
+        (_error: BusinessError): void => {
+          // 忽略
+        });
+    }).catch((_error: BusinessError): void => {
+      // 忽略
+    });
+  }
+
+  /** 设置弹窗切换屏幕方向：持久化 + 立即应用 + 回写总线。 */
+  private changeScreenOrientation(mode: number): void {
+    if (FqReaderStore.getSettings().comicScreenOrientation === mode) {
+      return;
+    }
+    FqReaderStore.saveComicScreenOrientation(mode);
+    this.applyScreenOrientation(mode);
+    fqComicSettingsBus.screenOrientation = Math.min(2, Math.max(0, Math.trunc(mode)));
   }
 
   /** 切换翻页方式：0/1 仅换渲染模式，进出上下滚动模式时迁移阅读位置。 */

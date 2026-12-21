@@ -7,6 +7,8 @@
 export class FqComicSettingsBus {
   /** 漫画翻页方式：0 仿真 / 1 覆盖 / 2 上下滚动。 */
   @Trace comicFlipIndex: number = 0;
+  /** 漫画屏幕方向：0 跟随系统 / 1 竖屏 / 2 横屏。 */
+  @Trace screenOrientation: number = 0;
   /** 漫画页注册的变更处理器（aboutToAppear 注册、aboutToDisappear 注销）。 */
   public handler: FqComicSettingsHandler | null = null;
 }
@@ -14,6 +16,8 @@ export class FqComicSettingsBus {
 /** 漫画设置变更处理器（漫画页实现：切换翻页模式并持久化，随后回写总线）。 */
 export interface FqComicSettingsHandler {
   changeFlip: (index: number) => void;
+  /** 切换屏幕方向：应用系统方向并持久化，随后回写总线。 */
+  changeScreenOrientation: (mode: number) => void;
 }
 
 export const fqComicSettingsBus: FqComicSettingsBus = new FqComicSettingsBus();

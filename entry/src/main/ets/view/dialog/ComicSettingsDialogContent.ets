@@ -16,6 +16,12 @@ export const FQ_COMIC_FLIP_LABELS: string[] = ['仿真', '覆盖', '上下'];
 /** 「屏幕区域点击翻页功能」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
 const FQ_COMIC_TAP_PAGING_ANCHOR_ID: string = 'fq_comic_tap_paging_anchor';
 
+/** 漫画屏幕方向菜单锚点 id。 */
+const FQ_COMIC_ORIENTATION_ANCHOR_ID: string = 'fq_comic_orientation_anchor';
+
+/** 漫画屏幕方向标签（下标与 comicScreenOrientation 对应）。 */
+export const FQ_COMIC_ORIENTATION_LABELS: string[] = ['跟随系统', '竖屏', '横屏'];
+
 @ComponentV2
 export struct ComicSettingsDialogContent {
   @Param comicFlipIndex: number = 0;
@@ -23,9 +29,41 @@ export struct ComicSettingsDialogContent {
   @Param volumeKeyPaging: boolean = false;
   /** 屏幕区域点击翻页模式（与小说阅读共用；0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
   @Param tapPagingMode: number = 0;
+  /** 漫画屏幕方向（0 跟随系统 / 1 竖屏 / 2 横屏）。 */
+  @Param screenOrientation: number = 0;
   @Event flipChange: (index: number) => void = (_index: number): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
   @Event tapPagingModeChange: (mode: number) => void = (_mode: number): void => {};
+  @Event screenOrientationChange: (mode: number) => void = (_mode: number): void => {};
+
+  /** 「屏幕方向」行说明文案（按当前档位）。 */
+  private orientationDesc(): string {
+    if (this.screenOrientation === 1) {
+      return '固定竖屏显示';
+    }
+    if (this.screenOrientation === 2) {
+      return '固定横屏显示';
+    }
+    return '四向自动旋转，跟随系统旋转锁定';
+  }
+
+  /** 打开「屏幕方向」菜单：跟随系统 / 竖屏 / 横屏；选中项带尾勾。 */
+  private openOrientationMenu(): void {
+    const items: FqMenuItem[] = [];
+    for (let mode: number = 0; mode < FQ_COMIC_ORIENTATION_LABELS.length; mode++) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = FQ_COMIC_ORIENTATION_LABELS[mode];
+      if (this.screenOrientation === mode) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      const picked: number = mode;
+      item.onAction = (): void => {
+        this.screenOrientationChange(picked);
+      };
+      items.push(item);
+    }
+    FqMenu.open(this.getUIContext(), FQ_COMIC_ORIENTATION_ANCHOR_ID, items);
+  }
 
   /** 「屏幕区域点击翻页功能」行说明文案（按当前模式）。 */
   private tapPagingDesc(): string {
@@ -130,6 +168,39 @@ export struct ComicSettingsDialogContent {
         .id(FQ_COMIC_TAP_PAGING_ANCHOR_ID)
         .onClick((): void => {
           this.openTapPagingMenu();
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 12 }) {
+        Text('屏幕方向')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+          .width(36)
+        Text(this.orientationDesc())
+          .fontSize(12)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 2 }) {
+          Text(FQ_COMIC_ORIENTATION_LABELS[this.screenOrientation])
+            .fontSize(12)
+            .fontColor('#FFFFFF')
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(12)
+            .fontColor(['#FFFFFF'])
+        }
+        .backgroundColor(appState.accentColor)
+        .borderRadius(13)
+        .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+        .constraintSize({ maxWidth: 150 })
+        .id(FQ_COMIC_ORIENTATION_ANCHOR_ID)
+        .onClick((): void => {
+          this.openOrientationMenu();
         })
       }
       .width('100%')
