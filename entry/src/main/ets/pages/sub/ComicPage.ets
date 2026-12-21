@@ -766,9 +766,9 @@ export struct ComicPage {
       // 日志页留痕（hilog 在真机上不易取，排障时看应用内日志）
       FqLog.w('comic', `图片加载失败 code=${error.code} ${error.message} url=${url.length > 180
         ? url.substring(0, 180) : url}`);
-      // 本地缓存图片解码失败（历史缓存曾把非图片响应当图存盘）：删除该话缓存，
-      // 下次进入按在线重新拉取，避免一直读坏文件
-      if (url.startsWith('file://')) {
+      // 书源漫画本地缓存解码失败（历史缓存曾把非图片响应当图存盘）：删除该话缓存，
+      // 下次进入按在线重新拉取，避免一直读坏文件（番茄源缓存不动，行为保持原样）
+      if (url.startsWith('file://') && this.legadoCtx !== null) {
         const current: FqChapter | undefined = this.chapters[this.chapterIndex];
         if (current !== undefined) {
           FqComicCacheStore.removeChapter(FqComicCacheStore.key(this.bookId, current.itemId));
