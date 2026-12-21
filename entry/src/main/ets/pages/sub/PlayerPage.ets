@@ -4629,6 +4629,10 @@ export struct PlayerPage {
 
   /** 加载关联原著（/api/v1/series/{id} 的 video_relate_book；失败静默，不显示横幅）。 */
   private async loadOriginalBook(): Promise<void> {
+    // 书源视频无番茄/红果剧集关系数据，不发原著关联请求
+    if (this.legadoCtx !== null) {
+      return;
+    }
     const seriesId: string = PlayerNavParams.contentId;
     if (seriesId.length === 0) {
       return;
@@ -4676,9 +4680,10 @@ export struct PlayerPage {
       this.hongguoRawChapters = new Map();
       this.hongguoStreamFailCount = 0;
       // 红果可用性探测（「仅番茄源播放」开启时跳过；失败/熔断/剧不在红果
-      // → 纯番茄会话）。只探可用性，章节不直接采用
+      // → 纯番茄会话）。书源视频不走红果链路（contentId 非番茄/红果 id，
+      // 探测必报「缺少有效的drama_id参数」）2026-12-21 修复
       let hongguoChapters: FqHongguoChapters | null = null;
-      if (!FqAppSettingsStore.getVideoFanqieOnly()) {
+      if (this.legadoCtx === null && !FqAppSettingsStore.getVideoFanqieOnly()) {
         try {
           hongguoChapters = await FqBackend.get().hongguoDramaChapters(
             PlayerNavParams.contentId, this.title);
@@ -5769,6 +5774,10 @@ export struct PlayerPage {
   /** 尝试映射红果弹幕源（仅番茄会话；hg源会话直连红果弹幕，见 fetchDanmaku）。
    * 一次进页只发一次；异步发起，不阻塞起播；失败静默保持番茄源。 */
   private async tryLoadHongguoMap(): Promise<void> {
+    // 书源视频没有红果/番茄弹幕源，不做标题映射（避免无效请求与错误日志）
+    if (this.legadoCtx !== null) {
+      return;
+    }
     if (this.hongguoMapRequested) {
       return;
     }
@@ -5801,6 +5810,10 @@ export struct PlayerPage {
    * 不经 map 标题搜索——搜索偶发空/失败会让整集没弹幕）；番茄会话经 map
    * 映射走红果；失败/未映射回退番茄源；按 id 去重合并、offsetMs 升序。 */
   private async fetchDanmaku(startMs: number): Promise<void> {
+    // 书源视频无弹幕源（红果/番茄端点都不认 legado:{hash}），直接跳过不发请求
+    if (this.legadoCtx !== null) {
+      return;
+    }
     const episode: FqChapter | undefined = this.episodes[this.index];
     if (episode === undefined || episode.itemId.length === 0) {
       return;
