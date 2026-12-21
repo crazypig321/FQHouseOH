@@ -104,24 +104,43 @@ export class FqLegadoMediaCache {
     }
     let done: number = 0;
     let bytes: number = 0;
-    for (let i: number = 0; i < urls.length; i++) {
-      const target: string = FqComicCacheStore.imagePath(key, i);
-      try {
-        if (fs.accessSync(target)) {
+    // 4 路并发下载（顺序下载整话常在分钟级，重进时缓存还没写完 → 感知为「没缓存」）
+    const concurrency: number = 4;
+    for (let start: number = 0; start < urls.length; start += concurrency) {
+      const end: number = Math.min(start + concurrency, urls.length);
+      const batch: Promise<number>[] = [];
+      for (let i: number = start; i < end; i++) {
+        const target: string = FqComicCacheStore.imagePath(key, i);
+        let exists: boolean = false;
+        try {
+          exists = fs.accessSync(target);
+        } catch (error) {
+          exists = false;
+        }
+        if (exists) {
           done++;
           continue;
         }
+        batch.push(FqLegadoMediaCache.downloadToFile(urls[i], target,
+          headersByUrl.get(urls[i]) ?? {}, true));
+      }
+      if (batch.length === 0) {
+        continue;
+      }
+      let results: number[] = [];
+      try {
+        results = await Promise.all(batch);
       } catch (error) {
-        // 不存在则下载
+        throw new Error(`图片下载失败（${done + 1}/${urls.length}）`);
       }
-      const imageBytes: number = await FqLegadoMediaCache.downloadToFile(urls[i], target,
-        headersByUrl.get(urls[i]) ?? {}, true);
-      if (imageBytes < 0) {
-        // 单图失败：保留已落盘图，下次进入断点续传
-        throw new Error(`图片下载失败（${i + 1}/${urls.length}）`);
+      for (const imageBytes of results) {
+        if (imageBytes < 0) {
+          // 单图失败：保留已落盘图，下次进入断点续传
+          throw new Error(`图片下载失败（${done + 1}/${urls.length}）`);
+        }
+        bytes += imageBytes;
+        done++;
       }
-      bytes += imageBytes;
-      done++;
     }
     if (done === urls.length) {
       FqComicCacheStore.addChapter(new FqCachedComicChapter(key, bookId, itemId, title,

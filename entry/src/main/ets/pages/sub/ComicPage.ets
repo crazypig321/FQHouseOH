@@ -1988,13 +1988,37 @@ export struct ComicPage {
     if (chapter === undefined) {
       return [];
     }
-    // 书源漫画：离线整话优先（看过的已后台落盘）→ 书源正文端点取图并后台缓存该话
+    // 书源漫画：离线整话优先（看过的已后台落盘）→ 半缓存混排（已落盘图走本地）
+    // → 书源正文端点取图并后台缓存该话
     if (this.legadoCtx !== null) {
       const local: string[] | null =
         FqComicCacheStore.cachedChapterImages(this.bookId, chapter.itemId);
       if (local !== null) {
         this.chapterImageCache.set(index, local);
         return local;
+      }
+      // 半缓存：后台缓存还没下完（或历史坏文件被清理）时，已落盘图直接读本地，
+      // 缺的走在线地址（来自列表缓存，免再请求正文），并续跑后台缓存
+      const listCache: string[] | null =
+        FqComicCacheStore.cachedImageList(this.bookId, chapter.itemId);
+      const fileMap: Map<number, string> =
+        FqComicCacheStore.cachedChapterFileMap(this.bookId, chapter.itemId);
+      if (listCache !== null && fileMap.size > 0) {
+        FqLog.w('comic', `书源漫画半缓存命中 ${fileMap.size}/${listCache.length} 张，缺图走在线`);
+        const merged: string[] = [];
+        for (let i: number = 0; i < listCache.length; i++) {
+          const file: string | undefined = fileMap.get(i);
+          merged.push(file !== undefined ? file : listCache[i]);
+        }
+        this.chapterImageCache.set(index, merged);
+        const resumeHeaders: Map<string, Record<string, string>> =
+          new Map<string, Record<string, string>>();
+        for (const imageUrl of listCache) {
+          resumeHeaders.set(imageUrl, this.legadoCtx.imageHeadersFor(imageUrl));
+        }
+        FqLegadoMediaCache.cacheComicChapter(this.bookId, chapter.itemId, chapter.title,
+          this.bookTitle, index + 1, listCache, resumeHeaders);
+        return merged;
       }
       const images: string[] = await this.legadoCtx.loadImages(chapter);
       if (images.length > 0) {

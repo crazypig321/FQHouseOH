@@ -263,6 +263,30 @@ export class FqComicCacheStore {
     return images;
   }
 
+  /** 部分命中：已落盘图片的下标 → file:// 路径（下载未完成/无记录返回空 Map）。
+   *  供宿主章节「已缓存图走本地、缺图走在线」混排，避免半缓存时整话重下。 */
+  public static cachedChapterFileMap(bookId: string, itemId: string): Map<number, string> {
+    const map: Map<number, string> = new Map<number, string>();
+    const key: string = FqComicCacheStore.key(bookId, itemId);
+    if (key.length === 0) {
+      return map;
+    }
+    const chapter: FqCachedComicChapter | undefined = FqComicCacheStore.chapters.get(key);
+    if (chapter === undefined) {
+      return map;
+    }
+    for (let i: number = 0; i < chapter.imageCount; i++) {
+      try {
+        if (fs.accessSync(FqComicCacheStore.imagePath(key, i))) {
+          map.set(i, `file://${FqComicCacheStore.imagePath(key, i)}`);
+        }
+      } catch (error) {
+        // 该图未落盘
+      }
+    }
+    return map;
+  }
+
   /** 某书已离线话 itemId 集合（缓存 sheet downloadedIds）。 */
   public static cachedItemIds(bookId: string): Set<string> {
     const ids: Set<string> = new Set<string>();
