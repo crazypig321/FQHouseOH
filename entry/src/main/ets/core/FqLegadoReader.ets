@@ -285,8 +285,16 @@ export class FqLegadoVideoContext {
     }
     const raw: string =
       await FqBackend.get().legadoContent(this.sourceJson, this.bookJson, chapterJson);
+    const trimmed: string = raw.trim();
+    // 书源规则自身报错（「⚠ 未找到播放数据 / 播放器无响应 …」）：直接透出原因，
+    // 不能当视频地址去开播放器（否则表现为一直缓冲不出来，2026-12-21）
+    if (trimmed.startsWith('⚠')) {
+      FqLog.w('legado', `video rule warning: ${trimmed.substring(0, 240)}`);
+      throw new Error(trimmed.length > 160 ? trimmed.substring(0, 160) : trimmed);
+    }
     const url: string = fqLegadoParseVideoUrl(raw, chapter.itemId);
     if (url.length === 0) {
+      FqLog.w('legado', `video url empty raw=${trimmed.substring(0, 240)}`);
       throw new Error('未解析到视频地址，该源可能不是视频源');
     }
     return url;
