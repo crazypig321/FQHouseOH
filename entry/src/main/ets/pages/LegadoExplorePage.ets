@@ -563,7 +563,6 @@ export struct LegadoExplorePage {
     }
     .width('100%')
     .height('100%')
-    .justifyContent(FlexAlign.Center)
     .padding({ top: this.listTopInset() })
   }
 
@@ -587,41 +586,44 @@ export struct LegadoExplorePage {
    *  触底翻页；空态时 lanes 收 1，防整宽空态被网格挤成单格）。 */
   @Builder
   private ExploreFlowList() {
-    List({ space: 14, scroller: this.scroller }) {
-      if (this.listLayout) {
-        this.ExploreListItems()
-      } else {
-        this.ExploreGridItems()
+    if (this.exploring) {
+      Column() {
+        this.BusyRow('正在加载…')
       }
-      if (this.exploring) {
-        ListItem() {
-          this.BusyRow('正在加载…')
-        }
-      } else if (this.resultCount === 0) {
-        ListItem() {
-          FqCacheEmptyView({
-            icon: $r('sys.symbol.rectangle_stack'),
-            tint: '#FF3B82F6',
-            title: this.exploreEmptyTitle(),
-            subtitle: this.exploreEmptySubtitle(),
-            heightValue: 340,
-          })
+      .width('100%')
+      .padding({ top: this.listTopInset() })
+    }else if (this.resultCount === 0) {
+      FqCacheEmptyView({
+        icon: $r('sys.symbol.rectangle_stack'),
+        tint: '#FF3B82F6',
+        title: this.exploreEmptyTitle(),
+        subtitle: this.exploreEmptySubtitle(),
+        heightValue: '100%'
+      })
+        .width('100%')
+        .height('100%')
+    }else{
+      List({ space: 14, scroller: this.scroller }) {
+        if (this.listLayout) {
+          this.ExploreListItems()
+        } else {
+          this.ExploreGridItems()
         }
       }
+      .width('100%')
+      .height('100%')
+      .layoutWeight(1)
+      .lanes(this.resultCount === 0 || this.listLayout ? 1 : feedColumns(appState.WidthBp), 20)
+      .scrollBar(BarState.Off)
+      .edgeEffect(EdgeEffect.Spring)
+      .cachedCount(3)
+      .padding(this.flowListPadding())
+      .contentStartOffset(this.listTopInset())
+      .contentEndOffset(appState.bottomRect + 12)
+      .onReachEnd((): void => {
+        this.loadMore();
+      })
     }
-    .width('100%')
-    .height('100%')
-    .layoutWeight(1)
-    .lanes(this.resultCount === 0 || this.listLayout ? 1 : feedColumns(appState.WidthBp), 20)
-    .scrollBar(BarState.Off)
-    .edgeEffect(EdgeEffect.Spring)
-    .cachedCount(3)
-    .padding(this.flowListPadding())
-    .contentStartOffset(this.listTopInset())
-    .contentEndOffset(appState.bottomRect + 12)
-    .onReachEnd((): void => {
-      this.loadMore();
-    })
   }
 
   /** 搜索结果滚动流（同发现结果单一 List 双布局，触底翻页）。 */
@@ -1003,7 +1005,7 @@ export struct LegadoExplorePage {
 
   /** 发现空态副文案。 */
   private exploreEmptySubtitle(): string {
-    return this.filtersActive() && this.exploreBooks.length > 0 ? '试试调整状态/评分筛选' : '';
+    return this.filtersActive() && this.exploreBooks.length > 0 ? '试试调整状态/评分筛选' : '请选择其他书源再次尝试';
   }
 
   /** 搜索空态文案（筛选过滤致空时提示调整筛选）。 */

@@ -80,7 +80,7 @@ export struct FqCacheEmptyView {
   @Param heightValue: Length = '100%'
 
   build() {
-    Column({ space: 16 }) {
+    Column({ space: 10 }) {
       Stack() {
         SymbolGlyph(this.icon)
           .fontSize(32)
