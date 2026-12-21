@@ -182,6 +182,24 @@ export struct DetailPage {
           }
         }
       }
+      // 非书架书（发现页/浏览历史复进）：浏览记录携带书源上下文，按 id 回填，
+      // 否则详情缓存命中后无法重建列表上下文（漫画/视频/听书二次进入报错，2026-12-19 修复）
+      if (this.legadoSourceUrl.length === 0 || this.legadoBookJson.length === 0) {
+        FqBrowseStore.init(getContext(this));
+        const browse: FqBrowseItem | null = FqBrowseStore.byId(this.itemId);
+        if (browse !== null && browse.legadoSourceUrl.length > 0
+          && browse.legadoBookJson.length > 0) {
+          if (this.legadoSourceUrl.length === 0) {
+            this.legadoSourceUrl = browse.legadoSourceUrl;
+          }
+          if (this.legadoBookJson.length === 0) {
+            this.legadoBookJson = browse.legadoBookJson;
+          }
+          if (this.itemCover.length === 0) {
+            this.itemCover = browse.cover;
+          }
+        }
+      }
       // 书源书无阅读/听书进度，不初始化进度 store；浏览历史照常记录（携带书源上下文，
       // 历史点击可回详情继续，非书架书也能重开）
       FqShelfStore.init(getContext(this));
@@ -1801,27 +1819,40 @@ export struct DetailPage {
     }
   }
 
-  /** 书架书详情命中缓存：用收藏记录 + 缓存目录原始章节恢复书源上下文。 */
+  /** 书架书详情命中缓存：用收藏记录 + 缓存目录原始章节恢复书源上下文。
+   *  非书架书（发现页/浏览历史复进）回退浏览记录携带的书源上下文。 */
   private restoreLegadoCtxFromCache(cached: FqDetailCacheEntry): void {
+    let sourceUrl: string = '';
+    let bookJson: string = '';
     const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(this.itemId);
-    if (record === null) {
+    if (record !== null) {
+      sourceUrl = record.sourceUrl;
+      bookJson = record.bookJson;
+    } else {
+      const browse: FqBrowseItem | null = FqBrowseStore.byId(this.itemId);
+      if (browse !== null) {
+        sourceUrl = browse.legadoSourceUrl;
+        bookJson = browse.legadoBookJson;
+      }
+    }
+    if (sourceUrl.length === 0 || bookJson.length === 0) {
       return;
     }
-    const entry: FqLegadoSourceEntry | null = fqLegadoSources().bySourceUrl(record.sourceUrl);
+    const entry: FqLegadoSourceEntry | null = fqLegadoSources().bySourceUrl(sourceUrl);
     if (entry === null) {
       return;
     }
-    this.legadoSourceUrl = record.sourceUrl;
+    this.legadoSourceUrl = sourceUrl;
     this.legadoSourceName = entry.name;
     this.legadoSourceJson = entry.sourceJson;
-    this.legadoBookJson = record.bookJson;
-    this.legadoBookRawJson = record.bookJson;
+    this.legadoBookJson = bookJson;
+    this.legadoBookRawJson = bookJson;
     this.legadoKind = fqLegadoSourceKind(entry.sourceJson);
     this.headerTitle = this.legadoHeaderTitle();
     const chapters: FqLegadoChapter[] = this.parseLegadoChapters(cached.legadoChaptersJson);
     this.legadoTocChapters = chapters;
     this.legadoTocJsonForCache = cached.legadoChaptersJson;
-    const ctx: FqLegadoReaderContext = new FqLegadoReaderContext(entry.sourceJson, record.bookJson);
+    const ctx: FqLegadoReaderContext = new FqLegadoReaderContext(entry.sourceJson, bookJson);
     ctx.setChapters(chapters);
     this.legadoReaderCtx = ctx;
   }

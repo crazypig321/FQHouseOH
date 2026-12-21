@@ -472,6 +472,11 @@ export class FqBackend {
       const status: number = error instanceof FqRequestError ? error.statusCode : -1;
       if (status !== 499) {
         FqLog.w('backend', `POST ${path} 失败: ${error instanceof Error ? error.message : String(error)}`);
+        // 书源端点排障：失败时补记请求体首段（定位 book/chapter 上下文缺失）
+        if (path.indexOf('/legado/') >= 0) {
+          const brief: string = bodyText.length > 600 ? bodyText.substring(0, 600) : bodyText;
+          FqLog.w('backend', `POST ${path} body=${brief}`);
+        }
       }
       throw error instanceof Error ? error : new Error(String(error));
     }
