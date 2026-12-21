@@ -42,7 +42,7 @@ export struct ComicSettingsDialogContent {
       return '固定竖屏显示';
     }
     if (this.screenOrientation === 2) {
-      return '固定横屏显示';
+      return '左右横屏自动旋转，受系统旋转锁定控制';
     }
     return '四向自动旋转，跟随系统旋转锁定';
   }

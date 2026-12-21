@@ -942,10 +942,10 @@ export struct ComicPage {
     return item !== undefined ? item.title : '';
   }
 
-  /** 槽位眉页：章节名（菜单弹出淡出；空槽位不渲染，随仿真截图卷曲）。 */
+  /** 槽位眉页：章节名（菜单弹出淡出；空槽位/横屏不渲染，随仿真截图卷曲）。 */
   @Builder
   private slotHeader(slot: number) {
-    if (!this.menuVisible && this.slotChapterIndex(slot) >= 0) {
+    if (!this.menuVisible && !this.isLandscapeNow() && this.slotChapterIndex(slot) >= 0) {
       Text(this.slotChapterTitle(slot))
         .fontColor(FQ_COMIC_TEXT)
         .fontSize(14)
@@ -959,10 +959,10 @@ export struct ComicPage {
     }
   }
 
-  /** 槽位眉脚：左时钟+电量图标，右章内图序（菜单弹出淡出，随仿真截图卷曲）。 */
+  /** 槽位眉脚：左时钟+电量图标，右章内图序（菜单弹出淡出；横屏不渲染，随仿真截图卷曲）。 */
   @Builder
   private slotFooter(slot: number) {
-    if (!this.menuVisible && this.slotChapterIndex(slot) >= 0) {
+    if (!this.menuVisible && !this.isLandscapeNow() && this.slotChapterIndex(slot) >= 0) {
       Row({ space: 5 }) {
         TextClock()
           .format('HH:mm')
@@ -1597,11 +1597,17 @@ export struct ComicPage {
   }
 
   private updateZones(): void {
-    this.headerZoneVp = Math.max(appState.maxTopRect, 32) + 22;
-    this.footerZoneVp = appState.bottomRect + 40;
+    // 横屏：无眉页/眉脚，图片按内容区全高全屏显示
+    const landscape: boolean = this.isLandscapeNow();
+    this.headerZoneVp = landscape ? 0 : Math.max(appState.maxTopRect, 32) + 22;
+    this.footerZoneVp = landscape ? 0 : appState.bottomRect + 40;
     const body: number = this.bodyHeightVp > 0 ? this.bodyHeightVp : this.screenHeightVp();
-    const height: number = body - 100;
-    this.pagedImageHeightVp = height;
+    this.pagedImageHeightVp = landscape ? body : body - 100;
+  }
+
+  /** 当前是否横屏（窗口宽 > 高；旋转/小窗切换由 windowWidth/windowHeight 驱动）。 */
+  private isLandscapeNow(): boolean {
+    return this.windowWidth > this.windowHeight;
   }
 
   /** 内容区窗口纵坐标基线（vp，globalPosition.y；-1 = 未测）：
@@ -1798,12 +1804,12 @@ export struct ComicPage {
 
   /**
    * 应用漫画屏幕方向：0 跟随系统（四向可转，受系统旋转锁定约束）/
-   * 1 竖屏 / 2 横屏；设置即时生效。
+   * 1 竖屏 / 2 横屏（左右两个横向方向都可旋转，受旋转锁定约束）；设置即时生效。
    */
   private applyScreenOrientation(mode: number): void {
     const clamped: number = Math.min(2, Math.max(0, Math.trunc(mode)));
     const target: window.Orientation = clamped === 1 ? window.Orientation.PORTRAIT
-      : clamped === 2 ? window.Orientation.LANDSCAPE
+      : clamped === 2 ? window.Orientation.AUTO_ROTATION_LANDSCAPE_RESTRICTED
         : window.Orientation.AUTO_ROTATION_RESTRICTED;
     window.getLastWindow(getContext(this)).then((win: window.Window): void => {
       if (this.disposed) {
