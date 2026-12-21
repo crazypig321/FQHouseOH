@@ -2908,10 +2908,9 @@ export function fqDecodeBase64Text(raw: string): string {
  * images/content 字符串先按 HTML 抽取，空则 base64 解码后抽取。
  */
 export function fqParseChapterImages(payload: Record<string, Object>): string[] {
-  const data: Record<string, Object> | null = fqAsRecord(payload['data']);
-  if (data === null) {
-    return [];
-  }
+  // 兼容两种响应形态：旧 /api/content 带 data 包装；v1 /api/v1/manga/{id}
+  // 直接返回 {images:[...]} 或 {content:"<img…>"}（2026-12-21 修复）
+  const data: Record<string, Object> = fqAsRecord(payload['data']) ?? payload;
   const rawImages: Object | undefined = data['images'];
   const rawArr: Object[] | null = fqAsArray(rawImages);
   if (rawArr !== null) {

@@ -528,7 +528,40 @@ export class FqBackend {
     const encoded: string = `query=${encodeURIComponent(query)}&tab_type=${tabType}`
       + `&offset=${offset < 0 ? 0 : offset}&count=${safeCount}`;
     const payload: Record<string, Object> = await this.getJson('/api/v1/search', encoded);
-    return fqParseSearchTabs(payload, tabType);
+    const tabs: FqSearchTab[] = fqParseSearchTabs(payload, tabType);
+    if (tabs.length === 0) {
+      // 排障：解析出的分栏为空时记响应结构摘要（区分「上游空」与「解析不匹配」）
+      FqLog.w('search', `searchTabs empty req tab=${tabType} offset=${offset} `
+        + FqBackend.searchPayloadBrief(payload));
+    }
+    return tabs;
+  }
+
+  /** 搜索响应摘要（tab 类型/标题/条目数/分页字段），仅排障日志用。 */
+  private static searchPayloadBrief(payload: Record<string, Object>): string {
+    const data: Record<string, Object> | null = fqParseObject(JSON.stringify(payload));
+    const root: Record<string, Object> = data !== null
+      && data['data'] !== null && typeof data['data'] === 'object'
+      ? (data['data'] as Record<string, Object>) : payload;
+    const list: Object[] | null = Array.isArray(root['search_tabs'])
+      ? (root['search_tabs'] as Object[]) : null;
+    if (list === null) {
+      return 'no search_tabs';
+    }
+    const parts: string[] = [];
+    for (const item of list) {
+      if (item === null || typeof item !== 'object') {
+        continue;
+      }
+      const rec: Record<string, Object> = item as Record<string, Object>;
+      const type: Object | undefined = rec['tab_type'];
+      const title: Object | undefined = rec['title'];
+      const rows: Object | undefined = rec['data'];
+      const rowCount: number = Array.isArray(rows) ? (rows as Object[]).length : -1;
+      parts.push(`{t=${type},title=${title},n=${rowCount},more=${rec['has_more']},`
+        + `next=${rec['next_offset']}}`);
+    }
+    return `tabs=${list.length} ${parts.join(' ')}`.substring(0, 600);
   }
 
   /** 热搜榜（/api/v1/search/hot，官方 472 榜单；最多 50 条）。 */
@@ -1572,10 +1605,16 @@ export class FqBackend {
    * data.images 数组或 content/images 字符串（base64 解码后 <img> 抽取）。
    * 相对路径由 resourceUrl 锚定；锚定后仍非 http(s) 的条目丢弃。
    */
-  public async chapterImages(itemId: string): Promise<string[]> {
-    const query: string = `source=${encodeURIComponent('番茄')}&item_id=${encodeURIComponent(itemId)}`
-      + `&tab=${encodeURIComponent('漫画')}&cmd=1`;
-    const payload: Record<string, Object> = await this.getJson('/api/content', query, COMIC_CONTENT_TIMEOUT_MS);
+  /**
+   * 漫画一话图片（`/api/v1/manga/{itemId}?book_id=`，对齐 fqapp `_contentUrl`）。
+   * 必须带 book_id：上游 chapter 级取图失败时，后端要按 book_id 走整本
+   * batch_full 兜底（不带 book_id 的整本兜底同样会空返回，2026-12-21 修复）。
+   */
+  public async chapterImages(itemId: string, bookId: string = ''): Promise<string[]> {
+    const query: string = bookId.trim().length > 0
+      ? `book_id=${encodeURIComponent(bookId.trim())}` : '';
+    const payload: Record<string, Object> = await this.getJson(
+      `/api/v1/manga/${encodeURIComponent(itemId)}`, query, COMIC_CONTENT_TIMEOUT_MS);
     const rawImages: string[] = fqParseChapterImages(payload);
     const images: string[] = [];
     for (const raw of rawImages) {

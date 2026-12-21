@@ -2049,7 +2049,7 @@ export struct ComicPage {
       this.chapterImageCache.set(index, listCache);
       return listCache;
     }
-    const images: string[] = await FqBackend.get().chapterImages(chapter.itemId);
+    const images: string[] = await FqBackend.get().chapterImages(chapter.itemId, this.bookId);
     if (images.length > 0) {
       this.chapterImageCache.set(index, images);
       FqComicCacheStore.saveImageList(this.bookId, chapter.itemId, images);

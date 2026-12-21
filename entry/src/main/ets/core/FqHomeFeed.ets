@@ -582,9 +582,18 @@ export class FqHomeFeed {
       for (const item of matched) {
         items.push(item);
       }
-      if (!hasMore && tab.hasMore && tab.nextOffset > source.offset) {
+      if (!hasMore && tab.hasMore) {
+        // 漫画搜索源：上游未给游标（next_offset=0）/游标不前进时按页大小递推
+        // （对齐 fqapp `_searchProgress` 的 `offset + 10` 兼容分支）；
+        // 其他源维持「只认 next_offset」的既有行为不受影响（2026-12-21）
+        if (source.forcedKind !== 'manga' && tab.nextOffset <= source.offset) {
+          continue;
+        }
+        const candidate: number = tab.nextOffset > source.offset
+          ? tab.nextOffset
+          : source.offset + Math.max(1, source.searchCount);
         hasMore = true;
-        nextOffset = tab.nextOffset;
+        nextOffset = candidate;
       }
     }
     if (hasMore) {

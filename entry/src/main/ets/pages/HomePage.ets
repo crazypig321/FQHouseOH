@@ -971,18 +971,39 @@ export struct HomePage {
       // 整页被去重/分类词滤空且仍有源可拉：同一次调用内连续拉下一页
       //（单飞行程，加载条不反复开关）；连拉若干页仍空则交给
       // maybeAutoLoadMore 按 500ms 节奏续链或等下次触底。
-      let scan: number = 0;
-      while (added === 0 && this.feed.hasMore && token === this.loadToken && scan < 8) {
-        scan += 1;
-        added = await this.feed.loadMore();
+    let scan: number = 0;
+    // 漫画频道：上游对连续深页请求限流（101144），补拉改为节流+限次；
+    // 其他频道维持原逻辑不受影响（2026-12-21）
+    const mangaChannel: boolean = FQ_CHANNELS[channel].label === '漫画';
+    const scanLimit: number = mangaChannel ? 4 : 8;
+    while (added === 0 && this.feed.hasMore && token === this.loadToken && scan < scanLimit) {
+      scan += 1;
+      if (mangaChannel && scan > 1) {
+        await new Promise<void>((resolve: () => void): void => {
+          setTimeout(resolve, 700);
+        });
         if (token !== this.loadToken) {
           return;
         }
-        this.applyFeed();
-        if (added > 0 && this.categoryIndex === 0 && !this.isHgDiscovery()) {
-          FqHomeCache.saveFeedItems(channel, this.feed.items());
-        }
       }
+      if (mangaChannel) {
+        try {
+          added = await this.feed.loadMore();
+        } catch (error) {
+          FqLog.w('home', `漫画分页补拉失败（节流/风控）：${fqErrorMessage(error)}`);
+          break;
+        }
+      } else {
+        added = await this.feed.loadMore();
+      }
+      if (token !== this.loadToken) {
+        return;
+      }
+      this.applyFeed();
+      if (added > 0 && this.categoryIndex === 0 && !this.isHgDiscovery()) {
+        FqHomeCache.saveFeedItems(channel, this.feed.items());
+      }
+    }
       this.maybeAutoLoadMore(token);
     } finally {
       if (token === this.loadToken && !this.autoMoreScheduled) {
