@@ -1,6 +1,7 @@
 ﻿/**
  * 正文替换规则页（设置 → 书源 → 正文规则；阅读页右上角「正文替换」共用）：
- * 列表展示全部规则（匹配 → 替换为，正则/范围标记，启用开关），右上角「+」添加；
+ * 列表展示全部规则（匹配 → 替换为，正则/范围标记，启用开关），右上角「+」添加
+ * （输入添加 / 文件导入 / 网络导入）；
  * 规则由 FqReplaceRules 引擎持久化，阅读页排版时按序应用，变更经 store 总线实时刷新。
  */
 
@@ -27,6 +28,7 @@ import { FQ_TITLE_BAR_INSET } from '../../view/FqPageConst';
 import { common } from '@kit.AbilityKit';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
+import http from '@ohos.net.http';
 import { fqApplyImmersiveSystemBar } from '../../utils/FqImmersiveBar';
 
 /** 规则行 FqMenu 锚点前缀（长按弹「编辑/删除」）。 */
@@ -71,6 +73,8 @@ export struct ReplaceRulesPage {
   /** 阅读页带入的当前书（默认范围可选「本书」；空 = 仅全局）。 */
   private bookId: string = '';
   private bookTitle: string = '';
+  /** 网络导入进行中（防重复触发）。 */
+  private netImporting: boolean = false;
 
   aboutToAppear(): void {
     this.bookId = ReplaceRulesNavParams.bookId;
@@ -467,7 +471,7 @@ export struct ReplaceRulesPage {
     FqMenu.open(this.getUIContext(), REPLACE_RULES_MORE_ANCHOR_ID, items);
   }
 
-  /** 「添加」菜单：输入添加 / 文件导入。 */
+  /** 「添加」菜单：输入添加 / 文件导入 / 网络导入。 */
   private openAddMenu(): void {
     const items: FqMenuItem[] = [];
     const inputItem: FqMenuItem = new FqMenuItem();
@@ -486,7 +490,56 @@ export struct ReplaceRulesPage {
       this.pickImportFile();
     };
     items.push(fileItem);
+    const netItem: FqMenuItem = new FqMenuItem();
+    netItem.icon = $r('sys.symbol.download');
+    netItem.label = '网络导入';
+    netItem.onAction = (): void => {
+      FqMenu.dismiss();
+      this.openNetImportDialog();
+    };
+    items.push(netItem);
     FqMenu.open(this.getUIContext(), REPLACE_RULES_ADD_ANCHOR_ID, items);
+  }
+
+  /** 网络导入弹窗：输入规则 JSON 地址，下载后按 id 合并。 */
+  private openNetImportDialog(): void {
+    DialogManager.InputTextField('网络导入规则', '', 'https://…',
+      '输入正文替换规则 JSON 地址，下载后自动导入',
+      (url: string): void => {
+        this.importFromNet(url);
+      }, '下载');
+  }
+
+  /** 下载规则 JSON 并导入（与文件导入共用解析逻辑）。 */
+  private async importFromNet(url: string): Promise<void> {
+    if (this.netImporting) {
+      return;
+    }
+    this.netImporting = true;
+    this.toast('正在下载规则…');
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const response: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 10000,
+        readTimeout: 15000,
+      });
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error(`下载失败（${response.responseCode}）`);
+      }
+      const text: string = typeof response.result === 'string' ? response.result : '';
+      if (text.trim().length === 0) {
+        throw new Error('规则内容为空');
+      }
+      this.importRulesFromText(text);
+    } catch (error) {
+      this.toast(error instanceof Error && error.message.length > 0
+        ? error.message : '网络导入失败，请检查网址');
+    } finally {
+      client.destroy();
+      this.netImporting = false;
+    }
   }
 
   /** 从本地 JSON 文件导入规则：系统选择器 → 读取 → 按 id 合并。 */
