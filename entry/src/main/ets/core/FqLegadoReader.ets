@@ -134,6 +134,9 @@ export class FqLegadoComicContext {
     if (entries.length === 0) {
       FqLog.w('legado', `comic raw len=${raw.length} body=${raw.length > 400
         ? raw.substring(0, 400) : raw}`);
+      // 空图常见原因：上游要求登录（如漫客栈接口返回 302 用户未登录）/ 线路失效。
+      // 给出可行动提示，而不是模糊的「未获取到漫画图片」
+      throw new Error('该源未返回图片：可能需要登录，或该线路已失效，请尝试登录书源或更换书源');
     }
     this.imageHeadersByUrl.clear();
     const urls: string[] = [];

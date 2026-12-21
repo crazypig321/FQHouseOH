@@ -148,6 +148,21 @@ class LegadoBookDataSource implements IDataSource {
       listener.onDataReloaded();
     }
   }
+
+  /** 追加（翻页）：只通知新增区间，不整表失效——整表 onDataReloaded 会让
+   *  LazyForEach 全量重建，深滚动时 List 锚点丢失、闪回顶部。 */
+  append(books: FqLegadoSearchBook[]): void {
+    if (books.length === 0) {
+      return;
+    }
+    const start: number = this.books.length;
+    this.books = this.books.concat(books);
+    for (let offset: number = 0; offset < books.length; offset++) {
+      for (const listener of this.listeners) {
+        listener.onDataAdd(start + offset);
+      }
+    }
+  }
 }
 
 @ComponentV2
@@ -586,7 +601,9 @@ export struct LegadoExplorePage {
    *  触底翻页；空态时 lanes 收 1，防整宽空态被网格挤成单格）。 */
   @Builder
   private ExploreFlowList() {
-    if (this.exploring) {
+    // 只有首屏加载才整页 loading；翻页时保留 List（否则 List 被卸载重建，
+    // 重新挂载后回到顶部——「下滑加载更多闪回顶部」的根因，2026-12-21）
+    if (this.exploring && this.resultCount === 0) {
       Column() {
         this.BusyRow('正在加载…')
       }
@@ -608,6 +625,12 @@ export struct LegadoExplorePage {
           this.ExploreListItems()
         } else {
           this.ExploreGridItems()
+        }
+        // 翻页加载条挂在列表末尾（List 常驻，不再整页替换）
+        if (this.exploring) {
+          ListItem() {
+            this.BusyRow('正在加载…')
+          }
         }
       }
       .width('100%')
@@ -1296,7 +1319,12 @@ export struct LegadoExplorePage {
       }
       this.searchHasMore = fresh.length > 0;
       this.searchPage = page;
-      this.applySearchFilters();
+      if (page > 1 && this.scoreFilterIndex !== 1) {
+        this.searchData.append(this.projectFiltered(fresh));
+        this.searchCount = this.searchData.totalCount();
+      } else {
+        this.applySearchFilters();
+      }
     } catch (error) {
       if (token === this.searchToken) {
         this.searchHasMore = false;
@@ -1409,7 +1437,13 @@ export struct LegadoExplorePage {
       }
       this.exploreHasMore = fresh.length > 0;
       this.explorePage = page;
-      this.applyExploreFilters();
+      if (page > 1 && this.scoreFilterIndex !== 1) {
+        // 翻页只增量追加，避免整表 reload 导致滚动位置回顶
+        this.exploreData.append(this.projectFiltered(fresh));
+        this.resultCount = this.exploreData.totalCount();
+      } else {
+        this.applyExploreFilters();
+      }
     } catch (error) {
       if (token === this.exploreToken) {
         this.exploreHasMore = false;

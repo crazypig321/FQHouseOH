@@ -343,8 +343,13 @@ export class FqLegadoMediaEntry {
 /** 解析 `url,{"headers":{...}}`：返回去头地址与请求头（无头返回空表）。 */
 function fqLegadoSplitMediaHeaders(candidate: string): FqLegadoMediaEntry {
   const marker: number = candidate.indexOf(',{');
-  if (marker <= 0) {
+  if (marker < 0) {
     return new FqLegadoMediaEntry(candidate, {});
+  }
+  if (marker === 0) {
+    // 只有 `,{headers}` 没有地址（规则输出 `x` 为空时留下的残片）：
+    // 不能把请求头并入相对地址，否则会被补成 `<章节页>,{...}` 的假 URL 去请求（403）
+    return new FqLegadoMediaEntry('', {});
   }
   const url: string = candidate.substring(0, marker).trim();
   const jsonText: string = candidate.substring(marker + 1).trim();
@@ -399,6 +404,21 @@ export function fqLegadoParseAudioUrl(raw: string, baseUrl: string): string {
     }
   }
   return urls.length > 0 ? urls[0] : '';
+}
+
+/** 图片地址是否带已过期的 `auth_key=<unix 秒>-…` 签名（签到型 CDN 常见，过期必 403）。
+ *  用于把「列表缓存里的旧签名」判为不可用，强制回源重取图片清单。 */
+export function fqLegadoImageUrlExpired(url: string): boolean {
+  const match: RegExpExecArray | null = /[?&]auth_key=(\d{9,12})/.exec(url);
+  if (match === null) {
+    return false;
+  }
+  const issuedAt: number = Number(match[1]);
+  if (!Number.isFinite(issuedAt) || issuedAt <= 0) {
+    return false;
+  }
+  // 留 60s 余量，避免刚过期边界抖动
+  return issuedAt * 1000 < Date.now() - 60000;
 }
 
 /** 视频正文（ruleContent）→ 视频直链：取候选里首个 m3u8/mp4/flv/mkv/mov 地址。 */

@@ -133,6 +133,8 @@ export class LegadoLoginParams {
   static sourceUrl: string = '';
   static sourceName: string = '';
   static loginUrl: string = '';
+  /** 书源 header 里的 UA（部分站点限制 WebView 默认 UA，登录页沿用）。 */
+  static userAgent: string = '';
 }
 
 /** 发现页跳转参数（书源管理页点击书源行预选该书源；发现页消费后复位）。 */

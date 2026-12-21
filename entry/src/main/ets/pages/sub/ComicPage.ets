@@ -23,6 +23,7 @@ import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDes
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqLegadoComicContext } from '../../core/FqLegadoReader';
 import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
+import { fqLegadoImageUrlExpired } from '../../model/FqLegadoModels';
 import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { fqStoreBus } from '../../core/FqStoreBus';
@@ -1999,8 +2000,20 @@ export struct ComicPage {
       }
       // 半缓存：后台缓存还没下完（或历史坏文件被清理）时，已落盘图直接读本地，
       // 缺的走在线地址（来自列表缓存，免再请求正文），并续跑后台缓存
-      const listCache: string[] | null =
+      const listCacheRaw: string[] | null =
         FqComicCacheStore.cachedImageList(this.bookId, chapter.itemId);
+      // 列表缓存里的 CDN 签名（auth_key）可能已过期：继续用会整页 403，
+      // 此时丢弃缓存回源重取图片清单（本地已落盘图片仍按 index 复用）
+      let listCache: string[] | null = listCacheRaw;
+      if (listCache !== null) {
+        for (const cachedUrl of listCache) {
+          if (fqLegadoImageUrlExpired(cachedUrl)) {
+            FqLog.w('comic', '书源漫画图片列表签名已过期，回源重取');
+            listCache = null;
+            break;
+          }
+        }
+      }
       const fileMap: Map<number, string> =
         FqComicCacheStore.cachedChapterFileMap(this.bookId, chapter.itemId);
       if (listCache !== null && fileMap.size > 0) {
@@ -2020,7 +2033,34 @@ export struct ComicPage {
           this.bookTitle, index + 1, listCache, resumeHeaders);
         return merged;
       }
-      const images: string[] = await this.legadoCtx.loadImages(chapter);
+      let images: string[] = [];
+      try {
+        images = await this.legadoCtx.loadImages(chapter);
+      } catch (error) {
+        // 回源失败（如需登录/线路失效）时，只要本地已缓存部分图片就先显示本地，
+        // 不再整话报错；没有本地图片才把原因抛给页面
+        const localFiles: Map<number, string> =
+          FqComicCacheStore.cachedChapterFileMap(this.bookId, chapter.itemId);
+        if (localFiles.size > 0) {
+          FqLog.w('comic', `图片清单获取失败，用已缓存图片显示 ${localFiles.size} 张`);
+          const indexes: number[] = [];
+          localFiles.forEach((_value: string, key: number): void => {
+            indexes.push(key);
+          });
+          indexes.sort((a: number, b: number): number => a - b);
+          const localOnly: string[] = [];
+          for (const itemIndex of indexes) {
+            const file: string | undefined = localFiles.get(itemIndex);
+            if (file !== undefined) {
+              localOnly.push(file);
+            }
+          }
+          this.chapterImageCache.set(index, localOnly);
+          return localOnly;
+        }
+        const reason: Error = error instanceof Error ? error : new Error(String(error));
+        throw reason;
+      }
       if (images.length > 0) {
         this.chapterImageCache.set(index, images);
         // 看过的这一话后台落盘，接入漫画缓存管理（失败静默，不阻断在线看图）

@@ -28,10 +28,12 @@ import { picker, fileIo } from '@kit.CoreFileKit';
 import { util } from '@kit.ArkTS';
 import { CommonNav } from '../../view/CommonNav';
 import { FqLegadoSourceEntry, fqLegadoSources } from '../../core/FqLegadoSources';
+import { FqLegadoLogin } from '../../core/FqLegadoLogin';
 import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from '../../core/FqJson';
 import { FqLegadoSearchBook } from '../../model/FqLegadoModels';
 import { FqLegadoSourceEditSheet } from '../../view/sheet/FqLegadoSourceEditSheet';
-import { FqTitleBarThreeMenusOptions, LegadoExploreTabParams, ROUTE_LEGADO_EXPLORE } from '../../model/FqNavModels';
+import { FqTitleBarThreeMenusOptions, LegadoExploreTabParams, LegadoLoginParams,
+  ROUTE_LEGADO_EXPLORE, ROUTE_LEGADO_LOGIN } from '../../model/FqNavModels';
 import { EXPLORE_TAB_INDEX } from '../../model/FqTabsModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqShareKit } from '../../utils/share/FqShareKit';
@@ -2188,9 +2190,21 @@ export struct LegadoSourcesPage {
     return entry.enabled ? base : `${base}（已停用）`;
   }
 
-  /** 长按书源：启停 / 编辑书源 / 查看 JSON / 删除菜单（登录入口暂隐藏）。 */
+  /** 长按书源：登录 / 启停 / 编辑书源 / 查看 JSON / 删除菜单。
+   *  仅声明了 loginUrl 的源才显示登录项——不是每个源都有网页登录。 */
   private openSourceMenu(entry: FqLegadoSourceEntry): void {
     const items: FqMenuItem[] = [];
+    const loginUrl: string = this.sourceLoginUrl(entry);
+    if (loginUrl.length > 0) {
+      const loggedIn: boolean = FqLegadoLogin.hasCookie(entry.sourceUrl);
+      const loginItem: FqMenuItem = new FqMenuItem();
+      loginItem.label = loggedIn ? '退出登录' : '登录';
+      loginItem.icon = $r('sys.symbol.person_fill');
+      loginItem.onAction = (): void => {
+        this.openSourceLogin(entry, loginUrl);
+      };
+      items.push(loginItem);
+    }
     const editItem: FqMenuItem = new FqMenuItem();
     editItem.label = '编辑书源';
     editItem.icon = $r('sys.symbol.gearshape');
@@ -2295,6 +2309,46 @@ export struct LegadoSourcesPage {
   }
 
   /** 长按菜单登录：已登录则退出，未登录进入应用内登录页。 */
+  private openSourceLogin(entry: FqLegadoSourceEntry, loginUrl: string): void {
+    if (FqLegadoLogin.hasCookie(entry.sourceUrl)) {
+      DialogManager.ShowConfirm('退出登录',
+        `确定清除「${entry.name}」的登录信息？清除后该书源需要重新登录。`, '退出登录', (): void => {
+          FqLegadoLogin.clearCookie(entry.sourceUrl);
+          this.getUIContext().getPromptAction()
+            .showToast({ message: '已退出登录', duration: 1200 });
+        });
+      return;
+    }
+    LegadoLoginParams.loginUrl = loginUrl;
+    LegadoLoginParams.sourceUrl = entry.sourceUrl;
+    LegadoLoginParams.sourceName = entry.name;
+    LegadoLoginParams.userAgent = this.sourceUserAgent(entry);
+    NavPathUtils.push(ROUTE_LEGADO_LOGIN);
+  }
+
+  /** 书源声明的登录页地址（`loginUrl`；未声明返回空 = 不支持网页登录）。 */
+  private sourceLoginUrl(entry: FqLegadoSourceEntry): string {
+    const rec: Record<string, Object> | null = fqParseObject(entry.sourceJson);
+    return rec !== null ? fqStr(rec, 'loginUrl').trim() : '';
+  }
+
+  /** 书源 header 中的 UA（登录页沿用，避免部分站点拦截 WebView 默认 UA）。 */
+  private sourceUserAgent(entry: FqLegadoSourceEntry): string {
+    const rec: Record<string, Object> | null = fqParseObject(entry.sourceJson);
+    if (rec === null) {
+      return '';
+    }
+    const headerText: string = fqStr(rec, 'header').trim();
+    if (headerText.length === 0) {
+      return '';
+    }
+    const header: Record<string, Object> | null = fqParseObject(headerText);
+    if (header === null) {
+      return '';
+    }
+    const ua: string = fqStr(header, 'User-Agent').trim();
+    return ua.length > 0 ? ua : fqStr(header, 'user-agent').trim();
+  }
 
   /** 启停书源。 */
   private toggleSource(entry: FqLegadoSourceEntry, enabled: boolean): void {
