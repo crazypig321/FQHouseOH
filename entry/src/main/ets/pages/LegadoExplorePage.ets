@@ -30,7 +30,7 @@ import { window } from '@kit.ArkUI';
 import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
-import { DetailNavParams, LegadoExploreTabParams, ROUTE_DETAIL } from '../model/FqNavModels';
+import { DetailNavParams, LegadoExploreTabParams, ROUTE_DETAIL, ROUTE_LEGADO_SOURCES } from '../model/FqNavModels';
 import { EXPLORE_TAB_INDEX, fqPhysicalIndexOf } from '../model/FqTabsModels';
 import { FqLegadoSearchBook, FqLegadoExploreKind } from '../model/FqLegadoModels';
 import { fqLegadoSources, FqLegadoSourceEntry } from '../core/FqLegadoSources';
@@ -714,6 +714,15 @@ export struct LegadoExplorePage {
         label: '布局',
         action: (): void => {
           this.toggleLayout();
+        },
+      },
+    });
+    menus.push({
+      content: {
+        icon: $r('sys.symbol.book_pages'),
+        label: '书源管理',
+        action: (): void => {
+          NavPathUtils.push(ROUTE_LEGADO_SOURCES);
         },
       },
     });

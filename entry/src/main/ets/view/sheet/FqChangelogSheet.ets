@@ -25,6 +25,7 @@ export class FqChangelogEntry {
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
   new FqChangelogEntry('1.4.4', '2026-12-21', [
     '「点击书籍直接进入阅读」现对书源书籍与漫画生效（需已在书架收藏该书源书）',
+    '发现页右上角新增「书源管理」入口，可直接进入书源管理页',
   ]),
   new FqChangelogEntry('1.4.3', '2026-12-19', [
     '修复书源页分组操作中「重命名分组」弹出的输入框空白的问题',

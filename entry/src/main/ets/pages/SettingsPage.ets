@@ -257,7 +257,7 @@ export struct SettingsPage {
         }
         ListItem() {
           FqSettingsCard() {
-            this.SettingRow($r('sys.symbol.book'), '#FF3B82F6', '书源管理',
+            this.SettingRow($r('sys.symbol.book_pages'), '#FF3B82F6', '书源管理',
               '导入并管理 Legado（开源阅读）书源', '', true,
               (): void => {
                 NavPathUtils.push(ROUTE_LEGADO_SOURCES);
