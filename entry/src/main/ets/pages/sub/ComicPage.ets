@@ -22,6 +22,7 @@ import { FqLog } from '../../core/FqLogStore';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqLegadoComicContext } from '../../core/FqLegadoReader';
+import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
 import { fqLegadoImageUrlExpired } from '../../model/FqLegadoModels';
 import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
@@ -261,6 +262,14 @@ export struct ComicPage {
     // 书源漫画上下文（详情页注入）：有则目录/图片走书源端点，标题栏隐藏段评/缓存/分享
     this.legadoCtx = ComicNavParams.legadoCtx;
     ComicNavParams.legadoCtx = null;
+    // 书架直达（未经过详情页注入上下文）：按 shelf 记录重建书源上下文，目录自拉
+    if (this.legadoCtx === null && fqIsLegadoShelfId(this.bookId)) {
+      const shelfCtx: FqLegadoComicContext | null =
+        FqLegadoComicContext.fromShelfId(this.bookId);
+      if (shelfCtx !== null) {
+        this.legadoCtx = shelfCtx;
+      }
+    }
     // 预载本书书签：右上角色带标识（已收藏页）渲染依赖 bookmarkItems
     this.reloadBookmarkItems();
     // PC 布局：进入漫画页隐藏左侧主导航，内容区铺满（PlayerPage 同款）

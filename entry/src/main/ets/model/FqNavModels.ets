@@ -11,6 +11,9 @@ import { fqCancelPendingShelfRefresh, fqImmersiveExitDelayMs } from '../utils/Fq
 import { FqChapter } from './FqModels';
 import { appState } from '../entryability/AppState';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
+import { fqLegadoShelf } from '../core/FqLegadoShelf';
+import { fqLegadoSources } from '../core/FqLegadoSources';
+import { fqLegadoSourceKind } from './FqLegadoModels';
 import { FqLegadoAudioContext, FqLegadoComicContext, FqLegadoReaderContext, FqLegadoVideoContext } from '../core/FqLegadoReader';
 
 export const ROUTE_SEARCH: string = 'search';
@@ -331,6 +334,32 @@ export function fqPushBookOrDetail(id: string, kind: string, title: string, cove
   // 书源书（legado: 前缀 id）：统一进书源详情页（详情页按收藏记录/调用方上下文回填；
   // 不走直读，避免阅读/漫画页缺少书源上下文）
   if (id.startsWith('legado:')) {
+    // 「点击书籍直接进入阅读」对书源书籍/漫画生效：需本机有该书收藏记录
+    // （阅读/漫画页据此重建书源上下文）；否则仍进详情页回填上下文
+    const directReadLegado: boolean = appState.directReadMode === FQ_DIRECT_READ_GLOBAL
+      || (appState.directReadMode === FQ_DIRECT_READ_SHELF && fromShelf);
+    const legadoRecord = fqLegadoShelf().byId(id);
+    // 书架条目 kind 恒为 'legado'，真实类型按所属书源推导；仅书籍类可直达阅读
+    let legadoActualKind: string = '';
+    if (legadoRecord !== null) {
+      const legadoEntry = fqLegadoSources().bySourceUrl(legadoRecord.sourceUrl);
+      legadoActualKind = legadoEntry !== null ? fqLegadoSourceKind(legadoEntry.sourceJson) : 'book';
+    }
+    if (directReadLegado && legadoRecord !== null && legadoActualKind === 'book') {
+      ReaderNavParams.id = id;
+      ReaderNavParams.kind = 'book';
+      ReaderNavParams.title = title;
+      ReaderNavParams.cover = cover;
+      ReaderNavParams.chapterIndex = -1;
+      ReaderNavParams.listenAlong = false;
+      ReaderNavParams.readOnly = false;
+      ReaderNavParams.presetChapters = [];
+      ReaderNavParams.chapterLoader = null;
+      ReaderNavParams.initialDomPos = '';
+      ReaderNavParams.previewNoSave = false;
+      NavPathUtils.push(ROUTE_READER2);
+      return;
+    }
     DetailNavParams.id = id;
     DetailNavParams.kind = kind;
     DetailNavParams.title = title;

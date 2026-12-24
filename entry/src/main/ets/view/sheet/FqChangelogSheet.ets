@@ -23,6 +23,9 @@ export class FqChangelogEntry {
 
 /** 全部版本更新日志（新版本在前）。 */
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
+  new FqChangelogEntry('1.4.4', '2026-12-21', [
+    '「点击书籍直接进入阅读」现对书源书籍与漫画生效（需已在书架收藏该书源书）',
+  ]),
   new FqChangelogEntry('1.4.3', '2026-12-19', [
     '修复书源页分组操作中「重命名分组」弹出的输入框空白的问题',
     '书源调试状态细化：通过显示绿点、不通过显示红点、未调试显示灰点',

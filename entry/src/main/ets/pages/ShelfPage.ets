@@ -35,6 +35,8 @@ import { FqDetailCacheEntry, fqDetailCacheGet } from '../core/FqDetailCache';
 import { FqSerialStatusStore } from '../core/FqSerialStatusStore';
 import { FqShelfUpdateStore } from '../core/FqShelfUpdateStore';
 import { fqLegadoShelf, fqIsLegadoShelfId, FqLegadoShelfRecord } from '../core/FqLegadoShelf';
+import { fqLegadoSources } from '../core/FqLegadoSources';
+import { fqLegadoSourceKind } from '../model/FqLegadoModels';
 import { FqMediaCard, fqSerialStatusLabel, fqSerialStatusColor } from '../view/FqMediaCard';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { appState, AppState } from '../entryability/AppState';
@@ -2388,6 +2390,15 @@ export struct ShelfPage {
     );
   }
 
+  /** 书源书的真实内容类型（book/manga/audio/video）：按所属书源 bookSourceType 推导。 */
+  private legadoShelfKind(record: FqLegadoShelfRecord): string {
+    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+    if (entry === null) {
+      return 'book';
+    }
+    return fqLegadoSourceKind(entry.sourceJson);
+  }
+
   private openDetail(row: ShelfRow): void {
     // 本地导入书籍直接进阅读页
     if (FqLocalBookStore.isLocalBookId(row.id)) {
@@ -2404,6 +2415,28 @@ export struct ShelfPage {
     // 书架条目按收藏记录回填上下文；浏览历史条目无收藏记录时按历史自带的源上下文回填。
     if (fqIsLegadoShelfId(row.id)) {
       const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(row.id);
+      // 「点击书籍直接进入阅读」：书源书籍（有收藏记录）直达阅读页；
+      // 阅读页按 shelf 记录重建书源上下文并自拉目录。
+      // 注意：书架条目 kind 恒为 'legado'，真实类型要按书源 bookSourceType 推导，
+      // 否则漫画会被当成书籍丢进阅读器（看不到图片）
+      const legadoKind: string = record !== null ? this.legadoShelfKind(record) : '';
+      if (record !== null && legadoKind === 'book'
+        && (appState.directReadMode === FQ_DIRECT_READ_GLOBAL
+          || appState.directReadMode === FQ_DIRECT_READ_SHELF)) {
+        ReaderNavParams.id = row.id;
+        ReaderNavParams.kind = 'book';
+        ReaderNavParams.title = row.title;
+        ReaderNavParams.cover = row.cover;
+        ReaderNavParams.chapterIndex = -1;
+        ReaderNavParams.listenAlong = false;
+        ReaderNavParams.readOnly = false;
+        ReaderNavParams.presetChapters = [];
+        ReaderNavParams.chapterLoader = null;
+        ReaderNavParams.initialDomPos = '';
+        ReaderNavParams.previewNoSave = false;
+        NavPathUtils.push(ROUTE_READER2);
+        return;
+      }
       if (record === null) {
         const browse: FqBrowseItem | null = FqBrowseStore.byId(row.id);
         if (browse === null || browse.legadoSourceUrl.length === 0) {

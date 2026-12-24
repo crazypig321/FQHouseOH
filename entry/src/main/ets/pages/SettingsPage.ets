@@ -1075,7 +1075,8 @@ export struct SettingsPage {
   }
 
   /** 点击书籍直接进入阅读行（锚点 FqMenu 三档：关闭/仅作用于书架/全局生效；
-   *  点小说/漫画跳过详情页从进度直接开读，即时生效）。 */
+   *  点小说/漫画跳过详情页从进度直接开读，即时生效；书架内书源书籍（已收藏、
+   *  且书源类型为书籍）同样直达阅读，书源漫画/听书/视频仍进详情页）。 */
   @Builder
   private DirectReadRow() {
     Row({ space: 12 }) {
@@ -1094,7 +1095,7 @@ export struct SettingsPage {
           .fontSize(14.5)
           .fontWeight(FontWeight.Medium)
           .fontColor($r('sys.color.font_primary'))
-        Text('开启后点小说和漫画跳过详情页，从上次进度继续阅读')
+              Text('开启后点小说、漫画跳过详情页，从上次进度继续阅读；书架内的书源书籍也支持（需已收藏，书源漫画/听书/视频仍进详情页）')
           .fontSize(11.5)
           .fontColor($r('sys.color.font_secondary'))
       }
