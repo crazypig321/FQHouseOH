@@ -18,7 +18,7 @@ import {
   fqApplyBookRolesToCast,
   fqPickOrCreateCast,
 } from '../../core/FqVoiceBookRoles';
-import { FqVoiceCast } from '../../core/FqVoiceCast';
+import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
@@ -34,6 +34,8 @@ export struct BookRolesPage {
   /** store 版本总线（识别完成/编辑/删除后刷新）。 */
   @Local storeBus: FqStoreBus = fqStoreBus;
   @Local profile: FqBookRoleProfile | null = null;
+  /** 手工编辑版本号（画像对象内部字段被原地修改，靠它驱动行重建）。 */
+  @Local roleRev: number = 0;
   @Local scanning: boolean = false;
   @Local phaseText: string = '';
   private bookId: string = '';
@@ -144,6 +146,7 @@ export struct BookRolesPage {
         const result: FqBookRoleApplyResult = fqApplyBookRolesToCast(profile, cast);
         profile.appliedCastId = cast.id;
         FqVoiceBookRoleStore.put(profile);
+        this.roleRev += 1;
         if (FqAppSettingsStore.getTtsCastId() !== cast.id) {
           fqAudioSession.selectTtsCast(cast.id);
         }
@@ -185,8 +188,9 @@ export struct BookRolesPage {
         this.scanning = false;
         this.phaseText = '';
         this.profile = profile;
+        this.roleRev += 1;
         this.toast(profile.roles.length > 0
-          ? `识别到 ${profile.roles.length} 个角色`
+          ? `识别到 ${profile.roles.length} 个角色${this.roleFallbackHint(profile)}`
           : '未识别到有对白的角色');
       })
       .catch((error: Error): void => {
@@ -197,8 +201,15 @@ export struct BookRolesPage {
       });
   }
 
-  private phaseLabel(phase: string): string {
-    if (phase === 'sample') {
+  /** 识别方式降级说明（端侧模型未下载/在线未配置时退回规则识别，结果可能不全）。 */
+  private roleFallbackHint(profile: FqBookRoleProfile): string {
+    if (profile.model !== 'rule' || FqVoiceCastStore.getAiConfig().mode === 'off') {
+      return '';
+    }
+    return '（端侧/在线识别不可用，本次为规则识别，结果可能不全）';
+  }
+
+  private phaseLabel(phase: string): string {    if (phase === 'sample') {
       return '抽样章节';
     }
     if (phase === 'cloud') {
@@ -286,6 +297,7 @@ export struct BookRolesPage {
     profile.editedByUser = true;
     FqVoiceBookRoleStore.put(profile);
     this.profile = profile;
+    this.roleRev += 1;
   }
 
   private toast(message: string): void {
@@ -299,25 +311,13 @@ export struct BookRolesPage {
         .fontSize(18)
         .fontColor([appState.accentColor])
       Column({ space: 3 }) {
-        Row({ space: 6 }) {
-          Text(candidate.name)
-            .fontSize(15)
-            .fontWeight(FontWeight.Medium)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .fontColor($r('sys.color.font_primary'))
-            .layoutWeight(1)
-          Text(this.genderText(candidate.gender))
-            .fontSize(10.5)
-            .fontColor($r('sys.color.font_secondary'))
-            .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-            .borderRadius(6)
-            .backgroundColor($r('sys.color.comp_background_tertiary'))
-            .onClick((): void => {
-              this.toggleGender(candidate);
-            })
-        }
-        .width('100%')
+        Text(candidate.name)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($r('sys.color.font_primary'))
+          .width('100%')
         if (candidate.aliases.length > 0) {
           Text(`别名：${candidate.aliases.join('、')}`)
             .fontSize(11.5)
@@ -337,18 +337,31 @@ export struct BookRolesPage {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
-      Text(`第 ${candidate.chapterIndex + 1} 章`)
-        .fontSize(10.5)
-        .fontColor($r('sys.color.font_tertiary'))
+      // 点击正文区改名（性别标签独立命中区，避免与改名点击互相抢占）
+      .onClick((): void => {
+        this.editName(candidate);
+      })
+      Column({ space: 4 }) {
+        Text(this.genderText(candidate.gender))
+          .fontSize(10.5)
+          .fontColor($r('sys.color.font_secondary'))
+          .padding({ left: 8, right: 8, top: 3, bottom: 3 })
+          .borderRadius(6)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .onClick((): void => {
+            this.toggleGender(candidate);
+          })
+        Text(`第 ${candidate.chapterIndex + 1} 章`)
+          .fontSize(10.5)
+          .fontColor($r('sys.color.font_tertiary'))
+      }
+      .alignItems(HorizontalAlign.End)
     }
     .width('100%')
     .alignItems(VerticalAlign.Center)
     .padding({ left: 14, right: 14, top: 12, bottom: 12 })
     .borderRadius(10)
     .backgroundColor($r('sys.color.comp_background_list_card'))
-    .onClick((): void => {
-      this.editName(candidate);
-    })
     .gesture(LongPressGesture().onAction((): void => {
       this.removeRole(candidate);
     }))
@@ -401,7 +414,8 @@ export struct BookRolesPage {
                 this.RoleRow(candidate)
               }
             }, (candidate: FqBookRoleCandidate): string =>
-              `${candidate.name}_${candidate.aliases.join('|')}_${candidate.gender}_${candidate.importance}`)
+              `${this.roleRev}_${candidate.name}_${candidate.aliases.join('|')}_${candidate.gender}`
+              + `_${candidate.importance}`)
           }
           .width('100%')
           .height('100%')

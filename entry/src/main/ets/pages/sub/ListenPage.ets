@@ -34,6 +34,7 @@ import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
 import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
+import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import {
@@ -1412,6 +1413,16 @@ export struct ListenPage {
     return '规则识别';
   }
 
+  /** 入口行副标题：无画像引导识别，有画像展示角色数与来源（并入方案后标注）。 */
+  private bookRoleSubtitle(): string {
+    const profile: FqBookRoleProfile | null = this.bookRoleProfile();
+    if (profile === null) {
+      return '从书中抽样识别角色，约 1 分钟';
+    }
+    const applied: string = profile.appliedCastId.length > 0 ? ' · 已加入方案' : '';
+    return `已识别 ${profile.roles.length} 个角色 · ${this.roleModelText(profile.model)}${applied}`;
+  }
+
   /** 识别阶段文案。 */
   private rolePhaseText(phase: string): string {
     if (phase === 'sample') {
@@ -1456,10 +1467,7 @@ export struct ListenPage {
           .fontColor($r('sys.color.font_primary'))
         Text(this.roleScanning
           ? (this.roleProgress.length > 0 ? this.roleProgress : '准备中…')
-          : (this.bookRoleProfile() !== null
-            ? `已识别 ${this.bookRoleProfile()?.roles.length ?? 0} 个角色 · `
-              + `${this.roleModelText(this.bookRoleProfile()?.model ?? 'rule')}`
-            : '从书中抽样识别角色，约 1 分钟'))
+          : this.bookRoleSubtitle())
           .fontSize(11.5)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
@@ -1524,7 +1532,7 @@ export struct ListenPage {
     this.runRoleScan();
   }
 
-  private runRoleScan(): void {
+  private runRoleScan(silent: boolean = false): void {
     const context: common.Context = this.getUIContext().getHostContext() as common.Context;
     this.roleScanning = true;
     this.roleProgress = '抽样章节';
@@ -1539,22 +1547,35 @@ export struct ListenPage {
       .then((profile: FqBookRoleProfile): void => {
         this.roleScanning = false;
         this.roleProgress = '';
-        this.afterRoleScan(profile);
+        this.afterRoleScan(profile, silent);
       })
       .catch((error: Error): void => {
         this.roleScanning = false;
         this.roleProgress = '';
+        if (silent) {
+          return;
+        }
         const message: string = error.message.length > 0 ? error.message : '角色识别失败';
         this.getUIContext().getPromptAction()
           .showToast({ message: message, duration: 2000 });
       });
   }
 
-  /** 识别完成：无角色直接提示；有角色确认并入当前方案（无方案则新建「书名 分角色」）。 */
-  private afterRoleScan(profile: FqBookRoleProfile): void {
+  /** 识别完成：无角色直接提示；有角色确认并入当前方案（无方案则新建「书名 分角色」）。
+   *  silent（开面板自动跑）不弹确认，只提示已识别，避免打断用户操作。 */
+  private afterRoleScan(profile: FqBookRoleProfile, silent: boolean = false): void {
     if (profile.roles.length === 0) {
-      this.getUIContext().getPromptAction()
-        .showToast({ message: '未识别到有对白的角色', duration: 1800 });
+      if (!silent) {
+        this.getUIContext().getPromptAction()
+          .showToast({ message: '未识别到有对白的角色', duration: 1800 });
+      }
+      return;
+    }
+    if (silent) {
+      this.getUIContext().getPromptAction().showToast({
+        message: `已识别到 ${profile.roles.length} 个角色，点「本书角色」查看/编辑`,
+        duration: 1800,
+      });
       return;
     }
     const cast: FqVoiceCast = this.ensureTargetCast();
@@ -1569,9 +1590,45 @@ export struct ListenPage {
         }
         const skipped: string = result.skipped > 0 ? `，${result.skipped} 个超出上限未加入` : '';
         this.getUIContext().getPromptAction().showToast({
-          message: `新增 ${result.added} 个、合并 ${result.merged} 个角色${skipped}`,
-          duration: 2000,
+          message: `新增 ${result.added} 个、合并 ${result.merged} 个角色${skipped}`
+            + `${this.roleFallbackHint(profile)}`,
+          duration: 2400,
         });
+      });
+  }
+
+  /** 识别方式降级说明（端侧模型未下载/在线未配置时会退回规则识别）。 */
+  private roleFallbackHint(profile: FqBookRoleProfile): string {
+    if (profile.model !== 'rule' || FqVoiceCastStore.getAiConfig().mode === 'off') {
+      return '';
+    }
+    return '；端侧模型或在线识别不可用，本次为规则识别，结果可能不全';
+  }
+
+  /** 打开声音面板时静默识别（仅离线朗读 + 端侧模型已就绪 + 本书无画像 + 未在播放，
+   *  避免播放中抢端侧内存、也避免静默消耗在线识别额度）。 */
+  private maybeSilentRoleScan(): void {
+    if (!fqAudioSession.ttsMode || this.roleScanning || FqBookRoleScanner.isScanning()) {
+      return;
+    }
+    if (this.bookRoleProfile() !== null || fqAudioSession.chapters.length === 0
+      || fqAudioSession.isSpeakingNow()) {
+      return;
+    }
+    const mode: string = FqVoiceCastStore.getAiConfig().mode;
+    if (mode !== 'llm' && mode !== 'auto') {
+      return;
+    }
+    const context: common.Context = this.getUIContext().getHostContext() as common.Context;
+    FqLlmModel.isInstalled(context, FQ_LLM_MODEL_QWEN3_4B)
+      .then((installed: boolean): void => {
+        if (!installed || this.roleScanning || this.bookRoleProfile() !== null) {
+          return;
+        }
+        this.runRoleScan(true);
+      })
+      .catch((_error: Error): void => {
+        // 模型状态查询失败按未下载处理
       });
   }
 
@@ -2009,6 +2066,7 @@ export struct ListenPage {
 
   private openVoices(): void {
     this.openSheet(FqListenSheetKind.voices);
+    this.maybeSilentRoleScan();
   }
 
   /** 打开半模态：切换内容并置 isShow（使旧延迟关闭失效）。 */
