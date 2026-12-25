@@ -22,6 +22,7 @@ import {
   ROUTE_DETAIL,
   ROUTE_READER2,
   ROUTE_CACHED_AUDIO,
+  ROUTE_TTS_SETTINGS,
   ROUTE_TTS_ENGINES,
   ROUTE_VOICE_CASTS,
   ROUTE_BOOK_ROLES,
@@ -1061,13 +1062,17 @@ export struct ListenPage {
         }
         if (fqAudioSession.ttsMode) {
           ListItem() {
-            this.SheetSectionHeader('离线朗读')
+            this.SheetSectionHeader('离线朗读', '设置', (): void => {
+              this.openSheetRoute(ROUTE_TTS_SETTINGS);
+            })
           }
           ListItem() {
             this.TtsEngineRow('系统朗读', '聆小珊 / 凌飞哲 · 离线可用', FQ_TTS_SYSTEM_ENGINE_ID)
           }
           ListItem() {
-            this.SheetSectionHeader('分角色朗读')
+            this.SheetSectionHeader('分角色朗读', '管理', (): void => {
+              this.openSheetRoute(ROUTE_VOICE_CASTS);
+            })
           }
           ListItem() {
             this.BookRoleRow()
@@ -1099,7 +1104,9 @@ export struct ListenPage {
             .width('100%')
           }
           ListItem() {
-            this.SheetSectionHeader('在线引擎')
+            this.SheetSectionHeader('在线引擎', '管理', (): void => {
+              this.openSheetRoute(ROUTE_TTS_ENGINES);
+            })
           }
           ListItem() {
             Column({ space: 10 }) {
@@ -1245,9 +1252,10 @@ export struct ListenPage {
     }
   }
 
-  /** 声音设置小节标题（对齐 TTS 引擎页 SectionHeader：主题色竖条 + 加粗标题）。 */
+  /** 声音设置小节标题（主题色竖条 + 加粗标题；可带右侧直达入口）。
+   *  entryLabel 为空则不显示入口按钮。 */
   @Builder
-  private SheetSectionHeader(title: string) {
+  private SheetSectionHeader(title: string, entryLabel: string = '', onEntry?: () => void) {
     Row({ space: 8 }) {
       Column()
         .width(3.5)
@@ -1258,6 +1266,23 @@ export struct ListenPage {
         .fontSize(16)
         .fontWeight(FontWeight.Bold)
         .fontColor($r('sys.color.font_primary'))
+        .layoutWeight(1)
+      if (entryLabel.length > 0 && onEntry !== undefined) {
+        Row({ space: 2 }) {
+          Text(entryLabel)
+            .fontSize(12)
+            .fontColor(appState.accentColor)
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(12)
+            .fontColor([appState.accentColor])
+        }
+        .padding({ left: 6, right: 2, top: 2, bottom: 2 })
+        .onClick((): void => {
+          if (onEntry !== undefined) {
+            onEntry();
+          }
+        })
+      }
     }
     .width('100%')
   }
@@ -1501,12 +1526,18 @@ export struct ListenPage {
     })
   }
 
-  /** 进入本书角色页（覆盖进入，听书页不经 push 叠栈）。 */
+  /** 进入本书角色页（push 进入：返回回到听书页；角色页是听书页的下级配置页）。 */
   private openBookRolesPage(): void {
     BookRoleNavParams.bookId = fqAudioSession.bookId;
     BookRoleNavParams.bookTitle = fqAudioSession.title;
     this.closeSheet();
-    NavPathUtils.replace(ROUTE_BOOK_ROLES);
+    NavPathUtils.push(ROUTE_BOOK_ROLES);
+  }
+
+  /** 声音面板小节标题右侧直达入口：关面板后 push 进入（返回仍是听书页）。 */
+  private openSheetRoute(route: string): void {
+    this.closeSheet();
+    NavPathUtils.push(route);
   }
 
   /** 触发本书角色识别（播放中先确认：端侧会话内存开销大，播放中识别易被系统回收）。 */
