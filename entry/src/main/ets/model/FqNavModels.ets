@@ -104,6 +104,14 @@ export const ROUTE_TTS_SETTINGS: string = 'ttsSettings';
 export const ROUTE_TTS_ENGINES: string = 'ttsEngines';
 /** 分角色朗读方案页（离线朗读-分角色朗读，角色方案/绑定引擎/AI 说话人识别）。 */
 export const ROUTE_VOICE_CASTS: string = 'voiceCasts';
+/** 本书角色页（听书页分角色朗读，按书自动识别的角色画像查看/编辑/应用）。 */
+export const ROUTE_BOOK_ROLES: string = 'bookRoles';
+
+/** 本书角色页参数（听书页进入时写入，角色页消费后复位）。 */
+export class BookRoleNavParams {
+  static bookId: string = '';
+  static bookTitle: string = '';
+}
 /** 端侧识别模型页（设置-阅读与播放-端侧识别模型，Qwen3-4B 模型下载/性能测试）。 */
 export const ROUTE_LLM_MODEL: string = 'llmModel';
 /** 本地接口页（设置-服务-本地接口，接口地址/局域网共享/可用端点，对齐 fqapp ApiServicePage）。 */

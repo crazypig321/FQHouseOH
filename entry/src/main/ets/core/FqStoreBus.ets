@@ -30,6 +30,8 @@ export class FqStoreBus {
   @Trace ttsEngineVersion: number = 0;
   /** 分角色朗读方案数据版本（FqVoiceCastStore 每次变更 +1）。 */
   @Trace voiceCastVersion: number = 0;
+  /** 本书角色画像版本（FqVoiceBookRoleStore 变更 +1；识别/编辑/删除后刷新角色页与听书页入口）。 */
+  @Trace bookRoleVersion: number = 0;
   /** Legado 书源库数据版本（FqLegadoSourcesStore 每次变更 +1）。 */
   @Trace legadoSourceVersion: number = 0;
   /** Legado 书源书架收藏数据版本（FqLegadoShelfStore 每次变更 +1）。 */

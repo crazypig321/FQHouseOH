@@ -63,6 +63,7 @@ const FQ_PREF_NAMES: string[] = [
   'fq_serial_status',
   'fq_tts_engines',
   'fq_voice_casts',
+  'fq_voice_book_roles',
   'fq_legado_prefs',
   'fq_legado_login',
 ];

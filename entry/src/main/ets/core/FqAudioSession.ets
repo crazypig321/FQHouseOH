@@ -1283,6 +1283,39 @@ export class FqAudioSession {
   }
 
   /** 朗读正文：本地书按导入偏移切片；在线拉取并写章节缓存，失败回退缓存（离线续读）。 */
+  /** 分角色识别取样：读取指定章正文（复用离线朗读取文链路；无会话/失败返回空串）。 */
+  public async chapterPlainTextForRoleScan(index: number): Promise<string> {
+    if (!this.hasSession || this.chapters.length === 0) {
+      return '';
+    }
+    const safe: number = Math.min(Math.max(0, index), this.chapters.length - 1);
+    try {
+      return await this.fetchTtsChapterText(safe);
+    } catch (error) {
+      return '';
+    }
+  }
+
+  /**
+   * 角色识别取样用：读取指定章节正文（复用朗读正文链路——本地/书旗/七猫/书源/章节缓存回退）。
+   * 越界或加载失败返回空串，由识别器按空样本跳过。
+   */
+  public async chapterTextAt(index: number): Promise<string> {
+    if (this.chapters.length === 0 || index < 0 || index >= this.chapters.length) {
+      return '';
+    }
+    try {
+      return await this.fetchTtsChapterText(index);
+    } catch (error) {
+      return '';
+    }
+  }
+
+  /** 是否正在播放朗读（角色识别与端侧会话互斥判断用）。 */
+  public isSpeakingNow(): boolean {
+    return this.hasSession && this.isPlaying;
+  }
+
   private async fetchTtsChapterText(index: number): Promise<string> {
     const chapter: FqChapter | undefined = this.chapters[index];
     if (chapter === undefined) {

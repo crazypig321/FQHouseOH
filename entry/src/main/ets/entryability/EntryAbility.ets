@@ -35,6 +35,7 @@ import { FqLocalBookStore } from '../core/FqLocalBookStore';
 import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
 import { FqTtsEngineStore } from '../core/FqTtsEngineStore';
 import { FqVoiceCastStore } from '../core/FqVoiceCast';
+import { FqVoiceBookRoleStore } from '../core/FqVoiceBookRoles';
 import { FqChapterCacheStore } from '../core/FqChapterCacheStore';
 import { FqReplaceRules } from '../core/FqReplaceRules';
 import { FqDramaCacheStore } from '../core/FqDramaCacheStore';
@@ -90,6 +91,8 @@ export default class EntryAbility extends UIAbility {
     // TTS 引擎列表（httpTTS 在线朗读）：启动即初始化（备份导出需枚举全量引擎）
     FqTtsEngineStore.init(this.context);
     FqVoiceCastStore.init(this.context);
+    // 本书角色画像（分角色朗读 P1：按书识别角色缓存，派生数据、不进备份）
+    FqVoiceBookRoleStore.init(this.context);
     // 智感握姿：按持久化开关恢复握持手识别订阅（播控球侧位 + 底部栏 handedness 适配）
     FqSmartReach.setup();
     // 章节缓存/剧集缓存（阅读即缓存 + 离线播放）初始化

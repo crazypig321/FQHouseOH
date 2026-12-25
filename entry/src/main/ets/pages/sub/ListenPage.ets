@@ -24,6 +24,8 @@ import {
   ROUTE_CACHED_AUDIO,
   ROUTE_TTS_ENGINES,
   ROUTE_VOICE_CASTS,
+  ROUTE_BOOK_ROLES,
+  BookRoleNavParams,
 } from '../../model/FqNavModels';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession, FqChapterOpenOptions, FqTtsVoice } from '../../core/FqAudioSession';
@@ -34,6 +36,16 @@ import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
+import {
+  FqBookRoleApplyResult,
+  FqBookRoleProfile,
+  FqBookRoleScanner,
+  FqVoiceBookRoleStore,
+  fqApplyBookRolesToCast,
+  fqPickOrCreateCast,
+} from '../../core/FqVoiceBookRoles';
+import { CommonLoading } from '../../view/CommonCom';
+import { DialogManager } from '../../utils/DialogUtils';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { FqAudioSource, FqAudioTone, FqRelatedWork, FqSubtitleTrack, fqSubtitleStartSec } from '../../model/FqAudioModels';
 import { FqChapter, FqCacheTaskView } from '../../model/FqModels';
@@ -126,6 +138,10 @@ export struct ListenPage {
   private legadoCtx: FqLegadoAudioContext | null = null;
   /** 书源小说朗读上下文（详情页/阅读页注入；非空走离线朗读/TTS/分角色朗读）。 */
   private legadoTextCtx: FqLegadoReaderContext | null = null;
+  /** 本书角色识别进行中（入口行显示进度并禁用重复触发）。 */
+  @Local roleScanning: boolean = false;
+  /** 本书角色识别进度文案（抽样 2/4、端侧识别 1/2）。 */
+  @Local roleProgress: string = '';
 
   aboutToAppear(): void {
     FqShelfStore.init(getContext(this));
@@ -1053,6 +1069,9 @@ export struct ListenPage {
             this.SheetSectionHeader('分角色朗读')
           }
           ListItem() {
+            this.BookRoleRow()
+          }
+          ListItem() {
             Column({ space: 10 }) {
               ForEach(this.voiceCasts(), (cast: FqVoiceCast) => {
                 this.CastSelectRow(cast)
@@ -1372,6 +1391,193 @@ export struct ListenPage {
       return '引擎已删除';
     }
     return engine.enabled ? engine.name : `${engine.name}（停用）`;
+  }
+
+  /** 当前书角色画像（读 bookRoleVersion 建立刷新依赖）。 */
+  private bookRoleProfile(): FqBookRoleProfile | null {
+    if (this.storeBus.bookRoleVersion < 0) {
+      return null;
+    }
+    return FqVoiceBookRoleStore.byBookId(fqAudioSession.bookId);
+  }
+
+  /** 画像模型来源展示名。 */
+  private roleModelText(model: string): string {
+    if (model === 'llm-cloud') {
+      return '在线识别';
+    }
+    if (model === 'llm-local') {
+      return '端侧识别';
+    }
+    return '规则识别';
+  }
+
+  /** 识别阶段文案。 */
+  private rolePhaseText(phase: string): string {
+    if (phase === 'sample') {
+      return '抽样章节';
+    }
+    if (phase === 'cloud') {
+      return '在线识别';
+    }
+    if (phase === 'local') {
+      return '端侧识别';
+    }
+    return '规则提取';
+  }
+
+  /** 本书来源（仅记录到画像，便于排障）。 */
+  private bookSourceKind(): string {
+    const bookId: string = fqAudioSession.bookId;
+    if (FqLocalBookStore.isLocalBookId(bookId)) {
+      return 'local';
+    }
+    if (fqIsShuqiBookId(bookId)) {
+      return 'shuqi';
+    }
+    if (fqIsQimaoBookId(bookId)) {
+      return 'qimao';
+    }
+    if (fqIsLegadoShelfId(bookId)) {
+      return 'legado';
+    }
+    return '';
+  }
+
+  /** 声音面板「本书角色」入口行：无画像点击即识别，有画像进入角色页查看/编辑。 */
+  @Builder
+  private BookRoleRow() {
+    Row({ space: 8 }) {
+      Column({ space: 2 }) {
+        Text('本书角色')
+          .fontSize(14)
+          .fontWeight(FontWeight.Medium)
+          .maxLines(1)
+          .fontColor($r('sys.color.font_primary'))
+        Text(this.roleScanning
+          ? (this.roleProgress.length > 0 ? this.roleProgress : '准备中…')
+          : (this.bookRoleProfile() !== null
+            ? `已识别 ${this.bookRoleProfile()?.roles.length ?? 0} 个角色 · `
+              + `${this.roleModelText(this.bookRoleProfile()?.model ?? 'rule')}`
+            : '从书中抽样识别角色，约 1 分钟'))
+          .fontSize(11.5)
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+      if (this.roleScanning) {
+        CommonLoading({ sizeValue: 16 })
+      } else {
+        SymbolGlyph($r(this.bookRoleProfile() !== null
+          ? 'sys.symbol.chevron_right' : 'sys.symbol.wand_and_stars'))
+          .fontSize(14)
+          .fontColor([appState.accentColor])
+      }
+    }
+    .width('100%')
+    .padding({ left: 12, right: 12, top: 10, bottom: 10 })
+    .borderRadius(8)
+    .backgroundColor($r('sys.color.comp_background_list_card'))
+    .onClick((): void => {
+      if (this.roleScanning) {
+        return;
+      }
+      const profile: FqBookRoleProfile | null = this.bookRoleProfile();
+      if (profile !== null) {
+        this.openBookRolesPage();
+        return;
+      }
+      this.startRoleScan();
+    })
+  }
+
+  /** 进入本书角色页（覆盖进入，听书页不经 push 叠栈）。 */
+  private openBookRolesPage(): void {
+    BookRoleNavParams.bookId = fqAudioSession.bookId;
+    BookRoleNavParams.bookTitle = fqAudioSession.title;
+    this.closeSheet();
+    NavPathUtils.replace(ROUTE_BOOK_ROLES);
+  }
+
+  /** 触发本书角色识别（播放中先确认：端侧会话内存开销大，播放中识别易被系统回收）。 */
+  private startRoleScan(): void {
+    if (this.roleScanning || FqBookRoleScanner.isScanning()) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '角色识别进行中，请稍候', duration: 1500 });
+      return;
+    }
+    if (fqAudioSession.bookId.length === 0 || fqAudioSession.chapters.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '本书暂无章节，无法识别角色', duration: 1500 });
+      return;
+    }
+    if (fqAudioSession.isSpeakingNow()) {
+      DialogManager.ShowConfirm('识别本书角色',
+        '识别会调用端侧模型占用较多内存，建议先暂停朗读。仍要继续？', '继续',
+        (): void => {
+          this.runRoleScan();
+        });
+      return;
+    }
+    this.runRoleScan();
+  }
+
+  private runRoleScan(): void {
+    const context: common.Context = this.getUIContext().getHostContext() as common.Context;
+    this.roleScanning = true;
+    this.roleProgress = '抽样章节';
+    FqBookRoleScanner.scan(context, fqAudioSession.bookId, fqAudioSession.title,
+      fqAudioSession.chapters.length,
+      (index: number): Promise<string> => fqAudioSession.chapterTextAt(index),
+      {
+        onProgress: (phase: string, current: number, total: number): void => {
+          this.roleProgress = `${this.rolePhaseText(phase)} ${current}/${total}`;
+        },
+      }, this.bookSourceKind())
+      .then((profile: FqBookRoleProfile): void => {
+        this.roleScanning = false;
+        this.roleProgress = '';
+        this.afterRoleScan(profile);
+      })
+      .catch((error: Error): void => {
+        this.roleScanning = false;
+        this.roleProgress = '';
+        const message: string = error.message.length > 0 ? error.message : '角色识别失败';
+        this.getUIContext().getPromptAction()
+          .showToast({ message: message, duration: 2000 });
+      });
+  }
+
+  /** 识别完成：无角色直接提示；有角色确认并入当前方案（无方案则新建「书名 分角色」）。 */
+  private afterRoleScan(profile: FqBookRoleProfile): void {
+    if (profile.roles.length === 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '未识别到有对白的角色', duration: 1800 });
+      return;
+    }
+    const cast: FqVoiceCast = this.ensureTargetCast();
+    DialogManager.ShowConfirm(`识别到 ${profile.roles.length} 个角色`,
+      `是否并入方案「${cast.name}」？角色音色先跟随旁白，可在方案页逐个调整。`, '应用',
+      (): void => {
+        const result: FqBookRoleApplyResult = fqApplyBookRolesToCast(profile, cast);
+        profile.appliedCastId = cast.id;
+        FqVoiceBookRoleStore.put(profile);
+        if (FqAppSettingsStore.getTtsCastId() !== cast.id) {
+          fqAudioSession.selectTtsCast(cast.id);
+        }
+        const skipped: string = result.skipped > 0 ? `，${result.skipped} 个超出上限未加入` : '';
+        this.getUIContext().getPromptAction().showToast({
+          message: `新增 ${result.added} 个、合并 ${result.merged} 个角色${skipped}`,
+          duration: 2000,
+        });
+      });
+  }
+
+  /** 应用目标方案：已选中方案优先，否则新建一本专属方案（旁白跟随全局）。 */
+  private ensureTargetCast(): FqVoiceCast {
+    return fqPickOrCreateCast(fqAudioSession.title);
   }
 
   /** 智能朗读音色卡（双列网格单元）。 */
