@@ -44,7 +44,7 @@ import {
   FqBookRoleScanner,
   FqVoiceBookRoleStore,
   fqApplyBookRolesAndAssign,
-  fqPickOrCreateCast,
+  fqPickBookCast,
 } from '../../core/FqVoiceBookRoles';
 import { CommonLoading } from '../../view/CommonCom';
 import { DialogManager } from '../../utils/DialogUtils';
@@ -1510,17 +1510,29 @@ export struct ListenPage {
     })
   }
 
-  /** 进入本书角色页（push 进入：返回回到听书页；角色页是听书页的下级配置页）。 */
+  /** 进入本书角色页（播控球开=覆盖进入，否则 push 返回听书页）。 */
   private openBookRolesPage(): void {
     BookRoleNavParams.bookId = fqAudioSession.bookId;
     BookRoleNavParams.bookTitle = fqAudioSession.title;
-    this.closeSheet();
-    NavPathUtils.push(ROUTE_BOOK_ROLES);
+    this.openSubPage(ROUTE_BOOK_ROLES);
   }
 
-  /** 声音面板小节标题右侧直达入口：关面板后 push 进入（返回仍是听书页）。 */
+  /** 声音面板小节标题右侧直达入口。 */
   private openSheetRoute(route: string): void {
+    this.openSubPage(route);
+  }
+
+  /**
+   * 听书页进入其它页面：开启播控球（听书播控样式 ball）时一律覆盖进入——
+   * 球在任何页面都可回播放，再层层 push 会套娃，返回链混乱；
+   * 未开球时才 push（返回即回听书页）。
+   */
+  private openSubPage(route: string): void {
     this.closeSheet();
+    if (FqAppSettingsStore.getListenControlStyle() === 'ball') {
+      NavPathUtils.replace(route);
+      return;
+    }
     NavPathUtils.push(route);
   }
 
@@ -1536,12 +1548,19 @@ export struct ListenPage {
         .showToast({ message: '本书暂无章节，无法识别角色', duration: 1500 });
       return;
     }
+    if (FqVoiceCastStore.getAiConfig().mode === 'off') {
+      this.getUIContext().getPromptAction().showToast({
+        message: '识别方式已关闭，请先在分角色朗读页把「识别方式」改为自动/端侧/在线',
+        duration: 2000,
+      });
+      return;
+    }
     if (fqAudioSession.isSpeakingNow()) {
-      DialogManager.ShowConfirm('识别本书角色',
-        '识别会调用端侧模型占用较多内存，建议先暂停朗读。仍要继续？', '继续',
-        (): void => {
-          this.runRoleScan();
-        });
+      // 端侧 4B 常驻内存大，与播放链路的识别会话并存会被系统内存回收杀进程
+      this.getUIContext().getPromptAction().showToast({
+        message: '请先暂停朗读，再识别本书角色',
+        duration: 2000,
+      });
       return;
     }
     this.runRoleScan();
@@ -1593,7 +1612,7 @@ export struct ListenPage {
       });
       return;
     }
-    const cast: FqVoiceCast = this.ensureTargetCast();
+    const cast: FqVoiceCast = this.ensureTargetCast(profile);
     DialogManager.ShowConfirm(`识别到 ${profile.roles.length} 个角色`,
       `是否并入方案「${cast.name}」？角色音色先跟随旁白，可在方案页逐个调整。`, '应用',
       (): void => {
@@ -1635,9 +1654,9 @@ export struct ListenPage {
       });
   }
 
-  /** 应用目标方案：已选中方案优先，否则新建一本专属方案（旁白跟随全局）。 */
-  private ensureTargetCast(): FqVoiceCast {
-    return fqPickOrCreateCast(fqAudioSession.title);
+  /** 应用目标方案：本书上次应用的方案优先，其次当前选中方案，否则新建（旁白跟随全局）。 */
+  private ensureTargetCast(profile: FqBookRoleProfile): FqVoiceCast {
+    return fqPickBookCast(profile, fqAudioSession.title);
   }
 
   /** 智能朗读音色卡（双列网格单元）。 */

@@ -16,7 +16,7 @@ import {
   FqBookRoleScanner,
   FqVoiceBookRoleStore,
   fqApplyBookRolesAndAssign,
-  fqPickOrCreateCast,
+  fqPickBookCast,
 } from '../../core/FqVoiceBookRoles';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
@@ -24,9 +24,12 @@ import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
 import { FqCacheEmptyView } from '../../view/FqCacheCommon';
 import { CommonLoading } from '../../view/CommonCom';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 import { DialogManager } from '../../utils/DialogUtils';
 import { appState } from '../../entryability/AppState';
 import { FQ_TITLE_BAR_INSET } from '../../view/FqPageConst';
+
+const TAG: string = 'BookRolesPage';
 
 @ComponentV2
 export struct BookRolesPage {
@@ -50,6 +53,7 @@ export struct BookRolesPage {
       this.bookId = fqAudioSession.bookId;
       this.bookTitle = fqAudioSession.title;
     }
+    hilog.info(0x0001, TAG, 'enter book=%{public}s title=%{public}s', this.bookId, this.bookTitle);
     this.refresh();
   }
 
@@ -88,6 +92,18 @@ export struct BookRolesPage {
       return '端侧识别';
     }
     return '规则识别';
+  }
+
+  private appliedCastText(): string {
+    const profile: FqBookRoleProfile | null = this.profile;
+    if (profile === null || profile.appliedCastId.length === 0) {
+      return '';
+    }
+    const cast: FqVoiceCast | null = FqVoiceCastStore.byId(profile.appliedCastId);
+    if (cast === null) {
+      return '上次应用的方案已删除，再次应用会新建方案';
+    }
+    return `已应用到方案「${cast.name}」（再次应用会覆盖角色名与性别）`;
   }
 
   private subTitleText(): string {
@@ -138,12 +154,16 @@ export struct BookRolesPage {
       this.toast('暂无角色可应用');
       return;
     }
-    const cast: FqVoiceCast = fqPickOrCreateCast(
+    const cast: FqVoiceCast = fqPickBookCast(profile,
       this.bookTitle.trim().length > 0 ? this.bookTitle : profile.bookTitle);
     DialogManager.ShowConfirm(`应用 ${profile.roles.length} 个角色`,
-      `并入方案「${cast.name}」？会按性别自动分配音色（手工配过的角色不动）。`, '应用',
+      `并入方案「${cast.name}」？方案里同名角色的名字与性别会按本页更新，音色按性别自动分配（手工配过的不动）。`,
+      '应用',
       (): void => {
+        hilog.info(0x0001, TAG, 'apply start cast=%{public}s roles=%{public}d',
+          cast.id, profile.roles.length);
         const outcome: FqBookRoleApplyOutcome = fqApplyBookRolesAndAssign(profile, cast);
+        hilog.info(0x0001, TAG, 'apply done summary=%{public}s', outcome.summary);
         this.roleRev += 1;
         if (FqAppSettingsStore.getTtsCastId() !== cast.id) {
           fqAudioSession.selectTtsCast(cast.id);
@@ -162,6 +182,15 @@ export struct BookRolesPage {
       this.toast('本书暂无章节，无法识别角色');
       return;
     }
+    if (FqVoiceCastStore.getAiConfig().mode === 'off') {
+      this.toast('识别方式已关闭，请先在分角色朗读页把「识别方式」改为自动/端侧/在线');
+      return;
+    }
+    if (fqAudioSession.isSpeakingNow()) {
+      // 端侧 4B 常驻内存大，与播放链路的识别会话并存会被系统内存回收杀进程
+      this.toast('请先暂停朗读，再识别本书角色');
+      return;
+    }
     DialogManager.ShowConfirm('重新识别本书角色',
       '将重新抽样分析并覆盖现有识别结果；你手工改过的角色名会尽量保留。', '重新识别',
       (): void => {
@@ -174,6 +203,8 @@ export struct BookRolesPage {
     const title: string = this.bookTitle.trim().length > 0 ? this.bookTitle : fqAudioSession.title;
     this.scanning = true;
     this.phaseText = '抽样章节';
+    hilog.info(0x0001, TAG, 'scan start book=%{public}s chapters=%{public}d',
+      this.bookId, fqAudioSession.chapters.length);
     FqBookRoleScanner.scan(context, this.bookId, title, fqAudioSession.chapters.length,
       (index: number): Promise<string> => fqAudioSession.chapterTextAt(index),
       {
@@ -186,6 +217,8 @@ export struct BookRolesPage {
         this.phaseText = '';
         this.profile = profile;
         this.roleRev += 1;
+        hilog.info(0x0001, TAG, 'scan done model=%{public}s roles=%{public}d',
+          profile.model, profile.roles.length);
         this.toast(profile.roles.length > 0
           ? `识别到 ${profile.roles.length} 个角色${this.roleFallbackHint(profile)}`
           : '未识别到有对白的角色');
@@ -193,6 +226,7 @@ export struct BookRolesPage {
       .catch((error: Error): void => {
         this.scanning = false;
         this.phaseText = '';
+        hilog.error(0x0001, TAG, 'scan failed: %{public}s', `${error}`);
         const message: string = error.message.length > 0 ? error.message : '角色识别失败';
         this.toast(message);
       });
@@ -396,8 +430,8 @@ export struct BookRolesPage {
                   .fontSize(11.5)
                   .lineHeight(17)
                   .fontColor($r('sys.color.font_secondary'))
-                if ((this.profile?.appliedCastId.length ?? 0) > 0) {
-                  Text('已应用到分角色方案（音色可在方案页调整）')
+                if (this.appliedCastText().length > 0) {
+                  Text(this.appliedCastText())
                     .fontSize(11.5)
                     .fontColor(appState.accentColor)
                 }

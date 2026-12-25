@@ -113,16 +113,20 @@ export class FqVoicePoolItem {
   readonly engineId: string;
   /** 性别标签（'male'/'female'，空 = 不限）。 */
   gender: string;
+  /** 已被某个方案角色占用（自动分配音色时指定）：占用后不再参与未指定角色的随机池。 */
+  reservedBy: string;
 
-  constructor(engineId: string, gender: string = '') {
+  constructor(engineId: string, gender: string = '', reservedBy: string = '') {
     this.engineId = engineId;
     this.gender = FqVoiceRole.clampGender(gender);
+    this.reservedBy = reservedBy.trim();
   }
 
   toRecord(): Record<string, Object> {
     const record: Record<string, Object> = {
       'engineId': this.engineId,
       'gender': this.gender,
+      'reservedBy': this.reservedBy,
     };
     return record;
   }
@@ -132,7 +136,8 @@ export class FqVoicePoolItem {
     if (engineId.length === 0) {
       return null;
     }
-    return new FqVoicePoolItem(engineId.substring(0, FQ_VOICE_ID_MAX), fqStr(rec, 'gender'));
+    return new FqVoicePoolItem(engineId.substring(0, FQ_VOICE_ID_MAX), fqStr(rec, 'gender'),
+      fqStr(rec, 'reservedBy').substring(0, FQ_VOICE_ID_MAX));
   }
 }
 
@@ -1004,7 +1009,17 @@ export class FqVoiceAnnotator {
    *  相邻池组避免连续同引擎（有多选时）；blocked/narratorForced/已归属组不进池；
    *  非对白段引号（poolEligible=false 且无性别提示，强调/指代词如 他要的“东西”）恒旁白。 */
   public static applyRandomPool(groups: FqVoiceGroup[], cast: FqVoiceCast): void {
-    const pool: FqVoicePoolItem[] = cast.pool;
+    const all: FqVoicePoolItem[] = cast.pool;
+    if (all.length === 0) {
+      return;
+    }
+    // 已被方案角色占用的音色不参与未指定角色随机（避免主角和路人共用同一音色）
+    const pool: FqVoicePoolItem[] = [];
+    for (const item of all) {
+      if (item.reservedBy.length === 0) {
+        pool.push(item);
+      }
+    }
     if (pool.length === 0) {
       return;
     }
@@ -1056,7 +1071,7 @@ export class FqVoiceAnnotator {
       parts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`);
     }
     for (const item of cast.pool) {
-      parts.push(`pool.${item.engineId}.${item.gender}`);
+      parts.push(`pool.${item.engineId}.${item.gender}.${item.reservedBy}`);
     }
     return parts.join('|');
   }
@@ -1925,6 +1940,45 @@ export class FqVoiceLlmAttributor {
     return task;
   }
 
+  /**
+   * 共享端侧推理（角色发现等其它场景复用同一会话）：串行排队 + 惰性创建 + 空闲销毁。
+   * 严禁另外 createSession 第二份 4B 模型——两份会话叠加会触发系统
+   * RSS_THRESHOLD_KILLER 直接杀进程（无 JS 日志，表现为闪退）。
+   */
+  public static runText(context: common.Context, prompt: string,
+    maxTokens: number): Promise<string> {
+    const task: Promise<string> = FqVoiceLlmAttributor.chain
+      .then((): Promise<string> =>
+        FqVoiceLlmAttributor.doRunText(context, prompt, maxTokens));
+    FqVoiceLlmAttributor.chain = task.then((): void => {}, (): void => {});
+    return task;
+  }
+
+  /** 立即释放端侧会话（角色识别结束后调用，回收约 2.9GB）。 */
+  public static releaseSession(): void {
+    FqVoiceLlmAttributor.destroySessionNow();
+  }
+
+  private static async doRunText(context: common.Context, prompt: string,
+    maxTokens: number): Promise<string> {
+    FqVoiceLlmAttributor.clearIdleTimer();
+    try {
+      const sessionId: number = await FqVoiceLlmAttributor.ensureSession(context);
+      reset(sessionId);
+      const result: FqLlmResult = await submit(sessionId, prompt, maxTokens);
+      if (result.status === 4 || result.status === 5) {
+        throw new Error('端侧识别推理失败');
+      }
+      const text: string = result.text.trim();
+      if (text.length === 0) {
+        throw new Error('端侧识别未返回内容');
+      }
+      return text;
+    } finally {
+      FqVoiceLlmAttributor.scheduleIdleDestroy();
+    }
+  }
+
   private static async doEnhance(text: string, cast: FqVoiceCast,
     context: common.Context): Promise<FqSpeakerRun[]> {
     const tokenized: FqVoiceTokenized | null = FqVoiceAnnotator.annotateGroups(text, cast);
@@ -2005,7 +2059,16 @@ export class FqVoiceLlmAttributor {
   /** LLM 识别但未配置角色的说话人：同名对白组共用同一池音色（按性别优先
    *  匹配，不同名字尽量错开引擎）；池空保持未归属（旁白朗读）。 */
   private static applyNamedPool(groups: FqVoiceGroup[], cast: FqVoiceCast): void {
-    const pool: FqVoicePoolItem[] = cast.pool;
+    const all: FqVoicePoolItem[] = cast.pool;
+    if (all.length === 0) {
+      return;
+    }
+    const pool: FqVoicePoolItem[] = [];
+    for (const item of all) {
+      if (item.reservedBy.length === 0) {
+        pool.push(item);
+      }
+    }
     if (pool.length === 0) {
       return;
     }

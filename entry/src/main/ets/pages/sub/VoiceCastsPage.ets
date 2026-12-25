@@ -30,6 +30,7 @@ import {
   fqAutoAssignRoleEngines,
   fqHasAssignableVoice,
   fqMissingVoiceGender,
+  fqReleaseRoleReservations,
 } from '../../core/FqVoiceAutoAssign';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqShareKit } from '../../utils/share/FqShareKit';
@@ -53,21 +54,24 @@ const FQ_AI_MODE_ANCHOR_ID: string = 'voice_ai_mode_anchor';
 /** AI 识别模型行菜单锚点（本地模型服务拉取列表选择）。 */
 const FQ_AI_MODEL_ANCHOR_ID: string = 'voice_ai_model_anchor';
 
-/** 随机音色池 sheet 行快照（引擎 + 池内状态）。 */
+/** 随机音色池 sheet 行快照（引擎 + 池内状态 + 已被角色占用的角色名）。 */
 class FqVoicePoolRow {
   readonly engineId: string;
   readonly name: string;
   readonly enabled: boolean;
   readonly inPool: boolean;
   readonly gender: string;
+  /** 已被某个角色占用时的角色显示名（空 = 未占用，可作为未指定角色随机音色）。 */
+  readonly reservedLabel: string;
 
   constructor(engineId: string, name: string, enabled: boolean, inPool: boolean,
-    gender: string) {
+    gender: string, reservedLabel: string = '') {
     this.engineId = engineId;
     this.name = name;
     this.enabled = enabled;
     this.inPool = inPool;
     this.gender = gender;
+    this.reservedLabel = reservedLabel;
   }
 }
 
@@ -1486,7 +1490,8 @@ export struct VoiceCastsPage {
             this.PoolEngineRow(row)
           }
         }, (row: FqVoicePoolRow) =>
-          `pool_${row.engineId}_${row.inPool ? 1 : 0}_${row.gender}_${row.enabled ? 1 : 0}`)
+          `pool_${row.engineId}_${row.inPool ? 1 : 0}_${row.gender}_${row.enabled ? 1 : 0}`
+          + `_${row.reservedLabel}`)
         if (this.poolRowList.length === 0) {
           ListItem() {
             Text('暂无启用的朗读引擎，请先在 TTS 引擎页添加并启用')
@@ -1528,7 +1533,14 @@ export struct VoiceCastsPage {
         .maxLines(1)
         .textOverflow({ overflow: TextOverflow.Ellipsis })
         .layoutWeight(1)
-      if (row.inPool) {
+      if (row.reservedLabel.length > 0) {
+        Text(`已用于 ${row.reservedLabel}`)
+          .fontSize(10.5)
+          .fontColor($r('sys.color.font_tertiary'))
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(6)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+      } else if (row.inPool) {
         Text(this.poolGenderLabel(row.gender))
           .fontSize(11)
           .fontColor(appState.accentColor)
@@ -1545,6 +1557,13 @@ export struct VoiceCastsPage {
     .borderRadius(12)
     .alignItems(VerticalAlign.Center)
     .onClick((): void => {
+      if (row.reservedLabel.length > 0) {
+        this.getUIContext().getPromptAction().showToast({
+          message: `该音色已分配给「${row.reservedLabel}」，先在角色里改为「跟随旁白」即可释放`,
+          duration: 2000,
+        });
+        return;
+      }
       this.togglePoolEngine(row.engineId);
     })
   }
@@ -1554,7 +1573,7 @@ export struct VoiceCastsPage {
     const cast: FqVoiceCast | null = this.poolSheetCast();
     const count: number = cast === null ? 0 : cast.pool.length;
     return `未识别到角色的对白将从勾选的引擎中随机挑选音色朗读（当前 ${count} 个）；`
-      + '为引擎设置性别标签后，「他说/她说」引导的对白优先使用对应性别的引擎，无法分辨时全池随机。';
+      + '已被角色拿走的音色会标记「已用于」且不再参与随机，角色改为「跟随旁白」后自动释放。';
   }
 
   private openPoolSheet(cast: FqVoiceCast): void {
@@ -1587,14 +1606,17 @@ export struct VoiceCastsPage {
         }
         let inPool: boolean = false;
         let gender: string = '';
+        let reservedLabel: string = '';
         for (const item of cast.pool) {
           if (item.engineId === engine.id) {
             inPool = true;
             gender = item.gender;
+            reservedLabel = this.reservedRoleLabel(cast, item.reservedBy);
             break;
           }
         }
-        rows.push(new FqVoicePoolRow(engine.id, engine.name, true, inPool, gender));
+        rows.push(new FqVoicePoolRow(engine.id, engine.name, true, inPool, gender,
+          reservedLabel));
       }
       for (const item of cast.pool) {
         const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
@@ -1602,10 +1624,24 @@ export struct VoiceCastsPage {
           continue;
         }
         const label: string = engine === null ? '已删除引擎' : `${engine.name}（未启用）`;
-        rows.push(new FqVoicePoolRow(item.engineId, label, false, true, item.gender));
+        rows.push(new FqVoicePoolRow(item.engineId, label, false, true, item.gender,
+          this.reservedRoleLabel(cast, item.reservedBy)));
       }
     }
     this.poolRowList = rows;
+  }
+
+  /** 池条目占用角色显示名（'' = 未占用）。 */
+  private reservedRoleLabel(cast: FqVoiceCast, roleId: string): string {
+    if (roleId.length === 0) {
+      return '';
+    }
+    const role: FqVoiceRole | null = cast.findRole(roleId);
+    if (role === null) {
+      return '';
+    }
+    const aliases: string[] = FqVoiceAnnotator.roleAliases(role);
+    return aliases.length > 0 ? aliases[0] : role.name;
   }
 
   /** 点行切换池内成员（池内停用/已删引擎仅剩移除路径）。 */
@@ -1714,8 +1750,9 @@ export struct VoiceCastsPage {
     }
     followItem.onAction = (): void => {
       role.engineId = '';
-      // 手工选择「跟随旁白」也算手工绑定，自动分配不再改动
+      // 手工选择「跟随旁白」也算手工绑定，自动分配不再改动；并释放池音色占用
       role.manual = true;
+      fqReleaseRoleReservations(cast, role.id);
       this.saveCast(cast);
     };
     items.push(followItem);
@@ -1734,6 +1771,7 @@ export struct VoiceCastsPage {
         item.onAction = (): void => {
           role.engineId = engine.id;
           role.manual = true;
+          fqReleaseRoleReservations(cast, role.id);
           this.saveCast(cast);
         };
       }
@@ -1824,6 +1862,7 @@ export struct VoiceCastsPage {
       }
     }
     cast.roles = next;
+    fqReleaseRoleReservations(cast, role.id);
     this.saveCast(cast);
     this.getUIContext().getPromptAction().showToast({ message: '已删除角色', duration: 1000 });
   }

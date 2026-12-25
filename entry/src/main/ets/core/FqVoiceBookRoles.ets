@@ -13,13 +13,12 @@ import { common } from '@kit.AbilityKit';
 import { http } from '@kit.NetworkKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { createSession, submit, reset, FqLlmResult } from 'libfqllm_napi.so';
-import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from './FqLlmModel';
 import {
   FqVoiceAiConfig,
   FqVoiceAnnotator,
   FqVoiceCast,
   FqVoiceCastStore,
+  FqVoiceLlmAttributor,
   FqVoiceRole,
   FQ_VOICE_NAME_MAX,
   FQ_VOICE_ROLE_MAX,
@@ -41,10 +40,10 @@ const DOC_KEY: string = 'profiles_v1';
 const MAX_PROFILES: number = 200;
 /** 提示词/解析版本：升级会令旧缓存失效。 */
 const PROMPT_VERSION: number = 1;
-/** 取样章节数上限。 */
-const SAMPLE_CHAPTERS: number = 4;
+/** 取样章节数上限（首章 + 均匀抽样；6 章覆盖更多配角）。 */
+const SAMPLE_CHAPTERS: number = 6;
 /** 单章截断字符数。 */
-const SAMPLE_CHAPTER_CHARS: number = 10000;
+const SAMPLE_CHAPTER_CHARS: number = 12000;
 /** 端侧单批提示词上限字符数。 */
 const LOCAL_BATCH_CHARS: number = 12000;
 /** 角色数量上限（方案上限 12，留 1 位给用户手加）。 */
@@ -358,6 +357,18 @@ export function fqPickOrCreateCast(bookTitle: string): FqVoiceCast {
   return cast;
 }
 
+/** 本书的应用目标方案：上次应用过的方案优先（再次应用即覆盖同一方案），
+ *  其次当前选中方案，最后新建「书名 分角色」。 */
+export function fqPickBookCast(profile: FqBookRoleProfile, bookTitle: string): FqVoiceCast {
+  if (profile.appliedCastId.length > 0) {
+    const applied: FqVoiceCast | null = FqVoiceCastStore.byId(profile.appliedCastId);
+    if (applied !== null) {
+      return applied;
+    }
+  }
+  return fqPickOrCreateCast(bookTitle);
+}
+
 /** 把本书识别结果并进方案：别名并集合并 + 补性别；引擎绑定一律留空（跟随旁白，
  *  音色分配留给后续阶段）；命中既有角色时不改动已绑定引擎。 */
 export function fqApplyBookRolesToCast(profile: FqBookRoleProfile,
@@ -390,17 +401,12 @@ export function fqApplyBookRolesToCast(profile: FqBookRoleProfile,
       }
     }
     if (target !== null) {
-      const existing: string[] = FqVoiceAnnotator.roleAliases(target);
-      for (const name of names) {
-        if (existing.indexOf(name) < 0) {
-          existing.push(name);
-        }
-      }
-      const rebuilt: string = existing.join(';').substring(0, FQ_VOICE_NAME_MAX);
+      // 本书角色页为准：覆盖主名/别名与性别；已绑定的音色与 manual 标记保留
+      const rebuilt: string = names.join(';').substring(0, FQ_VOICE_NAME_MAX);
       if (rebuilt !== target.name) {
         target.name = rebuilt;
       }
-      if (target.gender.length === 0 && candidate.gender !== 'unknown') {
+      if (candidate.gender !== 'unknown' && target.gender !== candidate.gender) {
         target.gender = candidate.gender;
       }
       result.merged += 1;
@@ -626,7 +632,7 @@ function fqBuildRolePrompt(samples: FqRoleSample[]): string {
   parts.push('3) gender 根据称呼、他/她、亲属称谓、说话动词判断，不确定输出 unknown；');
   parts.push('4) importance = 该人物对白段落数估算（整数）；');
   parts.push('5) 名字去空白与标点，长度 2-12 字；aliases 只放真实称呼，不放师兄/长老/大人等泛称，'
-    + '不放单字；最多输出 11 个角色，按 importance 降序；');
+    + '不放单字；尽量列全所有有对白的角色（含只出场几次的配角），最多 11 个，按 importance 降序；');
   parts.push('6) 只输出 JSON，不要任何解释：');
   parts.push('{"roles":[{"name":"","aliases":[],"gender":"male|female|unknown","importance":0,"quote":""}]}');
   parts.push('示例：{"roles":[{"name":"韩立","aliases":["韩道友","韩兄"],'
@@ -698,32 +704,13 @@ function fqParseRolesOutput(text: string, chapterIndex: number): FqBookRoleCandi
   return roles;
 }
 
-/** 端侧推理会话（进程内单例；空闲不销毁，交给系统回收）。 */
+/**
+ * 端侧推理（复用 FqVoiceLlmAttributor 的共享会话）：绝不另开第二份 4B 模型，
+ * 双会话叠加会触发系统 RSS_THRESHOLD_KILLER 直接杀进程（无 JS 日志的闪退）。
+ */
 class FqRoleLocalEngine {
-  private static sessionId: number = -1;
-
   static async chat(context: common.Context, prompt: string): Promise<string> {
-    if (FqRoleLocalEngine.sessionId < 0) {
-      const installed: boolean = await FqLlmModel.isInstalled(context, FQ_LLM_MODEL_QWEN3_4B);
-      if (!installed) {
-        throw new Error('端侧识别模型未下载');
-      }
-      const dir: string = await FqLlmModel.modelDir(context, FQ_LLM_MODEL_QWEN3_4B);
-      const sessionId: number = createSession(dir);
-      if (sessionId < 0) {
-        throw new Error('端侧识别会话创建失败');
-      }
-      FqRoleLocalEngine.sessionId = sessionId;
-    }
-    reset(FqRoleLocalEngine.sessionId);
-    const result: FqLlmResult = await submit(FqRoleLocalEngine.sessionId, prompt, 1024);
-    if (result.status === 4 || result.status === 5) {
-      throw new Error('端侧识别推理失败');
-    }
-    if (result.text.trim().length === 0) {
-      throw new Error('端侧识别未返回内容');
-    }
-    return result.text;
+    return await FqVoiceLlmAttributor.runText(context, prompt, 1024);
   }
 }
 
@@ -827,6 +814,8 @@ export class FqBookRoleScanner {
         readChapter, hooks, sourceKind);
     } finally {
       FqBookRoleScanner.scanning = false;
+      // 识别结束立即释放端侧会话：4B 常驻约 2.9GB，前台 RSS 超阈值会被系统直接杀进程
+      FqVoiceLlmAttributor.releaseSession();
     }
   }
 
@@ -849,11 +838,25 @@ export class FqBookRoleScanner {
       signatureParts.push(`${indexes[i]}:${text.length}`);
     }
     const signature: string = `${PROMPT_VERSION}:${fqHash(signatureParts.join('|'))}`;
+    let sampleChars: number = 0;
+    for (const sample of samples) {
+      sampleChars += sample.text.length;
+    }
+    hilog.info(0x0001, TAG,
+      'scan sample book=%{public}s chapters=%{public}d samples=%{public}d chars=%{public}d',
+      bookId, chapterCount, samples.length, sampleChars);
     const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const mode: string = ai.mode;
+    hilog.info(0x0001, TAG,
+      'scan mode=%{public}s configured=%{public}s book=%{public}s samples=%{public}d',
+      mode, ai.configured() ? 'yes' : 'no', bookId, samples.length);
+    if (mode === 'off') {
+      // 识别方式关闭 = 不识别（不静默降级规则/在线，避免用户以为已关闭却仍调模型）
+      throw new Error('识别方式已关闭，请先在分角色朗读页把「识别方式」改为自动/端侧/在线');
+    }
     let candidates: FqBookRoleCandidate[] = [];
     let model: string = 'rule';
-    if (mode !== 'off') {
+    {
       const cloudReady: boolean = ai.configured() && (mode === 'auto' || mode === 'cloud');
       const localReady: boolean = mode === 'auto' || mode === 'llm';
       if (cloudReady) {
@@ -879,6 +882,9 @@ export class FqBookRoleScanner {
               fqBuildRolePrompt(batches[i]));
             const parsed: FqBookRoleCandidate[] =
               fqParseRolesOutput(output, batches[i][0].index);
+            hilog.info(0x0001, TAG,
+              'local batch %{public}d/%{public}d samples=%{public}d parsed=%{public}d',
+              i + 1, batches.length, batches[i].length, parsed.length);
             for (const role of parsed) {
               localRoles.push(role);
             }
@@ -914,6 +920,8 @@ export class FqBookRoleScanner {
     profile.sourceKind = sourceKind;
     profile.editedByUser = keepManual;
     FqVoiceBookRoleStore.put(profile);
+    hilog.info(0x0001, TAG, 'scan done model=%{public}s candidates=%{public}d roles=%{public}d',
+      model, candidates.length, mergedRoles.length);
     return profile;
   }
 

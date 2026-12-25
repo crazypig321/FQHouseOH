@@ -448,6 +448,10 @@ export struct FqComicFlip {
     if (this.simTimer !== -1) {
       return;
     }
+    // 同 FqReaderFlip：空 fingerList 帧直接跳过，避免读 localX 抛 TypeError 崩溃。
+    if (event.fingerList.length === 0) {
+      return;
+    }
     const finger: FingerInfo = event.fingerList[0];
     if (!this.panStarted) {
       this.panStarted = true;

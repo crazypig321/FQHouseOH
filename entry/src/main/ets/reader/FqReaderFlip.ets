@@ -491,6 +491,11 @@ export struct FqReaderFlip {
     if (this.simTimer !== -1) {
       return;
     }
+    // 拖拽途中可能收到一帧空 fingerList（手指抬起/多指切换），此时直接跳过，
+    // 否则取 [0] 后读 localX 会抛 TypeError 直接杀进程（实测崩溃点）。
+    if (event.fingerList.length === 0) {
+      return;
+    }
     const finger: FingerInfo = event.fingerList[0];
     if (!this.panStarted) {
       this.panStarted = true;

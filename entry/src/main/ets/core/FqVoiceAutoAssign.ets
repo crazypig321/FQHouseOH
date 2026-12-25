@@ -2,12 +2,12 @@
  * 分角色朗读 P2：按角色性别自动分配音色（纯算法，无 UI）。
  *
  * - 候选来自方案「未指定角色随机音色」池（FqVoicePoolItem 带性别标签），
- *   过滤已被删除/停用的引擎，同 engineId 去重；
+ *   过滤已被删除/停用的引擎、同 engineId 去重、已被其它角色占用的条目不参与；
  * - 只填 role.engineId 为空的非手工角色（role.manual = true 永不覆盖），
  *   按重要度降序分配，避免重要角色拿到复用音色；
- * - 性别优先精确匹配（男/女），角色性别未知优先进未标注桶；
- *   同性别池耗尽时在同性别内按顺序复用（不跨性别借用），仍无则留空跟随旁白；
- * - 分配结果不落库，由调用方 FqVoiceCastStore.put(cast) 持久化。
+ * - 分配成功后把池条目标记 reservedBy = 角色 id：该音色不再出现于未指定角色随机池
+ *   （主角与路人共用同一音色听感混乱），角色解绑/删除时由 fqReleaseRoleReservations 释放；
+ * - 性别优先精确匹配，同性别池耗尽时在同性别内复用（不跨性别借用），仍无则留空跟随旁白。
  */
 
 import { FqVoiceCast, FqVoiceRole, FqVoicePoolItem } from './FqVoiceCast';
@@ -37,15 +37,17 @@ export class FqVoiceAssignResult {
 
 /** 音色池可用条目（引擎已启用才算可用）。 */
 class FqAssignVoice {
+  readonly item: FqVoicePoolItem;
   readonly engineId: string;
   readonly name: string;
   readonly gender: string;
   used: boolean = false;
 
-  constructor(engineId: string, name: string, gender: string) {
-    this.engineId = engineId;
+  constructor(item: FqVoicePoolItem, name: string) {
+    this.item = item;
+    this.engineId = item.engineId;
     this.name = name;
-    this.gender = gender;
+    this.gender = item.gender;
   }
 }
 
@@ -55,13 +57,47 @@ function fqAssignVoiceOf(item: FqVoicePoolItem): FqAssignVoice | null {
   if (engine === null || !engine.enabled) {
     return null;
   }
-  return new FqAssignVoice(engine.id, engine.name, item.gender);
+  return new FqAssignVoice(item, engine.name);
 }
 
-/** 看池里是否有可参与分配的音色（页面按钮置灰判断用）。 */
+/** 清理失效占用：角色已删除或已不绑该引擎时，池条目恢复为可用。 */
+export function fqSyncPoolReservations(cast: FqVoiceCast): boolean {
+  let changed: boolean = false;
+  for (const item of cast.pool) {
+    if (item.reservedBy.length === 0) {
+      continue;
+    }
+    let holder: FqVoiceRole | null = null;
+    for (const role of cast.roles) {
+      if (role.id === item.reservedBy) {
+        holder = role;
+        break;
+      }
+    }
+    if (holder === null || holder.engineId !== item.engineId) {
+      item.reservedBy = '';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** 释放某个角色占用的池音色（角色解绑/删除时调用）。 */
+export function fqReleaseRoleReservations(cast: FqVoiceCast, roleId: string): boolean {
+  let changed: boolean = false;
+  for (const item of cast.pool) {
+    if (item.reservedBy === roleId) {
+      item.reservedBy = '';
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+/** 池里是否有可参与新分配的音色（未被角色占用且引擎可用）。 */
 export function fqHasAssignableVoice(cast: FqVoiceCast): boolean {
   for (const item of cast.pool) {
-    if (fqAssignVoiceOf(item) !== null) {
+    if (item.reservedBy.length === 0 && fqAssignVoiceOf(item) !== null) {
       return true;
     }
   }
@@ -73,7 +109,7 @@ export function fqMissingVoiceGender(cast: FqVoiceCast): string {
   let hasMale: boolean = false;
   let hasFemale: boolean = false;
   for (const item of cast.pool) {
-    if (fqAssignVoiceOf(item) === null) {
+    if (item.reservedBy.length > 0 || fqAssignVoiceOf(item) === null) {
       continue;
     }
     if (item.gender === 'male') {
@@ -100,12 +136,17 @@ export function fqMissingVoiceGender(cast: FqVoiceCast): string {
 export function fqAutoAssignRoleEngines(cast: FqVoiceCast,
   importanceOf?: (role: FqVoiceRole) => number): FqVoiceAssignResult {
   const result: FqVoiceAssignResult = new FqVoiceAssignResult();
+  fqSyncPoolReservations(cast);
   if (cast.pool.length === 0) {
     return result;
   }
   const voices: FqAssignVoice[] = [];
   const seen: Set<string> = new Set<string>();
   for (const item of cast.pool) {
+    // 已被其它角色占用的音色不再参与分配（主角音色不回流到随机池/其它角色）
+    if (item.reservedBy.length > 0) {
+      continue;
+    }
     const voice: FqAssignVoice | null = fqAssignVoiceOf(item);
     if (voice === null || seen.has(voice.engineId)) {
       continue;
@@ -154,17 +195,19 @@ export function fqAutoAssignRoleEngines(cast: FqVoiceCast,
       continue;
     }
     const fresh: FqAssignVoice | null = fqFirstUnused(pool);
-    if (fresh !== null) {
-      fresh.used = true;
-      role.engineId = fresh.engineId;
-      result.assigned += 1;
-      continue;
+    const target: FqAssignVoice = fresh !== null ? fresh : pool[0];
+    target.used = true;
+    role.engineId = target.engineId;
+    if (target.item.reservedBy.length === 0) {
+      target.item.reservedBy = role.id;
     }
-    // 同性别音色已全部占用：复用（不跨性别借用，避免男声读女角）
-    const reuse: FqAssignVoice = pool[0];
-    role.engineId = reuse.engineId;
-    result.reused += 1;
-    result.reusedNames.push(role.name);
+    if (fresh !== null) {
+      result.assigned += 1;
+    } else {
+      // 同性别音色已全部占用：复用（不跨性别借用，避免男声读女角）
+      result.reused += 1;
+      result.reusedNames.push(role.name);
+    }
   }
   return result;
 }
