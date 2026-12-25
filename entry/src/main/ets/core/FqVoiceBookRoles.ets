@@ -774,10 +774,27 @@ async function fqRoleCloudChat(ai: FqVoiceAiConfig, prompt: string): Promise<str
 export class FqBookRoleScanner {
   /** 识别进行中标记（端侧会话内存开销大，禁止并发；页面据此禁用入口）。 */
   private static scanning: boolean = false;
+  /** 用户离开页面请求中断（下次检查点抛「已取消」，不再后台跑）。 */
+  private static cancelled: boolean = false;
 
   /** 是否正在识别（页面进度态判断）。 */
   static isScanning(): boolean {
     return FqBookRoleScanner.scanning;
+  }
+
+  /** 请求中断识别（离开听书页/本书角色页时调用；非阻塞，检查点生效）。 */
+  static cancel(): void {
+    if (FqBookRoleScanner.scanning) {
+      FqBookRoleScanner.cancelled = true;
+      hilog.info(0x0001, TAG, 'scan cancel requested');
+    }
+  }
+
+  /** 检查点：被取消则抛错结束（finally 里释放端侧会话）。 */
+  private static throwIfCancelled(): void {
+    if (FqBookRoleScanner.cancelled) {
+      throw new Error('已取消识别');
+    }
   }
 
   /** 取一个取样章节下标序列（首章 + 均匀抽样去重）。 */
@@ -809,6 +826,7 @@ export class FqBookRoleScanner {
       throw new Error('角色识别进行中，请稍候');
     }
     FqBookRoleScanner.scanning = true;
+    FqBookRoleScanner.cancelled = false;
     try {
       return await FqBookRoleScanner.doScan(context, bookId, bookTitle, chapterCount,
         readChapter, hooks, sourceKind);
@@ -831,8 +849,10 @@ export class FqBookRoleScanner {
     const samples: FqRoleSample[] = [];
     const signatureParts: string[] = [];
     for (let i: number = 0; i < indexes.length; i++) {
+      FqBookRoleScanner.throwIfCancelled();
       hooks.onProgress('sample', i + 1, indexes.length);
       const raw: string = await readChapter(indexes[i]);
+      FqBookRoleScanner.throwIfCancelled();
       const text: string = raw.trim().substring(0, SAMPLE_CHAPTER_CHARS);
       samples.push(new FqRoleSample(indexes[i], text));
       signatureParts.push(`${indexes[i]}:${text.length}`);
@@ -861,6 +881,7 @@ export class FqBookRoleScanner {
       const localReady: boolean = mode === 'auto' || mode === 'llm';
       if (cloudReady) {
         try {
+          FqBookRoleScanner.throwIfCancelled();
           hooks.onProgress('cloud', 1, 1);
           const output: string = await fqRoleCloudChat(ai, fqBuildRolePrompt(samples));
           candidates = fqParseRolesOutput(output, samples[0].index);
@@ -869,6 +890,8 @@ export class FqBookRoleScanner {
           }
         } catch (error) {
           hilog.warn(0x0001, TAG, 'cloud scan failed: %{public}s', `${error}`);
+          // 中断不是失败：直接结束，不落规则兜底
+          FqBookRoleScanner.throwIfCancelled();
         }
       }
       if (candidates.length === 0 && localReady) {
@@ -877,9 +900,11 @@ export class FqBookRoleScanner {
           const batches: FqRoleSample[][] = FqBookRoleScanner.packBatches(samples);
           const localRoles: FqBookRoleCandidate[] = [];
           for (let i: number = 0; i < batches.length; i++) {
+            FqBookRoleScanner.throwIfCancelled();
             hooks.onProgress('local', i + 1, batches.length);
             const output: string = await FqRoleLocalEngine.chat(context,
               fqBuildRolePrompt(batches[i]));
+            FqBookRoleScanner.throwIfCancelled();
             const parsed: FqBookRoleCandidate[] =
               fqParseRolesOutput(output, batches[i][0].index);
             hilog.info(0x0001, TAG,
@@ -895,12 +920,14 @@ export class FqBookRoleScanner {
           }
         } catch (error) {
           hilog.warn(0x0001, TAG, 'local scan failed: %{public}s', `${error}`);
+          FqBookRoleScanner.throwIfCancelled();
         }
       }
     }
     if (candidates.length === 0) {
       hooks.onProgress('rule', 1, samples.length);
       for (const sample of samples) {
+        FqBookRoleScanner.throwIfCancelled();
         const ruleRoles: FqBookRoleCandidate[] =
           fqExtractRuleCandidates(sample.text, sample.index);
         for (const role of ruleRoles) {

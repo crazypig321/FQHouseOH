@@ -62,6 +62,15 @@ export struct BookRolesPage {
     this.refresh();
   }
 
+  /** 离开本书角色页：中断进行中的识别，不在后台继续跑端侧模型。 */
+  aboutToDisappear(): void {
+    if (this.scanning) {
+      FqBookRoleScanner.cancel();
+      this.scanning = false;
+      this.phaseText = '';
+    }
+  }
+
   private refresh(): void {
     this.profile = FqVoiceBookRoleStore.byBookId(this.bookId);
     if (this.bookTitle.trim().length === 0 && this.profile !== null) {
@@ -227,6 +236,10 @@ export struct BookRolesPage {
         this.scanning = false;
         this.phaseText = '';
         hilog.error(0x0001, TAG, 'scan failed: %{public}s', `${error}`);
+        if (error.message === '已取消识别') {
+          // 用户已离开页面，不再打扰
+          return;
+        }
         const message: string = error.message.length > 0 ? error.message : '角色识别失败';
         this.toast(message);
       });

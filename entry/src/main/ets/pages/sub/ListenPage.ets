@@ -224,6 +224,15 @@ export struct ListenPage {
       });
   }
 
+  /** 退出听书页：中断进行中的本书角色识别，不在后台继续跑端侧模型。 */
+  aboutToDisappear(): void {
+    if (this.roleScanning) {
+      FqBookRoleScanner.cancel();
+      this.roleScanning = false;
+      this.roleProgress = '';
+    }
+  }
+
   /** 进入/回到听书页时确保系统状态栏可见：沉浸阅读页隐藏状态栏（topRect 塌为 0）
    *  期间经播控球 push 进本页，无人恢复状态栏，页面顶部不再避让状态栏/摄像头区；
    *  此处代际守卫重显状态栏，避让区恢复（topRect 回升）后标题栏与内容重新避让。 */
@@ -1586,7 +1595,7 @@ export struct ListenPage {
       .catch((error: Error): void => {
         this.roleScanning = false;
         this.roleProgress = '';
-        if (silent) {
+        if (silent || error.message === '已取消识别') {
           return;
         }
         const message: string = error.message.length > 0 ? error.message : '角色识别失败';
