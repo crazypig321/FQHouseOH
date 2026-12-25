@@ -24,6 +24,13 @@ import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAiAnalyzer, FqVoicePoolItem,
   FqVoiceRole, FqVoiceAnnotator, FQ_VOICE_CAST_MAX, FQ_VOICE_POOL_MAX, FQ_VOICE_ROLE_MAX,
   FQ_VOICE_NAME_MAX } from '../../core/FqVoiceCast';
+import {
+  FqVoiceAssignResult,
+  fqAssignSummaryText,
+  fqAutoAssignRoleEngines,
+  fqHasAssignableVoice,
+  fqMissingVoiceGender,
+} from '../../core/FqVoiceAutoAssign';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { FqVoiceCastImportResult, exportVoiceCastFile,
@@ -462,6 +469,45 @@ export struct VoiceCastsPage {
         this.openPoolSheet(cast);
       })
 
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 12 })
+
+      // 自动分配音色：按角色性别从音色池挑引擎，只填空位（手动绑定的角色不动）
+      Row({ space: 10 }) {
+        SymbolGlyph($r('sys.symbol.wand_and_stars'))
+          .fontSize(14)
+          .fontColor([appState.accentColor])
+        Text('自动分配音色')
+          .fontSize(13)
+          .fontColor(appState.accentColor)
+        Blank()
+        Text(this.assignHintOf(cast))
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, top: 10, bottom: 10 })
+      .alignItems(VerticalAlign.Center)
+      .id(`cast_assign_${cast.id}`)
+      .onClick((): void => {
+        this.autoAssignVoices(cast);
+      })
+      if (this.poolWarningOf(cast).length > 0) {
+        Text(this.poolWarningOf(cast))
+          .fontSize(11)
+          .lineHeight(16)
+          .fontColor($r('sys.color.font_tertiary'))
+          .width('100%')
+          .padding({ left: FQ_CASTS_ROW_DIVIDER_INSET, right: 14, bottom: 8 })
+      }
+
       ForEach(cast.roles, (role: FqVoiceRole, index: number) => {
         Divider()
           .strokeWidth(0.6)
@@ -482,6 +528,14 @@ export struct VoiceCastsPage {
               .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
               .borderRadius(4)
               .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
+          }
+          if (role.manual) {
+            Text('手动')
+              .fontSize(9.5)
+              .fontColor($r('sys.color.font_tertiary'))
+              .padding({ left: 4, right: 4, top: 1, bottom: 1 })
+              .borderRadius(4)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
           }
           Blank()
           if (this.previewingKey === this.rolePreviewKey(cast.id, role.id)) {
@@ -513,6 +567,7 @@ export struct VoiceCastsPage {
         )
       }, (role: FqVoiceRole) =>
         `role_${cast.id}_${role.id}_${role.name}_${role.engineId}_${role.gender}`
+        + `_${role.manual ? 1 : 0}`
         + `_${this.previewingKey === this.rolePreviewKey(cast.id, role.id) ? 1 : 0}`)
 
       Divider()
@@ -875,7 +930,8 @@ export struct VoiceCastsPage {
   private castKey(cast: FqVoiceCast): string {
     const roleParts: string[] = [];
     for (const role of cast.roles) {
-      roleParts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`);
+      roleParts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`
+        + `.${role.manual ? 1 : 0}`);
     }
     return `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${cast.pool.length}_${roleParts.join('-')}`
       + `_${this.selectedCastId === cast.id ? 1 : 0}_${this.expandedCastId === cast.id ? 1 : 0}`;
@@ -883,6 +939,66 @@ export struct VoiceCastsPage {
 
   private castSubtitle(cast: FqVoiceCast): string {
     return `旁白：${this.narratorLabel(cast)} · ${cast.roles.length} 个角色`;
+  }
+
+  /** 自动分配入口右侧提示：待分配角色数 / 已分配 / 池未配置。 */
+  private assignHintOf(cast: FqVoiceCast): string {
+    if (!fqHasAssignableVoice(cast)) {
+      return '先在音色池配置引擎';
+    }
+    let pending: number = 0;
+    for (const role of cast.roles) {
+      if (!role.manual && role.engineId.length === 0) {
+        pending += 1;
+      }
+    }
+    return pending > 0 ? `${pending} 个角色待分配` : '已分配';
+  }
+
+  /** 音色池告警文案（缺同性别音色 / 未标注性别），无问题时返回空串。 */
+  private poolWarningOf(cast: FqVoiceCast): string {
+    if (cast.pool.length === 0 || !fqHasAssignableVoice(cast)) {
+      return '';
+    }
+    const missing: string = fqMissingVoiceGender(cast);
+    if (missing === 'male') {
+      return '音色池缺少男声音色，男角色将跟随旁白';
+    }
+    if (missing === 'female') {
+      return '音色池缺少女声音色，女角色将跟随旁白';
+    }
+    for (const item of cast.pool) {
+      if (item.gender.length > 0) {
+        return '';
+      }
+    }
+    return '音色池未标注性别，自动分配无法按性别匹配';
+  }
+
+  /** 按角色性别自动分配音色（只填空位，手工绑定的角色不动）。 */
+  private autoAssignVoices(cast: FqVoiceCast): void {
+    if (!fqHasAssignableVoice(cast)) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '先在「未指定角色随机音色」里添加已启用的引擎',
+        duration: 1800,
+      });
+      return;
+    }
+    const result: FqVoiceAssignResult = fqAutoAssignRoleEngines(cast);
+    if (!result.hasChanges()) {
+      this.getUIContext().getPromptAction().showToast({
+        message: result.unassigned > 0
+          ? `没有可用同性别音色，${result.unassigned} 个角色跟随旁白`
+          : '没有需要分配的角色',
+        duration: 1800,
+      });
+      return;
+    }
+    this.saveCast(cast);
+    this.getUIContext().getPromptAction().showToast({
+      message: fqAssignSummaryText(result),
+      duration: 2000,
+    });
   }
 
   /** 旁白引擎显示名。 */
@@ -1598,6 +1714,8 @@ export struct VoiceCastsPage {
     }
     followItem.onAction = (): void => {
       role.engineId = '';
+      // 手工选择「跟随旁白」也算手工绑定，自动分配不再改动
+      role.manual = true;
       this.saveCast(cast);
     };
     items.push(followItem);
@@ -1615,6 +1733,7 @@ export struct VoiceCastsPage {
       } else {
         item.onAction = (): void => {
           role.engineId = engine.id;
+          role.manual = true;
           this.saveCast(cast);
         };
       }

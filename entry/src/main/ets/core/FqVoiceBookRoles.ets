@@ -27,6 +27,12 @@ import {
 import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 import { FqAppSettingsStore } from './FqAppSettingsStore';
+import {
+  FQ_VOICE_ASSIGN_VERSION,
+  FqVoiceAssignResult,
+  fqAssignSummaryText,
+  fqAutoAssignRoleEngines,
+} from './FqVoiceAutoAssign';
 
 const TAG: string = 'FqVoiceBookRoles';
 const STORE_NAME: string = 'fq_voice_book_roles';
@@ -133,6 +139,8 @@ export class FqBookRoleProfile {
   editedByUser: boolean = false;
   /** 书本来源（'' / local / shuqi / qimao / legado，仅诊断用）。 */
   sourceKind: string = '';
+  /** 上次自动分配音色使用的规则版本（0 = 未分配过）。 */
+  autoAssignVersion: number = 0;
   roles: FqBookRoleCandidate[] = [];
 
   constructor(bookId: string, bookTitle: string, model: string, generatedAt: number,
@@ -161,6 +169,7 @@ export class FqBookRoleProfile {
     rec['appliedCastId'] = this.appliedCastId;
     rec['editedByUser'] = this.editedByUser;
     rec['sourceKind'] = this.sourceKind;
+    rec['autoAssignVersion'] = this.autoAssignVersion;
     rec['roles'] = roleRecords;
     rec['version'] = PROMPT_VERSION;
     return rec;
@@ -196,6 +205,9 @@ export class FqBookRoleProfile {
     profile.appliedCastId = fqStr(rec, 'appliedCastId');
     profile.editedByUser = rec['editedByUser'] === true;
     profile.sourceKind = fqStr(rec, 'sourceKind');
+    const assignVersion: number = Number(rec['autoAssignVersion']);
+    profile.autoAssignVersion = Number.isFinite(assignVersion)
+      ? Math.max(0, Math.trunc(assignVersion)) : 0;
     return profile;
   }
 }
@@ -408,6 +420,63 @@ export function fqApplyBookRolesToCast(profile: FqBookRoleProfile,
   }
   return result;
 }
+
+/** 画像应用结果：并入角色 + 按性别自动分配音色。 */
+export class FqBookRoleApplyOutcome {
+  roles: FqBookRoleApplyResult = new FqBookRoleApplyResult();
+  voices: FqVoiceAssignResult = new FqVoiceAssignResult();
+  /** 可直接展示的摘要（空串 = 无变化）。 */
+  summary: string = '';
+}
+
+/** 角色在本书画像中的重要度（按任一别名命中候选；未命中按 0）。 */
+function fqRoleImportanceOf(profile: FqBookRoleProfile, role: FqVoiceRole): number {
+  const names: string[] = FqVoiceAnnotator.roleAliases(role);
+  for (const candidate of profile.roles) {
+    const candidateNames: string[] = [candidate.name].concat(candidate.aliases);
+    for (const name of names) {
+      if (candidateNames.indexOf(name) >= 0) {
+        return candidate.importance;
+      }
+    }
+  }
+  return 0;
+}
+
+/**
+ * 应用画像到方案：先并入角色（别名合并），再按性别自动分配音色
+ * （只填空位，手工绑定/已绑定引擎的角色不动），最后回写画像与方案。
+ */
+export function fqApplyBookRolesAndAssign(profile: FqBookRoleProfile,
+  cast: FqVoiceCast): FqBookRoleApplyOutcome {
+  const outcome: FqBookRoleApplyOutcome = new FqBookRoleApplyOutcome();
+  outcome.roles = fqApplyBookRolesToCast(profile, cast);
+  outcome.voices = fqAutoAssignRoleEngines(cast,
+    (role: FqVoiceRole): number => fqRoleImportanceOf(profile, role));
+  if (outcome.voices.hasChanges()) {
+    FqVoiceCastStore.put(cast);
+  }
+  profile.appliedCastId = cast.id;
+  profile.autoAssignVersion = FQ_VOICE_ASSIGN_VERSION;
+  FqVoiceBookRoleStore.put(profile);
+  const parts: string[] = [];
+  if (outcome.roles.added > 0) {
+    parts.push(`新增 ${outcome.roles.added} 个角色`);
+  }
+  if (outcome.roles.merged > 0) {
+    parts.push(`合并 ${outcome.roles.merged} 个角色`);
+  }
+  if (outcome.roles.skipped > 0) {
+    parts.push(`${outcome.roles.skipped} 个超出角色上限`);
+  }
+  const voiceText: string = fqAssignSummaryText(outcome.voices);
+  if (voiceText.length > 0) {
+    parts.push(voiceText);
+  }
+  outcome.summary = parts.length > 0 ? parts.join('；') : '方案角色已是最新，无需变更';
+  return outcome;
+}
+
 
 /** 取样章节（index + 文本）。 */
 export class FqRoleSample {

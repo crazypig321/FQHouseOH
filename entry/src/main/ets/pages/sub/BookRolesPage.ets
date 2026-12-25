@@ -10,12 +10,12 @@ import { TitleBarContentOptions, HdsNavigationMenuItemOptions } from '@kit.UIDes
 import { common } from '@kit.AbilityKit';
 import { BookRoleNavParams } from '../../model/FqNavModels';
 import {
-  FqBookRoleApplyResult,
+  FqBookRoleApplyOutcome,
   FqBookRoleCandidate,
   FqBookRoleProfile,
   FqBookRoleScanner,
   FqVoiceBookRoleStore,
-  fqApplyBookRolesToCast,
+  fqApplyBookRolesAndAssign,
   fqPickOrCreateCast,
 } from '../../core/FqVoiceBookRoles';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
@@ -131,7 +131,7 @@ export struct BookRolesPage {
     return titleBarOf('本书角色', this.subTitleText(), menus);
   }
 
-  /** 应用：复核当前方案后并入（音色先跟随旁白）。 */
+  /** 应用：并入当前方案，并按角色性别自动分配音色（只填空位）。 */
   private applyToCast(): void {
     const profile: FqBookRoleProfile | null = this.profile;
     if (profile === null || profile.roles.length === 0) {
@@ -141,17 +141,14 @@ export struct BookRolesPage {
     const cast: FqVoiceCast = fqPickOrCreateCast(
       this.bookTitle.trim().length > 0 ? this.bookTitle : profile.bookTitle);
     DialogManager.ShowConfirm(`应用 ${profile.roles.length} 个角色`,
-      `并入方案「${cast.name}」？角色音色先跟随旁白，可在方案页逐个调整。`, '应用',
+      `并入方案「${cast.name}」？会按性别自动分配音色（手工配过的角色不动）。`, '应用',
       (): void => {
-        const result: FqBookRoleApplyResult = fqApplyBookRolesToCast(profile, cast);
-        profile.appliedCastId = cast.id;
-        FqVoiceBookRoleStore.put(profile);
+        const outcome: FqBookRoleApplyOutcome = fqApplyBookRolesAndAssign(profile, cast);
         this.roleRev += 1;
         if (FqAppSettingsStore.getTtsCastId() !== cast.id) {
           fqAudioSession.selectTtsCast(cast.id);
         }
-        const skipped: string = result.skipped > 0 ? `，${result.skipped} 个超出上限未加入` : '';
-        this.toast(`新增 ${result.added} 个、合并 ${result.merged} 个角色${skipped}`);
+        this.toast(outcome.summary);
       });
   }
 

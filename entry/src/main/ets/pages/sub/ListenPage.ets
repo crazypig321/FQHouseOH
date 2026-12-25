@@ -39,11 +39,11 @@ import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import {
-  FqBookRoleApplyResult,
+  FqBookRoleApplyOutcome,
   FqBookRoleProfile,
   FqBookRoleScanner,
   FqVoiceBookRoleStore,
-  fqApplyBookRolesToCast,
+  fqApplyBookRolesAndAssign,
   fqPickOrCreateCast,
 } from '../../core/FqVoiceBookRoles';
 import { CommonLoading } from '../../view/CommonCom';
@@ -1084,22 +1084,6 @@ export struct ListenPage {
               }, (cast: FqVoiceCast) =>
                 `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${cast.roles.length}`
                 + `_${this.castSelected(cast) ? 1 : 0}`)
-              Row({ space: 6 }) {
-                SymbolGlyph($r('sys.symbol.plus'))
-                  .fontSize(13)
-                  .fontColor([appState.accentColor])
-                Text(this.voiceCasts().length === 0 ? '新建分角色朗读方案' : '管理方案')
-                  .fontSize(13)
-                  .fontColor(appState.accentColor)
-              }
-              .width('100%')
-              .padding({ left: 12, right: 12, top: 10, bottom: 10 })
-              .borderRadius(8)
-              .backgroundColor($r('sys.color.comp_background_list_card'))
-              .onClick((): void => {
-                this.closeSheet();
-                NavPathUtils.replace(ROUTE_VOICE_CASTS);
-              })
             }
             .width('100%')
           }
@@ -1613,27 +1597,15 @@ export struct ListenPage {
     DialogManager.ShowConfirm(`识别到 ${profile.roles.length} 个角色`,
       `是否并入方案「${cast.name}」？角色音色先跟随旁白，可在方案页逐个调整。`, '应用',
       (): void => {
-        const result: FqBookRoleApplyResult = fqApplyBookRolesToCast(profile, cast);
-        profile.appliedCastId = cast.id;
-        FqVoiceBookRoleStore.put(profile);
+        const outcome: FqBookRoleApplyOutcome = fqApplyBookRolesAndAssign(profile, cast);
         if (FqAppSettingsStore.getTtsCastId() !== cast.id) {
           fqAudioSession.selectTtsCast(cast.id);
         }
-        const skipped: string = result.skipped > 0 ? `，${result.skipped} 个超出上限未加入` : '';
         this.getUIContext().getPromptAction().showToast({
-          message: `新增 ${result.added} 个、合并 ${result.merged} 个角色${skipped}`
-            + `${this.roleFallbackHint(profile)}`,
-          duration: 2400,
+          message: outcome.summary,
+          duration: 2600,
         });
       });
-  }
-
-  /** 识别方式降级说明（端侧模型未下载/在线未配置时会退回规则识别）。 */
-  private roleFallbackHint(profile: FqBookRoleProfile): string {
-    if (profile.model !== 'rule' || FqVoiceCastStore.getAiConfig().mode === 'off') {
-      return '';
-    }
-    return '；端侧模型或在线识别不可用，本次为规则识别，结果可能不全';
   }
 
   /** 打开声音面板时静默识别（仅离线朗读 + 端侧模型已就绪 + 本书无画像 + 未在播放，

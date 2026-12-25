@@ -67,12 +67,16 @@ export class FqVoiceRole {
   engineId: string;
   /** 角色性别（'male'/'female'，空 = 未设置；用于「他/她」代词归属）。 */
   gender: string;
+  /** 手工绑定过音色（用户主动切换引擎）：自动分配只填空位，永不覆盖 manual 角色。 */
+  manual: boolean;
 
-  constructor(id: string, name: string, engineId: string, gender: string = '') {
+  constructor(id: string, name: string, engineId: string, gender: string = '',
+    manual: boolean = false) {
     this.id = id;
     this.name = name;
     this.engineId = engineId;
     this.gender = FqVoiceRole.clampGender(gender);
+    this.manual = manual;
   }
 
   /** 性别白名单（male/female），其余一律归为未设置。 */
@@ -87,6 +91,7 @@ export class FqVoiceRole {
       'name': this.name,
       'engineId': this.engineId,
       'gender': this.gender,
+      'manual': this.manual,
     };
     return record;
   }
@@ -98,7 +103,8 @@ export class FqVoiceRole {
       return null;
     }
     return new FqVoiceRole(id, name.substring(0, FQ_VOICE_NAME_MAX),
-      fqStr(rec, 'engineId').substring(0, FQ_VOICE_ID_MAX), fqStr(rec, 'gender'));
+      fqStr(rec, 'engineId').substring(0, FQ_VOICE_ID_MAX), fqStr(rec, 'gender'),
+      rec['manual'] === true);
   }
 }
 
@@ -1042,7 +1048,8 @@ export class FqVoiceAnnotator {
     }
   }
 
-  /** 方案签名（标注缓存键成分：方案/角色/引擎/随机池任一变化即令对应缓存失效）。 */
+  /** 方案签名（标注缓存键成分：方案/角色/引擎/随机池任一变化即令对应缓存失效）。
+   *  注意不含 role.manual——手工标记不影响说话人归属，加进去只会让缓存无谓失效。 */
   public static castSignature(cast: FqVoiceCast): string {
     const parts: string[] = [cast.id, cast.narratorEngineId];
     for (const role of cast.roles) {
