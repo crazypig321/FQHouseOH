@@ -372,7 +372,8 @@ export struct BookRolesPage {
           .fontWeight(FontWeight.Medium)
           .maxLines(1)
           .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .fontColor($r('sys.color.font_primary'))
+          .fontColor(candidate.confidence <= 0.5
+            ? $r('sys.color.font_tertiary') : $r('sys.color.font_primary'))
           .width('100%')
         if (candidate.aliases.length > 0) {
           Text(`别名：${candidate.aliases.join('、')}`)
@@ -410,6 +411,14 @@ export struct BookRolesPage {
         Text(`对白 ${candidate.importance} 次`)
           .fontSize(10.5)
           .fontColor($r('sys.color.font_tertiary'))
+        if (candidate.confidence <= 0.5) {
+          Text('低置信')
+            .fontSize(9.5)
+            .fontColor($r('sys.color.font_tertiary'))
+            .padding({ left: 5, right: 5, top: 1, bottom: 1 })
+            .borderRadius(4)
+            .backgroundColor($r('sys.color.comp_background_tertiary'))
+        }
         Text(`第 ${candidate.chapterIndex + 1} 章`)
           .fontSize(10.5)
           .fontColor($r('sys.color.font_tertiary'))
