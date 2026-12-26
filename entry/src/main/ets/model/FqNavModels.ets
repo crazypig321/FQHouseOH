@@ -107,10 +107,17 @@ export const ROUTE_VOICE_CASTS: string = 'voiceCasts';
 /** 本书角色页（听书页分角色朗读，按书自动识别的角色画像查看/编辑/应用）。 */
 export const ROUTE_BOOK_ROLES: string = 'bookRoles';
 
-/** 本书角色页参数（听书页进入时写入，角色页消费后复位）。 */
+/** 本书角色页参数（听书页/详情页进入时写入，角色页消费后复位）。 */
 export class BookRoleNavParams {
   static bookId: string = '';
   static bookTitle: string = '';
+  /** 详情页带入的目录章节与正文加载器（无听书会话时识别/重扫用；消费后复位）。 */
+  static chapters: FqChapter[] = [];
+  static legadoTextCtx: FqLegadoReaderContext | null = null;
+  /** 书本来源（''/'legado'/'shuqi'/'qimao'，仅诊断）。 */
+  static sourceKind: string = '';
+  /** 进入角色页后自动开始识别（详情页入口；已有画像时不自动跑；消费后复位）。 */
+  static autoScan: boolean = false;
 }
 /** 端侧识别模型页（设置-阅读与播放-端侧识别模型，Qwen3-4B 模型下载/性能测试）。 */
 export const ROUTE_LLM_MODEL: string = 'llmModel';
@@ -522,7 +529,7 @@ export function FqTitleBarOptions(mainTitle: ResourceStr, showSearch: boolean,
   bottomBuilder?: BottomBuilderParams, onRefresh?: () => void,
   showRank?: boolean, onShelf?: () => void, shelfActive?: boolean,
   subTitle?: ResourceStr, onCategory?: () => void, categoryActive?: boolean,
-  onSettings?: () => void): TitleBarContentOptions {
+  onSettings?: () => void, onAiRoles?: () => void): TitleBarContentOptions {
   const title: HdsNavigationTitle = {
     mainTitle: mainTitle,
   };
@@ -595,6 +602,15 @@ export function FqTitleBarOptions(mainTitle: ResourceStr, showSearch: boolean,
         icon: $r('sys.symbol.gearshape'),
         label: '设置',
         action: onSettings,
+      },
+    });
+  }
+  if (onAiRoles !== undefined) {
+    menus.push({
+      content: {
+        icon: $r('sys.symbol.wand_and_stars'),
+        label: '识别角色',
+        action: onAiRoles,
       },
     });
   }

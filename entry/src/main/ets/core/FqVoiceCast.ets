@@ -2175,9 +2175,10 @@ export class FqVoiceLlmAttributor {
    */
   public static runText(context: common.Context, prompt: string,
     maxTokens: number): Promise<string> {
+    const tEnqueue: number = Date.now();
     const task: Promise<string> = FqVoiceLlmAttributor.chain
       .then((): Promise<string> =>
-        FqVoiceLlmAttributor.doRunText(context, prompt, maxTokens));
+        FqVoiceLlmAttributor.doRunText(context, prompt, maxTokens, tEnqueue));
     FqVoiceLlmAttributor.chain = task.then((): void => {}, (): void => {});
     return task;
   }
@@ -2200,17 +2201,23 @@ export class FqVoiceLlmAttributor {
   }
 
   private static async doRunText(context: common.Context, prompt: string,
-    maxTokens: number): Promise<string> {
+    maxTokens: number, tEnqueue: number): Promise<string> {
     FqVoiceLlmAttributor.clearIdleTimer();
     try {
+      const tStart: number = Date.now();
+      const queueMs: number = tStart - tEnqueue;
+      const warm: boolean = FqVoiceLlmAttributor.sessionId >= 0;
       const sessionId: number = await FqVoiceLlmAttributor.ensureSession(context);
       reset(sessionId);
+      const tSubmit: number = Date.now();
+      const ensureMs: number = tSubmit - tStart;
       const result: FqLlmResult = await submit(sessionId, prompt, maxTokens);
       hilog.info(0x0001, TAG,
-        'voice llm run promptTok=%{public}d genTok=%{public}d loadMs=%{public}d prefillMs=%{public}d decodeMs=%{public}d status=%{public}d',
+        'voice llm run promptTok=%{public}d genTok=%{public}d loadMs=%{public}d prefillMs=%{public}d decodeMs=%{public}d status=%{public}d queueMs=%{public}d warm=%{public}s ensureMs=%{public}d submitMs=%{public}d',
         result.promptLen, result.genLen, Math.round(result.loadUs / 1000),
         Math.round(result.prefillUs / 1000), Math.round(result.decodeUs / 1000),
-        result.status);
+        result.status, queueMs, warm ? 'yes' : 'no', ensureMs,
+        Date.now() - tSubmit);
       if (result.status === 4 || result.status === 5) {
         throw new Error('端侧识别推理失败');
       }

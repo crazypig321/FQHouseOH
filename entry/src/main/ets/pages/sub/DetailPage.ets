@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 详情页（NavDestination）：按原版小说详情布局复刻。
  *
  * 对齐 fqapp lib/pages/detail_page.dart 与 widgets/detail/*（M1 子集）：
@@ -35,7 +35,7 @@ import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
 import { FqAudioHistory, FqListenRecord } from '../../core/FqAudioHistory';
 import { FqWatchedProgress, FqWatchedStore } from '../../core/FqWatchedStore';
 import { DialogManager } from '../../utils/DialogUtils';
-import { AuthorNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_DETAIL, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
+import { AuthorNavParams, BookRoleNavParams, ComicNavParams, DetailNavParams, fqPushBookOrDetail, FqTitleBarOptions, ListenNavParams, PlayerNavParams, ReaderNavParams, ROUTE_AUTHOR, ROUTE_BOOK_ROLES, ROUTE_COMIC, ROUTE_LISTEN, ROUTE_DETAIL, ROUTE_PLAYER, ROUTE_READER2, ROUTE_SEARCH, SearchNavParams } from '../../model/FqNavModels';
 import { FqShuqiBook, FqShuqiCommentPage, FqShuqiToc, fqShuqiBookToDetail } from '../../model/FqShuqiModels';
 import { FqQimaoBook, FqQimaoToc, fqQimaoBookToDetail } from '../../model/FqQimaoModels';
 import { FqLegadoBook, FqLegadoChapter, FqLegadoToc, FqLegadoRawExtras, FqLegadoSwitchBook,
@@ -149,6 +149,26 @@ export struct DetailPage {
   /** 进入页面时捕获的顶部避让：阅读页隐藏状态栏期间 topRect 变小，
    * 用捕获值保持 List 顶部内边稳定（返回详情页内容位置与首进一致）。 */
   private stableTopInset: number = 0;
+  /** 详情页右上角「识别角色」：进入本书角色页；无画像时角色页自动开始识别。 */
+  private openBookRolesPage(): void {
+    if (this.effKind() !== 'book') {
+      promptAction.showToast({ message: '仅文本书支持识别角色', duration: 1500 });
+      return;
+    }
+    const legadoCtx: FqLegadoReaderContext | null = this.legadoMode ? this.legadoReaderCtx : null;
+    if (this.chapters.length === 0 || (this.legadoMode && legadoCtx === null)) {
+      promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
+      return;
+    }
+    BookRoleNavParams.bookId = this.roleBookId();
+    BookRoleNavParams.bookTitle = this.detail.title;
+    BookRoleNavParams.chapters = this.chapters.slice();
+    BookRoleNavParams.legadoTextCtx = legadoCtx;
+    BookRoleNavParams.sourceKind = this.legadoMode ? 'legado'
+      : (this.shuqiMode ? 'shuqi' : (this.qimaoMode ? 'qimao' : ''));
+    BookRoleNavParams.autoScan = true;
+    NavPathUtils.push(ROUTE_BOOK_ROLES);
+  }
 
   aboutToAppear(): void {
     this.itemId = DetailNavParams.id;
@@ -262,7 +282,10 @@ export struct DetailPage {
         this.load(true);
       }, false, (): void => {
         this.toggleShelf();
-      }, this.inShelf),
+      }, this.inShelf, undefined, undefined, false, undefined,
+        this.effKind() === 'book' ? (): void => {
+          this.startRoleAiScan();
+        } : undefined),
       scroller: this.scroller,
       doubleTapToTop: true,
       scrollToTopYOffset: -(this.stableTopInset + FQ_DETAIL_TOP_INSET),

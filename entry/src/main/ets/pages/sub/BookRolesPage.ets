@@ -226,6 +226,10 @@ export struct BookRolesPage {
       this.toast('角色识别进行中，请稍候');
       return;
     }
+    if (fqAudioSession.bookId !== this.bookId) {
+      this.toast('请先在听书页打开本书再重新识别');
+      return;
+    }
     if (fqAudioSession.chapters.length === 0) {
       this.toast('本书暂无章节，无法识别角色');
       return;
