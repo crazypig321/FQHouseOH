@@ -928,6 +928,7 @@ export struct LegadoSourcesPage {
       return;
     }
     LegadoExploreTabParams.pendingSourceUrl = entry.sourceUrl;
+    fqStoreBus.legadoExploreSelectVersion++;
     if (appState.legadoExploreTabEnabled) {
       NavPathUtils.pop();
       const switchMainTab: ((index: number) => void) | null = appState.switchMainTab;

@@ -366,6 +366,13 @@ export struct LegadoExplorePage {
     this.syncActiveState();
   }
 
+  /** 书源管理页点击书源：立即消费预选书源并切换（主 Tab 被路由页覆盖时 currTabsIndex 不变、onShown 不触发）。 */
+  @Monitor('storeBusUse.legadoExploreSelectVersion')
+  onExploreSourceSelect(): void {
+    this.consumePending();
+    this.syncActiveState();
+  }
+
   /** 页面是否处于前台（可见且有焦点）：页签模式看主 Tab 下标 + 路由遮蔽，
    *  路由模式（书源管理页直达）只看路由遮蔽。 */
   private pageActive(): boolean {
@@ -485,6 +492,8 @@ export struct LegadoExplorePage {
       onShown: (): void => {
         this.pageVisible = true;
         this.syncTopInsetFromWindow();
+        // 从书源管理页 pop 返回时（未切 Tab）：消费书源页点击选中的预选书源并切换
+        this.consumePending();
         this.syncActiveState();
       },
       onHidden: (): void => {
@@ -1359,9 +1368,10 @@ export struct LegadoExplorePage {
     if (index < 0) {
       return;
     }
-    if (index === this.sourceIndex) {
+    if (index === this.sourceIndex && !this.aggregateMode) {
       return;
     }
+    this.aggregateMode = false;
     this.sourceIndex = index;
     this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_SOURCE, pending);
     this.resetForSource();
