@@ -9,7 +9,7 @@
  * 配色跟随系统深浅色（弹窗卡片为系统色），阅读主题常量集中于此导出供宿主页共用。
  */
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
-import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS, FQ_DIALOGUE_COLOR_LABELS } from '../../core/FqReaderStore';
+import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS, FQ_DIALOGUE_COLOR_LABELS, FQ_PARAGRAPH_COMMENT_COLORS, FQ_PARAGRAPH_COMMENT_COLOR_LABELS, FQ_PARAGRAPH_COMMENT_STYLE_LABELS } from '../../core/FqReaderStore';
 import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
@@ -77,6 +77,10 @@ export struct ReaderSettingsDialogContent {
   @Param fontIndex: number = 0;
   /** 段评显示开关（关闭后不显示段评气泡与计数）。 */
   @Param showParagraphComment: boolean = true;
+  /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
+  @Param paragraphCommentColor: string = '';
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  @Param paragraphCommentStyle: number = 0;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
   @Param dialogueHighlightColor: string = '';
   /** 对话高亮底色开关（三开关可组合，全关 = 关闭高亮）。 */
@@ -468,12 +472,23 @@ export struct ReaderSettingsDialogContent {
             .fontSize(12)
             .fontColor(themeUtils.terTextColor)
             .layoutWeight(1)
-          Toggle({ type: ToggleType.Switch, isOn: this.showParagraphComment })
-            .selectedColor(appState.accentColor)
-            .switchPointColor(Color.White)
-            .onChange((isOn: boolean): void => {
-              this.showParagraphCommentChange(isOn);
-            })
+          Row({ space: 2 }) {
+            Text(this.paragraphCommentChipLabel())
+              .fontSize(12)
+              .fontColor(this.showParagraphComment ? '#FFFFFF' : themeUtils.textColor)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor([this.showParagraphComment ? '#FFFFFF' : themeUtils.textColor])
+          }
+          .backgroundColor(this.showParagraphComment ? appState.accentColor : $r('app.color.reader_chip_bg'))
+          .borderRadius(13)
+          .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+          .constraintSize({ maxWidth: 150 })
+          .onClick((): void => {
+            this.openParagraphCommentDialog();
+          })
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -619,6 +634,33 @@ export struct ReaderSettingsDialogContent {
       return `c_${option.custom.id}_${option.custom.name}_${option.custom.lightBgPath}_${option.custom.darkBgPath}_${option.custom.lightBgColor}_${option.custom.darkBgColor}`;
     }
     return `p_${option.presetIndex}`;
+  }
+
+  /** 段评行胶囊文案：开启显示「颜色 · 样式」，关闭显示「关闭」。 */
+  private paragraphCommentChipLabel(): string {
+    if (!this.showParagraphComment) {
+      return '关闭';
+    }
+    const styleIndex: number = this.paragraphCommentStyle >= 0
+      && this.paragraphCommentStyle < FQ_PARAGRAPH_COMMENT_STYLE_LABELS.length
+      ? this.paragraphCommentStyle : 0;
+    let colorText: string = '自定义';
+    if (this.paragraphCommentColor.length === 0) {
+      colorText = '默认';
+    } else {
+      for (let i: number = 0; i < FQ_PARAGRAPH_COMMENT_COLORS.length; i++) {
+        if (FQ_PARAGRAPH_COMMENT_COLORS[i].toUpperCase() === this.paragraphCommentColor.toUpperCase()) {
+          colorText = FQ_PARAGRAPH_COMMENT_COLOR_LABELS[i];
+          break;
+        }
+      }
+    }
+    return `${colorText} · ${FQ_PARAGRAPH_COMMENT_STYLE_LABELS[styleIndex]}`;
+  }
+
+  /** 打开「段评设置」二级弹窗（是否开启 + 选择段评颜色与样式）。 */
+  private openParagraphCommentDialog(): void {
+    DialogManager.OpenDialog('段评设置');
   }
 
   /** 高亮形式是否有任一开启（全关 = 关闭高亮，颜色行随之隐藏）。 */

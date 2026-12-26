@@ -835,6 +835,9 @@ export class DialogManager {
     if (key === '自定义主题编辑') {
       return DialogManager.ReaderThemeEditorTitle();
     }
+    if (key === '段评设置') {
+      return '段评设置';
+    }
     return '';
   }
 
@@ -921,6 +924,18 @@ export class DialogManager {
         }
       };
       return [cancel, confirm];
+    }
+    // 段评设置：单按钮「完成」（内容即改即生效，点击关闭返回阅读设置）
+    if (key === '段评设置') {
+      const done: ButtonOptions = {
+        value: '完成',
+        fontColor: Color.White,
+        background: appState.accentColor,
+        buttonStyle: ButtonStyleMode.TEXTUAL,
+        action: (): void => {
+        }
+      };
+      return [done];
     }
     // 书源说明：单按钮「我知道了」（首进书源管理页展示，点击即关闭）
     if (key === '书源说明') {

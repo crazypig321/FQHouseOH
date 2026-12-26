@@ -7,6 +7,7 @@
  */
 
 import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, DetailNavParams, fqPushBookOrDetail, ReaderNavParams } from '../model/FqNavModels';
+import { fqDockAutoHide } from '../core/FqDockAutoHide';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { CommonSearch } from '../view/CommonCom';
 import { FqBatchBar, FqBatchBarAction } from '../view/FqBatchBar';
@@ -432,6 +433,9 @@ export struct ShelfPage {
             this.refreshPending = false;
             this.scheduleRefresh();
           }
+        })
+        .onDidScroll(() => {
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
         })
         .padding({
           left: this.layout === 2 ? 16 : 20,

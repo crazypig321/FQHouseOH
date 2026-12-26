@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 自定义小说阅读页（ReaderPage，CommonNav 框架，不依赖 Reader Kit）：
  * 与 ReaderPage（官方 ReadPageComponent 版）UI 保持一致，正文由自研分页排版
  * 引擎渲染（FqPagination）：
@@ -89,12 +89,11 @@ import { FqPageCanvas } from '../../reader/FqPageCanvas';
 import { FqDialogueRange, FqDialogueSegment, fqDialogueChapterRanges, fqDialogueSegments } from '../../reader/FqDialogue';
 import { FqReaderFlip } from '../../reader/FqReaderFlip';
 import { FqFlipTurnController } from '../../reader/FqFlipTurn';
-import { drawing } from '@kit.ArkGraphics2D';
 import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition, FqLayoutYieldOptions } from '../../reader/FqPagination';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
 import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy, fqNoteImmersiveExit, fqSchedulePendingShelfRefresh } from '../../utils/FqImmersiveBar';
-import { fqBubbleIcon } from '../../utils/FqBubbleIcon';
+import { fqBubbleIcon, fqParagraphCommentColorFilter } from '../../utils/FqBubbleIcon';
 
 /** 眉页「第N章」前缀匹配（N 支持数字与中文数字，量词：章节回卷集话篇）。 */
 const FQ_HEADER_PREFIX_RE: RegExp = new RegExp('^第[0-9零一二三四五六七八九十百千万]+[章节回卷集话篇]');
@@ -333,6 +332,10 @@ export struct ReaderPage {
   @Local columnMode: number = 1;
   @Local fontIndex: number = 0;
   @Local showParagraphComment: boolean = true;
+  /** 段评气泡颜色（空 = 跟随主题默认图标色；#RRGGBB / #AARRGGBB）。 */
+  @Local paragraphCommentColor: string = '';
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  @Local paragraphCommentStyle: number = 0;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB，引号内文本底色）。 */
   @Local dialogueHighlightColor: string = '';
   /** 对话高亮底色开关（三开关可组合，全关 = 关闭高亮）。 */
@@ -535,6 +538,8 @@ export struct ReaderPage {
     this.columnMode = settings.columnMode;
     this.fontIndex = settings.fontIndex;
     this.showParagraphComment = settings.showParagraphComment;
+    this.paragraphCommentColor = settings.paragraphCommentColor;
+    this.paragraphCommentStyle = settings.paragraphCommentStyle;
     this.dialogueHighlightColor = settings.dialogueHighlightColor;
     this.dialogueBgOn = settings.dialogueBgOn;
     this.dialogueUnderlineOn = settings.dialogueUnderlineOn;
@@ -606,7 +611,7 @@ export struct ReaderPage {
   }
 
   /** 重建标题栏菜单（aboutToAppear 初建 + PC 全屏切换后刷新右上角全屏按钮图标）。 */
-  private rebuildTitleBar(): void {
+  private rebuildTitleBar(forceRefresh: boolean = false): void {
     // 本地导入书籍无段评数据：隐藏段评入口（听书走离线朗读，照常显示）；
     // 书旗只读来源无番茄书评：隐藏段评；听书走离线朗读，照常显示
     const isLocalBook: boolean = FqLocalBookStore.isLocalBookId(this.bookId);
@@ -685,7 +690,8 @@ export struct ReaderPage {
           },
         },
       });
-      this.titleBarOp = titleBarOf(this.bookTitle, undefined, roMenus);
+      const nextRoOp: TitleBarContentOptions = titleBarOf(this.bookTitle, undefined, roMenus);
+      this.applyTitleBarOp(nextRoOp, forceRefresh);
     } else {
       const menus: Array<HdsNavigationMenuItemOptions> = [];
       if (!isLocalBook) {
@@ -717,10 +723,8 @@ export struct ReaderPage {
               ? new SymbolGlyphModifier($r('sys.symbol.bookshelf_badge_checkmark_fill'))
                 .fontColor([appState.accentColor]).fontSize(24)
               : $r('sys.symbol.bookshelf_badge_plus'),
-            // label 恒为「收藏」：HDS 菜单项挂载后冻结（「更多」面板里 icon/label 均为挂载期快照，
-            // 换 content 对象不重建），动态文案会停在挂载期值误导操作；
-            // 在架状态由挂载期图标初态 + toggle toast 反馈
-            label: '收藏',
+            // 按在架状态显示「加入书架 / 移出书架」（toggle 后 rebuildTitleBar 重建标题栏刷新）
+            label: this.inShelf ? '移出书架' : '加入书架',
             action: (): void => {
               this.toggleShelf();
             },
@@ -769,8 +773,21 @@ export struct ReaderPage {
           },
         },
       });
-      this.titleBarOp = titleBarOf(this.bookTitle, undefined, menus);
+      const nextOp: TitleBarContentOptions = titleBarOf(this.bookTitle, undefined, menus);
+      this.applyTitleBarOp(nextOp, forceRefresh);
     }
+  }
+
+  /** 应用标题栏配置：forceRefresh 时先清空再回填，让 HDS 重新挂载标题栏菜单（收藏菜单文案随在架状态刷新）。 */
+  private applyTitleBarOp(op: TitleBarContentOptions, forceRefresh: boolean): void {
+    if (!forceRefresh) {
+      this.titleBarOp = op;
+      return;
+    }
+    this.titleBarOp = undefined;
+    setTimeout((): void => {
+      this.titleBarOp = op;
+    }, 60);
   }
 
   /** PC 布局：标题栏右上角末尾追加全屏/窗口切换菜单项（手机 useSidebarLayout 为 false 不追加）。 */
@@ -1235,6 +1252,8 @@ export struct ReaderPage {
       pageBgColor: this.pageBg(),
       commentCounts: this.layoutForSlot(slot)?.commentCounts ?? [],
       paragraphs: this.layoutForSlot(slot)?.paragraphs ?? [],
+      bubbleColor: this.paragraphCommentColor,
+      bubbleStyle: this.paragraphCommentStyle,
       dialogueHighlightColor: this.effDialogueHighlightColor(),
       dialogueBgOn: this.effDialogueBgOn(),
       dialogueUnderlineOn: this.effDialogueUnderlineOn(),
@@ -1493,7 +1512,7 @@ export struct ReaderPage {
             }
           }
         }, (item: FqVerticalTextItem): string =>
-              `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}`)
+              `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.paragraphCommentColor}_${this.paragraphCommentStyle}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -1566,13 +1585,11 @@ export struct ReaderPage {
         Span(item.layout.paragraphs[item.paraIndex])
       }
       if (this.verticalBubbleCount(item) > 0) {
-        ImageSpan(fqBubbleIcon(this.verticalBubbleCount(item)))
+        ImageSpan(fqBubbleIcon(this.verticalBubbleCount(item), this.paragraphCommentStyle))
           .width(this.cachedMetrics.bubbleIconFp)
           .height(this.cachedMetrics.bubbleIconFp)
           .supportSvg2(true)
-          .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-            drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')),
-            drawing.BlendMode.SRC_IN))
+          .colorFilter(fqParagraphCommentColorFilter(this.paragraphCommentColor))
           .onClick(() => {
             this.openParaSheet(item.paraIndex);
           })
@@ -3945,6 +3962,8 @@ export struct ReaderPage {
     fqReaderSettingsBus.flipIndex = this.flipIndex;
     fqReaderSettingsBus.fontIndex = this.fontIndex;
     fqReaderSettingsBus.showParagraphComment = this.showParagraphComment;
+    fqReaderSettingsBus.paragraphCommentColor = this.paragraphCommentColor;
+    fqReaderSettingsBus.paragraphCommentStyle = this.paragraphCommentStyle;
     fqReaderSettingsBus.dialogueHighlightColor = this.dialogueHighlightColor;
     fqReaderSettingsBus.dialogueBgOn = this.dialogueBgOn;
     fqReaderSettingsBus.dialogueUnderlineOn = this.dialogueUnderlineOn;
@@ -3982,6 +4001,14 @@ export struct ReaderPage {
       changeShowParagraphComment: (on: boolean): void => {
         this.changeShowParagraphComment(on);
         fqReaderSettingsBus.showParagraphComment = this.showParagraphComment;
+      },
+      changeParagraphCommentColor: (color: string): void => {
+        this.changeParagraphCommentColor(color);
+        fqReaderSettingsBus.paragraphCommentColor = this.paragraphCommentColor;
+      },
+      changeParagraphCommentStyle: (style: number): void => {
+        this.changeParagraphCommentStyle(style);
+        fqReaderSettingsBus.paragraphCommentStyle = this.paragraphCommentStyle;
       },
       changeDialogueHighlightColor: (color: string): void => {
         this.changeDialogueHighlightColor(color);
@@ -4336,6 +4363,18 @@ export struct ReaderPage {
     }
     this.showParagraphComment = on;
     this.applySettingChange(true);
+  }
+
+  /** 段评气泡颜色（空 = 跟随主题默认）：纯视觉设置不重排，非法值由 store 规范化回退默认。 */
+  private changeParagraphCommentColor(color: string): void {
+    FqReaderStore.saveParagraphCommentColor(color);
+    this.paragraphCommentColor = FqReaderStore.getSettings().paragraphCommentColor;
+  }
+
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）：纯视觉不重排，非法值由 store 钳制。 */
+  private changeParagraphCommentStyle(style: number): void {
+    FqReaderStore.saveParagraphCommentStyle(style);
+    this.paragraphCommentStyle = FqReaderStore.getSettings().paragraphCommentStyle;
   }
 
   /** 对话高亮选色（空 = 关闭）：纯视觉设置不重排，非法值由 store 规范化回退关闭。 */
@@ -4866,7 +4905,7 @@ export struct ReaderPage {
       new FqShelfItem(this.bookId, this.kind, this.bookTitle, this.readerCover),
       (added: boolean): void => {
         this.shelfRefresh += 1;
-        this.rebuildTitleBar();
+        this.rebuildTitleBar(true);
         promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
       });
   }

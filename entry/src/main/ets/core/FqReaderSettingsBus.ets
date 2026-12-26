@@ -15,6 +15,10 @@ export class FqReaderSettingsBus {
   @Trace columnMode: number = 1;
   @Trace fontIndex: number = 0;
   @Trace showParagraphComment: boolean = true;
+  /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
+  @Trace paragraphCommentColor: string = '';
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  @Trace paragraphCommentStyle: number = 0;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
   @Trace dialogueHighlightColor: string = '';
   /** 对话高亮底色开关（三开关可组合，全关 = 关闭高亮）。 */
@@ -50,6 +54,10 @@ export interface FqReaderSettingsHandler {
   /** 切换双页栏布局（0 自动 / 1 单栏 / 2 双栏；阅读页保位重排）。 */
   changeColumnMode: (mode: number) => void;
   changeShowParagraphComment: (on: boolean) => void;
+  /** 段评气泡颜色（空串 = 跟随主题默认图标色）。 */
+  changeParagraphCommentColor: (color: string) => void;
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  changeParagraphCommentStyle: (style: number) => void;
   /** 对话高亮选色（空串 = 关闭高亮）。 */
   changeDialogueHighlightColor: (color: string) => void;
   /** 切换对话高亮形式组合（底色/下划线/字色开关，全关 = 关闭）。 */

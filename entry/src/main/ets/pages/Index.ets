@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 应用主入口（对齐 musicfreeOH Index 大框架）：
  * HdsNavigation + HdsTabs 悬浮底栏（barOverlap + barFloatingStyle），
  * 二级页经 .navDestination 集中页表路由。
@@ -12,6 +12,8 @@ import { MainTabPagesBuilder, PageMapBuilder } from '../view/FqAppPages';
 import { DialogManager } from '../utils/DialogUtils';
 import { ReaderSettingsDialog } from '../view/dialog/ReaderSettingsDialog';
 import { ReaderThemeEditorContent } from '../view/dialog/ReaderThemeEditorContent';
+import { ParagraphCommentSettingsDialogContent } from '../view/dialog/ParagraphCommentSettingsDialogContent';
+import { FqReaderSettingsHandler, fqReaderSettingsBus } from '../core/FqReaderSettingsBus';
 import { FqComicSettingsHandler, fqComicSettingsBus } from '../core/FqComicSettingsBus';
 import { ComicSettingsDialogContent } from '../view/dialog/ComicSettingsDialogContent';
 import { WebDavBackupListDialogContent } from '../view/dialog/WebDavBackupListDialogContent';
@@ -40,6 +42,7 @@ import { FqGroupPickSheet } from '../view/sheet/FqGroupPickSheet';
 import { FqShelfAdd, fqShelfPickBus } from '../utils/FqShelfAdd';
 import { FqAppSettingsStore, FQ_MINE_STYLE_MINE_WITH_SETTINGS } from '../core/FqAppSettingsStore';
 import { FqReaderStore } from '../core/FqReaderStore';
+import { FqDockAutoHide, fqDockAutoHide } from '../core/FqDockAutoHide';
 import { useSidebarLayout } from '../utils/BreakpointUtils';
 import { PcMainLayout } from '../view/pcUI/PcMainLayout';
 import { FqContinueKit } from '../utils/continue/FqContinueKit';
@@ -56,6 +59,8 @@ struct Index {
   private sideTabsController: TabsController = new TabsController();
 
   @Local appStateUse: AppState = appState
+  /** 主 Tab 悬浮底栏滚动收起状态（@Local 持有 @ObservedV2 单例，@Monitor 才能绑定路径）。 */
+  @Local dockAutoHide: FqDockAutoHide = fqDockAutoHide
 
   /** 首次启动 / 版本升级后自动弹出的更新日志半模态。 */
   @Local showChangelogSheet: boolean = false
@@ -133,8 +138,23 @@ struct Index {
     }
     if (this.appStateUse.isBatchMode) {
       this.tabsController.applyHideAnimation(HdsAnimationMode.CLICK_ANIMATION)
-    }else{
+    } else if (this.dockAutoHide.collapsed) {
+      this.tabsController.applyHideAnimation(HdsAnimationMode.SCROLL_ANIMATION)
+    } else {
       this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION)
+    }
+  }
+
+  /** 主 Tab 页向下滚动：悬浮底栏收起为最小化（滚动动效）；向上滚动恢复展开。 */
+  @Monitor('dockAutoHide.collapsed')
+  onDockCollapsedChange(): void {
+    if (this.isPcLayout || appState.isBatchMode) {
+      return;
+    }
+    if (this.dockAutoHide.collapsed) {
+      this.tabsController.applyHideAnimation(HdsAnimationMode.SCROLL_ANIMATION);
+    } else {
+      this.tabsController.applyShowAnimation(HdsAnimationMode.SCROLL_ANIMATION);
     }
   }
 
@@ -324,11 +344,13 @@ struct Index {
           })
           .onSelected((index: number) => {
             appState.currTabsIndex = index
+            fqDockAutoHide.reveal()
           })
           // 切换动画完成后才同步 index 绑定值，避免参数瞬时重放吃掉动画
           .onChange((index: number) => {
             this.mainTabIndex = index
             this.currentLogicalTab = fqVisibleTabIndexes(appState.mineSettingsStyle)[index] ?? 0
+            fqDockAutoHide.reveal()
           })
         }
         .titleMode(HdsNavigationTitleMode.MINI)
@@ -440,7 +462,7 @@ struct Index {
   /** 居中弹窗内容边距：数据弹窗 15/24、分类类 6/12、主题编辑 18/12（键在 show 时读取）。 */
   private dialogContentPadding(): Padding {
     const key: string = DialogManager.dialogChangeKey;
-    if (key === '自定义主题编辑') {
+    if (key === '自定义主题编辑' || key === '段评设置') {
       return { top: 18, bottom: 12, left: 22, right: 22 };
     }
     if (key === '首页分类' || key === '发现分类' || key === '发现书源' || key === '书源分组') {
@@ -533,6 +555,30 @@ struct Index {
       ReaderSettingsDialog()
     } else if (key === '自定义主题编辑') {
       ReaderThemeEditorContent()
+    } else if (key === '段评设置') {
+      ParagraphCommentSettingsDialogContent({
+        commentEnabled: fqReaderSettingsBus.showParagraphComment,
+        commentColor: fqReaderSettingsBus.paragraphCommentColor,
+        commentStyle: fqReaderSettingsBus.paragraphCommentStyle,
+        commentEnabledChange: (on: boolean): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeShowParagraphComment(on);
+          }
+        },
+        commentColorChange: (color: string): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeParagraphCommentColor(color);
+          }
+        },
+        commentStyleChange: (style: number): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeParagraphCommentStyle(style);
+          }
+        },
+      })
     } else if (key === '漫画设置') {
       ComicSettingsDialogContent({
         comicFlipIndex: fqComicSettingsBus.comicFlipIndex,

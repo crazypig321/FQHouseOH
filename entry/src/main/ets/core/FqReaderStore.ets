@@ -57,6 +57,10 @@ export class FqReaderSettings {
   fontIndex: number = 0;
   /** 段评显示开关（关闭后不显示段评气泡与计数，重新分页）。 */
   showParagraphComment: boolean = true;
+  /** 段评气泡颜色（空 = 跟随主题默认图标色；#RRGGBB / #AARRGGBB）。 */
+  paragraphCommentColor: string = '';
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  paragraphCommentStyle: number = 0;
   /** 音量键翻页开关（阅读页/漫画页共用；分页模式拦截音量上/下 = 上/下一页，上下滚动模式不拦截）。 */
   volumeKeyPaging: boolean = false;
   /** 屏幕区域点击翻页模式（阅读页/漫画页共用；0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
@@ -240,6 +244,13 @@ export const FQ_DIALOGUE_DECORATION_STYLE_LABELS: string[] = ['实线', '双线'
 export const FQ_DIALOGUE_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
 export const FQ_DIALOGUE_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
 
+/** 段评气泡预设色（空串 = 默认跟随主题图标色，单独在 UI 首项提供）。 */
+export const FQ_PARAGRAPH_COMMENT_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
+export const FQ_PARAGRAPH_COMMENT_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
+
+/** 段评气泡样式标签（下标与 paragraphCommentStyle 对应，图标目录见 FqBubbleIcon）。 */
+export const FQ_PARAGRAPH_COMMENT_STYLE_LABELS: string[] = ['圆角', '方形', '圆形', '胶囊'];
+
 /** 主题对话高亮配置序列化（FqThemeDialogueConfig → JSON 记录；override=false 只写 override）。 */
 export function fqThemeDialogueToRecord(cfg: FqThemeDialogueConfig): Record<string, Object> {
   const rec: Record<string, Object> = {};
@@ -366,6 +377,17 @@ export class FqReaderStore {
       const showParagraphComment: Object | undefined = rec['showParagraphComment'];
       if (typeof showParagraphComment === 'boolean') {
         FqReaderStore.settings.showParagraphComment = showParagraphComment;
+      }
+      // 段评气泡颜色（旧配置无此字段保持默认跟随主题；非法值回退默认）
+      const paragraphCommentColor: Object | undefined = rec['paragraphCommentColor'];
+      if (typeof paragraphCommentColor === 'string') {
+        FqReaderStore.settings.paragraphCommentColor = fqNormalizeDialogueColor(paragraphCommentColor);
+      }
+      // 段评气泡样式（旧配置无此字段保持默认圆角；钳到 0..样式数-1）
+      const paragraphCommentStyle: Object | undefined = rec['paragraphCommentStyle'];
+      if (typeof paragraphCommentStyle === 'number') {
+        FqReaderStore.settings.paragraphCommentStyle =
+          Math.min(FQ_PARAGRAPH_COMMENT_STYLE_LABELS.length - 1, Math.max(0, Math.trunc(paragraphCommentStyle)));
       }
       const volumeKeyPaging: Object | undefined = rec['volumeKeyPaging'];
       if (typeof volumeKeyPaging === 'boolean') {
@@ -569,6 +591,27 @@ export class FqReaderStore {
     FqReaderStore.settings.flipIndex = Math.min(2, Math.max(0, Math.trunc(flipIndex)));
     FqReaderStore.settings.fontIndex = Math.min(4, Math.max(0, Math.trunc(fontIndex)));
     FqReaderStore.settings.showParagraphComment = showParagraphComment;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 段评气泡颜色单独保存（空 = 跟随主题默认图标色；纯视觉设置不触发重排，非法值回退默认）。 */
+  public static saveParagraphCommentColor(color: string): void {
+    const normalized: string = fqNormalizeDialogueColor(color);
+    if (normalized === FqReaderStore.settings.paragraphCommentColor) {
+      return;
+    }
+    FqReaderStore.settings.paragraphCommentColor = normalized;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 段评气泡样式单独保存（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊；纯视觉不触发重排，非法值钳制）。 */
+  public static saveParagraphCommentStyle(style: number): void {
+    const clamped: number = Math.min(FQ_PARAGRAPH_COMMENT_STYLE_LABELS.length - 1,
+      Math.max(0, Math.trunc(style)));
+    if (clamped === FqReaderStore.settings.paragraphCommentStyle) {
+      return;
+    }
+    FqReaderStore.settings.paragraphCommentStyle = clamped;
     FqReaderStore.persistSettings();
   }
 
@@ -1421,6 +1464,8 @@ export class FqReaderStore {
     rec['comicFlipIndex'] = FqReaderStore.settings.comicFlipIndex;
     rec['fontIndex'] = FqReaderStore.settings.fontIndex;
     rec['showParagraphComment'] = FqReaderStore.settings.showParagraphComment;
+    rec['paragraphCommentColor'] = FqReaderStore.settings.paragraphCommentColor;
+    rec['paragraphCommentStyle'] = FqReaderStore.settings.paragraphCommentStyle;
     rec['volumeKeyPaging'] = FqReaderStore.settings.volumeKeyPaging;
     rec['tapPagingMode'] = FqReaderStore.settings.tapPagingMode;
     rec['comicScreenOrientation'] = FqReaderStore.settings.comicScreenOrientation;

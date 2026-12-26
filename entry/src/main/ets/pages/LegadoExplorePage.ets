@@ -31,6 +31,7 @@ import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { DetailNavParams, LegadoExploreTabParams, ROUTE_DETAIL, ROUTE_LEGADO_SOURCES } from '../model/FqNavModels';
+import { fqDockAutoHide } from '../core/FqDockAutoHide';
 import { EXPLORE_TAB_INDEX, fqPhysicalIndexOf } from '../model/FqTabsModels';
 import { FqLegadoSearchBook, FqLegadoExploreKind } from '../model/FqLegadoModels';
 import { fqLegadoSources, FqLegadoSourceEntry } from '../core/FqLegadoSources';
@@ -770,6 +771,11 @@ export struct LegadoExplorePage {
       .padding(this.flowListPadding())
       .contentStartOffset(this.listTopInset())
       .contentEndOffset(appState.bottomRect + 12)
+      .onDidScroll(() => {
+        if (!this.fromRoute) {
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+        }
+      })
       .onReachEnd((): void => {
         this.loadMore();
       })
@@ -810,6 +816,11 @@ export struct LegadoExplorePage {
     .padding(this.flowListPadding())
     .contentStartOffset(this.listTopInset())
     .contentEndOffset(appState.bottomRect + 12)
+    .onDidScroll(() => {
+      if (!this.fromRoute) {
+        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+      }
+    })
     .onReachEnd((): void => {
       this.loadMore();
     })

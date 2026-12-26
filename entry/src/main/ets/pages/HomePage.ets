@@ -14,6 +14,7 @@
  */
 
 import { FqBackend, fqErrorMessage } from '../core/FqBackend';
+import { fqDockAutoHide } from '../core/FqDockAutoHide';
 import { FqHomeFeed, FqHomeRowDataSource, FqHomeSource,
   FQ_SOURCE_HOMEPAGE,
   FQ_SOURCE_SEARCH, FQ_SOURCE_SEARCH_PAGED } from '../core/FqHomeFeed';
@@ -299,6 +300,7 @@ export struct HomePage {
         .contentEndOffset(appState.bottomRect + 60)
         .onDidScroll((scrollOffset: number, scrollState: ScrollState): void => {
           this.updateSearchBarHidden();
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
         })
         .onReachEnd(() => this.loadMore())
         if (this.refreshing) {

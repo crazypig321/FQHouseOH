@@ -18,6 +18,8 @@ export struct ReaderSettingsDialog {
       columnMode: fqReaderSettingsBus.columnMode,
       fontIndex: fqReaderSettingsBus.fontIndex,
       showParagraphComment: fqReaderSettingsBus.showParagraphComment,
+      paragraphCommentColor: fqReaderSettingsBus.paragraphCommentColor,
+      paragraphCommentStyle: fqReaderSettingsBus.paragraphCommentStyle,
       dialogueHighlightColor: fqReaderSettingsBus.dialogueHighlightColor,
       dialogueBgOn: fqReaderSettingsBus.dialogueBgOn,
       dialogueUnderlineOn: fqReaderSettingsBus.dialogueUnderlineOn,

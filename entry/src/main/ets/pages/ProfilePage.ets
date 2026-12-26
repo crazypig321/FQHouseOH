@@ -22,6 +22,7 @@ import {
   ROUTE_SETTINGS,
 } from '../model/FqNavModels';
 import { SETTINGS_TAB_INDEX } from '../model/FqTabsModels';
+import { fqDockAutoHide } from '../core/FqDockAutoHide';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { FqReadStatsStore, FqStatsBookMeta } from '../core/FqReadStatsStore';
 import { FqBrowseItem, FqBrowseStore } from '../core/FqBrowseStore';
@@ -655,6 +656,11 @@ export struct ProfilePage {
         .edgeEffect(EdgeEffect.Spring)
         .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET)
         .contentEndOffset(appState.bottomRect + FQ_DETAIL_BOTTOM_INSET)
+        .onDidScroll(() => {
+          if (this.isTab) {
+            fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+          }
+        })
         .width('100%')
         .height('100%')
         if (this.refreshing) {

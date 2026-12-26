@@ -16,6 +16,7 @@ import { FqLegadoPrefs, FQ_LEGADO_CHAPTER_PRELOAD_OPTIONS, FQ_LEGADO_CONCURRENCY
   FQ_LEGADO_DEFAULT_CHAPTER_PRELOAD, FQ_LEGADO_DEFAULT_CONCURRENCY } from '../core/FqLegadoPrefs';
 import { common, Want } from '@kit.AbilityKit';
 import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS, ROUTE_LEGADO_SOURCES, ROUTE_REPLACE_RULES, ROUTE_READER_THEMES } from '../model/FqNavModels';
+import { fqDockAutoHide } from '../core/FqDockAutoHide';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import {
   FQ_THEME_DARK,
@@ -316,6 +317,11 @@ export struct SettingsPage {
       .edgeEffect(EdgeEffect.Spring)
       .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET)
       .contentEndOffset(appState.bottomRect + FQ_SETTINGS_BOTTOM_INSET)
+      .onDidScroll(() => {
+        if (this.isTab) {
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+        }
+      })
       .width('100%')
       .height('100%')
     }

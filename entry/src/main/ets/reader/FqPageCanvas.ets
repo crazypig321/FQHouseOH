@@ -1,8 +1,7 @@
 import { FqPageFragment, FqReaderLayoutMetrics, FqReaderPageData } from './ReaderTypes';
 import { FqDialogueSegment, fqDialogueRanges, fqDialogueSegments } from './FqDialogue';
 import { FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../core/FqReaderStore';
-import { drawing } from '@kit.ArkGraphics2D';
-import { fqBubbleIcon } from '../utils/FqBubbleIcon';
+import { fqBubbleIcon, fqParagraphCommentColorFilter } from '../utils/FqBubbleIcon';
 import { FqColorUtils } from '../utils/FqColorUtils';
 
 /**
@@ -19,6 +18,10 @@ export struct FqPageCanvas {
   @Param fontColor: string = '#1F2329';
   @Param pageBgColor: string = '#F6F4EF';
   @Param commentCounts: number[] = [];
+  /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
+  @Param bubbleColor: string = '';
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  @Param bubbleStyle: number = 0;
   @Param fontFamily: string = '';
   @Param highlightParaIndex: number = -1;
   /** 段落高亮底色（主题色 10% 透明派生，阅读页传入）。 */
@@ -82,6 +85,8 @@ export struct FqPageCanvas {
           metrics: this.metrics,
           fontColor: this.fontColor,
           commentCounts: this.commentCounts,
+          bubbleColor: this.bubbleColor,
+          bubbleStyle: this.bubbleStyle,
           fontFamily: this.fontFamily,
           highlightParaIndex: this.highlightParaIndex,
           highlightColor: this.highlightColor,
@@ -117,6 +122,8 @@ export struct FqPageCanvas {
           metrics: this.metrics,
           fontColor: this.fontColor,
           commentCounts: this.commentCounts,
+          bubbleColor: this.bubbleColor,
+          bubbleStyle: this.bubbleStyle,
           fontFamily: this.fontFamily,
           highlightParaIndex: this.highlightParaIndex,
           highlightColor: this.highlightColor,
@@ -160,7 +167,7 @@ export struct FqPageCanvas {
           ForEach(this.page.fragments, (frag: FqPageFragment) => {
             this.fragColumn(frag)
           }, (frag: FqPageFragment): string =>
-            `f_${frag.paraIndex}_${frag.startChar}_${frag.endChar}_${frag.showBubble ? 1 : 0}_${frag.bubbleOwnRow ? 1 : 0}_${this.bubbleCount(frag)}_${frag.lines.length}_${frag.text.length}_${this.metrics.fontSizeFp}_${this.metrics.contentWidthPx}_${this.metrics.textDensity}_${this.fontFamily}`)
+            `f_${frag.paraIndex}_${frag.startChar}_${frag.endChar}_${frag.showBubble ? 1 : 0}_${frag.bubbleOwnRow ? 1 : 0}_${this.bubbleCount(frag)}_${this.bubbleColor}_${this.bubbleStyle}_${frag.lines.length}_${frag.text.length}_${this.metrics.fontSizeFp}_${this.metrics.contentWidthPx}_${this.metrics.textDensity}_${this.fontFamily}`)
         }
       }
       .padding({
@@ -238,12 +245,11 @@ export struct FqPageCanvas {
           Span(line)
         }
         if (this.lineHasBubble(frag, lineIdx)) {
-          ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+          ImageSpan(fqBubbleIcon(this.bubbleCount(frag), this.bubbleStyle))
             .width(this.metrics.bubbleIconFp)
             .height(this.metrics.bubbleIconFp)
             .supportSvg2(true)
-            .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-              drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+            .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
             .onClick(() => {
               this.onBubbleTap(frag.paraIndex);
             })
@@ -266,16 +272,15 @@ export struct FqPageCanvas {
             ? this.paragraphs[frag.paraIndex] : '';
           this.onParaLongPress(text);
         }))
-    }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
+    }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.bubbleColor}_${this.bubbleStyle}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
     // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
     if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
       Text() {
-        ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+        ImageSpan(fqBubbleIcon(this.bubbleCount(frag), this.bubbleStyle))
           .width(this.metrics.bubbleIconFp)
           .height(this.metrics.bubbleIconFp)
           .supportSvg2(true)
-          .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-            drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+          .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
           .onClick(() => {
             this.onBubbleTap(frag.paraIndex);
           })
@@ -354,6 +359,10 @@ struct FqPageColumnCanvas {
   @Param metrics: FqReaderLayoutMetrics = new FqReaderLayoutMetrics();
   @Param fontColor: string = '#1F2329';
   @Param commentCounts: number[] = [];
+  /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
+  @Param bubbleColor: string = '';
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  @Param bubbleStyle: number = 0;
   @Param fontFamily: string = '';
   @Param highlightParaIndex: number = -1;
   @Param highlightColor: ResourceColor = Color.Transparent;
@@ -394,7 +403,7 @@ struct FqPageColumnCanvas {
       ForEach(this.frags, (frag: FqPageFragment) => {
         this.fragColumn(frag)
       }, (frag: FqPageFragment): string =>
-        `f_${frag.paraIndex}_${frag.startChar}_${frag.endChar}_${frag.showBubble ? 1 : 0}_${frag.bubbleOwnRow ? 1 : 0}_${this.bubbleCount(frag)}_${frag.lines.length}_${frag.text.length}_${this.metrics.fontSizeFp}_${this.metrics.columnWidthPx}_${this.metrics.textDensity}_${this.fontFamily}`)
+        `f_${frag.paraIndex}_${frag.startChar}_${frag.endChar}_${frag.showBubble ? 1 : 0}_${frag.bubbleOwnRow ? 1 : 0}_${this.bubbleCount(frag)}_${this.bubbleColor}_${this.bubbleStyle}_${frag.lines.length}_${frag.text.length}_${this.metrics.fontSizeFp}_${this.metrics.columnWidthPx}_${this.metrics.textDensity}_${this.fontFamily}`)
     }
     .width('100%')
     .height('100%')
@@ -462,12 +471,11 @@ struct FqPageColumnCanvas {
           Span(line)
         }
         if (this.lineHasBubble(frag, lineIdx)) {
-          ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+          ImageSpan(fqBubbleIcon(this.bubbleCount(frag), this.bubbleStyle))
             .width(this.metrics.bubbleIconFp)
             .height(this.metrics.bubbleIconFp)
             .supportSvg2(true)
-            .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-              drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+            .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
             .onClick(() => {
               this.onBubbleTap(frag.paraIndex);
             })
@@ -490,16 +498,15 @@ struct FqPageColumnCanvas {
             ? this.paragraphs[frag.paraIndex] : '';
           this.onParaLongPress(text);
         }))
-    }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
+    }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.bubbleColor}_${this.bubbleStyle}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
     // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
     if (frag.showBubble && frag.bubbleOwnRow && this.bubbleCount(frag) > 0) {
       Text() {
-        ImageSpan(fqBubbleIcon(this.bubbleCount(frag)))
+        ImageSpan(fqBubbleIcon(this.bubbleCount(frag), this.bubbleStyle))
           .width(this.metrics.bubbleIconFp)
           .height(this.metrics.bubbleIconFp)
           .supportSvg2(true)
-          .colorFilter(drawing.ColorFilter.createBlendModeColorFilter(
-            drawing.Tool.makeColorFromResourceColor($r('sys.color.icon_tertiary')), drawing.BlendMode.SRC_IN))
+          .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
           .onClick(() => {
             this.onBubbleTap(frag.paraIndex);
           })

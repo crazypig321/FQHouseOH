@@ -601,6 +601,10 @@ export class FqBackupAppSettings {
   readonly readerComicFlipIndex: number;
   readonly readerFontIndex: number;
   readonly readerShowParagraphComment: boolean;
+  /** 段评气泡颜色（旧备份缺省为 null，恢复时跳过不重置本机）。 */
+  readonly readerParagraphCommentColor: string | null;
+  /** 段评气泡样式（0-3；旧备份缺省 -1，恢复时跳过不重置本机）。 */
+  readonly readerParagraphCommentStyle: number;
   /** 音量键翻页开关（旧备份缺省为 false）。 */
   readonly readerVolumeKeyPaging: boolean;
   /** 屏幕区域点击翻页模式（0 右翻页 / 1 左翻页 / 2 智感握姿；旧备份缺省 -1，恢复时跳过不重置本机）。 */
@@ -669,7 +673,9 @@ export class FqBackupAppSettings {
     readerTapPagingMode: number = -1,
     addShelfPickGroup: boolean | null = null,
     legadoExploreTabEnabled: boolean | null = null,
-    readerComicScreenOrientation: number = -1) {
+    readerComicScreenOrientation: number = -1,
+    readerParagraphCommentColor: string | null = null,
+    readerParagraphCommentStyle: number = -1) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -683,6 +689,8 @@ export class FqBackupAppSettings {
     this.readerComicFlipIndex = readerComicFlipIndex;
     this.readerFontIndex = readerFontIndex;
     this.readerShowParagraphComment = readerShowParagraphComment;
+    this.readerParagraphCommentColor = readerParagraphCommentColor;
+    this.readerParagraphCommentStyle = readerParagraphCommentStyle;
     this.readerVolumeKeyPaging = readerVolumeKeyPaging;
     this.readerCustomThemes = readerCustomThemes;
     this.readerCustomThemeId = readerCustomThemeId;
@@ -1015,7 +1023,9 @@ export class FqLibraryBackup {
       readerSettings.tapPagingMode,
       FqAppSettingsStore.isAddShelfPickGroupEnabled(),
       FqAppSettingsStore.getLegadoExploreTabEnabled(),
-      readerSettings.comicScreenOrientation);
+      readerSettings.comicScreenOrientation,
+      readerSettings.paragraphCommentColor,
+      readerSettings.paragraphCommentStyle);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1252,6 +1262,10 @@ export class FqLibraryBackup {
       settings['readerComicFlipIndex'] = data.settings.readerComicFlipIndex;
       settings['readerFontIndex'] = data.settings.readerFontIndex;
       settings['readerShowParagraphComment'] = data.settings.readerShowParagraphComment;
+      settings['readerParagraphCommentColor'] = data.settings.readerParagraphCommentColor ?? '';
+      if (data.settings.readerParagraphCommentStyle >= 0) {
+        settings['readerParagraphCommentStyle'] = data.settings.readerParagraphCommentStyle;
+      }
       settings['readerVolumeKeyPaging'] = data.settings.readerVolumeKeyPaging;
       const customThemes: Object[] = [];
       for (const theme of data.settings.readerCustomThemes) {
@@ -1755,6 +1769,19 @@ export class FqLibraryBackup {
         throw new Error('备份字段 readerLineHeight 无效');
       }
       const showParaRaw: Object | undefined = settingsRec['readerShowParagraphComment'];
+      // 段评气泡颜色（旧备份无此字段：null，恢复时跳过不重置本机；'' = 跟随主题默认）
+      let readerParagraphCommentColor: string | null = null;
+      if (settingsRec['readerParagraphCommentColor'] !== undefined) {
+        const paraColorRaw: string = fqStr(settingsRec, 'readerParagraphCommentColor');
+        if (paraColorRaw.length > 0 && fqNormalizeDialogueColor(paraColorRaw).length === 0) {
+          throw new Error('备份字段 readerParagraphCommentColor 无效');
+        }
+        readerParagraphCommentColor = paraColorRaw;
+      }
+      // 段评气泡样式（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-3）
+      const readerParagraphCommentStyle: number =
+        settingsRec['readerParagraphCommentStyle'] === undefined ? -1
+          : fqBackupCheckRange(settingsRec, 'readerParagraphCommentStyle', 0, 3);
       // 音量键翻页开关（旧备份缺省 false）
       const volumeKeyRaw: Object | undefined = settingsRec['readerVolumeKeyPaging'];
       // 自定义阅读主题段（旧 v2 备份无此字段：空列表 + 空选中 id，全量白名单校验）
@@ -2143,7 +2170,9 @@ export class FqLibraryBackup {
         readerTapPagingMode,
         addShelfPickGroup,
         legadoExploreTabEnabled,
-        readerComicScreenOrientation);
+        readerComicScreenOrientation,
+        readerParagraphCommentColor,
+        readerParagraphCommentStyle);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2513,6 +2542,14 @@ export class FqLibraryBackup {
         FqReaderStore.saveColumnMode(settings.readerColumnMode);
       }
       FqReaderStore.saveVolumeKeyPaging(settings.readerVolumeKeyPaging);
+      // 段评气泡颜色（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerParagraphCommentColor !== null) {
+        FqReaderStore.saveParagraphCommentColor(settings.readerParagraphCommentColor);
+      }
+      // 段评气泡样式（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerParagraphCommentStyle >= 0) {
+        FqReaderStore.saveParagraphCommentStyle(settings.readerParagraphCommentStyle);
+      }
       // 对话高亮色（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.readerDialogueHighlightColor !== null) {
         FqReaderStore.saveDialogueHighlightColor(settings.readerDialogueHighlightColor);
