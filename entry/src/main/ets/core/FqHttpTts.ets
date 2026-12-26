@@ -437,15 +437,15 @@ export class FqHttpTts {
    * 瞬态失败（引擎接口限流、网络抖动）自动重试，最多 3 次尝试。
    */
   static async synthesize(engine: FqHttpTtsEngine, text: string, rate: number,
-    task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
+    task: FqHttpTtsTask, styleOverride: string = ''): Promise<FqHttpTtsAudio> {
     if (text.length === 0) {
       throw new Error('朗读文本为空');
     }
     if (engine.url.startsWith(FQ_TTS_BACKEND_SCHEME)) {
-      return FqHttpTts.synthesizeViaBackend(engine, text, rate, task);
+      return FqHttpTts.synthesizeViaBackend(engine, text, rate, task, styleOverride);
     }
     let lastError: Error = new Error('引擎合成失败');
-    for (let attempt = 0; attempt < 3; attempt++) {
+    for (let attempt: number = 0; attempt < 3; attempt++) {
       if (attempt > 0) {
         await FqHttpTts.waitRetryDelay(attempt, task);
         if (task.isCancelled()) {
@@ -453,7 +453,7 @@ export class FqHttpTts {
         }
       }
       try {
-        return await FqHttpTts.synthesizeDirect(engine, text, rate, task);
+        return await FqHttpTts.synthesizeDirect(engine, text, rate, task, styleOverride);
       } catch (error) {
         const err: Error = error as Error;
         if (task.isCancelled()) {
@@ -486,12 +486,12 @@ export class FqHttpTts {
 
   /** 单次直连合成（无重试）：瞬态失败抛 FqTtsTransientError，由 synthesize 统一重试。 */
   private static async synthesizeDirect(engine: FqHttpTtsEngine, text: string,
-    rate: number, task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
+    rate: number, task: FqHttpTtsTask, styleOverride: string = ''): Promise<FqHttpTtsAudio> {
     if (engine.tokenHeader.length > 0 && engine.tokenValue.trim().length === 0) {
       throw new Error('该引擎需要密钥：长按引擎「填写密钥」后使用');
     }
     const url: string = FqHttpTts.applyPlaceholders(
-      FqHttpTts.applyEngineValues(engine, engine.url), text, true, rate);
+      FqHttpTts.applyEngineValues(engine, engine.url, styleOverride), text, true, rate);
     const isPost: boolean = engine.method === 'POST';
     const client: http.HttpRequest = http.createHttp();
     task.bind(client);
@@ -508,7 +508,7 @@ export class FqHttpTts {
     };
     if (isPost) {
       options.extraData = FqHttpTts.applyPlaceholders(
-        FqHttpTts.applyEngineValues(engine, engine.body), text, false, rate);
+        FqHttpTts.applyEngineValues(engine, engine.body, styleOverride), text, false, rate);
     }
     try {
       let response: http.HttpResponse;
@@ -557,12 +557,13 @@ export class FqHttpTts {
    * FqBackend.getBinary 走 NAPI 桥 → mp3 解码。仅 GET 语义。
    */
   private static async synthesizeViaBackend(engine: FqHttpTtsEngine, text: string,
-    rate: number, task: FqHttpTtsTask): Promise<FqHttpTtsAudio> {
+    rate: number, task: FqHttpTtsTask, styleOverride: string = ''): Promise<FqHttpTtsAudio> {
     const rest: string = engine.url.substring(FQ_TTS_BACKEND_SCHEME.length);
     const queryIndex: number = rest.indexOf('?');
     const path: string = queryIndex >= 0 ? rest.substring(0, queryIndex) : rest;
     const rawQuery: string = queryIndex >= 0 ? rest.substring(queryIndex + 1) : '';
-    const query: string = FqHttpTts.applyPlaceholders(rawQuery, text, true, rate);
+    const query: string = FqHttpTts.applyPlaceholders(
+      FqHttpTts.applyEngineValues(engine, rawQuery, styleOverride), text, true, rate);
     const audio: ArrayBuffer = await FqBackend.get()
       .getBinary(path.startsWith('/') ? path : `/${path}`, query, FQ_TTS_BACKEND_REQUEST_TIMEOUT_MS);
     if (task.isCancelled()) {
@@ -756,12 +757,14 @@ export class FqHttpTts {
     return out;
   }
 
-  /** 引擎级占位符替换（{{style}} → 当前语气；无声明替换为空串）。 */
-  private static applyEngineValues(engine: FqHttpTtsEngine, template: string): string {
+  /** 引擎级占位符替换（{{style}} → 指定风格覆盖或当前语气；无声明替换为空串）。 */
+  private static applyEngineValues(engine: FqHttpTtsEngine, template: string,
+    styleOverride: string = ''): string {
     if (template.indexOf('{{style}}') < 0) {
       return template;
     }
-    return template.replace(new RegExp('\\{\\{style\\}\\}', 'g'), engine.styleValue);
+    const style: string = styleOverride.length > 0 ? styleOverride : engine.styleValue;
+    return template.replace(new RegExp('\\{\\{style\\}\\}', 'g'), style);
   }
 
   private static buildHeader(engine: FqHttpTtsEngine): Record<string, string> {

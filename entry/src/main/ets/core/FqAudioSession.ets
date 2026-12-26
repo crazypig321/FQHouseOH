@@ -78,6 +78,46 @@ const FQ_TTS_LOOKAHEAD_BYTES: number = 32000 * FQ_TTS_LOOKAHEAD_SECONDS;
  *  全部重试耗尽才报错终止朗读。 */
 const FQ_TTS_PIECE_RETRY_DELAYS_MS: number[] = [3000, 8000, 15000];
 
+/** 情绪 → 引擎风格匹配词（style.value/label 含任一关键词即视为支持该情绪）。 */
+function fqEmotionStyleKeys(emotion: string): string[] {
+  if (emotion === 'angry') {
+    return ['angry', '愤怒', '生气'];
+  }
+  if (emotion === 'sad') {
+    return ['sad', 'sorrow', 'sadness', '悲伤', '难过', '伤心'];
+  }
+  if (emotion === 'happy') {
+    return ['cheerful', 'happy', 'joy', 'excited', '开心', '高兴', '愉快', '友好'];
+  }
+  if (emotion === 'surprised') {
+    return ['surprised', 'surprise', '惊讶', '吃惊', 'excited'];
+  }
+  if (emotion === 'fear') {
+    return ['fear', 'fearful', 'terrified', 'scared', '恐惧', '害怕'];
+  }
+  if (emotion === 'whisper') {
+    return ['whisper', 'whispering', '低语', '轻声'];
+  }
+  return [];
+}
+
+/** 引擎是否声明了该情绪的可用风格值（无匹配返回 ''）。 */
+function fqStyleValueForEmotion(engine: FqHttpTtsEngine, emotion: string): string {
+  const keys: string[] = fqEmotionStyleKeys(emotion);
+  if (keys.length === 0) {
+    return '';
+  }
+  for (const style of engine.styles) {
+    const hay: string = `${style.value} ${style.label}`.toLowerCase();
+    for (const key of keys) {
+      if (hay.indexOf(key) >= 0) {
+        return style.value;
+      }
+    }
+  }
+  return '';
+}
+
 /** onData 乱序到达的合成音频块（sequence 排序缓冲）。 */
 class FqTtsAudioChunk {
   readonly seq: number;
@@ -1591,7 +1631,7 @@ export class FqAudioSession {
     }
     const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const cacheKey: string = `${this.bookId}:${this.itemId}:${this.ttsText.length}`
-      + `:${FqVoiceAnnotator.castSignature(cast)}:${ai.mode}`;
+      + `:${FqVoiceAnnotator.castSignature(cast)}:${ai.mode}:${ai.emotionEnabled ? 1 : 0}`;
     const cached: FqSpeakerRun[] | undefined = this.ttsAnnotateCache.get(cacheKey);
     if (cached !== undefined) {
       this.ttsCastRuns = cached;
@@ -1635,8 +1675,8 @@ export class FqAudioSession {
           if (!installed) {
             return;
           }
-          this.runAiEnhance(FqVoiceLlmAttributor.enhanceRuns(text, cast, context),
-            cacheKey, text, 'llm');
+          this.runAiEnhance(FqVoiceLlmAttributor.enhanceRuns(text, cast, context,
+            ai.emotionEnabled), cacheKey, text, 'llm');
         })
         .catch((_error: BusinessError): void => {
           // 模型状态查询失败保持 L1
@@ -1908,13 +1948,26 @@ export class FqAudioSession {
     }
   }
 
+  /** offset 处片段的情绪风格覆盖值（情绪朗读开启 + 引擎声明匹配风格才返回；否则 '' 走引擎默认语气）。 */
+  private castStyleForOffset(engine: FqHttpTtsEngine, start: number): string {
+    if (!FqVoiceCastStore.getAiConfig().emotionEnabled) {
+      return '';
+    }
+    const run: FqSpeakerRun | null = this.castRunAt(start);
+    if (run === null || run.emotion.length === 0) {
+      return '';
+    }
+    return fqStyleValueForEmotion(engine, run.emotion);
+  }
+
   /** http 引擎合成当前片段（在线朗读）：请求 → 嗅探/解码 → PCM 入队。 */
   private speakHttpTtsPiece(httpEngine: FqHttpTtsEngine, start: number, end: number,
     piece: string): void {
     const serial: number = this.ttsSerial;
     const task: FqHttpTtsTask = new FqHttpTtsTask();
     this.ttsHttpTask = task;
-    FqHttpTts.synthesize(httpEngine, piece, this.rate, task)
+    const styleOverride: string = this.castStyleForOffset(httpEngine, start);
+    FqHttpTts.synthesize(httpEngine, piece, this.rate, task, styleOverride)
       .then((audio: FqHttpTtsAudio): void => {
         if (serial !== this.ttsSerial || !this.ttsMode) {
           return;

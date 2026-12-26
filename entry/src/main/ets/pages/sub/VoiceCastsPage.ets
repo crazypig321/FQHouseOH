@@ -102,6 +102,8 @@ export struct VoiceCastsPage {
   @Local llmInstalled: boolean = false;
   /** AI 识别方式快照（auto/llm/cloud/off，菜单选择后刷新行显示）。 */
   @Local aiMode: string = 'auto';
+  /** 情绪朗读开关快照（默认关）。 */
+  @Local aiEmotion: boolean = false;
   /** 在线识别配置快照（store 版本变化时刷新，驱动接口地址/模型/密钥行显示）。 */
   @Local aiConfig: FqVoiceAiConfig = new FqVoiceAiConfig();
   /** 在线识别配置区展开态（接口地址/模型/密钥三行，默认收起）。 */
@@ -117,6 +119,7 @@ export struct VoiceCastsPage {
   aboutToAppear(): void {
     this.selectedCastId = FqAppSettingsStore.getTtsCastId();
     this.aiMode = FqVoiceCastStore.getAiConfig().mode;
+    this.aiEmotion = FqVoiceCastStore.getAiConfig().emotionEnabled;
     this.refresh();
     this.refreshLlmInstalled();
     this.testAiLink(true);
@@ -641,6 +644,39 @@ export struct VoiceCastsPage {
         .color($r('sys.color.comp_divider'))
         .margin({ left: 46, right: 12 })
 
+      // 情绪朗读（实验开关，默认关）：说话人归因同批多判情绪，带情绪风格的引擎按情绪换语气
+      Row({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.waveform_1'))
+          .fontSize(20)
+          .fontColor([appState.accentColor])
+        Column({ space: 3 }) {
+          Text('情绪朗读（实验）')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text('识别情绪并让支持情绪风格的引擎按情绪朗读，默认关闭')
+            .fontSize(11.5)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.aiEmotion })
+          .onChange((isOn: boolean): void => {
+            this.saveEmotionEnabled(isOn);
+          })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
+
       // 端侧识别：Qwen3-4B 模型下载/管理入口（跳转端侧识别模型页）
       Row({ space: 12 }) {
         SymbolGlyph($r('sys.symbol.wand_and_stars'))
@@ -1125,13 +1161,31 @@ export struct VoiceCastsPage {
     }
     const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const next: FqVoiceAiConfig =
-      new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, mode);
+      new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, mode, this.aiEmotion);
     FqVoiceCastStore.setAiConfig(next);
     this.aiConfig = next;
     this.aiMode = mode;
     fqAudioSession.refreshTtsCast();
     this.getUIContext().getPromptAction()
       .showToast({ message: `识别方式：${this.aiModeNameOf(mode)}`, duration: 1200 });
+  }
+
+  /** 保存情绪朗读开关（开关变化即重标注：缓存键含情绪开关）。 */
+  private saveEmotionEnabled(enabled: boolean): void {
+    if (this.aiEmotion === enabled) {
+      return;
+    }
+    const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    const next: FqVoiceAiConfig = new FqVoiceAiConfig(config.baseUrl, config.apiKey,
+      config.model, config.mode, enabled);
+    FqVoiceCastStore.setAiConfig(next);
+    this.aiConfig = next;
+    this.aiEmotion = enabled;
+    fqAudioSession.refreshTtsCast();
+    this.getUIContext().getPromptAction().showToast({
+      message: enabled ? '已开启情绪朗读（仅支持情绪风格的引擎生效）' : '已关闭情绪朗读',
+      duration: 1600,
+    });
   }
 
   private rolePreviewKey(castId: string, roleId: string): string {
@@ -1988,7 +2042,8 @@ export struct VoiceCastsPage {
     }
     DialogManager.InputTextField(title, initial, placeholder, hint, (value: string): void => {
       const next: FqVoiceAiConfig =
-        new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, config.mode);
+        new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, config.mode,
+        config.emotionEnabled);
       if (field === 'baseUrl') {
         next.baseUrl = value;
       } else if (field === 'model') {
@@ -2058,7 +2113,7 @@ export struct VoiceCastsPage {
     }
     const next: FqVoiceAiConfig =
       new FqVoiceAiConfig(this.aiConfig.baseUrl, this.aiConfig.apiKey, model,
-        this.aiConfig.mode);
+        this.aiConfig.mode, this.aiEmotion);
     FqVoiceCastStore.setAiConfig(next);
     this.aiConfig = next;
     this.testAiLink(true);

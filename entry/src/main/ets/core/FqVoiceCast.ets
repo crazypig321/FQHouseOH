@@ -87,6 +87,39 @@ export const FQ_VOICE_AI_KEY_MAX: number = 512;
 export const FQ_VOICE_AI_MODEL_MAX: number = 128;
 /** AI 识别方式：auto = 在线优先（未配置走端侧）/ llm = 端侧优先 / cloud = 仅在线 / off = 关闭。 */
 export const FQ_VOICE_AI_MODES: string[] = ['auto', 'llm', 'cloud', 'off'];
+
+/** 情绪词归一（中英文/近义词 → 规范枚举：neutral/angry/sad/happy/surprised/fear/whisper；未知 ''）。 */
+export function fqNormalizeEmotion(raw: string): string {
+  const t: string = raw.trim().toLowerCase();
+  if (t.length === 0) {
+    return '';
+  }
+  if (t.indexOf('angry') >= 0 || t.indexOf('怒') >= 0 || t.indexOf('生气') >= 0) {
+    return 'angry';
+  }
+  if (t.indexOf('sad') >= 0 || t.indexOf('悲伤') >= 0 || t.indexOf('难过') >= 0
+    || t.indexOf('伤心') >= 0) {
+    return 'sad';
+  }
+  if (t.indexOf('happy') >= 0 || t.indexOf('cheer') >= 0 || t.indexOf('joy') >= 0
+    || t.indexOf('开心') >= 0 || t.indexOf('高兴') >= 0 || t.indexOf('愉快') >= 0) {
+    return 'happy';
+  }
+  if (t.indexOf('surpris') >= 0 || t.indexOf('惊讶') >= 0 || t.indexOf('吃惊') >= 0) {
+    return 'surprised';
+  }
+  if (t.indexOf('fear') >= 0 || t.indexOf('terrif') >= 0 || t.indexOf('scared') >= 0
+    || t.indexOf('恐惧') >= 0 || t.indexOf('害怕') >= 0) {
+    return 'fear';
+  }
+  if (t.indexOf('whisper') >= 0 || t.indexOf('低语') >= 0 || t.indexOf('轻声') >= 0) {
+    return 'whisper';
+  }
+  if (t.indexOf('neutral') >= 0 || t.indexOf('平静') >= 0 || t.indexOf('中立') >= 0) {
+    return 'neutral';
+  }
+  return '';
+}
 /** 本机/局域网模型服务 host 判定（IPv4 / 裸 IPv6 / localhost；域名视为云端接口）。 */
 const FQ_VOICE_AI_LOCAL_HOST_RE: RegExp = /^(?:\d{1,3}(?:\.\d{1,3}){3}|[0-9a-fA-F:]+|localhost)$/;
 /** AI 识别提示词内单段落截断长度（控制 token 消耗）。 */
@@ -285,13 +318,16 @@ export class FqVoiceAiConfig {
   model: string;
   /** 识别方式：auto/llm/cloud/off（见 FQ_VOICE_AI_MODES；非法值钳制 auto）。 */
   mode: string;
+  /** 情绪朗读（实验，默认关）：识别说话人时同时标注情绪，带情绪风格的引擎按情绪换语气。 */
+  emotionEnabled: boolean;
 
   constructor(baseUrl: string = '', apiKey: string = '', model: string = '',
-    mode: string = 'auto') {
+    mode: string = 'auto', emotionEnabled: boolean = false) {
     this.baseUrl = baseUrl;
     this.apiKey = apiKey;
     this.model = model;
     this.mode = FqVoiceAiConfig.clampMode(mode);
+    this.emotionEnabled = emotionEnabled;
   }
 
   /** 识别方式白名单钳制（非法/缺失一律 auto）。 */
@@ -336,6 +372,7 @@ export class FqVoiceAiConfig {
       'apiKey': this.apiKey,
       'model': this.model,
       'mode': this.mode,
+      'emotionEnabled': this.emotionEnabled,
     };
     return record;
   }
@@ -345,20 +382,24 @@ export class FqVoiceAiConfig {
       fqStr(rec, 'baseUrl').substring(0, FQ_VOICE_AI_URL_MAX),
       fqStr(rec, 'apiKey').substring(0, FQ_VOICE_AI_KEY_MAX),
       fqStr(rec, 'model').substring(0, FQ_VOICE_AI_MODEL_MAX),
-      FqVoiceAiConfig.clampMode(fqStr(rec, 'mode')));
+      FqVoiceAiConfig.clampMode(fqStr(rec, 'mode')),
+      rec['emotionEnabled'] === true);
   }
 }
 
-/** 说话人区间：同角色连续字符区间（roleId 空 = 旁白），覆盖整章正文。 */
+/** 说话人区间：同角色（且同情绪）连续字符区间（roleId 空 = 旁白），覆盖整章正文。 */
 export class FqSpeakerRun {
   readonly start: number;
   readonly end: number;
   readonly roleId: string;
+  /** 情绪（P3，默认空）：neutral/angry/sad/happy/surprised/fear/whisper。 */
+  readonly emotion: string;
 
-  constructor(start: number, end: number, roleId: string) {
+  constructor(start: number, end: number, roleId: string, emotion: string = '') {
     this.start = start;
     this.end = end;
     this.roleId = roleId;
+    this.emotion = emotion;
   }
 }
 
@@ -413,6 +454,8 @@ class FqVoiceGroup {
   narratorForced: boolean = false;
   /** 端侧 AI 识别但未命中方案角色的说话人称呼（随机池同名一致、按性别匹配）。 */
   llmName: string = '';
+  /** 情绪（P3）：neutral/angry/sad/happy/surprised/fear/whisper（空 = 未判/中立）。 */
+  emotion: string = '';
 
   /** 随机池准入：所在段以本章对白引号开头、或同段引导语（冒号/逗号收尾 +
    *  说话动词）标记；非对白段强调性引号（如 他要的“东西”）不进池恒旁白。 */
@@ -1323,8 +1366,10 @@ export class FqVoiceAnnotator {
     const paragraphs: FqVoiceParagraph[] = FqVoiceAnnotator.buildParagraphs(text);
     const tokenized: FqVoiceTokenized = FqVoiceAnnotator.tokenize(text, paragraphs);
     const paraRoleIds: string[] = [];
+    const paraEmotions: string[] = [];
     for (let i: number = 0; i < paragraphs.length; i++) {
       paraRoleIds.push('');
+      paraEmotions.push('');
     }
     const indices: number[] = [];
     const contents: string[] = [];
@@ -1339,16 +1384,21 @@ export class FqVoiceAnnotator {
       FqVoiceAnnotator.applyRandomPool(tokenized.groups, cast);
       return FqVoiceAnnotator.runsFromSegments(tokenized.segments, tokenized.groups);
     }
-    // 超长章分批识别，结果按批拼回
+    // 超长章分批识别，结果按批拼回（情绪开关开启时同批多输出 e 字段）
     const batchMax: number = FQ_VOICE_AI_BATCH_MAX;
     let cursor: number = 0;
     while (cursor < contents.length) {
       const batchEnd: number = Math.min(contents.length, cursor + batchMax);
       const batch: string[] = contents.slice(cursor, batchEnd);
-      const names: string[] = await FqVoiceAiAnalyzer.detectSpeakers(cast, batch, ai);
-      for (let k: number = 0; k < batch.length && k < names.length; k++) {
+      const lines: FqAiSpeakerLine[] = await FqVoiceAiAnalyzer.detectSpeakers(cast,
+        batch, ai, ai.emotionEnabled);
+      for (let k: number = 0; k < batch.length && k < lines.length; k++) {
         const paragraphIndex: number = indices[cursor + k];
-        paraRoleIds[paragraphIndex] = FqVoiceAnnotator.roleIdByName(cast, names[k]);
+        const roleId: string = FqVoiceAnnotator.roleIdByName(cast, lines[k].name);
+        paraRoleIds[paragraphIndex] = roleId;
+        if (roleId.length > 0 && lines[k].emotion.length > 0 && lines[k].emotion !== 'neutral') {
+          paraEmotions[paragraphIndex] = lines[k].emotion;
+        }
       }
       cursor = batchEnd;
     }
@@ -1356,6 +1406,9 @@ export class FqVoiceAnnotator {
       for (let p: number = group.openPara; p <= group.closePara; p++) {
         if (paraRoleIds[p] !== '') {
           group.speaker = paraRoleIds[p];
+          if (paraEmotions[p].length > 0) {
+            group.emotion = paraEmotions[p];
+          }
           break;
         }
       }
@@ -1743,22 +1796,25 @@ export class FqVoiceAnnotator {
     return '';
   }
 
-  /** 引号段/叙述段 → 同角色连续区间（引号段取组说话人，blocked/narratorForced
-   *  归旁白；叙述段恒旁白；相邻同角色且首尾相接合并）。 */
+  /** 引号段/叙述段 → 同角色（且同情绪）连续区间（引号段取组说话人/情绪，blocked/narratorForced
+   *  归旁白；叙述段恒旁白；相邻同角色同情绪且首尾相接合并）。 */
   public static runsFromSegments(segments: FqVoiceSegment[],
     groups: FqVoiceGroup[]): FqSpeakerRun[] {
     const runs: FqSpeakerRun[] = [];
     for (const seg of segments) {
       let roleId: string = '';
+      let emotion: string = '';
       if (seg.isQuote) {
         const group: FqVoiceGroup = groups[seg.groupIndex];
         roleId = group.blocked ? '' : group.speaker;
+        emotion = group.blocked ? '' : group.emotion;
       }
       const last: FqSpeakerRun | undefined = runs.length > 0 ? runs[runs.length - 1] : undefined;
-      if (last !== undefined && last.roleId === roleId && last.end === seg.start) {
-        runs[runs.length - 1] = new FqSpeakerRun(last.start, seg.end, roleId);
+      if (last !== undefined && last.roleId === roleId && last.emotion === emotion
+        && last.end === seg.start) {
+        runs[runs.length - 1] = new FqSpeakerRun(last.start, seg.end, roleId, emotion);
       } else {
-        runs.push(new FqSpeakerRun(seg.start, seg.end, roleId));
+        runs.push(new FqSpeakerRun(seg.start, seg.end, roleId, emotion));
       }
     }
     return runs;
@@ -1899,11 +1955,22 @@ export class FqVoiceAnnotator {
   }
 }
 
+/** 在线识别单段结果（说话人 + 情绪 P3）。 */
+export class FqAiSpeakerLine {
+  name: string;
+  emotion: string;
+
+  constructor(name: string, emotion: string = '') {
+    this.name = name;
+    this.emotion = emotion;
+  }
+}
+
 /** AI 说话人识别器（OpenAI 兼容 chat/completions；失败重试一次后抛错）。 */
 export class FqVoiceAiAnalyzer {
-  /** 识别段落说话人；返回与 paragraphs 等长的角色名数组（未识别 = '旁白'）。 */
+  /** 识别段落说话人/情绪；返回与 paragraphs 等长的结果数组（未识别 = '旁白'）。 */
   public static async detectSpeakers(cast: FqVoiceCast, paragraphs: string[],
-    ai: FqVoiceAiConfig): Promise<string[]> {
+    ai: FqVoiceAiConfig, withEmotion: boolean = false): Promise<FqAiSpeakerLine[]> {
     const roleNames: string[] = [];
     for (const role of cast.roles) {
       for (const alias of FqVoiceAnnotator.roleAliases(role)) {
@@ -1917,16 +1984,22 @@ export class FqVoiceAiAnalyzer {
       const content: string = paragraphs[i].replace(/\n/g, ' ');
       lines.push(`${i}: ${content}`);
     }
-    const systemPrompt: string =
-      '你是小说朗读的说话人识别器。用户给出候选角色名与编号段落列表，'
-      + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
-      + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名"}]}，'
-      + 'i 为段落编号，s 为候选角色名之一或"旁白"，不要输出 JSON 以外的任何内容。';
+    const systemPrompt: string = withEmotion
+      ? '你是小说朗读的说话人识别器。用户给出候选角色名与编号段落列表，'
+        + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
+        + '同时对白段判断说话情绪：neutral（平静）、angry（愤怒）、sad（悲伤）、happy（高兴）、'
+        + 'surprised（惊讶）、fear（恐惧）、whisper（低语），不确定填 neutral。'
+        + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名","e":"情绪"}]}，'
+        + 'i 为段落编号，s 为候选角色名之一或"旁白"，e 为情绪枚举，不要输出 JSON 以外的任何内容。'
+      : '你是小说朗读的说话人识别器。用户给出候选角色名与编号段落列表，'
+        + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
+        + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名"}]}，'
+        + 'i 为段落编号，s 为候选角色名之一或"旁白"，不要输出 JSON 以外的任何内容。';
     const userPrompt: string =
       `候选角色：${roleNames.join('、')}\n\n段落：\n${lines.join('\n')}`;
     const content: string =
       await FqVoiceAiAnalyzer.chatCompletion(ai, systemPrompt, userPrompt);
-    return FqVoiceAiAnalyzer.parseSpeakerNames(content, paragraphs.length, roleNames);
+    return FqVoiceAiAnalyzer.parseSpeakerLines(content, paragraphs.length, roleNames);
   }
 
   /** 请求 chat/completions（失败重试一次）。 */
@@ -2080,11 +2153,11 @@ export class FqVoiceAiAnalyzer {
   }
 
   /** 解析严格 JSON 回复 → 角色名数组（越界/未识别/非法一律 '旁白'）。 */
-  private static parseSpeakerNames(content: string, total: number,
-    roleNames: string[]): string[] {
-    const result: string[] = [];
+  private static parseSpeakerLines(content: string, total: number,
+    roleNames: string[]): FqAiSpeakerLine[] {
+    const result: FqAiSpeakerLine[] = [];
     for (let i: number = 0; i < total; i++) {
-      result.push('旁白');
+      result.push(new FqAiSpeakerLine('旁白'));
     }
     // 剥离 markdown 代码围栏，取首个 { 到末个 } 的子串
     let jsonText: string = content.replace(/```json/g, '').replace(/```/g, '').trim();
@@ -2119,7 +2192,9 @@ export class FqVoiceAiAnalyzer {
         continue;
       }
       if (name === '旁白' || name === 'narrator' || roleNames.indexOf(name) >= 0) {
-        result[indexRaw] = name === 'narrator' ? '旁白' : name;
+        const emotion: string = name === '旁白' || name === 'narrator'
+          ? '' : fqNormalizeEmotion(fqStr(lineRec, 'e'));
+        result[indexRaw] = new FqAiSpeakerLine(name === 'narrator' ? '旁白' : name, emotion);
       }
     }
     return result;
@@ -2161,9 +2236,10 @@ export class FqVoiceLlmAttributor {
 
   /** 端侧增强标注（全章串行；模型未下载/无角色/推理失败抛错，调用方回退 L1）。 */
   public static enhanceRuns(text: string, cast: FqVoiceCast,
-    context: common.Context): Promise<FqSpeakerRun[]> {
+    context: common.Context, emotionEnabled: boolean = false): Promise<FqSpeakerRun[]> {
     const task: Promise<FqSpeakerRun[]> = FqVoiceLlmAttributor.chain
-      .then((): Promise<FqSpeakerRun[]> => FqVoiceLlmAttributor.doEnhance(text, cast, context));
+      .then((): Promise<FqSpeakerRun[]> =>
+        FqVoiceLlmAttributor.doEnhance(text, cast, context, emotionEnabled));
     FqVoiceLlmAttributor.chain = task.then((): void => {}, (): void => {});
     return task;
   }
@@ -2232,7 +2308,7 @@ export class FqVoiceLlmAttributor {
   }
 
   private static async doEnhance(text: string, cast: FqVoiceCast,
-    context: common.Context): Promise<FqSpeakerRun[]> {
+    context: common.Context, emotionEnabled: boolean = false): Promise<FqSpeakerRun[]> {
     const tokenized: FqVoiceTokenized | null = FqVoiceAnnotator.annotateGroups(text, cast);
     if (tokenized === null) {
       return [];
@@ -2272,7 +2348,7 @@ export class FqVoiceLlmAttributor {
         const batch: FqVoiceGroup[] =
           FqVoiceLlmAttributor.packBatch(paragraphs, pending, index);
         const prompt: string =
-          FqVoiceLlmAttributor.buildPrompt(text, paragraphs, batch, roleNames);
+          FqVoiceLlmAttributor.buildPrompt(text, paragraphs, batch, roleNames, emotionEnabled);
         reset(sessionId);
         const result: FqLlmResult = await submit(sessionId, prompt,
           FqVoiceLlmAttributor.maxTokensFor(batch.length));
@@ -2288,7 +2364,8 @@ export class FqVoiceLlmAttributor {
         prefillMs += Math.round(result.prefillUs / 1000);
         decodeTok += result.genLen;
         decodeMs += Math.round(result.decodeUs / 1000);
-        applied += FqVoiceLlmAttributor.applyBatch(batch, result.text, cast);
+        applied += FqVoiceLlmAttributor.applyBatch(batch, result.text, cast,
+          emotionEnabled);
         index += batch.length;
       }
       hilog.info(0x0001, TAG,
@@ -2431,7 +2508,7 @@ export class FqVoiceLlmAttributor {
 
   /** 批处理 prompt：单行指令 + 已知角色 + 命名/旁白规则 + 窗口片段 + 编号对白列表。 */
   private static buildPrompt(text: string, paragraphs: FqVoiceParagraph[],
-    batch: FqVoiceGroup[], roleNames: string[]): string {
+    batch: FqVoiceGroup[], roleNames: string[], emotionEnabled: boolean = false): string {
     const first: FqVoiceGroup = batch[0];
     const last: FqVoiceGroup = batch[batch.length - 1];
     const fullWindow: string = FqVoiceLlmAttributor.windowText(paragraphs,
@@ -2448,20 +2525,28 @@ export class FqVoiceLlmAttributor {
         ? quote.substring(0, FQ_VOICE_LLM_QUOTE_CHARS) : quote;
       quoteParts.push(`${i + 1}. ${clipped}`);
     }
+    const outputRule: string = emotionEnabled
+      ? '输出要求：只输出一个JSON数组，不要输出任何其他文字，'
+        + '格式[{"id":1,"speaker":"名字或旁白","gender":"男或女","emotion":"情绪"}]，'
+        + 'id与对白列表编号一致，gender为该说话人的性别（男或女），'
+        + 'emotion为这句对白的情绪：neutral（平静）、angry（愤怒）、sad（悲伤）、happy（高兴）、'
+        + 'surprised（惊讶）、fear（恐惧）、whisper（低语），不确定填 neutral；'
+        + '旁白或无法判断时省略 gender 与 emotion 字段。'
+      : '输出要求：只输出一个JSON数组，不要输出任何其他文字，'
+        + '格式[{"id":1,"speaker":"名字或旁白","gender":"男或女"}]，id与对白列表编号一致，'
+        + 'gender为该说话人的性别（男或女），旁白或无法判断时省略gender字段。';
     return `根据小说上下文判断对白列表中每条引号内容的说话人。已知主要角色：${roleNames.join('、')}。`
       + '规则：拟声音效（如"砰砰砰！""啪嗒。"）、短信提示音、屏幕/工牌/日期文字、电梯语音、'
       + '原文引用的词语，说话人是"旁白"；短信内容按发短信的人；结合动作描写、称呼、对话轮替判断；'
       + '不在已知角色中的人物按正文称呼原样输出名字，并判断其性别。'
-      + '输出要求：只输出一个JSON数组，不要输出任何其他文字，'
-      + '格式[{"id":1,"speaker":"名字或旁白","gender":"男或女"}]，id与对白列表编号一致，'
-      + 'gender为该说话人的性别（男或女），旁白或无法判断时省略gender字段。'
+      + outputRule
       + `小说片段：${windowText} 对白列表：${quoteParts.join(' ')}`;
   }
 
   /** 解析单批 JSON 结果写回组：名字命中方案角色 → 归属；「旁白」→ narratorForced；
    *  未命中/解析失败保持 L1。返回成功写回条数。 */
   private static applyBatch(batch: FqVoiceGroup[], content: string,
-    cast: FqVoiceCast): number {
+    cast: FqVoiceCast, emotionEnabled: boolean = false): number {
     const cleaned: string = content.replace(/```json/g, '').replace(/```/g, '').trim();
     const start: number = cleaned.indexOf('[');
     const end: number = cleaned.lastIndexOf(']');
@@ -2497,13 +2582,21 @@ export class FqVoiceLlmAttributor {
         continue;
       }
       const roleId: string = FqVoiceLlmAttributor.resolveRoleId(speaker, cast);
+      const emotion: string = emotionEnabled
+        ? fqNormalizeEmotion(fqStr(rec, 'emotion')) : '';
       if (roleId.length > 0) {
         group.speaker = roleId;
+        if (emotion.length > 0 && emotion !== 'neutral') {
+          group.emotion = emotion;
+        }
         applied += 1;
         continue;
       }
       // 未命中方案角色：记录称呼与性别（随机池同名一致、按性别匹配音色）
       group.llmName = speaker;
+      if (emotion.length > 0 && emotion !== 'neutral') {
+        group.emotion = emotion;
+      }
       const gender: string = FqVoiceLlmAttributor.parseGender(fqStr(rec, 'gender'));
       if (gender.length > 0) {
         group.genderHint = gender;

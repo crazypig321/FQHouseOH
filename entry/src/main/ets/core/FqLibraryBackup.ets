@@ -284,7 +284,9 @@ function fqBackupParseVoiceAi(rec: Record<string, Object>): FqVoiceAiConfig | nu
   }
   // 识别方式白名单校验（旧备份缺省 auto；非法值按 auto，不整段拒绝）
   const mode: string = FqVoiceAiConfig.clampMode(fqStr(rec, 'mode'));
-  return new FqVoiceAiConfig(baseUrl, apiKey, model, mode);
+  // 情绪朗读开关（旧备份缺省 false）
+  return new FqVoiceAiConfig(baseUrl, apiKey, model, mode,
+    rec['emotionEnabled'] === true);
 }
 
 /** 已看剧集续播进度内的整剧百分比（书架角标）：旧备份缺省 -1；非法值报错。 */
