@@ -36,7 +36,7 @@ import { FqLegadoSearchBook, FqLegadoExploreKind } from '../model/FqLegadoModels
 import { fqLegadoSources, FqLegadoSourceEntry } from '../core/FqLegadoSources';
 import { fqLegadoShelfId } from '../core/FqLegadoShelf';
 import { feedColumns } from '../utils/BreakpointUtils';
-import { FqBackend } from '../core/FqBackend';
+import { FqBackend, FQ_LEGADO_SEARCH_TIMEOUT_MS } from '../core/FqBackend';
 import { fqStoreBus, FqStoreBus } from '../core/FqStoreBus';
 import { FqMediaItem } from '../model/FqModels';
 import { FqMediaCard } from '../view/FqMediaCard';
@@ -45,7 +45,8 @@ import { CommonLoading, CommonSearch } from '../view/CommonCom';
 import { FqCacheEmptyView } from '../view/FqCacheCommon';
 import { selectImmersiveModifier } from '../utils/ModifierUtils';
 import { NavPathUtils } from '../utils/NavPathUtils';
-import { DialogManager } from '../utils/DialogUtils';
+import { DialogManager, FQ_EXPLORE_AGGREGATE_SOURCE } from '../utils/DialogUtils';
+import { FqLegadoPrefs } from '../core/FqLegadoPrefs';
 import { appState, AppState } from '../entryability/AppState';
 
 /** 标题栏高度。 */
@@ -60,6 +61,30 @@ const FQ_EXPLORE_STATUS_LABELS: string[] = ['默认', '未完结', '已完结'];
 const FQ_EXPLORE_SCORE_LABELS: string[] = ['默认', '高分排序', '8分以上', '9分以上'];
 /** 高分排序链式拉取条数上限（防无限翻页，对齐搜索页）。 */
 const FQ_EXPLORE_SCORE_SORT_MAX: number = 300;
+/** 搜索结果分批上屏批量（对齐搜索页）：首批 20 条，触底补一批；全部上屏后才发网络翻页。 */
+const FQ_EXPLORE_SEARCH_REVEAL_BATCH: number = 20;
+
+/** 发现页封面右下角角标：从最新章节名提取数字显示「共N话」（无数字不显示，避免长名盖住左下角角标）。 */
+function fqLegadoEpisodeBadge(lastChapter: string): string {
+  const text: string = lastChapter.trim();
+  if (text.length === 0) {
+    return '';
+  }
+  let match: RegExpMatchArray | null = text.match(/(\d+)\s*[话話集章回节]/);
+  if (match === null) {
+    match = text.match(/(\d+)/);
+  }
+  if (match === null) {
+    return '';
+  }
+  const num: number = Math.trunc(Number(match[1]));
+  if (!Number.isFinite(num) || num <= 0) {
+    return '';
+  }
+  return `共${num}话`;
+}
+/** 聚合搜索 loopback HTTP 取消 tag（离页/切页时中止在途请求）。 */
+const FQ_AGG_SEARCH_TAG: string = 'fq-agg-search';
 
 /** 发现页 UI 偏好 KV（书源/分类/筛选/布局；与书源管理页共用 fq_legado_prefs，
  *  「清除所有数据」已由 FqDataCleaner 的 fq_legado_prefs 条目覆盖）。 */
@@ -171,6 +196,15 @@ export struct LegadoExplorePage {
   @Local sources: FqLegadoSourceEntry[] = [];
   /** 当前书源下标。 */
   @Local sourceIndex: number = 0;
+  /** 聚合搜索模式（书源选择器「聚合搜索」）：不浏览发现分类，搜索时聚合全部启用书源。 */
+  @Local aggregateMode: boolean = false;
+  /** 聚合搜索：已枯竭书源（当页空结果/失败，翻页跳过）。 */
+  private aggExhausted: Set<string> = new Set<string>();
+  /** 聚合搜索：结果书 → 来源书源（点击进详情用）。 */
+  private aggSourceOf: Map<FqLegadoSearchBook, FqLegadoSourceEntry> =
+    new Map<FqLegadoSearchBook, FqLegadoSourceEntry>();
+  /** 聚合搜索：本次查询已见书架 id（去重）。 */
+  private aggSeen: Set<string> = new Set<string>();
   /** 当前书源发现页分类。 */
   @Local kinds: FqLegadoExploreKind[] = [];
   @Local kindIndex: number = 0;
@@ -194,6 +228,12 @@ export struct LegadoExplorePage {
   @Local searching: boolean = false;
   /** 搜索结果全量（master，翻页累积；筛选/排序作用于它）。 */
   private searchBooks: FqLegadoSearchBook[] = [];
+  /** 筛选后匹配总数（分批上屏：可见窗口 = min(searchRevealed, 匹配总数)）。 */
+  private searchMatchTotal: number = 0;
+  /** 已上屏条数窗口（触底补一批 FQ_EXPLORE_SEARCH_REVEAL_BATCH）。 */
+  private searchRevealed: number = FQ_EXPLORE_SEARCH_REVEAL_BATCH;
+  /** 上次实际渲染的可见列表（用于前缀一致时增量 append，避免滑动中整表重载掉帧）。 */
+  private searchRendered: FqLegadoSearchBook[] = [];
   /** 搜索结果视图（LazyForEach 数据源，筛选/排序重投影）。 */
   private searchData: LegadoBookDataSource = new LegadoBookDataSource();
   /** 搜索结果条数（视图条数，空态判断）。 */
@@ -346,6 +386,13 @@ export struct LegadoExplorePage {
       backend.cancelRequest(this.searchRequestId);
       this.searchRequestId = '';
     }
+    if (this.searching && this.aggregateMode) {
+      // 聚合搜索：代数失效 + 中止全部在途 HTTP，并复位 searching 以便回前台立即续拉
+      this.searchCancelled = true;
+      this.searchToken += 1;
+      this.searching = false;
+      backend.cancelLegadoHttpTag(FQ_AGG_SEARCH_TAG);
+    }
   }
 
   /** 回到前台：只补拉被中断的流（首屏分类/发现/搜索），已加载内容不受影响。 */
@@ -415,7 +462,13 @@ export struct LegadoExplorePage {
         this.syncActiveState();
       },
     }) {
-      if (this.sources.length === 0) {
+      if (this.aggregateMode) {
+        if (this.searched) {
+          this.ContentPane()
+        } else {
+          this.AggregateHintView()
+        }
+      } else if (this.sources.length === 0) {
         FqCacheEmptyView({
           icon: $r('sys.symbol.rectangle_stack'),
           tint: '#FF3B82F6',
@@ -430,6 +483,22 @@ export struct LegadoExplorePage {
         this.ContentPane()
       }
     }
+  }
+
+  /** 聚合搜索模式提示（未搜索时展示）：搜索行提交后聚合全部启用书源。 */
+  @Builder
+  private AggregateHintView() {
+    Column() {
+      FqCacheEmptyView({
+        icon: $r('sys.symbol.magnifyingglass'),
+        tint: '#FF3B82F6',
+        title: '聚合搜索',
+        subtitle: '在上方搜索框输入关键字，将同时在全部启用书源中搜索',
+        heightValue: '100%',
+      })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   /** 内容区（筛选行在标题栏插槽，内容随搜索/发现流切换；List 全出血，
@@ -456,7 +525,7 @@ export struct LegadoExplorePage {
         this.ScoreFilterSelect()
       }
 
-      if (this.sources.length > 0) {
+      if (this.sources.length > 0 || this.aggregateMode) {
         this.SourceSelect()
       }
     }
@@ -490,13 +559,39 @@ export struct LegadoExplorePage {
 
   /** 打开「选择书源」弹窗（搜索 + 分组 tab + 组内列表 + 首字索引条）。 */
   private openSourcePicker(): void {
-    DialogManager.ShowExploreSourcePicker(this.sources, this.currentSourceUrl(),
+    const currentUrl: string = this.aggregateMode
+      ? FQ_EXPLORE_AGGREGATE_SOURCE : this.currentSourceUrl();
+    DialogManager.ShowExploreSourcePicker(this.sources, currentUrl,
       (sourceUrl: string): void => {
+        if (sourceUrl === FQ_EXPLORE_AGGREGATE_SOURCE) {
+          this.selectAggregate();
+          return;
+        }
         const index: number = this.indexOfSourceUrl(sourceUrl);
         if (index >= 0) {
-          this.selectSource(index);
+          const wasAggregate: boolean = this.aggregateMode;
+          this.aggregateMode = false;
+          if (wasAggregate) {
+            // 聚合模式切回具体书源：直接落选中并重拉分类（sourceIndex 可能已是同一值时也要刷）
+            this.sourceIndex = index;
+            this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_SOURCE, this.sources[index].sourceUrl);
+            this.resetForSource();
+            this.loadKinds();
+          } else {
+            this.selectSource(index);
+          }
         }
       });
+  }
+
+  /** 切到聚合搜索模式（不浏览发现分类，搜索聚合全部启用书源；偏好持久化）。 */
+  private selectAggregate(): void {
+    if (this.aggregateMode) {
+      return;
+    }
+    this.aggregateMode = true;
+    this.saveExplorePref(FQ_LEGADO_PREF_EXPLORE_SOURCE, FQ_EXPLORE_AGGREGATE_SOURCE);
+    this.resetForSource();
   }
 
   /** 完结状态筛选 Select（对齐搜索页样式；未选择显示「状态」）。 */
@@ -543,6 +638,9 @@ export struct LegadoExplorePage {
 
   /** 书源 Select 展示文案（当前书源名，越界回退「书源」）。 */
   private sourceSelectLabel(): string {
+    if (this.aggregateMode) {
+      return '聚合搜索';
+    }
     const source: FqLegadoSourceEntry | null = this.currentSource();
     return source !== null ? source.name : '书源';
   }
@@ -881,6 +979,9 @@ export struct LegadoExplorePage {
 
   /** 搜索框占位文案（当前书源名）。 */
   private searchPlaceholder(): string {
+    if (this.aggregateMode) {
+      return '在全部书源中聚合搜索';
+    }
     const source: FqLegadoSourceEntry | null = this.currentSource();
     const name: string = source !== null ? source.name : '当前书源';
     return `在「${name}」中搜索`;
@@ -955,8 +1056,26 @@ export struct LegadoExplorePage {
 
   /** 搜索结果视图重投影。 */
   private applySearchFilters(): void {
-    this.searchData.reload(this.projectFiltered(this.searchBooks));
-    this.searchCount = this.searchData.totalCount();
+    const projected: FqLegadoSearchBook[] = this.projectFiltered(this.searchBooks);
+    this.searchMatchTotal = projected.length;
+    const visible: FqLegadoSearchBook[] = projected.slice(0, this.searchRevealed);
+    const prev: FqLegadoSearchBook[] = this.searchRendered;
+    let canAppend: boolean = prev.length > 0 && prev.length <= visible.length;
+    if (canAppend) {
+      for (let i: number = 0; i < prev.length; i++) {
+        if (prev[i] !== visible[i]) {
+          canAppend = false;
+          break;
+        }
+      }
+    }
+    if (canAppend && prev.length < visible.length) {
+      this.searchData.append(visible.slice(prev.length));
+    } else if (!canAppend || prev.length !== visible.length) {
+      this.searchData.reload(visible);
+    }
+    this.searchRendered = visible;
+    this.searchCount = visible.length;
   }
 
   /** 状态筛选选择：服务端筛选书源整流带新参数重拉；其余书源客户端重投影（搜索流始终重投影）。 */
@@ -1123,12 +1242,26 @@ export struct LegadoExplorePage {
         enabled.push(entry);
       }
     }
-    const currentUrl: string = this.currentSourceUrl();
+    const currentTag: string = this.aggregateMode
+      ? FQ_EXPLORE_AGGREGATE_SOURCE : this.currentSourceUrl();
     // 首轮挂载带偏好恢复地址；之后刷新以当前选择为准
-    const targetUrl: string = currentUrl.length > 0 ? currentUrl : this.restoreSourceUrl;
-    this.sources = enabled;
-    let nextIndex: number = targetUrl.length > 0 ? this.indexOfSourceUrl(targetUrl) : -1;
+    const targetTag: string = currentTag.length > 0 ? currentTag : this.restoreSourceUrl;
     this.restoreSourceUrl = '';
+    this.sources = enabled;
+    if (targetTag === FQ_EXPLORE_AGGREGATE_SOURCE) {
+      const already: boolean = this.aggregateMode;
+      this.aggregateMode = true;
+      if (enabled.length > 0) {
+        this.sourceIndex = 0;
+      }
+      if (!already) {
+        this.resetForSource();
+      }
+      return;
+    }
+    this.aggregateMode = false;
+    const targetUrl: string = targetTag;
+    let nextIndex: number = targetUrl.length > 0 ? this.indexOfSourceUrl(targetUrl) : -1;
     if (nextIndex < 0 && enabled.length > 0) {
       nextIndex = 0;
     }
@@ -1140,7 +1273,7 @@ export struct LegadoExplorePage {
     }
     this.sourceIndex = nextIndex;
     // 选中书源变化（含首次挂载 previousUrl 为空）才重置并拉分类；书源不变不打断当前浏览
-    if (enabled[nextIndex].sourceUrl !== currentUrl) {
+    if (enabled[nextIndex].sourceUrl !== currentTag) {
       this.resetForSource();
       this.loadKinds();
     }
@@ -1229,6 +1362,12 @@ export struct LegadoExplorePage {
     this.searched = false;
     this.searching = false;
     this.searchBooks = [];
+    this.searchRevealed = FQ_EXPLORE_SEARCH_REVEAL_BATCH;
+    this.searchMatchTotal = 0;
+    this.searchRendered = [];
+    this.aggExhausted.clear();
+    this.aggSeen.clear();
+    this.aggSourceOf.clear();
     this.applySearchFilters();
     this.searchPage = 1;
     this.searchHasMore = false;
@@ -1285,6 +1424,9 @@ export struct LegadoExplorePage {
     this.searchKey = keyword;
     this.searched = true;
     this.searchBooks = [];
+    this.searchRevealed = FQ_EXPLORE_SEARCH_REVEAL_BATCH;
+    this.searchMatchTotal = 0;
+    this.searchRendered = [];
     this.applySearchFilters();
     this.searchPage = 1;
     this.searchHasMore = false;
@@ -1296,6 +1438,10 @@ export struct LegadoExplorePage {
 
   /** 执行搜索请求（当前书源；token 防过期结果回填；离开前台即被 cancelRequest 中断）。 */
   private async runSearch(page: number): Promise<void> {
+    if (this.aggregateMode) {
+      await this.runAggregateSearch(page);
+      return;
+    }
     const source: FqLegadoSourceEntry | null = this.currentSource();
     if (source === null || this.searching || !this.pageActive()) {
       return;
@@ -1358,9 +1504,157 @@ export struct LegadoExplorePage {
     }
   }
 
+  /** 聚合搜索（对齐搜索页书源聚合）：全部启用书源滑动窗口并发请求，单源失败/空记为枯竭，
+   *  翻页跳过枯竭源；结果按书架 id 去重并按来源书源记录（点击进详情用），
+   *  完结/评分筛选与布局沿用现有搜索流客户端投影。 */
+  private async runAggregateSearch(page: number): Promise<void> {
+    if (this.searching || !this.pageActive()) {
+      return;
+    }
+    if (page === 1) {
+      this.aggExhausted.clear();
+      this.aggSeen.clear();
+      this.aggSourceOf.clear();
+      this.searchBooks = [];
+      this.applySearchFilters();
+    }
+    const entries: FqLegadoSourceEntry[] = this.sources.slice();
+    if (entries.length === 0) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '暂无启用的书源，请先在「设置 · 服务 · Legado 书源」导入并启用',
+        duration: 2200,
+      });
+      this.searchHasMore = false;
+      return;
+    }
+    this.searching = true;
+    const token: number = ++this.searchToken;
+    const keyword: string = this.searchKey;
+    let pending: FqLegadoSearchBook[] = [];
+    let freshCount: number = 0;
+    let lastFlushMs: number = 0;
+    // 流式上屏（对齐搜索页聚合）：单源完成先进缓冲，节流窗口到点或轮末并入列表刷新，
+    // 不让最快/最慢源互相拖到全部结束才出结果
+    const flush = (force: boolean): void => {
+      if (pending.length === 0) {
+        return;
+      }
+      const nowMs: number = Date.now();
+      if (!force && nowMs - lastFlushMs < 350) {
+        return;
+      }
+      this.searchBooks = this.searchBooks.concat(pending);
+      freshCount += pending.length;
+      pending = [];
+      lastFlushMs = nowMs;
+      this.applySearchFilters();
+    };
+    const active: FqLegadoSourceEntry[] = [];
+    for (const entry of entries) {
+      if (!this.aggExhausted.has(entry.sourceUrl)) {
+        active.push(entry);
+      }
+    }
+    let cursor: number = 0;
+    try {
+      await FqBackend.get().start(getContext(this));
+      FqBackend.get().resetLegadoHttpTag(FQ_AGG_SEARCH_TAG);
+      const searchOne = async (entry: FqLegadoSourceEntry): Promise<void> => {
+        let books: FqLegadoSearchBook[] = [];
+        try {
+          books = await FqBackend.get().legadoSearchHttp(entry.sourceJson, keyword, page,
+            FQ_LEGADO_SEARCH_TIMEOUT_MS, FQ_AGG_SEARCH_TAG);
+        } catch (error) {
+          books = [];
+        }
+        if (token !== this.searchToken) {
+          return;
+        }
+        if (books.length === 0) {
+          this.aggExhausted.add(entry.sourceUrl);
+          return;
+        }
+        for (const book of books) {
+          if (book.bookUrl.length === 0) {
+            continue;
+          }
+          const key: string = fqLegadoShelfId(entry.sourceUrl, book.bookUrl);
+          if (this.aggSeen.has(key)) {
+            continue;
+          }
+          this.aggSeen.add(key);
+          this.aggSourceOf.set(book, entry);
+          pending.push(book);
+        }
+        flush(false);
+      };
+      const worker = async (): Promise<void> => {
+        while (token === this.searchToken && this.pageActive()) {
+          while (cursor < active.length && this.aggExhausted.has(active[cursor].sourceUrl)) {
+            cursor += 1;
+          }
+          if (cursor >= active.length) {
+            return;
+          }
+          const entry: FqLegadoSourceEntry = active[cursor];
+          cursor += 1;
+          await searchOne(entry);
+        }
+      };
+      const concurrency: number = Math.max(1, FqLegadoPrefs.concurrency(getContext(this)));
+      const workerCount: number = Math.min(concurrency, active.length);
+      const workers: Promise<void>[] = [];
+      for (let i: number = 0; i < workerCount; i++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
+      if (token !== this.searchToken) {
+        return;
+      }
+      if (!this.pageActive()) {
+        this.searchCancelled = true;
+        return;
+      }
+      flush(true);
+      this.searchPage = page;
+      let remaining: number = 0;
+      for (const entry of entries) {
+        if (!this.aggExhausted.has(entry.sourceUrl)) {
+          remaining += 1;
+        }
+      }
+      this.searchHasMore = freshCount > 0 && remaining > 0;
+      this.applySearchFilters();
+    } catch (error) {
+      if (token === this.searchToken) {
+        this.searchHasMore = false;
+        if (this.pageActive()) {
+          this.getUIContext().getPromptAction().showToast({
+            message: '搜索失败，请稍后重试',
+            duration: 1800,
+          });
+        }
+      }
+    } finally {
+      if (token === this.searchToken) {
+        this.searching = false;
+        this.searchRequestId = '';
+      }
+      this.resumeAfterSettled();
+    }
+    if (token === this.searchToken && this.scoreFilterIndex === 1 && this.searchHasMore
+      && this.searchBooks.length < FQ_EXPLORE_SCORE_SORT_MAX && this.pageActive()) {
+      this.loadAllForScoreSort();
+    }
+  }
+
   /** 拉取当前书源发现页分类（token 防过期回填；成功后自动加载首个分类；
    *  离开前台即被 cancelRequest 中断）。 */
   private async loadKinds(): Promise<void> {
+    if (this.aggregateMode) {
+      // 聚合搜索模式不浏览发现分类（无来源分类可言）
+      return;
+    }
     const source: FqLegadoSourceEntry | null = this.currentSource();
     if (source === null || this.kindsLoading || !this.pageActive()) {
       return;
@@ -1483,6 +1777,12 @@ export struct LegadoExplorePage {
       return;
     }
     if (this.searched) {
+      // 分批上屏：先补一批已加载结果（20 条），全部上屏后才发网络翻页请求
+      if (this.searchRevealed < this.searchMatchTotal) {
+        this.searchRevealed += FQ_EXPLORE_SEARCH_REVEAL_BATCH;
+        this.applySearchFilters();
+        return;
+      }
       if (this.searchHasMore && !this.searching) {
         this.runSearch(this.searchPage + 1);
       }
@@ -1493,7 +1793,7 @@ export struct LegadoExplorePage {
     }
   }
 
-  /** 发现/搜索条目 → 卡片模型（badge=分类、ep=最新章节、score/creationStatus 供筛选与角标展示）。 */
+  /** 发现/搜索条目 → 卡片模型（badge=分类、ep=共N话、score/creationStatus 供筛选与角标展示）。 */
   private mediaItemOf(book: FqLegadoSearchBook): FqMediaItem {
     return new FqMediaItem(
       book.bookUrl,
@@ -1501,7 +1801,7 @@ export struct LegadoExplorePage {
       book.coverUrl,
       book.author.length > 0 ? book.author : '佚名',
       book.kind,
-      book.lastChapter,
+      fqLegadoEpisodeBadge(book.lastChapter),
       'book',
       book.score,
       book.intro,
@@ -1520,7 +1820,17 @@ export struct LegadoExplorePage {
       this.getUIContext().getPromptAction().showToast({ message: '书籍信息异常', duration: 1500 });
       return;
     }
-    const sourceUrl: string = this.currentSourceUrl();
+    let source: FqLegadoSourceEntry | null = null;
+    if (this.aggregateMode) {
+      source = this.aggSourceOf.get(book) ?? null;
+    } else {
+      source = this.currentSource();
+    }
+    if (source === null) {
+      this.getUIContext().getPromptAction().showToast({ message: '书籍信息异常', duration: 1500 });
+      return;
+    }
+    const sourceUrl: string = source.sourceUrl;
     DetailNavParams.id = fqLegadoShelfId(sourceUrl, book.bookUrl);
     DetailNavParams.kind = 'book';
     DetailNavParams.title = book.name;

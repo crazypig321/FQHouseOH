@@ -6,7 +6,7 @@
  * 搜索命中时退化为跨分组扁平列表（无索引条）；点书源行即选并关弹窗。
  */
 
-import { DialogManager } from '../../utils/DialogUtils';
+import { DialogManager, FQ_EXPLORE_AGGREGATE_SOURCE } from '../../utils/DialogUtils';
 import { appState } from '../../entryability/AppState';
 import { CommonSearch } from '../CommonCom';
 import { FqMenu, FqMenuItem } from '../CommonMenu';
@@ -90,7 +90,7 @@ export struct LegadoExploreSourceContent {
   private groups: PickerGroup[] = [];
   /** 全部书源（跨组合并、按名称排序；「全部书源」分组展示用）。 */
   private allEntries: FqLegadoSourceEntry[] = [];
-  /** 当前分组下标：-1 = 全部书源；>=0 = groups 下标。 */
+  /** 当前分组下标：-2 = 聚合搜索；-1 = 全部书源；>=0 = groups 下标。 */
   @Local groupIndex: number = -1;
   /** 分组条横向滚动器（菜单选中后滚到对应 chip）。 */
   private chipScroller: Scroller = new Scroller();
@@ -109,18 +109,36 @@ export struct LegadoExploreSourceContent {
 
   aboutToAppear(): void {
     this.buildGroups();
-    // 定位当前书源所在分组（找不到默认「全部书源」）
+    // 定位当前状态所在分组（聚合搜索 / 当前书源所在分组；找不到默认「全部书源」）
     const currentUrl: string = DialogManager.exploreSourceCurrentUrl;
-    this.groupIndex = -1;
-    for (let index: number = 0; index < this.groups.length; index++) {
-      for (const entry of this.groups[index].entries) {
-        if (entry.sourceUrl === currentUrl) {
-          this.groupIndex = index;
+    if (currentUrl === FQ_EXPLORE_AGGREGATE_SOURCE) {
+      this.groupIndex = -2;
+    } else {
+      this.groupIndex = -1;
+      for (let index: number = 0; index < this.groups.length; index++) {
+        for (const entry of this.groups[index].entries) {
+          if (entry.sourceUrl === currentUrl) {
+            this.groupIndex = index;
+            break;
+          }
+        }
+        if (this.groupIndex >= 0) {
           break;
         }
       }
     }
     this.refreshList();
+  }
+
+  /** 当前选中项对应的芯片下标（0 = 聚合搜索；1 = 全部书源；>=2 = groups[chip-2]）。 */
+  private selectedChipIndex(): number {
+    if (this.groupIndex === -2) {
+      return 0;
+    }
+    if (this.groupIndex === -1) {
+      return 1;
+    }
+    return this.groupIndex + 2;
   }
 
   build() {
@@ -190,11 +208,14 @@ export struct LegadoExploreSourceContent {
     Row({ space: 8 }) {
       List({ space: 22, scroller: this.chipScroller }) {
         ListItem() {
-          this.GroupChip('全部书源', 0)
+          this.GroupChip('聚合搜索', 0)
+        }
+        ListItem() {
+          this.GroupChip('全部书源', 1)
         }
         ForEach(this.groups, (group: PickerGroup, index: number) => {
           ListItem() {
-            this.GroupChip(group.title, index + 1)
+            this.GroupChip(group.title, index + 2)
           }
         }, (group: PickerGroup, index: number): string => `picker_group_${index}_${group.title}`)
       }
@@ -206,6 +227,14 @@ export struct LegadoExploreSourceContent {
       .alignListItem(ListItemAlign.Center)
       .fadingEdge(true)
       .padding({ left: 4, right: 4 })
+      .onAppear((): void => {
+        // 打开弹窗时把横向分组条滚到当前选中项（聚合搜索/全部书源/所选分组）
+        const chip: number = this.selectedChipIndex();
+        this.chipScroller.scrollToIndex(chip, false);
+        setTimeout((): void => {
+          this.chipScroller.scrollToIndex(chip, false);
+        }, 60);
+      })
 
       // 右侧固定「书源分组」：分组过多横滑屏外时从这里直接选组
       Row({ space: 2 }) {
@@ -250,25 +279,37 @@ export struct LegadoExploreSourceContent {
     .alignItems(HorizontalAlign.Center)
     .padding({ left: 2, right: 2 })
     .onClick((): void => {
+      if (chipIndex === 0) {
+        // 固定「聚合搜索」：选中即切聚合搜索模式并关闭弹窗
+        DialogManager.PickExploreSource(FQ_EXPLORE_AGGREGATE_SOURCE);
+        return;
+      }
       this.selectChip(chipIndex);
     })
   }
 
-  /** 打开「书源分组」菜单（全部书源 + 各分组，当前项打勾）。 */
+  /** 打开「书源分组」菜单（聚合搜索 + 全部书源 + 各分组，当前项打勾）。 */
   private openGroupMenu(): void {
     const items: FqMenuItem[] = [];
+    const aggregate: FqMenuItem = new FqMenuItem();
+    aggregate.label = '聚合搜索';
+    aggregate.endIcon = this.groupIndex === -2 ? $r('sys.symbol.checkmark') : '';
+    aggregate.onAction = (): void => {
+      DialogManager.PickExploreSource(FQ_EXPLORE_AGGREGATE_SOURCE);
+    };
+    items.push(aggregate);
     const all: FqMenuItem = new FqMenuItem();
     all.label = '全部书源';
     all.endIcon = this.groupIndex === -1 ? $r('sys.symbol.checkmark') : '';
     all.onAction = (): void => {
-      this.selectChip(0);
+      this.selectChip(1);
     };
     items.push(all);
     for (let index: number = 0; index < this.groups.length; index++) {
       const item: FqMenuItem = new FqMenuItem();
       item.label = this.groups[index].title;
       item.endIcon = this.groupIndex === index ? $r('sys.symbol.checkmark') : '';
-      const picked: number = index + 1;
+      const picked: number = index + 2;
       item.onAction = (): void => {
         this.selectChip(picked);
       };
@@ -407,12 +448,12 @@ export struct LegadoExploreSourceContent {
     return this.isSearching() ? this.filtered.length : this.displayedEntries().length;
   }
 
-  /** 当前展示书源：搜索态命中列表；「全部书源」合并列表；其余当前分组。 */
+  /** 当前展示书源：搜索态命中列表；「聚合搜索/全部书源」合并列表；其余当前分组。 */
   private displayedEntries(): FqLegadoSourceEntry[] {
     if (this.isSearching()) {
       return this.filtered;
     }
-    if (this.groupIndex < 0) {
+    if (this.groupIndex <= -1) {
       return this.allEntries;
     }
     if (this.groupIndex < this.groups.length) {
@@ -421,14 +462,20 @@ export struct LegadoExploreSourceContent {
     return [];
   }
 
-  /** 芯片选中态（chipIndex：0 = 全部书源；>=1 = groups[chipIndex-1]）。 */
+  /** 芯片选中态（chipIndex：0 = 聚合搜索；1 = 全部书源；>=2 = groups[chipIndex-2]）。 */
   private chipSelected(chipIndex: number): boolean {
-    return chipIndex === 0 ? this.groupIndex === -1 : this.groupIndex === chipIndex - 1;
+    if (chipIndex === 0) {
+      return this.groupIndex === -2;
+    }
+    if (chipIndex === 1) {
+      return this.groupIndex === -1;
+    }
+    return this.groupIndex === chipIndex - 2;
   }
 
   /** 选分组芯片 / 菜单项：更新分组、重建列表并滚到对应芯片。 */
   private selectChip(chipIndex: number): void {
-    const next: number = chipIndex === 0 ? -1 : chipIndex - 1;
+    const next: number = chipIndex === 0 ? -2 : (chipIndex === 1 ? -1 : chipIndex - 2);
     if (next === this.groupIndex) {
       return;
     }

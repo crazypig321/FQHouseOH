@@ -158,6 +158,10 @@ export class FqBackend {
   private rankCatalogCachedAtMs: number = 0;
   /** 红果 detail 目录会话缓存（dramaId:title → 解析结果；进播放页幂等）。 */
   private hongguoDetailCache: Map<string, FqHongguoChapters> = new Map();
+  /** 书源聚合搜索 loopback HTTP 在途客户端（按 tag 分组，离页中止用）。 */
+  private legadoHttpClients: Map<string, http.HttpRequest[]> = new Map<string, http.HttpRequest[]>();
+  /** 已取消的 legado HTTP tag（取消后尚未发出的请求直接失败）。 */
+  private legadoHttpCancelled: Set<string> = new Set<string>();
 
   private constructor() {
   }
@@ -756,6 +760,33 @@ export class FqBackend {
     }
   }
 
+  /** 重开某个 legado HTTP 聚合搜索 tag：清掉取消标记（新一轮搜索前调用）。 */
+  public resetLegadoHttpTag(tag: string): void {
+    if (tag.length === 0) {
+      return;
+    }
+    this.legadoHttpCancelled.delete(tag);
+  }
+
+  /** 中止某个 tag 下全部在途 legado 搜索 HTTP（离开页面/切源时停止后台请求）。 */
+  public cancelLegadoHttpTag(tag: string): void {
+    if (tag.length === 0) {
+      return;
+    }
+    this.legadoHttpCancelled.add(tag);
+    const clients: http.HttpRequest[] | undefined = this.legadoHttpClients.get(tag);
+    if (clients !== undefined) {
+      for (const client of clients) {
+        try {
+          client.destroy();
+        } catch (error) {
+          // 已销毁忽略
+        }
+      }
+    }
+    this.legadoHttpClients.delete(tag);
+  }
+
   /** legado 书源搜索（/api/v1/legado/search；page 1 起）。
    *  requestId 由调用方传入时可用于 cancelRequest 中断在途请求（离开页面时止损）。 */
   public async legadoSearch(sourceJson: string, key: string, page: number,
@@ -776,10 +807,14 @@ export class FqBackend {
    * 死源快速失败。响应语义与 postJson 一致（非 200 透出后端 error 消息）。
    */
   public async legadoSearchHttp(sourceJson: string, key: string, page: number,
-    timeoutMs: number = FQ_LEGADO_SEARCH_TIMEOUT_MS): Promise<FqLegadoSearchBook[]> {
+    timeoutMs: number = FQ_LEGADO_SEARCH_TIMEOUT_MS,
+    cancelTag: string = ''): Promise<FqLegadoSearchBook[]> {
     const base: string = this.baseUrlValue;
     if (base.length === 0) {
       throw new FqRequestError('本地后端未就绪', -1);
+    }
+    if (cancelTag.length > 0 && this.legadoHttpCancelled.has(cancelTag)) {
+      throw new FqRequestError('已取消', -1);
     }
     const body: string = this.legadoBody(sourceJson,
       `,"key":${JSON.stringify(key)},"page":${page < 1 ? 1 : page}`);
@@ -793,8 +828,19 @@ export class FqBackend {
       readTimeout: timeoutMs,
     };
     const client: http.HttpRequest = http.createHttp();
+    if (cancelTag.length > 0) {
+      let list: http.HttpRequest[] | undefined = this.legadoHttpClients.get(cancelTag);
+      if (list === undefined) {
+        list = [];
+        this.legadoHttpClients.set(cancelTag, list);
+      }
+      list.push(client);
+    }
     try {
       const resp: http.HttpResponse = await client.request(`${base}/api/v1/legado/search`, options);
+      if (cancelTag.length > 0 && this.legadoHttpCancelled.has(cancelTag)) {
+        throw new FqRequestError('已取消', -1);
+      }
       const text: string = typeof resp.result === 'string' ? resp.result : '';
       if (resp.responseCode !== 200) {
         const errPayload: Record<string, Object> | null = fqParseObject(text);
@@ -810,7 +856,20 @@ export class FqBackend {
       }
       return fqParseLegadoSearchBooks(payload);
     } finally {
-      client.destroy();
+      try {
+        client.destroy();
+      } catch (error) {
+        // 取消时已销毁
+      }
+      if (cancelTag.length > 0) {
+        const list: http.HttpRequest[] | undefined = this.legadoHttpClients.get(cancelTag);
+        if (list !== undefined) {
+          const pos: number = list.indexOf(client);
+          if (pos >= 0) {
+            list.splice(pos, 1);
+          }
+        }
+      }
     }
   }
 

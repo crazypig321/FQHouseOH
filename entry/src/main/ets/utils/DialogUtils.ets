@@ -15,6 +15,9 @@ import { FqLegadoExploreKind } from '../model/FqLegadoModels';
 import { FqLegadoSourceEntry } from '../core/FqLegadoSources';
 
 /** 公共弹窗管理器：弹窗标识/宿主动作/生命周期回调的静态集散地。 */
+/** 「选择书源」弹窗里的固定「聚合搜索」项标识（发现页选中它时搜索走全部书源聚合）。 */
+export const FQ_EXPLORE_AGGREGATE_SOURCE: string = '@legado-aggregate-search';
+
 export class DialogManager {
   /** 当前弹窗标识（如「通用确认」；空串表示当前无弹窗）。 */
   public static dialogChangeKey: string = '';
