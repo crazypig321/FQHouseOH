@@ -11,7 +11,8 @@
  *   （fanqie_library_capture.json）与网页登录 Cookie（WebCookieManager 全清，对齐各导入页「退出登录」）；
  * - filesDir 下各数据目录：chapter_cache（章节缓存）、detail_cache（详情缓存）、home_feed_cache（首页流缓存）、
  *   offline_video（剧集离线）、offline_audio（听书离线）、offline_comic（漫画离线）、local_books（本地书籍文件）、
- *   fq_reader_bg（自定义阅读背景图）、category_front（分类页缓存）、legado（Legado 书源库与引擎状态）；
+ *   fq_reader_bg（自定义阅读背景图）、category_front（分类页缓存）、legado（Legado 书源库与引擎状态）、
+ *   voice_annot_cache（章节说话人/情绪标注缓存）；
  * - 沙箱 cacheDir 临时缓存（更新包中转等）。
  *
  * 保留（白名单式删除，未列入一律不动）：
@@ -81,6 +82,7 @@ const FQ_DATA_DIR_NAMES: string[] = [
   'category_front',
   'legado',
   'replace_rules',
+  'voice_annot_cache',
 ];
 
 /** filesDir 下需删除的登录数据文件（新增账号会话/采集文件时需同步维护）。 */

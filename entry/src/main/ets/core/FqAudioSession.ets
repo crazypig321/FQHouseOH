@@ -54,6 +54,7 @@ import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../model/FqShuqiM
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../model/FqQimaoModels';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
+import { FqVoiceAnnotCache } from './FqVoiceAnnotCache';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAnnotator,
   FqVoiceLlmAttributor, FqVoiceRole, FqSpeakerRun, FQ_VOICE_POOL_PREFIX } from './FqVoiceCast';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from './FqLlmModel';
@@ -1637,6 +1638,13 @@ export class FqAudioSession {
       this.ttsCastRuns = cached;
       return;
     }
+    // 持久化标注缓存（P3 补齐）：已定稿的说话人/情绪标注跨会话命中，免重跑端侧识别
+    const persisted: FqSpeakerRun[] | null = FqVoiceAnnotCache.read(cacheKey);
+    if (persisted !== null) {
+      this.ttsCastRuns = persisted;
+      this.cacheAnnotateRuns(cacheKey, persisted);
+      return;
+    }
     this.ttsCastRuns = FqVoiceAnnotator.annotateRuns(this.ttsText, cast);
     this.cacheAnnotateRuns(cacheKey, this.ttsCastRuns);
     this.maybeAiEnhanceRuns(cacheKey);
@@ -1657,6 +1665,10 @@ export class FqAudioSession {
     const cast: FqVoiceCast | null = this.ttsCast;
     const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     if (cast === null || this.ttsText.length === 0 || ai.mode === 'off') {
+      // 识别方式关闭：L1 规则结果即最终结果，落盘缓存（下次同章免重算，也便于情绪开关 detached 时复用）
+      if (cast !== null && this.ttsText.length > 0 && this.ttsCastRuns.length > 0) {
+        FqVoiceAnnotCache.write(cacheKey, this.ttsCastRuns);
+      }
       return;
     }
     const context: common.Context | null = this.context;
@@ -1702,6 +1714,7 @@ export class FqAudioSession {
         }
         this.ttsCastRuns = runs;
         this.cacheAnnotateRuns(cacheKey, runs);
+        FqVoiceAnnotCache.write(cacheKey, runs);
         hilog.info(0x0001, TAG, `voice cast ai(${engine}) runs ready: ${runs.length}`);
       })
       .catch((error: BusinessError): void => {
