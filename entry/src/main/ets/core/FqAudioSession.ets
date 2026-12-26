@@ -21,6 +21,7 @@ import audio from '@ohos.multimedia.audio';
 import image from '@ohos.multimedia.image';
 import http from '@ohos.net.http';
 import { common } from '@kit.AbilityKit';
+import { promptAction } from '@kit.ArkUI';
 import { BusinessError, Callback, ErrorCallback } from '@kit.BasicServicesKit';
 import { textToSpeech } from '@kit.CoreSpeechKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -305,6 +306,10 @@ export class FqAudioSession {
   private ttsHttpTask: FqHttpTtsTask | null = null;
   /** http 片段失败会话内退避重试：已重试次数 / 下次重试时间戳（0=无待重试）。 */
   private ttsPieceRetryCount: number = 0;
+  /** 当前片段已做过「角色引擎失败 → 回退旁白引擎」（防死循环）。 */
+  private ttsPieceFallbackUsed: boolean = false;
+  /** 本次方案会话是否已提示过引擎回退（toast 只提示一次）。 */
+  private ttsCastFallbackNotified: boolean = false;
   private ttsPieceRetryAt: number = 0;
   // ---- 分角色朗读（FqVoiceCast）----
   /** 当前激活的分角色方案（null = 未开启/方案已删/旁白引擎不可用；进朗读模式与切章时解析）。 */
@@ -1599,6 +1604,7 @@ export class FqAudioSession {
   private resolveActiveCast(): void {
     this.ttsCast = null;
     this.ttsCastRuns = [];
+    this.ttsCastFallbackNotified = false;
     // 每书一套：本书绑定了方案时自动套用（打开/切书/重刷新）；无绑定沿用当前全局选中
     this.applyBookCastBinding();
     const castId: string = FqAppSettingsStore.getTtsCastId();
@@ -1919,6 +1925,7 @@ export class FqAudioSession {
     const piece: string = this.ttsText.substring(start, end);
     this.ttsPieceStart = start;
     this.ttsPieceEnd = end;
+    this.ttsPieceFallbackUsed = false;
     this.ttsSynthOffset = end;
     this.ttsPieceBytes = 0;
     this.ttsExpectedSeq = 0;
@@ -1970,7 +1977,12 @@ export class FqAudioSession {
     if (run === null || run.emotion.length === 0) {
       return '';
     }
-    return fqStyleValueForEmotion(engine, run.emotion);
+    const style: string = fqStyleValueForEmotion(engine, run.emotion);
+    if (style.length > 0) {
+      hilog.info(0x0001, TAG, 'voice cast emotion style engine=%{public}s emotion=%{public}s style=%{public}s',
+        engine.id, run.emotion, style);
+    }
+    return style;
   }
 
   /** http 引擎合成当前片段（在线朗读）：请求 → 嗅探/解码 → PCM 入队。 */
@@ -1994,6 +2006,32 @@ export class FqAudioSession {
         }
         this.ttsHttpTask = null;
         const message: string = error.message.length > 0 ? error.message : '在线朗读失败，请稍后重试';
+        // 角色引擎缺密钥（配置类错误，重试无意义）：自动回退旁白引擎继续读，避免对白处中断
+        if (message.indexOf('需要密钥') >= 0 && this.ttsCast !== null
+          && !this.ttsPieceFallbackUsed) {
+          const narrator: FqHttpTtsEngine | null = this.castNarratorEngine(this.ttsCast);
+          if (narrator !== null && narrator.id !== httpEngine.id) {
+            this.ttsPieceFallbackUsed = true;
+            this.ttsPieceEngineId = narrator.id;
+            this.ttsPieceRetryCount = 0;
+            this.ttsPieceRetryAt = 0;
+            hilog.warn(0x0001, TAG,
+              `cast role engine missing key (${httpEngine.id}) → fallback narrator (${narrator.id})`);
+            if (!this.ttsCastFallbackNotified) {
+              this.ttsCastFallbackNotified = true;
+              try {
+                promptAction.showToast({
+                  message: `角色引擎「${httpEngine.name}」未配置密钥，已回退旁白引擎`,
+                  duration: 2500,
+                });
+              } catch (toastError) {
+                // 弹提示失败不影响回退朗读
+              }
+            }
+            this.speakHttpTtsPiece(narrator, start, end, piece);
+            return;
+          }
+        }
         // 网络波动不断读：片段失败先按退避间隔在会话内原位重试（期间已
         // 缓冲音频继续播放），重试耗尽才终止朗读报错。
         if (this.ttsPieceRetryCount < FQ_TTS_PIECE_RETRY_DELAYS_MS.length) {

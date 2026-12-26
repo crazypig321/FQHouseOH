@@ -664,6 +664,7 @@ export struct VoiceCastsPage {
         .layoutWeight(1)
 
         Toggle({ type: ToggleType.Switch, isOn: this.aiEmotion })
+          .selectedColor(appState.accentColor)
           .onChange((isOn: boolean): void => {
             this.saveEmotionEnabled(isOn);
           })
@@ -1182,10 +1183,35 @@ export struct VoiceCastsPage {
     this.aiConfig = next;
     this.aiEmotion = enabled;
     fqAudioSession.refreshTtsCast();
-    this.getUIContext().getPromptAction().showToast({
-      message: enabled ? '已开启情绪朗读（仅支持情绪风格的引擎生效）' : '已关闭情绪朗读',
-      duration: 1600,
-    });
+    let message: string = enabled ? '已开启情绪朗读' : '已关闭情绪朗读';
+    if (enabled && !this.anyEngineSupportsEmotion()) {
+      message = '已开启情绪朗读，但当前启用引擎未声明情绪风格，暂不会生效（长按引擎可配置语气）';
+    }
+    this.getUIContext().getPromptAction().showToast({ message: message, duration: 1800 });
+  }
+
+  /** 引擎是否声明了情绪风格（styles 的 value/label 含情绪关键词）。 */
+  private engineSupportsEmotion(engine: FqHttpTtsEngine): boolean {
+    const keys: string[] = ['angry', 'cheer', 'happy', 'sad', 'surpris', 'fear', 'whisper',
+      '怒', '悲', '难过', '开心', '高兴', '惊', '恐惧', '害怕', '低语', '轻声'];
+    for (const style of engine.styles) {
+      const hay: string = `${style.value} ${style.label}`.toLowerCase();
+      for (const key of keys) {
+        if (hay.indexOf(key) >= 0) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  private anyEngineSupportsEmotion(): boolean {
+    for (const engine of FqTtsEngineStore.all()) {
+      if (engine.enabled && this.engineSupportsEmotion(engine)) {
+        return true;
+      }
+    }
+    return false;
   }
 
   private rolePreviewKey(castId: string, roleId: string): string {
@@ -1815,7 +1841,8 @@ export struct VoiceCastsPage {
     items.push(followItem);
     for (const engine of FqTtsEngineStore.all()) {
       const item: FqMenuItem = new FqMenuItem();
-      item.label = engine.name;
+      item.label = this.engineSupportsEmotion(engine)
+        ? `${engine.name} · 支持情绪` : engine.name;
       item.selected = engine.id === role.engineId;
       if (item.selected) {
         item.endIcon = $r('sys.symbol.checkmark');
