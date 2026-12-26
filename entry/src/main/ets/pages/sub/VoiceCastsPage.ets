@@ -938,11 +938,14 @@ export struct VoiceCastsPage {
         + `.${role.manual ? 1 : 0}`);
     }
     return `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${cast.pool.length}_${roleParts.join('-')}`
-      + `_${this.selectedCastId === cast.id ? 1 : 0}_${this.expandedCastId === cast.id ? 1 : 0}`;
+      + `_${this.selectedCastId === cast.id ? 1 : 0}_${this.expandedCastId === cast.id ? 1 : 0}`
+      + `_${FqVoiceCastStore.booksOfCast(cast.id).length}`;
   }
 
   private castSubtitle(cast: FqVoiceCast): string {
-    return `旁白：${this.narratorLabel(cast)} · ${cast.roles.length} 个角色`;
+    const books: string[] = FqVoiceCastStore.booksOfCast(cast.id);
+    const used: string = books.length > 0 ? ` · 用于 ${books.length} 本书` : '';
+    return `旁白：${this.narratorLabel(cast)} · ${cast.roles.length} 个角色${used}`;
   }
 
   /** 自动分配入口右侧提示：待分配角色数 / 已分配 / 池未配置或被角色占满。 */

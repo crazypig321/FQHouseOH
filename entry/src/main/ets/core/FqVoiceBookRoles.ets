@@ -504,9 +504,16 @@ export function fqPickOrCreateCast(bookTitle: string): FqVoiceCast {
   return cast;
 }
 
-/** 本书的应用目标方案：上次应用过的方案优先（再次应用即覆盖同一方案），
- *  其次当前选中方案，最后新建「书名 分角色」。 */
+/** 本书的应用目标方案：本书绑定方案优先（每书一套），其次画像记录的应用方案，
+ *  再其次当前选中方案，最后新建「书名 分角色」。 */
 export function fqPickBookCast(profile: FqBookRoleProfile, bookTitle: string): FqVoiceCast {
+  const boundId: string = FqVoiceCastStore.getBookCastId(profile.bookId);
+  if (boundId.length > 0) {
+    const bound: FqVoiceCast | null = FqVoiceCastStore.byId(boundId);
+    if (bound !== null) {
+      return bound;
+    }
+  }
   if (profile.appliedCastId.length > 0) {
     const applied: FqVoiceCast | null = FqVoiceCastStore.byId(profile.appliedCastId);
     if (applied !== null) {
@@ -612,6 +619,8 @@ export function fqApplyBookRolesAndAssign(profile: FqBookRoleProfile,
   profile.appliedCastId = cast.id;
   profile.autoAssignVersion = FQ_VOICE_ASSIGN_VERSION;
   FqVoiceBookRoleStore.put(profile);
+  // 每书一套：应用即把本书绑定到该方案，切书时自动套用
+  FqVoiceCastStore.bindBook(profile.bookId, cast.id, profile.bookTitle);
   const parts: string[] = [];
   if (outcome.roles.added > 0) {
     parts.push(`新增 ${outcome.roles.added} 个角色`);

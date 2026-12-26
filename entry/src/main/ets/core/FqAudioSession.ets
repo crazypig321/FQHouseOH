@@ -1558,11 +1558,27 @@ export class FqAudioSession {
   private resolveActiveCast(): void {
     this.ttsCast = null;
     this.ttsCastRuns = [];
+    // 每书一套：本书绑定了方案时自动套用（打开/切书/重刷新）；无绑定沿用当前全局选中
+    this.applyBookCastBinding();
     const castId: string = FqAppSettingsStore.getTtsCastId();
     if (castId.length === 0) {
       return;
     }
     this.ttsCast = FqVoiceCastStore.byId(castId);
+  }
+
+  /** 按书绑定套用方案（绑定存在且与全局选中不同才切；切换落全局选中，UI 选中态同步）。 */
+  private applyBookCastBinding(): void {
+    if (this.bookId.length === 0) {
+      return;
+    }
+    const bound: string = FqVoiceCastStore.getBookCastId(this.bookId);
+    if (bound.length === 0) {
+      return;
+    }
+    if (bound !== FqAppSettingsStore.getTtsCastId()) {
+      FqAppSettingsStore.setTtsCastId(bound);
+    }
   }
 
   /** 装载/标注当前章说话人区间（缓存 → L1 规则 → AI 异步热替换）。

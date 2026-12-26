@@ -33,6 +33,42 @@ const TAG: string = 'FqVoiceCast';
 const FQ_VOICE_CAST_STORE_NAME: string = 'fq_voice_casts';
 const FQ_VOICE_CAST_KEY_DOC: string = 'doc_v1';
 const FQ_VOICE_CAST_KEY_AI: string = 'ai_config_v1';
+/** 本书 → 方案绑定（每书一套；独立于角色画像，清画像/画像失效不丢绑定）。 */
+const FQ_VOICE_CAST_KEY_BINDINGS: string = 'book_bindings_v1';
+/** 绑定条目数上限（LRU，超出丢最早）。 */
+const FQ_VOICE_BINDING_MAX: number = 600;
+const FQ_VOICE_BINDING_BOOK_MAX: number = 256;
+
+/** 本书 → 分角色朗读方案绑定（bookId 唯一，bookTitle 仅展示）。 */
+export class FqVoiceBookCastBinding {
+  bookId: string;
+  castId: string;
+  bookTitle: string;
+
+  constructor(bookId: string, castId: string, bookTitle: string = '') {
+    this.bookId = bookId;
+    this.castId = castId;
+    this.bookTitle = bookTitle;
+  }
+
+  toRecord(): Record<string, Object> {
+    const rec: Record<string, Object> = {};
+    rec['bookId'] = this.bookId;
+    rec['castId'] = this.castId;
+    rec['bookTitle'] = this.bookTitle;
+    return rec;
+  }
+
+  static fromRecord(rec: Record<string, Object>): FqVoiceBookCastBinding | null {
+    const bookId: string = fqStr(rec, 'bookId').trim().substring(0, FQ_VOICE_BINDING_BOOK_MAX);
+    const castId: string = fqStr(rec, 'castId').trim().substring(0, FQ_VOICE_ID_MAX);
+    if (bookId.length === 0 || castId.length === 0) {
+      return null;
+    }
+    return new FqVoiceBookCastBinding(bookId, castId,
+      fqStr(rec, 'bookTitle').substring(0, FQ_VOICE_NAME_MAX));
+  }
+}
 /** 方案数量上限。 */
 export const FQ_VOICE_CAST_MAX: number = 20;
 /** 单方案角色数量上限。 */
@@ -505,6 +541,7 @@ export class FqVoiceCastStore {
   private static pref: preferences.Preferences | null = null;
   private static casts: FqVoiceCast[] = [];
   private static aiConfig: FqVoiceAiConfig = new FqVoiceAiConfig();
+  private static bindings: FqVoiceBookCastBinding[] = [];
   private static idSerial: number = 0;
 
   public static init(context: common.Context): void {
@@ -520,6 +557,183 @@ export class FqVoiceCastStore {
     }
     FqVoiceCastStore.loadDoc();
     FqVoiceCastStore.loadAi();
+    FqVoiceCastStore.loadBindings();
+  }
+
+  private static loadBindings(): void {
+    const pref: preferences.Preferences | null = FqVoiceCastStore.pref;
+    if (pref === null) {
+      return;
+    }
+    const list: FqVoiceBookCastBinding[] = [];
+    try {
+      const raw: preferences.ValueType = pref.getSync(FQ_VOICE_CAST_KEY_BINDINGS, '');
+      if (typeof raw === 'string' && raw.length > 0) {
+        const parsed: Object | null = JSON.parse(raw);
+        const arr: Object[] | null = fqAsArray(parsed);
+        if (arr !== null) {
+          const seen: Set<string> = new Set<string>();
+          for (const item of arr) {
+            const rec: Record<string, Object> | null = fqAsRecord(item);
+            if (rec === null) {
+              continue;
+            }
+            const binding: FqVoiceBookCastBinding | null = FqVoiceBookCastBinding.fromRecord(rec);
+            // 方案已删的绑定直接丢弃（清理历史残留）
+            if (binding === null || seen.has(binding.bookId)
+              || FqVoiceCastStore.byId(binding.castId) === null) {
+              continue;
+            }
+            seen.add(binding.bookId);
+            list.push(binding);
+          }
+        }
+      }
+    } catch (error) {
+      // 损坏文档按无绑定处理
+    }
+    FqVoiceCastStore.bindings = list;
+  }
+
+  private static persistBindings(): void {
+    const pref: preferences.Preferences | null = FqVoiceCastStore.pref;
+    if (pref === null) {
+      return;
+    }
+    const list: Object[] = [];
+    for (const binding of FqVoiceCastStore.bindings) {
+      list.push(binding.toRecord());
+    }
+    try {
+      pref.putSync(FQ_VOICE_CAST_KEY_BINDINGS, JSON.stringify(list));
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 本书绑定的方案 id（无绑定/方案已删返回空串）。 */
+  public static getBookCastId(bookId: string): string {
+    const key: string = bookId.trim();
+    if (key.length === 0) {
+      return '';
+    }
+    for (const binding of FqVoiceCastStore.bindings) {
+      if (binding.bookId === key) {
+        return FqVoiceCastStore.byId(binding.castId) !== null ? binding.castId : '';
+      }
+    }
+    return '';
+  }
+
+  public static getBookBinding(bookId: string): FqVoiceBookCastBinding | null {
+    const key: string = bookId.trim();
+    for (const binding of FqVoiceCastStore.bindings) {
+      if (binding.bookId === key) {
+        return binding;
+      }
+    }
+    return null;
+  }
+
+  /** 绑定本书的方案（同书覆盖；方案不存在忽略）。 */
+  public static bindBook(bookId: string, castId: string, bookTitle: string = ''): void {
+    const key: string = bookId.trim();
+    if (key.length === 0 || FqVoiceCastStore.byId(castId) === null) {
+      return;
+    }
+    const next: FqVoiceBookCastBinding[] = [];
+    let replaced: boolean = false;
+    for (const binding of FqVoiceCastStore.bindings) {
+      if (binding.bookId === key) {
+        next.push(new FqVoiceBookCastBinding(key, castId,
+          bookTitle.substring(0, FQ_VOICE_NAME_MAX)));
+        replaced = true;
+      } else {
+        next.push(binding);
+      }
+    }
+    if (!replaced) {
+      next.push(new FqVoiceBookCastBinding(key, castId,
+        bookTitle.substring(0, FQ_VOICE_NAME_MAX)));
+      while (next.length > FQ_VOICE_BINDING_MAX) {
+        next.shift();
+      }
+    }
+    FqVoiceCastStore.bindings = next;
+    FqVoiceCastStore.persistBindings();
+    fqStoreBus.voiceCastVersion++;
+  }
+
+  /** 解除本书绑定（关闭分角色朗读时）。 */
+  public static unbindBook(bookId: string): void {
+    const key: string = bookId.trim();
+    const next: FqVoiceBookCastBinding[] = [];
+    let removed: boolean = false;
+    for (const binding of FqVoiceCastStore.bindings) {
+      if (binding.bookId === key) {
+        removed = true;
+      } else {
+        next.push(binding);
+      }
+    }
+    if (!removed) {
+      return;
+    }
+    FqVoiceCastStore.bindings = next;
+    FqVoiceCastStore.persistBindings();
+    fqStoreBus.voiceCastVersion++;
+  }
+
+  /** 方案被多少本书使用（展示用：书名列表）。 */
+  public static booksOfCast(castId: string): string[] {
+    const titles: string[] = [];
+    for (const binding of FqVoiceCastStore.bindings) {
+      if (binding.castId === castId) {
+        titles.push(binding.bookTitle.length > 0 ? binding.bookTitle : binding.bookId);
+      }
+    }
+    return titles;
+  }
+
+  /** 全部绑定（备份采集用）。 */
+  public static allBindings(): FqVoiceBookCastBinding[] {
+    return FqVoiceCastStore.bindings.slice();
+  }
+
+  /** 备份恢复：按 bookId 覆盖（目标方案不存在跳过）。 */
+  public static mergeBindings(list: FqVoiceBookCastBinding[]): void {
+    let changed: boolean = false;
+    for (const binding of list) {
+      if (FqVoiceCastStore.byId(binding.castId) === null) {
+        continue;
+      }
+      const next: FqVoiceBookCastBinding[] = [];
+      let replaced: boolean = false;
+      for (const item of FqVoiceCastStore.bindings) {
+        if (item.bookId === binding.bookId) {
+          next.push(new FqVoiceBookCastBinding(binding.bookId, binding.castId,
+            binding.bookTitle));
+          replaced = true;
+        } else {
+          next.push(item);
+        }
+      }
+      if (!replaced) {
+        next.push(binding);
+      }
+      while (next.length > FQ_VOICE_BINDING_MAX) {
+        next.shift();
+      }
+      FqVoiceCastStore.bindings = next;
+      changed = true;
+    }
+    if (changed) {
+      FqVoiceCastStore.persistBindings();
+      fqStoreBus.voiceCastVersion++;
+    }
   }
 
   private static loadDoc(): void {
@@ -645,6 +859,20 @@ export class FqVoiceCastStore {
       return false;
     }
     FqVoiceCastStore.casts = next;
+    // 删方案同时清掉指向它的本书绑定（避免残留失效绑定）
+    const keptBindings: FqVoiceBookCastBinding[] = [];
+    let bindingsChanged: boolean = false;
+    for (const binding of FqVoiceCastStore.bindings) {
+      if (binding.castId === id) {
+        bindingsChanged = true;
+      } else {
+        keptBindings.push(binding);
+      }
+    }
+    if (bindingsChanged) {
+      FqVoiceCastStore.bindings = keptBindings;
+      FqVoiceCastStore.persistBindings();
+    }
     FqVoiceCastStore.persist();
     fqStoreBus.voiceCastVersion++;
     return true;

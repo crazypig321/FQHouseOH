@@ -839,7 +839,7 @@ export struct ListenPage {
           || this.activeTtsEngineId() !== FQ_TTS_SYSTEM_ENGINE_ID) {
           // 音色条与声音面板三模式互斥：点选引擎 chip 自动关闭分角色朗读
           if (FqAppSettingsStore.getTtsCastId().length > 0) {
-            fqAudioSession.selectTtsCast('');
+            this.pickCast('');
           }
           fqAudioSession.selectTtsEngine(tone.id);
         } else {
@@ -1322,7 +1322,7 @@ export struct ListenPage {
       if (!this.ttsEngineRowSelected(rowEngineId)) {
         // 三种朗读模式互斥：点选引擎行自动关闭分角色朗读
         if (FqAppSettingsStore.getTtsCastId().length > 0) {
-          fqAudioSession.selectTtsCast('');
+          this.pickCast('');
         }
         fqAudioSession.selectTtsEngine(rowEngineId);
       }
@@ -1368,7 +1368,7 @@ export struct ListenPage {
     })
     .onClick((): void => {
       if (!this.castSelected(cast)) {
-        fqAudioSession.selectTtsCast(cast.id);
+        this.pickCast(cast.id);
       }
     })
   }
@@ -1535,6 +1535,17 @@ export struct ListenPage {
     this.openSubPage(ROUTE_BOOK_ROLES);
   }
 
+  /** 选择/关闭分角色方案：同时维护本书绑定（每书一套；关闭即解绑）。 */
+  private pickCast(castId: string): void {
+    const bookId: string = fqAudioSession.bookId;
+    if (castId.length === 0) {
+      FqVoiceCastStore.unbindBook(bookId);
+    } else {
+      FqVoiceCastStore.bindBook(bookId, castId, fqAudioSession.title);
+    }
+    fqAudioSession.selectTtsCast(castId);
+  }
+
   /** 声音面板小节标题右侧直达入口。 */
   private openSheetRoute(route: string): void {
     this.openSubPage(route);
@@ -1636,7 +1647,7 @@ export struct ListenPage {
       (): void => {
         const outcome: FqBookRoleApplyOutcome = fqApplyBookRolesAndAssign(profile, cast);
         if (FqAppSettingsStore.getTtsCastId() !== cast.id) {
-          fqAudioSession.selectTtsCast(cast.id);
+          this.pickCast(cast.id);
         }
         this.getUIContext().getPromptAction().showToast({
           message: outcome.summary,

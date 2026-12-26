@@ -25,7 +25,7 @@ import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId } from './FqHttpTts';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
-import { FqVoiceAiConfig, FqVoiceCast, FqVoiceCastStore, FQ_VOICE_AI_URL_MAX,
+import { FqVoiceAiConfig, FqVoiceBookCastBinding, FqVoiceCast, FqVoiceCastStore, FQ_VOICE_AI_URL_MAX,
   FQ_VOICE_AI_KEY_MAX, FQ_VOICE_AI_MODEL_MAX, FQ_VOICE_CAST_MAX, FQ_VOICE_ID_MAX,
   FQ_VOICE_NAME_MAX, FQ_VOICE_ROLE_MAX, FQ_VOICE_POOL_MAX } from './FqVoiceCast';
 import { FqLegadoSourceEntry, fqLegadoSources } from './FqLegadoSources';
@@ -749,6 +749,8 @@ export class FqLibraryBackupData {
   readonly legadoShelf: FqLegadoShelfRecord[] | null;
   /** 阅读正文替换规则段（旧备份无此段时为 null，恢复时按 id 合并）。 */
   readonly replaceRules: FqReplaceRule[] | null;
+  /** 本书→朗读方案绑定段（旧备份无此段时为 null，恢复时按 bookId 覆盖）。 */
+  readonly voiceBookCastBindings: FqVoiceBookCastBinding[] | null;
 
   constructor(createdAt: number, appVersion: string, shelf: FqShelfItem[],
     browse: FqBrowseItem[], listen: FqListenRecord[], watched: FqBackupWatched[],
@@ -761,7 +763,8 @@ export class FqLibraryBackupData {
     voiceCastAi: FqVoiceAiConfig | null = null,
     legadoSources: FqLegadoSourceEntry[] | null = null,
     legadoShelf: FqLegadoShelfRecord[] | null = null,
-    replaceRules: FqReplaceRule[] | null = null) {
+    replaceRules: FqReplaceRule[] | null = null,
+    voiceBookCastBindings: FqVoiceBookCastBinding[] | null = null) {
     this.createdAt = createdAt;
     this.appVersion = appVersion;
     this.shelf = shelf;
@@ -780,6 +783,7 @@ export class FqLibraryBackupData {
     this.legadoSources = legadoSources;
     this.legadoShelf = legadoShelf;
     this.replaceRules = replaceRules;
+    this.voiceBookCastBindings = voiceBookCastBindings;
   }
 
   /** 已看集总数（预览统计用）。 */
@@ -1064,6 +1068,11 @@ export class FqLibraryBackup {
     }
     // AI 说话人识别配置段（全局共享；随方案段一起备份）。
     const voiceCastAi: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    // 本书→方案绑定段（每书一套；恢复按 bookId 覆盖）。
+    const voiceBookCastBindings: FqVoiceBookCastBinding[] = [];
+    for (const binding of FqVoiceCastStore.allBindings()) {
+      voiceBookCastBindings.push(binding);
+    }
     // Legado 书源段：全量书源（含停用项；恢复按 bookSourceUrl 合并）。
     const legadoSources: FqLegadoSourceEntry[] = [];
     for (const entry of fqLegadoSources().all()) {
@@ -1082,7 +1091,7 @@ export class FqLibraryBackup {
     return new FqLibraryBackupData(Date.now(), FqLibraryBackup.appVersion(),
       shelf, browse, listen, watched, reader, excluded, settings, groups, watchHistory,
       bookmarks, ttsEngines, voiceCasts, voiceCastAi, legadoSources, legadoShelf,
-      replaceRules);
+      replaceRules, voiceBookCastBindings);
   }
 
   /** 序列化为备份 JSON 文本（体积超限抛错）。 */
@@ -1407,6 +1416,14 @@ export class FqLibraryBackup {
     // AI 说话人识别配置段（旧备份无此段）
     if (data.voiceCastAi !== null) {
       root['voiceCastAi'] = data.voiceCastAi.toRecord();
+    }
+    // 本书→方案绑定段（旧备份无此段）
+    if (data.voiceBookCastBindings !== null) {
+      const bindings: Object[] = [];
+      for (const binding of data.voiceBookCastBindings) {
+        bindings.push(binding.toRecord());
+      }
+      root['voiceBookCastBindings'] = bindings;
     }
     // Legado 书源段（旧备份无此段）
     if (data.legadoSources !== null) {
@@ -2180,6 +2197,26 @@ export class FqLibraryBackup {
         voiceCastAi = fqBackupParseVoiceAi(aiRec);
       }
     }
+    // 本书→方案绑定段（旧备份无此段为 null；无效条目跳过，重复 bookId 保留首条）
+    let voiceBookCastBindings: FqVoiceBookCastBinding[] | null = null;
+    if (root['voiceBookCastBindings'] !== undefined) {
+      const bindRecs: Object[] = fqBackupCheckList(root['voiceBookCastBindings']);
+      const bindings: FqVoiceBookCastBinding[] = [];
+      const seenBooks: Set<string> = new Set<string>();
+      for (const value of bindRecs) {
+        const rec: Record<string, Object> | null = fqAsRecord(value);
+        if (rec === null) {
+          continue;
+        }
+        const binding: FqVoiceBookCastBinding | null = FqVoiceBookCastBinding.fromRecord(rec);
+        if (binding === null || seenBooks.has(binding.bookId)) {
+          continue;
+        }
+        seenBooks.add(binding.bookId);
+        bindings.push(binding);
+      }
+      voiceBookCastBindings = bindings;
+    }
     // Legado 书源段（旧备份无此段为 null；无效条目跳过不阻断，重复地址保留首条）
     let legadoSources: FqLegadoSourceEntry[] | null = null;
     if (root['legadoSources'] !== undefined) {
@@ -2248,7 +2285,7 @@ export class FqLibraryBackup {
     }
     return new FqLibraryBackupData(createdAt, appVersion, shelf, browse, listen,
       watched, reader, excluded, settings, groups, watchHistory, bookmarks, ttsEngines,
-      voiceCasts, voiceCastAi, legadoSources, legadoShelf, replaceRules);
+      voiceCasts, voiceCastAi, legadoSources, legadoShelf, replaceRules, voiceBookCastBindings);
   }
 
   /** 合并恢复到本机（只补缺失，绝不覆盖本机已有记录）。 */
@@ -2339,6 +2376,10 @@ export class FqLibraryBackup {
     // 分角色朗读方案段（旧备份无此段跳过）：按 id 合并（备份覆盖同 id，新方案追加）。
     if (data.voiceCasts !== null && data.voiceCasts.length > 0) {
       FqVoiceCastStore.mergeCasts(data.voiceCasts);
+    }
+    // 本书→方案绑定段（旧备份无此段跳过）：按 bookId 覆盖，目标方案不存在跳过。
+    if (data.voiceBookCastBindings !== null && data.voiceBookCastBindings.length > 0) {
+      FqVoiceCastStore.mergeBindings(data.voiceBookCastBindings);
     }
     // AI 说话人识别配置段（旧备份无此段跳过；无效段解码时已置 null，不重置本机配置）。
     if (data.voiceCastAi !== null) {
