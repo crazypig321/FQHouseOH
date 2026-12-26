@@ -1,10 +1,13 @@
 /**
  * 分角色朗读 P1：按书自动发现角色（识别 → 缓存 → 可编辑）。
  *
- * - 取样：首章 + 均匀抽若干章（每章截断），总文本 ≤ 40KB；
- * - 识别：端侧 Qwen3-4B（libfqllm_napi）优先 / 在线 OpenAI 兼容接口，沿用
- *   FqVoiceAiConfig 的识别方式档位（auto/llm/cloud/off）；失败降级为 L1 规则候选；
- * - 合并：主名归一、别名并集合并、性别多数投票、重要度累加，截取 Top 11（+旁白）；
+ * 两段式（P0 优化）：
+ * - 本地预处理（零模型成本）：扫 8 章正文，用说话动词正则统计候选名对白次数 / 性别线索 /
+ *   证据片段（≤120 字），产出候选表 + 证据；按章聚合后可增量续扫；
+ * - 端侧 / 在线模型只做「候选表 + 证据」的小推理（约 2k token，单次调用）：
+ *   合并同一人不同称呼、补漏、判性别；输出不再要 importance/quote；
+ * - 合并：别名并集 / 包含式别名合并、性别多数投票（模型 2 票 + 本地线索票）、
+ *   重要度取本地对白次数、名字必须原文命中（防幻觉）、JSON 容错 + 一次重试；
  * - 缓存：`fq_voice_book_roles`（按书，LRU 200；派生缓存不进备份，已登记清除数据）。
  */
 
@@ -39,13 +42,21 @@ const DOC_KEY: string = 'profiles_v1';
 /** 单书角色画像上限（LRU）。 */
 const MAX_PROFILES: number = 200;
 /** 提示词/解析版本：升级会令旧缓存失效。 */
-const PROMPT_VERSION: number = 1;
-/** 取样章节数上限（首章 + 均匀抽样；6 章覆盖更多配角）。 */
-const SAMPLE_CHAPTERS: number = 6;
-/** 单章截断字符数。 */
-const SAMPLE_CHAPTER_CHARS: number = 12000;
-/** 端侧单批提示词上限字符数。 */
-const LOCAL_BATCH_CHARS: number = 12000;
+const PROMPT_VERSION: number = 2;
+/** 本地统计章节数（只抽取证据，不整章喂模型）。 */
+const SAMPLE_CHAPTERS: number = 8;
+/** 单章最多扫描字符数（防超长章拖慢本地正则）。 */
+const CHAPTER_SCAN_CHARS: number = 60000;
+/** 送入模型的候选表上限。 */
+const CANDIDATE_TABLE_MAX: number = 15;
+/** 送入模型的证据片段数上限。 */
+const EVIDENCE_MAX: number = 12;
+/** 候选统计持久化上限（按对白次数）。 */
+const STAT_MAX: number = 40;
+/** 统计里保存的证据片段长度。 */
+const STAT_QUOTE_CHARS: number = 120;
+/** 端侧单次输出 token 上限（只输出 11 个角色的 name/aliases/gender，约 300 token 足够）。 */
+const LOCAL_MAX_NEW_TOKENS: number = 512;
 /** 角色数量上限（方案上限 12，留 1 位给用户手加）。 */
 const ROLE_LIMIT: number = 11;
 const NAME_MAX: number = 12;
@@ -59,6 +70,60 @@ const ROLE_STOPWORDS: string[] = [
   '少年', '少女', '男人', '女人', '男声', '女声', '旁白', '系统', '老师', '先生',
   '小姐', '大人', '陛下', '殿下', '掌门', '长老', '师兄', '师姐', '师弟', '师妹',
 ];
+
+/** 泛称类别名黑名单（模型常把这类词当年别名，单独作为称呼无法区分角色）。 */
+const GENERIC_ALIASES: string[] = [
+  '师兄', '师姐', '师弟', '师妹', '长老', '大人', '前辈', '道友', '师兄妹', '掌门',
+  '师傅', '师父', '老师', '公子', '小姐', '姑娘', '少爷', '夫人', '老爷', '大叔',
+  '大哥', '大姐', '兄弟', '兄台', '阁下', '殿下', '陛下', '将军', '先生', '女士',
+];
+
+/** 可跳过的非正文章节标题关键字（序/公告/感言等无对白章节不抽样）。 */
+const SKIP_TITLE_WORDS: string[] = [
+  '序言', '序章', '楔子', '前言', '简介', '内容简介', '目录', '感言', '请假',
+  '公告', '上架', '完本', '通知', '更新说明',
+];
+
+/** 性别线索词（男）。 */
+const MALE_HINT_WORDS: string[] = [
+  '公子', '少爷', '王爷', '世子', '少年', '男子', '老者', '老头', '先生', '大叔',
+  '大哥', '老大', '兄弟', '兄长', '师兄', '师弟', '师傅', '师父', '爹', '父亲',
+  '皇帝', '太子', '将军', '王爷', '夫君', '相公',
+];
+
+/** 性别线索词（女）。 */
+const FEMALE_HINT_WORDS: string[] = [
+  '姑娘', '小姐', '夫人', '太太', '婆婆', '阿姨', '姐姐', '妹妹', '少女', '女子',
+  '妇女', '师娘', '师姐', '师妹', '皇后', '公主', '妃', '娘', '母亲', '娘子',
+];
+
+/** 说话动词正则（比旧版扩充：叹/吼/叫/低语/追问/回答等，提升本地召回）。 */
+const ROLE_VERB_RE: RegExp =
+  /([\u4e00-\u9fa5]{2,4}?)(?:说道|说|道|问道|问|喊道|喊|笑道|笑|骂道|骂|答道|答|叹道|叹|冷哼|哼|怒吼|吼|叫道|叫|低声道|低声说|沉声道|沉声说|喃喃道|喃喃说|开口|追问|反问|回答|解释|补充|插话|接口)/g;
+
+/** 引号特征（判断段落是否为对白）。 */
+const QUOTE_CHAR_RE: RegExp = /[“"「『]/;
+
+/** 人名清洗：剥掉前置代词与尾部副词（"他说" / "韩立轻" 这类正则噪音）。 */
+const PRONOUN_PREFIXES: string[] = [
+  '他们', '她们', '我们', '你们', '咱们', '大家', '众人', '他', '她', '我', '你', '您',
+  '它', '这', '那', '其',
+];
+const NAME_TAIL_TRIM: string = '淡冷轻缓沉低微大声笑怒哼叹';
+
+function fqCleanEvidenceName(raw: string): string {
+  let name: string = fqNormalizeName(raw);
+  for (const prefix of PRONOUN_PREFIXES) {
+    if (name.startsWith(prefix)) {
+      name = name.substring(prefix.length);
+      break;
+    }
+  }
+  while (name.length > 2 && NAME_TAIL_TRIM.indexOf(name.charAt(name.length - 1)) >= 0) {
+    name = name.substring(0, name.length - 1);
+  }
+  return name;
+}
 
 /** 书内角色候选。 */
 export class FqBookRoleCandidate {
@@ -123,6 +188,53 @@ export class FqBookRoleCandidate {
   }
 }
 
+/** 本地聚合的角色统计（增量识别与重要度计算用；随画像持久化）。 */
+export class FqBookRoleStat {
+  name: string = '';
+  /** 对白线索出现次数（本地正则统计）。 */
+  count: number = 0;
+  /** 性别线索票数（本地称谓/代词）。 */
+  male: number = 0;
+  female: number = 0;
+  chapterIndex: number = 0;
+  /** 证据片段（对白所在段，≤120 字）。 */
+  quote: string = '';
+
+  constructor(name: string, count: number, male: number, female: number,
+    chapterIndex: number, quote: string) {
+    this.name = name;
+    this.count = count;
+    this.male = male;
+    this.female = female;
+    this.chapterIndex = chapterIndex;
+    this.quote = quote;
+  }
+
+  toRecord(): Record<string, Object> {
+    const rec: Record<string, Object> = {};
+    rec['name'] = this.name;
+    rec['count'] = this.count;
+    rec['male'] = this.male;
+    rec['female'] = this.female;
+    rec['chapterIndex'] = this.chapterIndex;
+    rec['quote'] = this.quote;
+    return rec;
+  }
+
+  static fromRecord(rec: Record<string, Object>): FqBookRoleStat | null {
+    const name: string = fqStr(rec, 'name').trim();
+    if (name.length === 0) {
+      return null;
+    }
+    const num = (v: Object | undefined): number => {
+      const n: number = Number(v);
+      return Number.isFinite(n) ? Math.max(0, Math.trunc(n)) : 0;
+    };
+    return new FqBookRoleStat(name, num(rec['count']), num(rec['male']), num(rec['female']),
+      num(rec['chapterIndex']), fqStr(rec, 'quote').substring(0, STAT_QUOTE_CHARS));
+  }
+}
+
 /** 单书角色画像（派生缓存）。 */
 export class FqBookRoleProfile {
   bookId: string = '';
@@ -140,6 +252,10 @@ export class FqBookRoleProfile {
   sourceKind: string = '';
   /** 上次自动分配音色使用的规则版本（0 = 未分配过）。 */
   autoAssignVersion: number = 0;
+  /** 已统计过的章节下标（增量识别：再次识别只扫新章，全部扫过则重扫）。 */
+  analyzedChapters: number[] = [];
+  /** 聚合角色统计（本地线索：对白次数 / 性别票 / 证据片段）。 */
+  stats: FqBookRoleStat[] = [];
   roles: FqBookRoleCandidate[] = [];
 
   constructor(bookId: string, bookTitle: string, model: string, generatedAt: number,
@@ -169,6 +285,12 @@ export class FqBookRoleProfile {
     rec['editedByUser'] = this.editedByUser;
     rec['sourceKind'] = this.sourceKind;
     rec['autoAssignVersion'] = this.autoAssignVersion;
+    rec['analyzedChapters'] = this.analyzedChapters;
+    const statRecords: Object[] = [];
+    for (const stat of this.stats) {
+      statRecords.push(stat.toRecord());
+    }
+    rec['stats'] = statRecords;
     rec['roles'] = roleRecords;
     rec['version'] = PROMPT_VERSION;
     return rec;
@@ -207,6 +329,31 @@ export class FqBookRoleProfile {
     const assignVersion: number = Number(rec['autoAssignVersion']);
     profile.autoAssignVersion = Number.isFinite(assignVersion)
       ? Math.max(0, Math.trunc(assignVersion)) : 0;
+    const rawAnalyzed: Object[] | null = fqAsArray(rec['analyzedChapters']);
+    if (rawAnalyzed !== null) {
+      for (const item of rawAnalyzed) {
+        const index: number = Number(item);
+        if (Number.isFinite(index) && index >= 0 && profile.analyzedChapters.indexOf(index) < 0) {
+          profile.analyzedChapters.push(Math.trunc(index));
+        }
+      }
+    }
+    const rawStats: Object[] | null = fqAsArray(rec['stats']);
+    if (rawStats !== null) {
+      for (const item of rawStats) {
+        const statRec: Record<string, Object> | null = fqAsRecord(item);
+        if (statRec === null) {
+          continue;
+        }
+        const stat: FqBookRoleStat | null = FqBookRoleStat.fromRecord(statRec);
+        if (stat !== null) {
+          profile.stats.push(stat);
+        }
+      }
+      if (profile.stats.length > STAT_MAX) {
+        profile.stats = profile.stats.slice(0, STAT_MAX);
+      }
+    }
     return profile;
   }
 }
@@ -484,17 +631,6 @@ export function fqApplyBookRolesAndAssign(profile: FqBookRoleProfile,
 }
 
 
-/** 取样章节（index + 文本）。 */
-export class FqRoleSample {
-  index: number = 0;
-  text: string = '';
-
-  constructor(index: number, text: string) {
-    this.index = index;
-    this.text = text;
-  }
-}
-
 function fqHash(text: string): string {
   let hash: number = 5381;
   for (let i: number = 0; i < text.length; i++) {
@@ -511,85 +647,281 @@ function fqIsStopword(name: string): boolean {
   return ROLE_STOPWORDS.indexOf(name) >= 0 || name.length < 2;
 }
 
-/** L1 规则候选（无模型时的兜底）：说话动词前的人名 + 引号数量粗估。 */
-function fqExtractRuleCandidates(text: string, chapterIndex: number): FqBookRoleCandidate[] {
-  const counts: Map<string, number> = new Map<string, number>();
-  const quote: Map<string, string> = new Map<string, string>();
-  const verbRe: RegExp = /([\u4e00-\u9fa5]{2,4})(?:说道|说|道|问道|问|喊道|喊|笑道|笑|答道|答|怒道|冷哼|喃喃道|低声道|沉声道)/g;
-  let match: RegExpExecArray | null = verbRe.exec(text);
-  while (match !== null) {
-    const name: string = fqNormalizeName(match[1]);
-    if (!fqIsStopword(name)) {
-      counts.set(name, (counts.get(name) ?? 0) + 1);
-      if (!quote.has(name)) {
-        quote.set(name, match[0].substring(0, QUOTE_MAX));
-      }
-    }
-    match = verbRe.exec(text);
-  }
-  const result: FqBookRoleCandidate[] = [];
-  counts.forEach((count: number, name: string): void => {
-    result.push(new FqBookRoleCandidate(name, [], 'unknown', count,
-      quote.get(name) ?? '', chapterIndex, 0.4));
-  });
-  result.sort((a: FqBookRoleCandidate, b: FqBookRoleCandidate): number =>
-    b.importance - a.importance);
-  return result;
+function fqIsGenericAlias(name: string): boolean {
+  return GENERIC_ALIASES.indexOf(name) >= 0;
 }
 
-/** 合并候选：别名交集合并且性别投票/重要度累加。 */
-function fqMergeCandidates(list: FqBookRoleCandidate[]): FqBookRoleCandidate[] {
-  const merged: FqBookRoleCandidate[] = [];
+function fqIsSkippableTitle(title: string): boolean {
+  const trimmed: string = title.trim();
+  if (trimmed.length === 0) {
+    return false;
+  }
+  for (const word of SKIP_TITLE_WORDS) {
+    if (trimmed.indexOf(word) >= 0) {
+      return true;
+    }
+  }
+  return trimmed.startsWith('序');
+}
+
+/** 段落性别线索票（称谓词 + 他/她；返回 [male, female]）。 */
+function fqGenderVotesOf(text: string): number[] {
+  let male: number = 0;
+  let female: number = 0;
+  for (const word of MALE_HINT_WORDS) {
+    male += fqCountOf(text, word);
+  }
+  for (const word of FEMALE_HINT_WORDS) {
+    female += fqCountOf(text, word);
+  }
+  // 代词：她 → 女；他（排除「其他」「他们」）→ 男
+  female += fqCountOf(text, '她');
+  const heMatches: RegExpMatchArray | null = text.match(/[^其]他(?!们)/g);
+  if (heMatches !== null) {
+    male += heMatches.length;
+  }
+  return [male, female];
+}
+
+function fqCountOf(text: string, word: string): number {
+  if (word.length === 0) {
+    return 0;
+  }
+  let count: number = 0;
+  let from: number = 0;
+  while (true) {
+    const at: number = text.indexOf(word, from);
+    if (at < 0) {
+      break;
+    }
+    count += 1;
+    from = at + word.length;
+  }
+  return count;
+}
+
+/** 统计里增加一次对白线索（同名累加）。 */
+function fqAddStat(stats: Map<string, FqBookRoleStat>, name: string, chapterIndex: number,
+  male: number, female: number, snippet: string): void {
+  const existing: FqBookRoleStat | undefined = stats.get(name);
+  if (existing === undefined) {
+    stats.set(name, new FqBookRoleStat(name, 1, male, female, chapterIndex, snippet));
+    return;
+  }
+  existing.count += 1;
+  existing.male += male;
+  existing.female += female;
+  if (existing.quote.length === 0 && snippet.length > 0) {
+    existing.quote = snippet;
+  }
+}
+
+/**
+ * 本地抽取单章证据（零模型成本）：
+ * 逐段找「人名 + 说话动词」→ 累加对白次数与该段性别线索票，记下含对白段落作为证据片段；
+ * 同时把含引号段落收进 corpus（供幻觉校验用）。
+ */
+function fqAccumulateChapter(text: string, chapterIndex: number,
+  stats: Map<string, FqBookRoleStat>, corpus: string[]): void {
+  let paragraphs: string[] = text.split(/\n+/);
+  // 无换行排版（整章一段）：退化为按句号/问叹号切分，避免整章只计 1 次对白
+  if (paragraphs.length <= 2 && text.length > 500) {
+    paragraphs = text.split(/[。！？!?]+/);
+  }
+  for (const rawPara of paragraphs) {
+    const para: string = rawPara.trim();
+    if (para.length === 0) {
+      continue;
+    }
+    const hasQuote: boolean = QUOTE_CHAR_RE.test(para);
+    if (hasQuote && corpus.length < 600) {
+      corpus.push(para.length > STAT_QUOTE_CHARS ? para.substring(0, STAT_QUOTE_CHARS) : para);
+    }
+    ROLE_VERB_RE.lastIndex = 0;
+    let match: RegExpExecArray | null = ROLE_VERB_RE.exec(para);
+    if (match === null) {
+      continue;
+    }
+    const names: string[] = [];
+    while (match !== null) {
+      const name: string = fqCleanEvidenceName(match[1]);
+      if (!fqIsStopword(name) && names.indexOf(name) < 0) {
+        names.push(name);
+      }
+      match = ROLE_VERB_RE.exec(para);
+    }
+    if (names.length === 0) {
+      continue;
+    }
+    const votes: number[] = fqGenderVotesOf(para);
+    const snippet: string = para.length > STAT_QUOTE_CHARS
+      ? para.substring(0, STAT_QUOTE_CHARS) : para;
+    for (const name of names) {
+      fqAddStat(stats, name, chapterIndex, votes[0], votes[1], snippet);
+    }
+  }
+}
+
+/** 统计按对白次数降序（同次数按名字稳定排序）。 */
+function fqSortedStats(stats: Map<string, FqBookRoleStat>): FqBookRoleStat[] {
+  const list: FqBookRoleStat[] = [];
+  stats.forEach((stat: FqBookRoleStat): void => {
+    list.push(stat);
+  });
+  list.sort((a: FqBookRoleStat, b: FqBookRoleStat): number => {
+    if (b.count !== a.count) {
+      return b.count - a.count;
+    }
+    return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0);
+  });
+  return list;
+}
+
+
+/** 角色中间草稿（模型名集合 + 性别票）。 */
+class FqRoleDraft {
+  names: string[] = [];
+  male: number = 0;
+  female: number = 0;
+}
+
+/** 模型输出的一条角色记录 → 草稿（名字/别名必须原文命中，防幻觉）。 */
+function fqDraftFromRecord(rec: Record<string, Object>, corpusText: string): FqRoleDraft | null {
+  const name: string = fqNormalizeName(fqStr(rec, 'name'));
+  if (name.length < 2 || fqIsStopword(name) || fqIsGenericAlias(name)) {
+    return null;
+  }
+  if (corpusText.length > 0 && corpusText.indexOf(name) < 0) {
+    return null;
+  }
+  const draft: FqRoleDraft = new FqRoleDraft();
+  draft.names.push(name);
+  const rawAliases: Object[] | null = fqAsArray(rec['aliases'] as Object);
+  if (rawAliases !== null) {
+    for (const item of rawAliases) {
+      if (typeof item !== 'string') {
+        continue;
+      }
+      const alias: string = fqNormalizeName(item);
+      if (alias.length < 2 || alias === name || fqIsStopword(alias) || fqIsGenericAlias(alias)) {
+        continue;
+      }
+      if (corpusText.length > 0 && corpusText.indexOf(alias) < 0) {
+        continue;
+      }
+      if (draft.names.indexOf(alias) < 0 && draft.names.length <= ALIAS_MAX) {
+        draft.names.push(alias);
+      }
+    }
+  }
+  const gender: string = fqStr(rec, 'gender').trim();
+  // 模型性别判给 2 票（优先于单条本地线索噪音，但多条本地线索可翻盘）
+  if (gender === 'male') {
+    draft.male += 2;
+  } else if (gender === 'female') {
+    draft.female += 2;
+  }
+  return draft;
+}
+
+/** 合并草稿：别名并集（任一名字精确命中即同人），性别票累加。 */
+function fqMergeDrafts(list: FqRoleDraft[]): FqRoleDraft[] {
+  const merged: FqRoleDraft[] = [];
   for (const incoming of list) {
-    let target: FqBookRoleCandidate | null = null;
+    let target: FqRoleDraft | null = null;
     for (const existing of merged) {
-      const existingNames: string[] = [existing.name].concat(existing.aliases);
-      const incomingNames: string[] = [incoming.name].concat(incoming.aliases);
-      let hit: boolean = false;
-      for (const name of incomingNames) {
-        if (existingNames.indexOf(name) >= 0) {
-          hit = true;
+      for (const name of incoming.names) {
+        if (existing.names.indexOf(name) >= 0) {
+          target = existing;
           break;
         }
       }
-      if (hit) {
-        target = existing;
+      if (target !== null) {
         break;
       }
     }
     if (target === null) {
-      merged.push(new FqBookRoleCandidate(incoming.name, incoming.aliases.slice(),
-        incoming.gender, incoming.importance, incoming.quote,
-        incoming.chapterIndex, incoming.confidence));
+      merged.push(incoming);
       continue;
     }
-    const mergedRole: FqBookRoleCandidate = target;
-    mergedRole.importance += incoming.importance;
-    if (mergedRole.quote.length === 0) {
-      mergedRole.quote = incoming.quote;
-    }
-    if (mergedRole.gender === 'unknown' && incoming.gender !== 'unknown') {
-      mergedRole.gender = incoming.gender;
-    }
-    const names: string[] = [mergedRole.name].concat(mergedRole.aliases);
-    const addName: (name: string) => void = (name: string): void => {
-      if (name.length === 0 || name === mergedRole.name || names.indexOf(name) >= 0) {
-        return;
+    for (const name of incoming.names) {
+      if (target.names.indexOf(name) < 0 && target.names.length <= ALIAS_MAX) {
+        target.names.push(name);
       }
-      if (mergedRole.aliases.length < ALIAS_MAX) {
-        mergedRole.aliases.push(name);
-        names.push(name);
-      }
-    };
-    addName(incoming.name);
-    for (const alias of incoming.aliases) {
-      addName(alias);
     }
-    mergedRole.confidence = Math.max(mergedRole.confidence, incoming.confidence);
+    target.male += incoming.male;
+    target.female += incoming.female;
   }
-  merged.sort((a: FqBookRoleCandidate, b: FqBookRoleCandidate): number =>
+  return merged;
+}
+
+/**
+ * 校验 + 合并 + 定稿：名字/别名原文命中、别名并集合并、性别多数投票
+ * （模型 2 票 + 本地线索票）、重要度取本地对白次数、截 Top 11。
+ */
+function fqFinalizeRoles(records: Record<string, Object>[], stats: FqBookRoleStat[],
+  corpusText: string): FqBookRoleCandidate[] {
+  const drafts: FqRoleDraft[] = [];
+  for (const rec of records) {
+    const draft: FqRoleDraft | null = fqDraftFromRecord(rec, corpusText);
+    if (draft !== null) {
+      drafts.push(draft);
+    }
+  }
+  const statByName: Map<string, FqBookRoleStat> = new Map<string, FqBookRoleStat>();
+  for (const stat of stats) {
+    statByName.set(stat.name, stat);
+  }
+  const roles: FqBookRoleCandidate[] = [];
+  for (const draft of fqMergeDrafts(drafts)) {
+    let count: number = 0;
+    let male: number = draft.male;
+    let female: number = draft.female;
+    let best: FqBookRoleStat | null = null;
+    for (const name of draft.names) {
+      const stat: FqBookRoleStat | undefined = statByName.get(name);
+      if (stat === undefined) {
+        continue;
+      }
+      count += stat.count;
+      male += stat.male;
+      female += stat.female;
+      if (best === null || stat.count > best.count) {
+        best = stat;
+      }
+    }
+    // 主名优先用模型给的名字（证据里能找到它时），否则取本地证据最多的称呼
+    let canonical: string = best !== null ? best.name : draft.names[0];
+    if (statByName.has(draft.names[0])) {
+      canonical = draft.names[0];
+    }
+    const aliases: string[] = [];
+    for (const name of draft.names) {
+      if (name !== canonical && aliases.length < ALIAS_MAX) {
+        aliases.push(name);
+      }
+    }
+    const gender: string = male > female ? 'male' : (female > male ? 'female' : 'unknown');
+    const importance: number = count > 0 ? count : 1;
+    const confidence: number = count >= 5 ? 0.9 : (count >= 2 ? 0.75 : 0.5);
+    roles.push(new FqBookRoleCandidate(canonical, aliases, gender, importance,
+      best !== null ? best.quote : '', best !== null ? best.chapterIndex : 0, confidence));
+  }
+  roles.sort((a: FqBookRoleCandidate, b: FqBookRoleCandidate): number =>
     b.importance - a.importance);
-  return merged.slice(0, ROLE_LIMIT);
+  return roles.slice(0, ROLE_LIMIT);
+}
+
+/** 无模型兜底：直接按本地统计生成角色（对白次数即重要度）。 */
+function fqRolesFromStats(stats: FqBookRoleStat[]): FqBookRoleCandidate[] {
+  const roles: FqBookRoleCandidate[] = [];
+  for (const stat of stats.slice(0, ROLE_LIMIT)) {
+    const gender: string = stat.male > stat.female ? 'male'
+      : (stat.female > stat.male ? 'female' : 'unknown');
+    roles.push(new FqBookRoleCandidate(stat.name, [], gender, stat.count, stat.quote,
+      stat.chapterIndex, 0.4));
+  }
+  return roles;
 }
 
 /** 重新识别时保留用户手工改过的条目（命中同名的沿用旧名字/别名/性别，重要度取新值）。 */
@@ -622,86 +954,151 @@ function fqKeepManualEdits(fresh: FqBookRoleCandidate[],
   return result;
 }
 
-/** 提示词（端侧单 user 消息 / 在线 system+user 共用正文）。 */
-function fqBuildRolePrompt(samples: FqRoleSample[]): string {
+/** 提示词：候选表 + 证据片段（约 2k token，模型只做合并/补漏/判性别）。 */
+function fqBuildRolePrompt(stats: FqBookRoleStat[]): string {
   const parts: string[] = [];
-  parts.push('你是小说角色抽取器。给定若干章节节选，输出书中"有对白"的角色清单。');
+  parts.push('你是小说角色抽取器。下面给出从多章对白本地统计的【候选角色表】和对应【证据片段】。');
+  parts.push('任务：1) 把同一人的不同称呼归并为主名 + aliases；2) 补上候选表漏掉的有对白角色；'
+    + '3) 判断每个角色性别；4) 排除旁白/拟声词/泛称。');
   parts.push('规则：');
-  parts.push('1) 只输出说话角色，旁白、叙述者、泛称（他/她/我/你/众人/老师等）不要输出；');
-  parts.push('2) 同一人物的不同称呼合并到 aliases（如 韩立/韩道友/韩兄）；');
-  parts.push('3) gender 根据称呼、他/她、亲属称谓、说话动词判断，不确定输出 unknown；');
-  parts.push('4) importance = 该人物对白段落数估算（整数）；');
-  parts.push('5) 名字去空白与标点，长度 2-12 字；aliases 只放真实称呼，不放师兄/长老/大人等泛称，'
-    + '不放单字；尽量列全所有有对白的角色（含只出场几次的配角），最多 11 个，按 importance 降序；');
-  parts.push('6) 只输出 JSON，不要任何解释：');
-  parts.push('{"roles":[{"name":"","aliases":[],"gender":"male|female|unknown","importance":0,"quote":""}]}');
-  parts.push('示例：{"roles":[{"name":"韩立","aliases":["韩道友","韩兄"],'
-    + '"gender":"male","importance":37,"quote":"韩立淡淡道：既然来了，就留下吧。"},'
-    + '{"name":"南宫婉","aliases":["南宫仙子"],"gender":"female","importance":21,'
-    + '"quote":"南宫婉轻声道：你总算来了。"}]}');
+  parts.push('- 只输出有对白角色；旁白、叙述者、拟声词（如“砰！”）、泛称（他/她/我/你/众人/老师等）不要；');
+  parts.push('- aliases 只放证据中出现过的真实称呼，不要泛称（师兄/长老/大人/前辈/道友等），不要单字；');
+  parts.push('- gender 依据证据中的他/她、称谓判断：male / female / unknown（不确定填 unknown）；');
+  parts.push('- 最多 11 个角色，按对白多少排序（候选表已按次数排好，可参考）；');
+  parts.push('- 只输出 JSON，不要解释、不要 markdown 代码块：');
+  parts.push('{"roles":[{"name":"","aliases":[],"gender":"male|female|unknown"}]}');
+  parts.push('示例：{"roles":[{"name":"韩立","aliases":["韩道友","韩兄"],"gender":"male"},'
+    + '{"name":"南宫婉","aliases":["南宫仙子"],"gender":"female"}]}');
   parts.push('若无法判断输出 {"roles":[]}。');
   parts.push('');
-  for (const sample of samples) {
-    parts.push(`【第 ${sample.index + 1} 章节选】`);
-    parts.push(sample.text);
-    parts.push('');
+  parts.push('【候选角色表】');
+  for (const stat of stats.slice(0, CANDIDATE_TABLE_MAX)) {
+    const hint: string = stat.male > stat.female ? '偏男'
+      : (stat.female > stat.male ? '偏女' : '未知');
+    parts.push(`${stat.name}（对白 ${stat.count} 次，线索${hint}）`);
+  }
+  parts.push('');
+  parts.push('【证据片段】');
+  for (const stat of stats.slice(0, EVIDENCE_MAX)) {
+    parts.push(`[${stat.name}] ${stat.quote}`);
   }
   return parts.join('\n');
 }
 
-/** 从模型输出提取 JSON 角色数组（容忍前后缀文本/代码块）。 */
-function fqParseRolesOutput(text: string, chapterIndex: number): FqBookRoleCandidate[] {
-  const start: number = text.indexOf('{');
-  const end: number = text.lastIndexOf('}');
-  if (start < 0 || end <= start) {
-    return [];
+function fqTryJson(text: string): Object | null {
+  if (text.length === 0) {
+    return null;
   }
-  let parsed: Record<string, Object> | null = null;
   try {
-    parsed = fqParseObject(text.substring(start, end + 1));
+    const parsed: Object = JSON.parse(text) as Object;
+    return parsed;
   } catch (error) {
-    parsed = null;
+    return null;
   }
-  if (parsed === null) {
-    return [];
-  }
-  const rawRoles: Object[] | null = fqAsArray(parsed['roles'] as Object);
-  if (rawRoles === null) {
-    return [];
-  }
-  const roles: FqBookRoleCandidate[] = [];
-  for (const item of rawRoles) {
-    const rec: Record<string, Object> | null = fqAsRecord(item);
-    if (rec === null) {
+}
+
+/** 花括号扫描兜底：抽出文本里所有顶层 JSON 对象。 */
+function fqCollectJsonObjects(text: string): Object[] {
+  const results: Object[] = [];
+  let depth: number = 0;
+  let start: number = -1;
+  let inStr: boolean = false;
+  let esc: boolean = false;
+  for (let i: number = 0; i < text.length; i++) {
+    const ch: string = text.charAt(i);
+    if (inStr) {
+      if (esc) {
+        esc = false;
+      } else if (ch === '\\') {
+        esc = true;
+      } else if (ch === '"') {
+        inStr = false;
+      }
       continue;
     }
-    const name: string = fqNormalizeName(fqStr(rec, 'name'));
-    if (name.length === 0 || fqIsStopword(name)) {
+    if (ch === '"') {
+      inStr = true;
       continue;
     }
-    const aliases: string[] = [];
-    const rawAliases: Object[] | null = fqAsArray(rec['aliases'] as Object);
-    if (rawAliases !== null) {
-      for (const alias of rawAliases) {
-        if (typeof alias !== 'string') {
-          continue;
-        }
-        const normalized: string = fqNormalizeName(alias);
-        if (normalized.length > 0 && normalized !== name && !fqIsStopword(normalized)) {
-          aliases.push(normalized);
+    if (ch === '{') {
+      if (depth === 0) {
+        start = i;
+      }
+      depth += 1;
+      continue;
+    }
+    if (ch === '}') {
+      if (depth > 0) {
+        depth -= 1;
+        if (depth === 0 && start >= 0) {
+          const obj: Object | null = fqTryJson(text.substring(start, i + 1));
+          if (obj !== null) {
+            results.push(obj);
+          }
+          start = -1;
         }
       }
     }
-    const genderRaw: string = fqStr(rec, 'gender').trim();
-    const gender: string = genderRaw === 'male' || genderRaw === 'female'
-      ? genderRaw : 'unknown';
-    const importanceRaw: number = Number(rec['importance']);
-    const importance: number = Number.isFinite(importanceRaw)
-      ? Math.max(1, Math.trunc(importanceRaw)) : 1;
-    roles.push(new FqBookRoleCandidate(name, aliases.slice(0, ALIAS_MAX), gender,
-      importance, fqStr(rec, 'quote').substring(0, QUOTE_MAX), chapterIndex, 0.75));
   }
-  return roles;
+  return results;
+}
+
+/** 从模型输出容错提取角色记录（支持 {...roles}、裸数组、多块、代码块包裹）。 */
+function fqExtractRoleRecords(text: string): Record<string, Object>[] {
+  const records: Record<string, Object>[] = [];
+  const stripped: string = text.replace(/```[a-zA-Z]*/g, '');
+  const items: Object[] = [];
+  const pushFromParsed: (parsed: Object | null) => void = (parsed: Object | null): void => {
+    if (parsed === null) {
+      return;
+    }
+    const rec: Record<string, Object> | null = fqAsRecord(parsed);
+    if (rec !== null) {
+      const rolesArr: Object[] | null = fqAsArray(rec['roles'] as Object);
+      if (rolesArr !== null) {
+        for (const item of rolesArr) {
+          items.push(item);
+        }
+      } else if (rec['name'] !== undefined) {
+        items.push(rec);
+      }
+      return;
+    }
+    const arr: Object[] | null = fqAsArray(parsed);
+    if (arr !== null) {
+      for (const item of arr) {
+        items.push(item);
+      }
+    }
+  };
+  let whole: Object | null = fqTryJson(stripped.trim());
+  if (whole === null) {
+    const firstBrace: number = stripped.indexOf('{');
+    const lastBrace: number = stripped.lastIndexOf('}');
+    if (firstBrace >= 0 && lastBrace > firstBrace) {
+      whole = fqTryJson(stripped.substring(firstBrace, lastBrace + 1));
+    }
+  }
+  if (whole === null) {
+    const firstBracket: number = stripped.indexOf('[');
+    const lastBracket: number = stripped.lastIndexOf(']');
+    if (firstBracket >= 0 && lastBracket > firstBracket) {
+      whole = fqTryJson(stripped.substring(firstBracket, lastBracket + 1));
+    }
+  }
+  pushFromParsed(whole);
+  if (items.length === 0) {
+    for (const obj of fqCollectJsonObjects(stripped)) {
+      pushFromParsed(obj);
+    }
+  }
+  for (const item of items) {
+    const rec: Record<string, Object> | null = fqAsRecord(item);
+    if (rec !== null) {
+      records.push(rec);
+    }
+  }
+  return records;
 }
 
 /**
@@ -710,7 +1107,7 @@ function fqParseRolesOutput(text: string, chapterIndex: number): FqBookRoleCandi
  */
 class FqRoleLocalEngine {
   static async chat(context: common.Context, prompt: string): Promise<string> {
-    return await FqVoiceLlmAttributor.runText(context, prompt, 1024);
+    return await FqVoiceLlmAttributor.runText(context, prompt, LOCAL_MAX_NEW_TOKENS);
   }
 }
 
@@ -797,31 +1194,56 @@ export class FqBookRoleScanner {
     }
   }
 
-  /** 取一个取样章节下标序列（首章 + 均匀抽样去重）。 */
-  static sampleIndexes(total: number): number[] {
-    const indexes: number[] = [];
+  /** 可抽样章节下标（跳过序/公告等非正文标题；全被过滤时回退全部章节）。 */
+  static usableIndexes(total: number, titles: string[] = []): number[] {
+    const usable: number[] = [];
     if (total <= 0) {
-      return indexes;
+      return usable;
     }
-    const wanted: number[] = [0];
-    if (total > 1) {
-      const steps: number = SAMPLE_CHAPTERS - 1;
-      for (let i: number = 1; i <= steps; i++) {
-        wanted.push(Math.floor((total - 1) * i / steps));
+    for (let i: number = 0; i < total; i++) {
+      const title: string = i < titles.length ? titles[i] : '';
+      if (title.length > 0 && fqIsSkippableTitle(title)) {
+        continue;
+      }
+      usable.push(i);
+    }
+    if (usable.length === 0) {
+      for (let i: number = 0; i < total; i++) {
+        usable.push(i);
       }
     }
-    for (const index of wanted) {
-      if (indexes.indexOf(index) < 0) {
-        indexes.push(index);
+    return usable;
+  }
+
+  /** 从候选下标里均匀分散取至多 count 个。 */
+  static pickSpread(usable: number[], count: number): number[] {
+    const picked: number[] = [];
+    if (usable.length === 0 || count <= 0) {
+      return picked;
+    }
+    const take: number = Math.min(count, usable.length);
+    for (let i: number = 0; i < take; i++) {
+      const pos: number = take === 1 ? 0
+        : Math.round((usable.length - 1) * i / (take - 1));
+      const index: number = usable[pos];
+      if (picked.indexOf(index) < 0) {
+        picked.push(index);
       }
     }
-    return indexes;
+    return picked;
+  }
+
+  /** 取样章节下标：跳过序/公告等非正文标题，取首章 + 均匀分散至多 SAMPLE_CHAPTERS 章。 */
+  static sampleIndexes(total: number, titles: string[] = []): number[] {
+    return FqBookRoleScanner.pickSpread(
+      FqBookRoleScanner.usableIndexes(total, titles), SAMPLE_CHAPTERS);
   }
 
   static async scan(context: common.Context, bookId: string, bookTitle: string,
     chapterCount: number,
     readChapter: (index: number) => Promise<string>,
-    hooks: FqBookRoleScanHooks, sourceKind: string = ''): Promise<FqBookRoleProfile> {
+    hooks: FqBookRoleScanHooks, sourceKind: string = '',
+    chapterTitles: string[] = []): Promise<FqBookRoleProfile> {
     if (FqBookRoleScanner.scanning) {
       throw new Error('角色识别进行中，请稍候');
     }
@@ -829,7 +1251,7 @@ export class FqBookRoleScanner {
     FqBookRoleScanner.cancelled = false;
     try {
       return await FqBookRoleScanner.doScan(context, bookId, bookTitle, chapterCount,
-        readChapter, hooks, sourceKind);
+        readChapter, hooks, sourceKind, chapterTitles);
     } finally {
       FqBookRoleScanner.scanning = false;
       // 识别结束立即释放端侧会话：4B 常驻约 2.9GB，前台 RSS 超阈值会被系统直接杀进程
@@ -840,52 +1262,96 @@ export class FqBookRoleScanner {
   private static async doScan(context: common.Context, bookId: string, bookTitle: string,
     chapterCount: number,
     readChapter: (index: number) => Promise<string>,
-    hooks: FqBookRoleScanHooks, sourceKind: string): Promise<FqBookRoleProfile> {
-
-    const indexes: number[] = FqBookRoleScanner.sampleIndexes(chapterCount);
-    if (indexes.length === 0) {
-      throw new Error('本书暂无章节，无法识别角色');
-    }
-    const samples: FqRoleSample[] = [];
-    const signatureParts: string[] = [];
-    for (let i: number = 0; i < indexes.length; i++) {
-      FqBookRoleScanner.throwIfCancelled();
-      hooks.onProgress('sample', i + 1, indexes.length);
-      const raw: string = await readChapter(indexes[i]);
-      FqBookRoleScanner.throwIfCancelled();
-      const text: string = raw.trim().substring(0, SAMPLE_CHAPTER_CHARS);
-      samples.push(new FqRoleSample(indexes[i], text));
-      signatureParts.push(`${indexes[i]}:${text.length}`);
-    }
-    const signature: string = `${PROMPT_VERSION}:${fqHash(signatureParts.join('|'))}`;
-    let sampleChars: number = 0;
-    for (const sample of samples) {
-      sampleChars += sample.text.length;
-    }
-    hilog.info(0x0001, TAG,
-      'scan sample book=%{public}s chapters=%{public}d samples=%{public}d chars=%{public}d',
-      bookId, chapterCount, samples.length, sampleChars);
+    hooks: FqBookRoleScanHooks, sourceKind: string,
+    chapterTitles: string[]): Promise<FqBookRoleProfile> {
     const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const mode: string = ai.mode;
+    const tScanStart: number = Date.now();
     hilog.info(0x0001, TAG,
-      'scan mode=%{public}s configured=%{public}s book=%{public}s samples=%{public}d',
-      mode, ai.configured() ? 'yes' : 'no', bookId, samples.length);
+      'scan mode=%{public}s configured=%{public}s book=%{public}s chapters=%{public}d',
+      mode, ai.configured() ? 'yes' : 'no', bookId, chapterCount);
     if (mode === 'off') {
       // 识别方式关闭 = 不识别（不静默降级规则/在线，避免用户以为已关闭却仍调模型）
       throw new Error('识别方式已关闭，请先在分角色朗读页把「识别方式」改为自动/端侧/在线');
     }
+    const usable: number[] = FqBookRoleScanner.usableIndexes(chapterCount, chapterTitles);
+    if (usable.length === 0) {
+      throw new Error('本书暂无章节，无法识别角色');
+    }
+    // 增量识别：沿用上次统计，本次从「未统计过的章节」里均匀取一批（最多 8 章）；
+    // 全书都统计过了才清空统计从头重扫（用户点「重新识别」相当于继续补扫到全书）。
+    const previous: FqBookRoleProfile | null = FqVoiceBookRoleStore.byBookId(bookId);
+    const statsMap: Map<string, FqBookRoleStat> = new Map<string, FqBookRoleStat>();
+    let analyzed: number[] = [];
+    if (previous !== null) {
+      for (const stat of previous.stats) {
+        statsMap.set(stat.name,
+          new FqBookRoleStat(stat.name, stat.count, stat.male, stat.female,
+            stat.chapterIndex, stat.quote));
+      }
+      for (const index of previous.analyzedChapters) {
+        analyzed.push(index);
+      }
+    }
+    const remaining: number[] = [];
+    for (const index of usable) {
+      if (analyzed.indexOf(index) < 0) {
+        remaining.push(index);
+      }
+    }
+    const incremental: boolean = remaining.length > 0 && analyzed.length > 0;
+    let todo: number[] = [];
+    if (remaining.length > 0) {
+      todo = FqBookRoleScanner.pickSpread(remaining, SAMPLE_CHAPTERS);
+    } else {
+      statsMap.clear();
+      analyzed = [];
+      todo = FqBookRoleScanner.pickSpread(usable, SAMPLE_CHAPTERS);
+    }
+    hilog.info(0x0001, TAG,
+      'scan plan book=%{public}s usable=%{public}d analyzed=%{public}d todo=%{public}d incremental=%{public}s',
+      bookId, usable.length, analyzed.length, todo.length, incremental ? 'yes' : 'no');
+    const corpus: string[] = [];
+    for (let i: number = 0; i < todo.length; i++) {
+      FqBookRoleScanner.throwIfCancelled();
+      hooks.onProgress('sample', i + 1, todo.length);
+      const raw: string = await readChapter(todo[i]);
+      FqBookRoleScanner.throwIfCancelled();
+      const text: string = raw.trim().substring(0, CHAPTER_SCAN_CHARS);
+      fqAccumulateChapter(text, todo[i], statsMap, corpus);
+      analyzed.push(todo[i]);
+    }
+    const readMs: number = Date.now() - tScanStart;
+    const stats: FqBookRoleStat[] = fqSortedStats(statsMap).slice(0, STAT_MAX);
     let candidates: FqBookRoleCandidate[] = [];
     let model: string = 'rule';
-    {
+    let aiMs: number = 0;
+    if (stats.length > 0) {
+      const prompt: string = fqBuildRolePrompt(stats);
+      const corpusText: string = corpus.join('\n');
+      hilog.info(0x0001, TAG,
+        'scan evidence stats=%{public}d promptChars=%{public}d readMs=%{public}d',
+        stats.length, prompt.length, readMs);
       const cloudReady: boolean = ai.configured() && (mode === 'auto' || mode === 'cloud');
       const localReady: boolean = mode === 'auto' || mode === 'llm';
       if (cloudReady) {
         try {
           FqBookRoleScanner.throwIfCancelled();
           hooks.onProgress('cloud', 1, 1);
-          const output: string = await fqRoleCloudChat(ai, fqBuildRolePrompt(samples));
-          candidates = fqParseRolesOutput(output, samples[0].index);
-          if (candidates.length > 0) {
+          const tCloud: number = Date.now();
+          let output: string = await fqRoleCloudChat(ai, prompt);
+          let parsed: FqBookRoleCandidate[] =
+            fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
+          if (parsed.length === 0) {
+            // 解析/输出不合规：一次纠错重试（只补一句格式约束）
+            output = await fqRoleCloudChat(ai,
+              `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
+            parsed = fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
+          }
+          hilog.info(0x0001, TAG, 'cloud parsed=%{public}d ms=%{public}d',
+            parsed.length, Date.now() - tCloud);
+          if (parsed.length > 0) {
+            candidates = parsed;
             model = 'llm-cloud';
           }
         } catch (error) {
@@ -896,26 +1362,25 @@ export class FqBookRoleScanner {
       }
       if (candidates.length === 0 && localReady) {
         try {
-          // 端侧分批：按字符预算切批，多批结果合并
-          const batches: FqRoleSample[][] = FqBookRoleScanner.packBatches(samples);
-          const localRoles: FqBookRoleCandidate[] = [];
-          for (let i: number = 0; i < batches.length; i++) {
+          FqBookRoleScanner.throwIfCancelled();
+          hooks.onProgress('local', 1, 1);
+          const tLocal: number = Date.now();
+          let output: string = await FqRoleLocalEngine.chat(context, prompt);
+          FqBookRoleScanner.throwIfCancelled();
+          let parsed: FqBookRoleCandidate[] =
+            fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
+          if (parsed.length === 0) {
             FqBookRoleScanner.throwIfCancelled();
-            hooks.onProgress('local', i + 1, batches.length);
-            const output: string = await FqRoleLocalEngine.chat(context,
-              fqBuildRolePrompt(batches[i]));
+            output = await FqRoleLocalEngine.chat(context,
+              `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
             FqBookRoleScanner.throwIfCancelled();
-            const parsed: FqBookRoleCandidate[] =
-              fqParseRolesOutput(output, batches[i][0].index);
-            hilog.info(0x0001, TAG,
-              'local batch %{public}d/%{public}d samples=%{public}d parsed=%{public}d',
-              i + 1, batches.length, batches[i].length, parsed.length);
-            for (const role of parsed) {
-              localRoles.push(role);
-            }
+            parsed = fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
           }
-          if (localRoles.length > 0) {
-            candidates = localRoles;
+          aiMs = Date.now() - tLocal;
+          hilog.info(0x0001, TAG, 'local parsed=%{public}d ms=%{public}d',
+            parsed.length, aiMs);
+          if (parsed.length > 0) {
+            candidates = parsed;
             model = 'llm-local';
           }
         } catch (error) {
@@ -925,20 +1390,15 @@ export class FqBookRoleScanner {
       }
     }
     if (candidates.length === 0) {
-      hooks.onProgress('rule', 1, samples.length);
-      for (const sample of samples) {
-        FqBookRoleScanner.throwIfCancelled();
-        const ruleRoles: FqBookRoleCandidate[] =
-          fqExtractRuleCandidates(sample.text, sample.index);
-        for (const role of ruleRoles) {
-          candidates.push(role);
-        }
-      }
+      hooks.onProgress('rule', 1, 1);
+      candidates = fqRolesFromStats(stats);
       model = 'rule';
     }
-    const previous: FqBookRoleProfile | null = FqVoiceBookRoleStore.byBookId(bookId);
-    let mergedRoles: FqBookRoleCandidate[] = fqMergeCandidates(candidates);
+    analyzed.sort((a: number, b: number): number => a - b);
+    const signature: string =
+      `${PROMPT_VERSION}:${fqHash(`${analyzed.join(',')}|${stats.length}`)}`;
     const keepManual: boolean = previous !== null && previous.editedByUser;
+    let mergedRoles: FqBookRoleCandidate[] = candidates;
     if (keepManual && previous !== null) {
       mergedRoles = fqKeepManualEdits(mergedRoles, previous.roles);
     }
@@ -946,29 +1406,13 @@ export class FqBookRoleScanner {
       Date.now(), signature, mergedRoles.length > 0 ? 'ready' : 'empty', mergedRoles);
     profile.sourceKind = sourceKind;
     profile.editedByUser = keepManual;
+    profile.analyzedChapters = analyzed;
+    profile.stats = stats;
     FqVoiceBookRoleStore.put(profile);
-    hilog.info(0x0001, TAG, 'scan done model=%{public}s candidates=%{public}d roles=%{public}d',
-      model, candidates.length, mergedRoles.length);
+    hilog.info(0x0001, TAG,
+      'scan done model=%{public}s stats=%{public}d analyzed=%{public}d roles=%{public}d readMs=%{public}d aiMs=%{public}d totalMs=%{public}d',
+      model, stats.length, analyzed.length, mergedRoles.length, readMs, aiMs,
+      Date.now() - tScanStart);
     return profile;
-  }
-
-  private static packBatches(samples: FqRoleSample[]): FqRoleSample[][] {
-    const batches: FqRoleSample[][] = [];
-    let current: FqRoleSample[] = [];
-    let size: number = 0;
-    for (const sample of samples) {
-      const cost: number = sample.text.length;
-      if (current.length > 0 && size + cost > LOCAL_BATCH_CHARS) {
-        batches.push(current);
-        current = [];
-        size = 0;
-      }
-      current.push(sample);
-      size += cost;
-    }
-    if (current.length > 0) {
-      batches.push(current);
-    }
-    return batches;
   }
 }

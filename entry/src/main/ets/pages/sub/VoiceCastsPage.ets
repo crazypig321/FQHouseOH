@@ -945,10 +945,10 @@ export struct VoiceCastsPage {
     return `旁白：${this.narratorLabel(cast)} · ${cast.roles.length} 个角色`;
   }
 
-  /** 自动分配入口右侧提示：待分配角色数 / 已分配 / 池未配置。 */
+  /** 自动分配入口右侧提示：待分配角色数 / 已分配 / 池未配置或被角色占满。 */
   private assignHintOf(cast: FqVoiceCast): string {
     if (!fqHasAssignableVoice(cast)) {
-      return '先在音色池配置引擎';
+      return cast.pool.length > 0 ? '音色池音色已全部分给角色' : '先在音色池配置引擎';
     }
     let pending: number = 0;
     for (const role of cast.roles) {

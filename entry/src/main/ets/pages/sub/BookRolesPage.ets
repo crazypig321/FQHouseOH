@@ -103,6 +103,15 @@ export struct BookRolesPage {
     return '规则识别';
   }
 
+  /** 目录标题（供识别跳过序/公告等非正文章）。 */
+  private chapterTitles(): string[] {
+    const titles: string[] = [];
+    for (const chapter of fqAudioSession.chapters) {
+      titles.push(chapter.title);
+    }
+    return titles;
+  }
+
   private appliedCastText(): string {
     const profile: FqBookRoleProfile | null = this.profile;
     if (profile === null || profile.appliedCastId.length === 0) {
@@ -121,7 +130,9 @@ export struct BookRolesPage {
       return this.bookTitle;
     }
     const name: string = this.bookTitle.trim().length > 0 ? this.bookTitle : profile.bookTitle;
-    return `${name} · ${profile.roles.length} 个角色 · ${this.roleModelText(profile.model)}`;
+    const analyzed: string = profile.analyzedChapters.length > 0
+      ? ` · 已分析 ${profile.analyzedChapters.length} 章` : '';
+    return `${name} · ${profile.roles.length} 个角色 · ${this.roleModelText(profile.model)}${analyzed}`;
   }
 
   private titleBar(): TitleBarContentOptions {
@@ -201,7 +212,8 @@ export struct BookRolesPage {
       return;
     }
     DialogManager.ShowConfirm('重新识别本书角色',
-      '将重新抽样分析并覆盖现有识别结果；你手工改过的角色名会尽量保留。', '重新识别',
+      '将补扫还没分析过的章节并更新角色；抽样章都扫过时会重新统计。你手工改过的角色会尽量保留。',
+      '重新识别',
       (): void => {
         this.runScan();
       });
@@ -220,7 +232,7 @@ export struct BookRolesPage {
         onProgress: (phase: string, current: number, total: number): void => {
           this.phaseText = `${this.phaseLabel(phase)} ${current}/${total}`;
         },
-      })
+      }, '', this.chapterTitles())
       .then((profile: FqBookRoleProfile): void => {
         this.scanning = false;
         this.phaseText = '';
@@ -395,6 +407,9 @@ export struct BookRolesPage {
           .onClick((): void => {
             this.toggleGender(candidate);
           })
+        Text(`对白 ${candidate.importance} 次`)
+          .fontSize(10.5)
+          .fontColor($r('sys.color.font_tertiary'))
         Text(`第 ${candidate.chapterIndex + 1} 章`)
           .fontSize(10.5)
           .fontColor($r('sys.color.font_tertiary'))

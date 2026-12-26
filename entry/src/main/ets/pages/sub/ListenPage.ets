@@ -1455,6 +1455,15 @@ export struct ListenPage {
     return '规则提取';
   }
 
+  /** 目录标题（供识别跳过序/公告等非正文章）。 */
+  private chapterTitles(): string[] {
+    const titles: string[] = [];
+    for (const chapter of fqAudioSession.chapters) {
+      titles.push(chapter.title);
+    }
+    return titles;
+  }
+
   /** 本书来源（仅记录到画像，便于排障）。 */
   private bookSourceKind(): string {
     const bookId: string = fqAudioSession.bookId;
@@ -1586,7 +1595,7 @@ export struct ListenPage {
         onProgress: (phase: string, current: number, total: number): void => {
           this.roleProgress = `${this.rolePhaseText(phase)} ${current}/${total}`;
         },
-      }, this.bookSourceKind())
+      }, this.bookSourceKind(), this.chapterTitles())
       .then((profile: FqBookRoleProfile): void => {
         this.roleScanning = false;
         this.roleProgress = '';
