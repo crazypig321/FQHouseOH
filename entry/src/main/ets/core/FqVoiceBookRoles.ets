@@ -22,6 +22,7 @@ import {
   FqVoiceCast,
   FqVoiceCastStore,
   FqVoiceLlmAttributor,
+  FqVoicePoolItem,
   FqVoiceRole,
   FQ_VOICE_NAME_MAX,
   FQ_VOICE_ROLE_MAX,
@@ -52,11 +53,13 @@ const CHAPTER_SCAN_CHARS: number = 60000;
 /** 送入模型的候选表上限。 */
 const CANDIDATE_TABLE_MAX: number = 15;
 /** 送入模型的证据片段数上限。 */
-const EVIDENCE_MAX: number = 12;
+const EVIDENCE_MAX: number = 8;
 /** 候选统计持久化上限（按对白次数）。 */
 const STAT_MAX: number = 40;
 /** 统计里保存的证据片段长度。 */
-const STAT_QUOTE_CHARS: number = 120;
+const STAT_QUOTE_CHARS: number = 80;
+/** 识别结束后端侧会话保留时长（热复用省冷加载；超时自动销毁回收内存）。 */
+const SCAN_SESSION_WARM_MS: number = 60000;
 /** 端侧单次输出 token 上限（只输出 11 个角色的 name/aliases/gender，约 300 token 足够）。 */
 const LOCAL_MAX_NEW_TOKENS: number = 512;
 /** 角色数量上限（方案上限 12，留 1 位给用户手加）。 */
@@ -506,21 +509,81 @@ export function fqPickOrCreateCast(bookTitle: string): FqVoiceCast {
   return cast;
 }
 
-/** 本书的应用目标方案：本书绑定方案优先（每书一套），其次画像记录的应用方案，
- *  再其次当前选中方案，最后新建「书名 分角色」。 */
-export function fqPickBookCast(profile: FqBookRoleProfile, bookTitle: string): FqVoiceCast {
-  const boundId: string = FqVoiceCastStore.getBookCastId(profile.bookId);
-  if (boundId.length > 0) {
-    const bound: FqVoiceCast | null = FqVoiceCastStore.byId(boundId);
-    if (bound !== null) {
-      return bound;
+/** 应用目标选择结果：目标方案 + 该方案还被哪些书共用（提示是否复制独立方案）。 */
+export class FqBookCastPick {
+  cast: FqVoiceCast | null = null;
+  /** 除本书外，还绑定到该方案的其他书名（空 = 未共用）。 */
+  sharedTitles: string[] = [];
+  /** 目标方案是否为本次新建。 */
+  created: boolean = false;
+}
+
+/** 深拷贝一份方案给本书（新 id/名称；角色与音色池复制，池的占用角色 id 重映射）。 */
+export function fqForkCastForBook(source: FqVoiceCast, bookTitle: string): FqVoiceCast | null {
+  const title: string = bookTitle.trim().length > 0 ? bookTitle : '本书';
+  const cast: FqVoiceCast = new FqVoiceCast(FqVoiceCastStore.newId('cast'),
+    `${title} 分角色`, source.narratorEngineId, [], []);
+  const idMap: Map<string, string> = new Map<string, string>();
+  for (const role of source.roles) {
+    const newRoleId: string = FqVoiceCastStore.newId('role');
+    idMap.set(role.id, newRoleId);
+    cast.roles.push(new FqVoiceRole(newRoleId, role.name, role.engineId, role.gender,
+      role.manual));
+  }
+  for (const item of source.pool) {
+    const mapped: string | undefined = item.reservedBy.length > 0
+      ? idMap.get(item.reservedBy) : undefined;
+    cast.pool.push(new FqVoicePoolItem(item.engineId, item.gender,
+      mapped === undefined ? '' : mapped));
+  }
+  if (!FqVoiceCastStore.put(cast)) {
+    return null;
+  }
+  return cast;
+}
+
+/**
+ * 为本书挑选应用目标：本书绑定方案 → 画像应用记录 → 新建「书名 分角色」，
+ * 绝不复用其它书的方案（全局选中方案不再作为目标）；目标方案仍被其它书绑定时
+ * 通过 sharedTitles 提示用户选择「复制独立方案」或「继续共用」。
+ */
+export function fqPickBookCastTarget(profile: FqBookRoleProfile,
+  bookTitle: string): FqBookCastPick {
+  const pick: FqBookCastPick = new FqBookCastPick();
+  const bookId: string = profile.bookId;
+  let targetId: string = FqVoiceCastStore.getBookCastId(bookId);
+  if (targetId.length === 0 && profile.appliedCastId.length > 0) {
+    targetId = profile.appliedCastId;
+  }
+  if (targetId.length > 0) {
+    const cast: FqVoiceCast | null = FqVoiceCastStore.byId(targetId);
+    if (cast !== null) {
+      pick.cast = cast;
+      const others: string[] = [];
+      for (const binding of FqVoiceCastStore.allBindings()) {
+        if (binding.castId === cast.id && binding.bookId !== bookId) {
+          others.push(binding.bookTitle.length > 0 ? binding.bookTitle : binding.bookId);
+        }
+      }
+      pick.sharedTitles = others;
+      return pick;
     }
   }
-  if (profile.appliedCastId.length > 0) {
-    const applied: FqVoiceCast | null = FqVoiceCastStore.byId(profile.appliedCastId);
-    if (applied !== null) {
-      return applied;
-    }
+  const title: string = bookTitle.trim().length > 0 ? bookTitle : '本书';
+  const created: FqVoiceCast = new FqVoiceCast(FqVoiceCastStore.newId('cast'),
+    `${title} 分角色`, '', [], []);
+  if (FqVoiceCastStore.put(created)) {
+    pick.cast = created;
+    pick.created = true;
+  }
+  return pick;
+}
+
+/** 本书的应用目标方案（兼容旧调用：取 fqPickBookCastTarget 的首选）。 */
+export function fqPickBookCast(profile: FqBookRoleProfile, bookTitle: string): FqVoiceCast {
+  const pick: FqBookCastPick = fqPickBookCastTarget(profile, bookTitle);
+  if (pick.cast !== null) {
+    return pick.cast;
   }
   return fqPickOrCreateCast(bookTitle);
 }
@@ -824,12 +887,14 @@ class FqRoleDraft {
 }
 
 /** 模型输出的一条角色记录 → 草稿（名字/别名必须原文命中，防幻觉）。 */
-function fqDraftFromRecord(rec: Record<string, Object>, corpusText: string): FqRoleDraft | null {
+function fqDraftFromRecord(rec: Record<string, Object>, corpusText: string,
+  statNames: Set<string>): FqRoleDraft | null {
   const name: string = fqNormalizeName(fqStr(rec, 'name'));
   if (name.length < 2 || fqIsStopword(name) || fqIsGenericAlias(name)) {
     return null;
   }
-  if (corpusText.length > 0 && corpusText.indexOf(name) < 0) {
+  // 幻觉校验：名字必须出现在本地统计（候选表）或原文证据语料里
+  if (!statNames.has(name) && corpusText.length > 0 && corpusText.indexOf(name) < 0) {
     return null;
   }
   const draft: FqRoleDraft = new FqRoleDraft();
@@ -844,7 +909,7 @@ function fqDraftFromRecord(rec: Record<string, Object>, corpusText: string): FqR
       if (alias.length < 2 || alias === name || fqIsStopword(alias) || fqIsGenericAlias(alias)) {
         continue;
       }
-      if (corpusText.length > 0 && corpusText.indexOf(alias) < 0) {
+      if (!statNames.has(alias) && corpusText.length > 0 && corpusText.indexOf(alias) < 0) {
         continue;
       }
       if (draft.names.indexOf(alias) < 0 && draft.names.length <= ALIAS_MAX) {
@@ -923,16 +988,18 @@ function fqMergeDrafts(list: FqRoleDraft[]): FqRoleDraft[] {
  */
 function fqFinalizeRoles(records: Record<string, Object>[], stats: FqBookRoleStat[],
   corpusText: string): FqBookRoleCandidate[] {
+  const statByName: Map<string, FqBookRoleStat> = new Map<string, FqBookRoleStat>();
+  const statNames: Set<string> = new Set<string>();
+  for (const stat of stats) {
+    statByName.set(stat.name, stat);
+    statNames.add(stat.name);
+  }
   const drafts: FqRoleDraft[] = [];
   for (const rec of records) {
-    const draft: FqRoleDraft | null = fqDraftFromRecord(rec, corpusText);
+    const draft: FqRoleDraft | null = fqDraftFromRecord(rec, corpusText, statNames);
     if (draft !== null) {
       drafts.push(draft);
     }
-  }
-  const statByName: Map<string, FqBookRoleStat> = new Map<string, FqBookRoleStat>();
-  for (const stat of stats) {
-    statByName.set(stat.name, stat);
   }
   const roles: FqBookRoleCandidate[] = [];
   for (const draft of fqMergeDrafts(drafts)) {
@@ -1162,6 +1229,16 @@ function fqExtractRoleRecords(text: string): Record<string, Object>[] {
   return records;
 }
 
+/** 模型输出日志 + 角色记录提取（便于定位解析失败原因）。 */
+function fqExtractLogged(scope: string, output: string): Record<string, Object>[] {
+  const records: Record<string, Object>[] = fqExtractRoleRecords(output);
+  hilog.info(0x0001, TAG,
+    '%{public}s output len=%{public}d records=%{public}d head=%{public}s',
+    scope, output.length, records.length,
+    output.replace(/\s+/g, ' ').substring(0, 160));
+  return records;
+}
+
 /**
  * 端侧推理（复用 FqVoiceLlmAttributor 的共享会话）：绝不另开第二份 4B 模型，
  * 双会话叠加会触发系统 RSS_THRESHOLD_KILLER 直接杀进程（无 JS 日志的闪退）。
@@ -1315,8 +1392,13 @@ export class FqBookRoleScanner {
         readChapter, hooks, sourceKind, chapterTitles);
     } finally {
       FqBookRoleScanner.scanning = false;
-      // 识别结束立即释放端侧会话：4B 常驻约 2.9GB，前台 RSS 超阈值会被系统直接杀进程
-      FqVoiceLlmAttributor.releaseSession();
+      if (FqBookRoleScanner.cancelled) {
+        // 用户离开页面中断：立即释放（4B 常驻约 2.9GB，前台 RSS 超阈值会被系统杀）
+        FqVoiceLlmAttributor.releaseSession();
+      } else {
+        // 正常结束保留一小段热会话：紧接着再识别可省约 16s 冷加载，超时自动销毁
+        FqVoiceLlmAttributor.releaseSessionDelayed(SCAN_SESSION_WARM_MS);
+      }
     }
   }
 
@@ -1419,12 +1501,12 @@ export class FqBookRoleScanner {
           const tCloud: number = Date.now();
           let output: string = await fqRoleCloudChat(ai, prompt);
           let parsed: FqBookRoleCandidate[] =
-            fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
+            fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
           if (parsed.length === 0) {
             // 解析/输出不合规：一次纠错重试（只补一句格式约束）
             output = await fqRoleCloudChat(ai,
               `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
-            parsed = fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
+            parsed = fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
           }
           hilog.info(0x0001, TAG, 'cloud parsed=%{public}d ms=%{public}d',
             parsed.length, Date.now() - tCloud);
@@ -1446,13 +1528,13 @@ export class FqBookRoleScanner {
           let output: string = await FqRoleLocalEngine.chat(context, prompt);
           FqBookRoleScanner.throwIfCancelled();
           let parsed: FqBookRoleCandidate[] =
-            fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
+            fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
           if (parsed.length === 0) {
             FqBookRoleScanner.throwIfCancelled();
             output = await FqRoleLocalEngine.chat(context,
               `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
             FqBookRoleScanner.throwIfCancelled();
-            parsed = fqFinalizeRoles(fqExtractRoleRecords(output), stats, corpusText);
+            parsed = fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
           }
           aiMs = Date.now() - tLocal;
           hilog.info(0x0001, TAG, 'local parsed=%{public}d ms=%{public}d',

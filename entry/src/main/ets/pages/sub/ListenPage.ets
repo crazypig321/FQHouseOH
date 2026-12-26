@@ -39,12 +39,14 @@ import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import {
+  FqBookCastPick,
   FqBookRoleApplyOutcome,
   FqBookRoleProfile,
   FqBookRoleScanner,
   FqVoiceBookRoleStore,
   fqApplyBookRolesAndAssign,
-  fqPickBookCast,
+  fqForkCastForBook,
+  fqPickBookCastTarget,
 } from '../../core/FqVoiceBookRoles';
 import { CommonLoading } from '../../view/CommonCom';
 import { DialogManager } from '../../utils/DialogUtils';
@@ -1641,7 +1643,37 @@ export struct ListenPage {
       });
       return;
     }
-    const cast: FqVoiceCast = this.ensureTargetCast(profile);
+    const title: string = fqAudioSession.title.trim().length > 0
+      ? fqAudioSession.title : profile.bookTitle;
+    const pick: FqBookCastPick = fqPickBookCastTarget(profile, title);
+    if (pick.cast === null) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '方案数量已达上限，请先删除不用的方案', duration: 1800 });
+      return;
+    }
+    if (pick.sharedTitles.length > 0) {
+      const shared: FqVoiceCast = pick.cast;
+      DialogManager.ShowConfirm('方案已被其他书共用',
+        `方案「${shared.name}」还被「${pick.sharedTitles.join('、')}」使用。为本书复制一份独立方案？`,
+        '复制独立方案', (): void => {
+          const forked: FqVoiceCast | null = fqForkCastForBook(shared, title);
+          if (forked === null) {
+            this.getUIContext().getPromptAction().showToast({
+              message: '方案数量已达上限，请先删除不用的方案', duration: 1800 });
+            return;
+          }
+          this.confirmRoleApply(profile, forked);
+        },
+        '继续共用', (): void => {
+          this.confirmRoleApply(profile, shared);
+        });
+      return;
+    }
+    this.confirmRoleApply(profile, pick.cast);
+  }
+
+  /** 识别后的应用确认 + 写入方案（每书一套：应用即绑定本书）。 */
+  private confirmRoleApply(profile: FqBookRoleProfile, cast: FqVoiceCast): void {
     DialogManager.ShowConfirm(`识别到 ${profile.roles.length} 个角色`,
       `是否并入方案「${cast.name}」？角色音色先跟随旁白，可在方案页逐个调整。`, '应用',
       (): void => {
@@ -1681,11 +1713,6 @@ export struct ListenPage {
       .catch((_error: Error): void => {
         // 模型状态查询失败按未下载处理
       });
-  }
-
-  /** 应用目标方案：本书上次应用的方案优先，其次当前选中方案，否则新建（旁白跟随全局）。 */
-  private ensureTargetCast(profile: FqBookRoleProfile): FqVoiceCast {
-    return fqPickBookCast(profile, fqAudioSession.title);
   }
 
   /** 智能朗读音色卡（双列网格单元）。 */

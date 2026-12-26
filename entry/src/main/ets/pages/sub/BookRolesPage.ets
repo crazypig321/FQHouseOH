@@ -10,13 +10,15 @@ import { TitleBarContentOptions, HdsNavigationMenuItemOptions } from '@kit.UIDes
 import { common } from '@kit.AbilityKit';
 import { BookRoleNavParams } from '../../model/FqNavModels';
 import {
+  FqBookCastPick,
   FqBookRoleApplyOutcome,
   FqBookRoleCandidate,
   FqBookRoleProfile,
   FqBookRoleScanner,
   FqVoiceBookRoleStore,
   fqApplyBookRolesAndAssign,
-  fqPickBookCast,
+  fqForkCastForBook,
+  fqPickBookCastTarget,
 } from '../../core/FqVoiceBookRoles';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
@@ -139,7 +141,7 @@ export struct BookRolesPage {
     const menus: Array<HdsNavigationMenuItemOptions> = [];
     menus.push({
       content: {
-        icon: $r('sys.symbol.checkmark_circle_fill'),
+        icon: $r('sys.symbol.checkmark_clipboard'),
         label: '应用',
         action: (): void => {
           this.applyToCast();
@@ -167,15 +169,41 @@ export struct BookRolesPage {
     return titleBarOf('本书角色', this.subTitleText(), menus);
   }
 
-  /** 应用：并入当前方案，并按角色性别自动分配音色（只填空位）。 */
+  /** 应用：并入本书专属方案，并按角色性别自动分配音色（只填空位）。 */
   private applyToCast(): void {
     const profile: FqBookRoleProfile | null = this.profile;
     if (profile === null || profile.roles.length === 0) {
       this.toast('暂无角色可应用');
       return;
     }
-    const cast: FqVoiceCast = fqPickBookCast(profile,
-      this.bookTitle.trim().length > 0 ? this.bookTitle : profile.bookTitle);
+    const title: string = this.bookTitle.trim().length > 0 ? this.bookTitle : profile.bookTitle;
+    const pick: FqBookCastPick = fqPickBookCastTarget(profile, title);
+    if (pick.cast === null) {
+      this.toast('方案数量已达上限，请先删除不用的方案');
+      return;
+    }
+    if (pick.sharedTitles.length > 0) {
+      const shared: FqVoiceCast = pick.cast;
+      DialogManager.ShowConfirm('方案已被其他书共用',
+        `方案「${shared.name}」还被「${pick.sharedTitles.join('、')}」使用。为本书复制一份独立方案？`,
+        '复制独立方案', (): void => {
+          const forked: FqVoiceCast | null = fqForkCastForBook(shared, title);
+          if (forked === null) {
+            this.toast('方案数量已达上限，请先删除不用的方案');
+            return;
+          }
+          this.confirmApply(profile, forked);
+        },
+        '继续共用', (): void => {
+          this.confirmApply(profile, shared);
+        });
+      return;
+    }
+    this.confirmApply(profile, pick.cast);
+  }
+
+  /** 二次确认并写入方案。 */
+  private confirmApply(profile: FqBookRoleProfile, cast: FqVoiceCast): void {
     DialogManager.ShowConfirm(`应用 ${profile.roles.length} 个角色`,
       `并入方案「${cast.name}」？方案里同名角色的名字与性别会按本页更新，音色按性别自动分配（手工配过的不动）。`,
       '应用',

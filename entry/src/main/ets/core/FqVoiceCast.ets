@@ -2187,6 +2187,18 @@ export class FqVoiceLlmAttributor {
     FqVoiceLlmAttributor.destroySessionNow();
   }
 
+  /** 延迟释放端侧会话（保留一小段时间热复用，超时自动销毁回收内存）。 */
+  public static releaseSessionDelayed(ms: number): void {
+    if (FqVoiceLlmAttributor.sessionId < 0) {
+      return;
+    }
+    FqVoiceLlmAttributor.clearIdleTimer();
+    FqVoiceLlmAttributor.idleTimer = setTimeout((): void => {
+      FqVoiceLlmAttributor.idleTimer = -1;
+      FqVoiceLlmAttributor.destroySessionNow();
+    }, Math.max(1000, ms));
+  }
+
   private static async doRunText(context: common.Context, prompt: string,
     maxTokens: number): Promise<string> {
     FqVoiceLlmAttributor.clearIdleTimer();
@@ -2194,6 +2206,11 @@ export class FqVoiceLlmAttributor {
       const sessionId: number = await FqVoiceLlmAttributor.ensureSession(context);
       reset(sessionId);
       const result: FqLlmResult = await submit(sessionId, prompt, maxTokens);
+      hilog.info(0x0001, TAG,
+        'voice llm run promptTok=%{public}d genTok=%{public}d loadMs=%{public}d prefillMs=%{public}d decodeMs=%{public}d status=%{public}d',
+        result.promptLen, result.genLen, Math.round(result.loadUs / 1000),
+        Math.round(result.prefillUs / 1000), Math.round(result.decodeUs / 1000),
+        result.status);
       if (result.status === 4 || result.status === 5) {
         throw new Error('端侧识别推理失败');
       }
