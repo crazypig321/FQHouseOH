@@ -63,9 +63,30 @@ const FQ_EXPLORE_SCORE_LABELS: string[] = ['默认', '高分排序', '8分以上
 const FQ_EXPLORE_SCORE_SORT_MAX: number = 300;
 /** 搜索结果分批上屏批量（对齐搜索页）：首批 20 条，触底补一批；全部上屏后才发网络翻页。 */
 const FQ_EXPLORE_SEARCH_REVEAL_BATCH: number = 20;
+/** 分批上屏补批最小间隔（防快速惯性滑动时 onReachEnd 连发多次批量建卡掉帧）。 */
+const FQ_EXPLORE_REVEAL_COOLDOWN_MS: number = 200;
 
-/** 发现页封面右下角角标：从最新章节名提取数字显示「共N话」（无数字不显示，避免长名盖住左下角角标）。 */
-function fqLegadoEpisodeBadge(lastChapter: string): string {
+/** 条目类型（按书源返回的 kind 文案归类：manga/audio/video/book；未知归书籍）。 */
+function fqLegadoKindType(kindRaw: string): string {
+  const kind: string = kindRaw.toLowerCase();
+  if (kind.indexOf('漫画') >= 0 || kind.indexOf('漫畫') >= 0 || kind.indexOf('comic') >= 0
+    || kind.indexOf('manga') >= 0) {
+    return 'manga';
+  }
+  if (kind.indexOf('听书') >= 0 || kind.indexOf('有声') >= 0 || kind.indexOf('音频') >= 0
+    || kind.indexOf('audio') >= 0) {
+    return 'audio';
+  }
+  if (kind.indexOf('视频') >= 0 || kind.indexOf('短剧') >= 0 || kind.indexOf('影视') >= 0
+    || kind.indexOf('video') >= 0) {
+    return 'video';
+  }
+  return 'book';
+}
+
+/** 发现页封面右下角角标：从最新章节名提取数字并按类型显示（书籍共N章 / 漫画共N话 / 听书视频共N集），
+ *  不显示章节名，避免长名盖住左下角角标。 */
+function fqLegadoEpisodeBadge(lastChapter: string, kind: string): string {
   const text: string = lastChapter.trim();
   if (text.length === 0) {
     return '';
@@ -81,7 +102,9 @@ function fqLegadoEpisodeBadge(lastChapter: string): string {
   if (!Number.isFinite(num) || num <= 0) {
     return '';
   }
-  return `共${num}话`;
+  const typeKind: string = fqLegadoKindType(kind);
+  const unit: string = typeKind === 'manga' ? '话' : (typeKind === 'book' ? '章' : '集');
+  return `共${num}${unit}`;
 }
 /** 聚合搜索 loopback HTTP 取消 tag（离页/切页时中止在途请求）。 */
 const FQ_AGG_SEARCH_TAG: string = 'fq-agg-search';
@@ -247,6 +270,12 @@ export struct LegadoExplorePage {
   @Local statusFilterIndex: number = 0;
   /** 评分筛选下标（FQ_EXPLORE_SCORE_LABELS）。 */
   @Local scoreFilterIndex: number = 0;
+  /** 搜索/发现列表滑动中：流式结果暂停上屏刷新，滚动停止后统一投影（防滚动掉帧）。 */
+  private searchListScrolling: boolean = false;
+  private deferredSearchFlush: boolean = false;
+  /** 分批上屏补批节流：上次放出时间与延迟补批定时器。 */
+  private lastRevealAt: number = 0;
+  private revealRetryTimer: number = -1;
   /** 高分排序链式拉取进行中（防重入）。 */
   private scoreChainRunning: boolean = false;
   private scroller: Scroller = new Scroller();
@@ -784,6 +813,16 @@ export struct LegadoExplorePage {
     .onReachEnd((): void => {
       this.loadMore();
     })
+    .onScrollStart((): void => {
+      this.searchListScrolling = true;
+    })
+    .onScrollStop((): void => {
+      this.searchListScrolling = false;
+      if (this.deferredSearchFlush) {
+        this.deferredSearchFlush = false;
+        this.applySearchFilters();
+      }
+    })
   }
 
   /** 结果 List 内边距：列表行全宽（FqItemCard 自带留白）；网格左右 20/顶 12（对齐首页）。 */
@@ -907,7 +946,8 @@ export struct LegadoExplorePage {
           },
         })
       }
-    }, (book: FqLegadoSearchBook): string => `legado_search_item_${book.bookUrl}_${book.name}`)
+    }, (book: FqLegadoSearchBook): string =>
+      `legado_search_item_${this.searchSourceUrlOf(book)}_${book.bookUrl}_${book.name}`)
   }
 
   /** 搜索结果网格卡（LazyForEach 直接挂 List + lanes，列数/边距对齐首页）。 */
@@ -925,7 +965,14 @@ export struct LegadoExplorePage {
           subLabelText: book.author.length > 0 ? book.author : '佚名',
         })
       }
-    }, (book: FqLegadoSearchBook): string => `legado_search_card_${book.bookUrl}_${book.name}`)
+    }, (book: FqLegadoSearchBook): string =>
+      `legado_search_card_${this.searchSourceUrlOf(book)}_${book.bookUrl}_${book.name}`)
+  }
+
+  /** 搜索条目来源书源地址（聚合搜索跨源同名同址书去重用：确保 LazyForEach key 唯一）。 */
+  private searchSourceUrlOf(book: FqLegadoSearchBook): string {
+    const entry: FqLegadoSourceEntry | undefined = this.aggSourceOf.get(book);
+    return entry !== undefined ? entry.sourceUrl : '';
   }
 
   /** 加载中行。 */
@@ -1547,6 +1594,11 @@ export struct LegadoExplorePage {
       freshCount += pending.length;
       pending = [];
       lastFlushMs = nowMs;
+      if (this.searchListScrolling) {
+        // 滑动中只累积数据，滚动停止后统一投影上屏（防流式刷新打断滑动掉帧）
+        this.deferredSearchFlush = true;
+        return;
+      }
       this.applySearchFilters();
     };
     const active: FqLegadoSourceEntry[] = [];
@@ -1624,7 +1676,11 @@ export struct LegadoExplorePage {
         }
       }
       this.searchHasMore = freshCount > 0 && remaining > 0;
-      this.applySearchFilters();
+      if (this.searchListScrolling) {
+        this.deferredSearchFlush = true;
+      } else {
+        this.applySearchFilters();
+      }
     } catch (error) {
       if (token === this.searchToken) {
         this.searchHasMore = false;
@@ -1779,6 +1835,18 @@ export struct LegadoExplorePage {
     if (this.searched) {
       // 分批上屏：先补一批已加载结果（20 条），全部上屏后才发网络翻页请求
       if (this.searchRevealed < this.searchMatchTotal) {
+        const wait: number = FQ_EXPLORE_REVEAL_COOLDOWN_MS - (Date.now() - this.lastRevealAt);
+        if (wait > 0) {
+          // 惯性滑动中 onReachEnd 可能连发：补批节流，到点再放一批防批量建卡掉帧
+          if (this.revealRetryTimer === -1) {
+            this.revealRetryTimer = setTimeout((): void => {
+              this.revealRetryTimer = -1;
+              this.loadMore();
+            }, wait);
+          }
+          return;
+        }
+        this.lastRevealAt = Date.now();
         this.searchRevealed += FQ_EXPLORE_SEARCH_REVEAL_BATCH;
         this.applySearchFilters();
         return;
@@ -1801,7 +1869,7 @@ export struct LegadoExplorePage {
       book.coverUrl,
       book.author.length > 0 ? book.author : '佚名',
       book.kind,
-      fqLegadoEpisodeBadge(book.lastChapter),
+      fqLegadoEpisodeBadge(book.lastChapter, book.kind),
       'book',
       book.score,
       book.intro,

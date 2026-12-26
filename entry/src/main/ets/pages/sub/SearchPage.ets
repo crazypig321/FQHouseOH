@@ -111,6 +111,12 @@ export struct SearchPage {
   private filteredView: FqMediaItem[] = [];
   /** 已上屏条数窗口（分批上屏）：滚动触底补一批（FQ_SEARCH_REVEAL_BATCH）。 */
   private revealedCount: number = FQ_SEARCH_REVEAL_BATCH;
+  /** 列表滑动中：流式结果只累积不刷 UI，滚动停止后统一投影上屏（防掉帧）。 */
+  private listScrolling: boolean = false;
+  private deferredFlush: boolean = false;
+  /** 分批补批节流：上次放出时间与延迟补批定时器。 */
+  private lastRevealAt: number = 0;
+  private revealRetryTimer: number = -1;
   /** 投影条件版本（筛选/排序/重置时 +1）：与 appliedEpoch 不一致或视图可能重排时整表 reload，
    *  一致且未重排时只增量 append 新增段——滑动中不重建已渲染卡片，是流畅的关键。 */
   private projectionEpoch: number = 0;
@@ -343,6 +349,16 @@ export struct SearchPage {
       .contentStartOffset(appState.topRect + FQ_SEARCH_TOP_INSET)
       .contentEndOffset(appState.bottomRect + 60)
       .onReachEnd(() => this.loadMore())
+      .onScrollStart((): void => {
+        this.listScrolling = true;
+      })
+      .onScrollStop((): void => {
+        this.listScrolling = false;
+        if (this.deferredFlush) {
+          this.deferredFlush = false;
+          this.applyFilters();
+        }
+      })
 
         // 「来源」菜单锚点（对齐书架页更多按钮：右缘 16、垂直居中于 56 高标题栏）
         Row() {
@@ -1178,6 +1194,11 @@ export struct SearchPage {
         freshCount += pending.length;
         pending = [];
         lastFlushMs = nowMs;
+        if (this.listScrolling) {
+          // 滑动中只累积，滚动停止后统一投影上屏
+          this.deferredFlush = true;
+          return;
+        }
         this.applyFilters();
       };
       const searchOne = async (entry: FqLegadoSourceEntry): Promise<void> => {
@@ -1277,6 +1298,18 @@ export struct SearchPage {
     }
     // 已加载未上屏（分批窗口内）：本地补一批直接显示，无需网络请求
     if (this.filteredView.length > this.itemCount) {
+      const wait: number = 200 - (Date.now() - this.lastRevealAt);
+      if (wait > 0) {
+        // 惯性滑动中 onReachEnd 连发：补批节流，到点再放一批
+        if (this.revealRetryTimer === -1) {
+          this.revealRetryTimer = setTimeout((): void => {
+            this.revealRetryTimer = -1;
+            this.loadMore();
+          }, wait);
+        }
+        return;
+      }
+      this.lastRevealAt = Date.now();
       this.revealNextBatch();
       return;
     }
