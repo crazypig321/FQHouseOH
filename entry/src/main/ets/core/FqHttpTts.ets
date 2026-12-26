@@ -66,7 +66,7 @@ const FQ_TTS_TOKEN_VALUE_MAX: number = 512;
 const FQ_TTS_BACKEND_REQUEST_TIMEOUT_MS: number = 35000;
 
 /** 瞬态错误（引擎接口限流、网络抖动等）：synthesize 自动重试，不立即中断朗读。 */
-class FqTtsTransientError extends Error {
+export class FqTtsTransientError extends Error {
 }
 
 /** 引擎 JSON 错误响应体（百度限流 JSON 及常见错误字段的兼容形态）。 */

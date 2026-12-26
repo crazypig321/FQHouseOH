@@ -54,6 +54,7 @@ import { fqMergeToneVoices, fqUniqueTones } from './FqAudioParser';
 import { FqShuqiToc, fqIsShuqiBookId, fqShuqiRawBookId } from '../model/FqShuqiModels';
 import { FqQimaoToc, fqIsQimaoBookId, fqQimaoRawBookId } from '../model/FqQimaoModels';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
+  FqTtsTransientError,
   FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
 import { FqVoiceAnnotCache } from './FqVoiceAnnotCache';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAnnotator,
@@ -2006,9 +2007,11 @@ export class FqAudioSession {
         }
         this.ttsHttpTask = null;
         const message: string = error.message.length > 0 ? error.message : '在线朗读失败，请稍后重试';
-        // 角色引擎缺密钥（配置类错误，重试无意义）：自动回退旁白引擎继续读，避免对白处中断
-        if (message.indexOf('需要密钥') >= 0 && this.ttsCast !== null
-          && !this.ttsPieceFallbackUsed) {
+        // 角色引擎配置类错误（缺密钥/鉴权失败等，非瞬态网络错误）：自动回退旁白引擎继续读，
+        // 避免对白处中断
+        const errObj: Error = error as Error;
+        const configError: boolean = !(errObj instanceof FqTtsTransientError);
+        if (configError && this.ttsCast !== null && !this.ttsPieceFallbackUsed) {
           const narrator: FqHttpTtsEngine | null = this.castNarratorEngine(this.ttsCast);
           if (narrator !== null && narrator.id !== httpEngine.id) {
             this.ttsPieceFallbackUsed = true;
@@ -2016,12 +2019,12 @@ export class FqAudioSession {
             this.ttsPieceRetryCount = 0;
             this.ttsPieceRetryAt = 0;
             hilog.warn(0x0001, TAG,
-              `cast role engine missing key (${httpEngine.id}) → fallback narrator (${narrator.id})`);
+              `cast role engine unusable (${httpEngine.id}) → fallback narrator (${narrator.id}): ${message}`);
             if (!this.ttsCastFallbackNotified) {
               this.ttsCastFallbackNotified = true;
               try {
                 promptAction.showToast({
-                  message: `角色引擎「${httpEngine.name}」未配置密钥，已回退旁白引擎`,
+                  message: `角色引擎「${httpEngine.name}」不可用，已回退旁白引擎`,
                   duration: 2500,
                 });
               } catch (toastError) {
