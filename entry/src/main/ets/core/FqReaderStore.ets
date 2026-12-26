@@ -59,7 +59,7 @@ export class FqReaderSettings {
   showParagraphComment: boolean = true;
   /** 段评气泡颜色（空 = 跟随主题默认图标色；#RRGGBB / #AARRGGBB）。 */
   paragraphCommentColor: string = '';
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
   paragraphCommentStyle: number = 0;
   /** 音量键翻页开关（阅读页/漫画页共用；分页模式拦截音量上/下 = 上/下一页，上下滚动模式不拦截）。 */
   volumeKeyPaging: boolean = false;
@@ -244,12 +244,16 @@ export const FQ_DIALOGUE_DECORATION_STYLE_LABELS: string[] = ['实线', '双线'
 export const FQ_DIALOGUE_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
 export const FQ_DIALOGUE_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
 
-/** 段评气泡预设色（空串 = 默认跟随主题图标色，单独在 UI 首项提供）。 */
-export const FQ_PARAGRAPH_COMMENT_COLORS: string[] = ['#FFD54F', '#81C784', '#64B5F6', '#4DD0E1', '#F06292', '#BA68C8'];
-export const FQ_PARAGRAPH_COMMENT_COLOR_LABELS: string[] = ['黄色', '绿色', '蓝色', '青色', '粉色', '紫色'];
+/** 段评气泡预设色（与正文文字色同系的墨色/灰阶色板；空串 = 跟随正文文字色，单独在 UI 首项提供）。 */
+export const FQ_PARAGRAPH_COMMENT_COLORS: string[] = [
+  '#1F2329', '#3E2F1C', '#273128', '#4E5A66', '#6E6259', '#8A8F99', '#B8B2A8', '#E8E2D8'
+];
+export const FQ_PARAGRAPH_COMMENT_COLOR_LABELS: string[] = [
+  '墨黑', '深棕', '墨绿', '蓝灰', '棕灰', '中灰', '浅灰', '米白'
+];
 
 /** 段评气泡样式标签（下标与 paragraphCommentStyle 对应，图标目录见 FqBubbleIcon）。 */
-export const FQ_PARAGRAPH_COMMENT_STYLE_LABELS: string[] = ['圆角', '方形', '圆形', '胶囊'];
+export const FQ_PARAGRAPH_COMMENT_STYLE_LABELS: string[] = ['圆角', '方形', '胶囊'];
 
 /** 主题对话高亮配置序列化（FqThemeDialogueConfig → JSON 记录；override=false 只写 override）。 */
 export function fqThemeDialogueToRecord(cfg: FqThemeDialogueConfig): Record<string, Object> {
@@ -594,7 +598,7 @@ export class FqReaderStore {
     FqReaderStore.persistSettings();
   }
 
-  /** 段评气泡颜色单独保存（空 = 跟随主题默认图标色；纯视觉设置不触发重排，非法值回退默认）。 */
+  /** 段评气泡颜色单独保存（空 = 跟随正文文字色；纯视觉设置不触发重排，非法值回退跟随字色）。 */
   public static saveParagraphCommentColor(color: string): void {
     const normalized: string = fqNormalizeDialogueColor(color);
     if (normalized === FqReaderStore.settings.paragraphCommentColor) {
@@ -604,7 +608,7 @@ export class FqReaderStore {
     FqReaderStore.persistSettings();
   }
 
-  /** 段评气泡样式单独保存（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊；纯视觉不触发重排，非法值钳制）。 */
+  /** 段评气泡样式单独保存（0 圆角 / 1 方形 / 2 胶囊；纯视觉不触发重排，非法值钳制）。 */
   public static saveParagraphCommentStyle(style: number): void {
     const clamped: number = Math.min(FQ_PARAGRAPH_COMMENT_STYLE_LABELS.length - 1,
       Math.max(0, Math.trunc(style)));

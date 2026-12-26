@@ -20,7 +20,7 @@ export struct FqPageCanvas {
   @Param commentCounts: number[] = [];
   /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
   @Param bubbleColor: string = '';
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
   @Param bubbleStyle: number = 0;
   @Param fontFamily: string = '';
   @Param highlightParaIndex: number = -1;
@@ -249,7 +249,7 @@ export struct FqPageCanvas {
             .width(this.metrics.bubbleIconFp)
             .height(this.metrics.bubbleIconFp)
             .supportSvg2(true)
-            .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
+            .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor, this.fontColor))
             .onClick(() => {
               this.onBubbleTap(frag.paraIndex);
             })
@@ -280,7 +280,7 @@ export struct FqPageCanvas {
           .width(this.metrics.bubbleIconFp)
           .height(this.metrics.bubbleIconFp)
           .supportSvg2(true)
-          .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
+          .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor, this.fontColor))
           .onClick(() => {
             this.onBubbleTap(frag.paraIndex);
           })
@@ -361,7 +361,7 @@ struct FqPageColumnCanvas {
   @Param commentCounts: number[] = [];
   /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
   @Param bubbleColor: string = '';
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
   @Param bubbleStyle: number = 0;
   @Param fontFamily: string = '';
   @Param highlightParaIndex: number = -1;
@@ -475,7 +475,7 @@ struct FqPageColumnCanvas {
             .width(this.metrics.bubbleIconFp)
             .height(this.metrics.bubbleIconFp)
             .supportSvg2(true)
-            .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
+            .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor, this.fontColor))
             .onClick(() => {
               this.onBubbleTap(frag.paraIndex);
             })
@@ -506,7 +506,7 @@ struct FqPageColumnCanvas {
           .width(this.metrics.bubbleIconFp)
           .height(this.metrics.bubbleIconFp)
           .supportSvg2(true)
-          .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor))
+          .colorFilter(fqParagraphCommentColorFilter(this.bubbleColor, this.fontColor))
           .onClick(() => {
             this.onBubbleTap(frag.paraIndex);
           })

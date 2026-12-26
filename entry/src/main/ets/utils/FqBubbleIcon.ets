@@ -3,13 +3,13 @@
  * - 1 ~ 99 → bubble-XX.svg（两位补零，图标即数值气泡）；
  * - > 99（≥100）→ bubble_99plus.svg（统一 99+）；
  * - ≤ 0 无对应图标，钳到 bubble-01.svg；
- * - 样式下标：0 圆角（bubble/，默认）/ 1 方形（bubble_square/）/ 2 圆形（bubble_circle/）/ 3 胶囊（bubble_capsule/）。
+ * - 样式下标：0 圆角（bubble/，默认）/ 1 方形（bubble_square/）/ 2 胶囊（bubble_capsule/）。
  * 返回路径可直接用于 Image($rawfile(path))，或用 fqBubbleIcon() 一步取 Resource。
  */
 import { drawing } from '@kit.ArkGraphics2D';
 
 /** 气泡图标 rawfile 子目录（下标 = 段评样式）。 */
-const FQ_BUBBLE_DIRS: string[] = ['bubble', 'bubble_square', 'bubble_circle', 'bubble_capsule'];
+const FQ_BUBBLE_DIRS: string[] = ['bubble', 'bubble_square', 'bubble_capsule'];
 /** 数值气泡上限（超过统一显示 99+ 图标）。 */
 const FQ_BUBBLE_MAX: number = 99;
 
@@ -41,9 +41,10 @@ export function fqBubbleIcon(value: number, style: number = 0): Resource {
   return $rawfile(fqBubbleIconPath(value, style));
 }
 
-/** 段评气泡着色滤镜：color 非空用自选色，空串跟随主题图标色（sys.color.icon_tertiary）。 */
-export function fqParagraphCommentColorFilter(color: string): drawing.ColorFilter {
-  const blendColor: ResourceColor = color.length > 0 ? color : $r('sys.color.icon_tertiary');
+/** 段评气泡着色滤镜：color 非空用自选色，空串跟随正文文字色（fallbackColor 缺省回退主题图标色）。 */
+export function fqParagraphCommentColorFilter(color: string, fallbackColor?: ResourceColor): drawing.ColorFilter {
+  const fallback: ResourceColor = fallbackColor !== undefined ? fallbackColor : $r('sys.color.icon_tertiary');
+  const blendColor: ResourceColor = color.length > 0 ? color : fallback;
   return drawing.ColorFilter.createBlendModeColorFilter(
     drawing.Tool.makeColorFromResourceColor(blendColor), drawing.BlendMode.SRC_IN);
 }

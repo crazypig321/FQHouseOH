@@ -1843,6 +1843,7 @@ export struct LegadoExplorePage {
     if (!this.pageActive()) {
       return;
     }
+    fqDockAutoHide.suppressExpand();
     if (this.searched) {
       // 分批上屏：先补一批已加载结果（20 条），全部上屏后才发网络翻页请求
       if (this.searchRevealed < this.searchMatchTotal) {

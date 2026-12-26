@@ -959,6 +959,7 @@ export struct HomePage {
     const token: number = ++this.loadToken;
     const channel: number = this.channelIndex;
     this.loadingMore = true;
+    fqDockAutoHide.suppressExpand();
     try {
       // 冷启动缓存态首次触底时 loadFirst 未跑过，需先确保后端就绪。
       await FqBackend.get().start(getContext(this));

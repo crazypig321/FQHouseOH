@@ -17,7 +17,7 @@ export class FqReaderSettingsBus {
   @Trace showParagraphComment: boolean = true;
   /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
   @Trace paragraphCommentColor: string = '';
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
   @Trace paragraphCommentStyle: number = 0;
   /** 对话高亮色（空 = 关闭；#RRGGBB / #AARRGGBB）。 */
   @Trace dialogueHighlightColor: string = '';
@@ -56,7 +56,7 @@ export interface FqReaderSettingsHandler {
   changeShowParagraphComment: (on: boolean) => void;
   /** 段评气泡颜色（空串 = 跟随主题默认图标色）。 */
   changeParagraphCommentColor: (color: string) => void;
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 圆形 / 3 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
   changeParagraphCommentStyle: (style: number) => void;
   /** 对话高亮选色（空串 = 关闭高亮）。 */
   changeDialogueHighlightColor: (color: string) => void;

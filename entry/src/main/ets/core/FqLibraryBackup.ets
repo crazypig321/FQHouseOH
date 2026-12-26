@@ -1781,7 +1781,7 @@ export class FqLibraryBackup {
       // 段评气泡样式（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-3）
       const readerParagraphCommentStyle: number =
         settingsRec['readerParagraphCommentStyle'] === undefined ? -1
-          : fqBackupCheckRange(settingsRec, 'readerParagraphCommentStyle', 0, 3);
+          : fqBackupCheckRange(settingsRec, 'readerParagraphCommentStyle', 0, 2);
       // 音量键翻页开关（旧备份缺省 false）
       const volumeKeyRaw: Object | undefined = settingsRec['readerVolumeKeyPaging'];
       // 自定义阅读主题段（旧 v2 备份无此字段：空列表 + 空选中 id，全量白名单校验）

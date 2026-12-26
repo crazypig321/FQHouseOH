@@ -646,7 +646,7 @@ export struct ReaderSettingsDialogContent {
       ? this.paragraphCommentStyle : 0;
     let colorText: string = '自定义';
     if (this.paragraphCommentColor.length === 0) {
-      colorText = '默认';
+      colorText = '跟随字色';
     } else {
       for (let i: number = 0; i < FQ_PARAGRAPH_COMMENT_COLORS.length; i++) {
         if (FQ_PARAGRAPH_COMMENT_COLORS[i].toUpperCase() === this.paragraphCommentColor.toUpperCase()) {

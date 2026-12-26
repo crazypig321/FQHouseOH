@@ -54,6 +54,7 @@ import { FqLegadoBook, FqLegadoSwitchBook } from '../../model/FqLegadoModels';
 import { FqLegadoPrefs } from '../../core/FqLegadoPrefs';
 import { FqLegadoSwitchSheet, FqLegadoSwitchState } from '../../view/sheet/FqLegadoSwitchSheet';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
+import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
 import { FqBookmarkRibbon } from '../../view/FqBookmarkRibbon';
@@ -96,6 +97,8 @@ import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy,
 import { fqBubbleIcon, fqParagraphCommentColorFilter } from '../../utils/FqBubbleIcon';
 
 /** 眉页「第N章」前缀匹配（N 支持数字与中文数字，量词：章节回卷集话篇）。 */
+/** 标题栏「更多」菜单锚点（对齐书源页右上角 dot_grid_2x2 按钮：右缘 16，标题栏垂直居中）。 */
+const READER_TITLE_MORE_ANCHOR_ID: string = 'reader_title_more_anchor';
 const FQ_HEADER_PREFIX_RE: RegExp = new RegExp('^第[0-9零一二三四五六七八九十百千万]+[章节回卷集话篇]');
 
 /** 眉页前缀剥离（含其后空白），用于提取纯章节名。 */
@@ -351,13 +354,9 @@ export struct ReaderPage {
   get volumeKeyPaging(): boolean {
     return appState.volumeKeyPaging;
   }
-  /** 书架状态刷新令牌（toggle 后 +1 驱动 inShelf 重算）。 */
-  @Local shelfRefresh: number = 0;
-  /** 当前书是否在书架（标题栏收藏菜单状态）。 */
-  @Computed
-  get inShelf(): boolean {
-    const tick: number = this.shelfRefresh;
-    return tick >= 0 && FqShelfStore.contains(this.bookId);
+  /** 当前书是否在书架（标题栏菜单书架项实时判定；直接查 store，避免 @Computed 在 bookId 就绪前缓存空值）。 */
+  private isInShelf(): boolean {
+    return this.bookId.length > 0 && FqShelfStore.contains(this.bookId);
   }
   /** 自定义阅读主题列表（themeIndex=3 时经 customThemeId 选定生效条目）。 */
   @Local customThemes: FqCustomReaderTheme[] = [];
@@ -610,202 +609,90 @@ export struct ReaderPage {
     }
   }
 
-  /** 重建标题栏菜单（aboutToAppear 初建 + PC 全屏切换后刷新右上角全屏按钮图标）。 */
-  private rebuildTitleBar(forceRefresh: boolean = false): void {
-    // 本地导入书籍无段评数据：隐藏段评入口（听书走离线朗读，照常显示）；
-    // 书旗只读来源无番茄书评：隐藏段评；听书走离线朗读，照常显示
-    const isLocalBook: boolean = FqLocalBookStore.isLocalBookId(this.bookId);
-    if (this.readOnly) {
-      // 只读来源：书签 + 分享（链接直达）+ 应用流转接续；听书走离线朗读
-      // （书旗/七猫/书源小说均可离线朗读：书源正文由上下文加载器提供）
-      const roMenus: Array<HdsNavigationMenuItemOptions> = [];
-      // 书旗只读源有整本书评（官网评论区），挂到标题栏；七猫/书源书无评论接口不显示
-      if (fqIsShuqiBookId(this.bookId)) {
-        roMenus.push({
-          content: {
-            icon: $r('sys.symbol.message'),
-            label: '书评',
-            action: (): void => {
-              this.openCommentSheet();
-            },
-          },
-        });
-      }
-      roMenus.push({
-        content: {
-          icon: $r('sys.symbol.waveform_headphones'),
-          label: '听书',
-          action: (): void => {
-            this.openListenFromReader();
-          },
-        },
-      });
-      roMenus.push({
-        content: {
-          icon: $r('sys.symbol.bookmark'),
-          label: '书签',
-          action: (): void => {
-            this.openBookmarkSheet();
-          },
-        },
-      });
-      // 正文替换规则（阅读时应用；进入规则页可添加/启停，当前书可选「本书」范围）
-      roMenus.push({
-        content: {
-          icon: $r('sys.symbol.textformat'),
-          label: '正文替换',
-          action: (): void => {
-            this.openReplaceRules();
-          },
-        },
-      });
-      // 换源（仅书源书）：其他启用书源里搜索同名书，可原地切换源继续读
-      if (fqIsLegadoShelfId(this.bookId)) {        roMenus.push({
-          content: {
-            icon: $r('sys.symbol.arrow_left_arrow_right'),
-            label: '换源',
-            action: (): void => {
-              this.openSwitchSource();
-            },
-          },
-        });
-      }
-      // 全屏/窗口切换按钮紧随书签之后
-      this.appendPcFullscreenMenu(roMenus);
-      roMenus.push({
-        content: {
-          icon: $r('sys.symbol.share'),
-            label: '分享',
-          action: (): void => {
-            FqShareKit.shareRead();
-          },
-        },
-      });
-      roMenus.push({
-        content: {
-          icon: $r('sys.symbol.superdevice'),
-            label: '流转',
-          action: (): void => {
-            FqContinueKit.startInAppContinuation();
-          },
-        },
-      });
-      const nextRoOp: TitleBarContentOptions = titleBarOf(this.bookTitle, undefined, roMenus);
-      this.applyTitleBarOp(nextRoOp, forceRefresh);
-    } else {
-      const menus: Array<HdsNavigationMenuItemOptions> = [];
-      if (!isLocalBook) {
-        menus.push({
-          content: {
-            icon: $r('sys.symbol.message'),
-            label: '段评',
-            action: (): void => {
-              this.openCommentSheet();
-            },
-          },
-        });
-      }
+  /** 重建标题栏菜单（原 HDS 标题栏框架，对齐 Legado 书源页：评论/听书快捷图标 + dot_grid_2x2 更多菜单按钮）。
+   *  更多菜单走 FqMenu（锚点见内容层 READER_TITLE_MORE_ANCHOR_ID），每次打开重建条目以实时显示书架状态。 */
+  private rebuildTitleBar(_forceRefresh: boolean = false): void {
+    const menus: Array<HdsNavigationMenuItemOptions> = [];
+    if (this.showReaderCommentQuickEntry()) {
       menus.push({
         content: {
-          icon: $r('sys.symbol.waveform_headphones'),
-          label: '听书',
+          icon: $r('sys.symbol.message'),
+          label: this.readOnly ? '书评' : '段评',
           action: (): void => {
-            this.openListenFromReader();
+            this.openCommentSheet();
           },
         },
       });
-      // 收藏（一键加入/移出书架；本地导入书导入即入架，不显示）：听书后、书签前
-      if (!isLocalBook) {
-        menus.push({
-          content: {
-            // 已在书架时 checkmark 实心 + 主题色高亮（fontSize 显式 24 与 HDS 菜单图标一致，避免首帧 16fp 偏小）
-            icon: this.inShelf
-              ? new SymbolGlyphModifier($r('sys.symbol.bookshelf_badge_checkmark_fill'))
-                .fontColor([appState.accentColor]).fontSize(24)
-              : $r('sys.symbol.bookshelf_badge_plus'),
-            // 按在架状态显示「加入书架 / 移出书架」（toggle 后 rebuildTitleBar 重建标题栏刷新）
-            label: this.inShelf ? '移出书架' : '加入书架',
-            action: (): void => {
-              this.toggleShelf();
-            },
-          },
-        });
-      }
-      // 书签：当前位置收藏/列表跳转（半模态）
-      menus.push({
-        content: {
-          icon: $r('sys.symbol.bookmark'),
-          label: '书签',
-          action: (): void => {
-            this.openBookmarkSheet();
-          },
-        },
-      });
-      // 正文替换规则（阅读时应用；进入规则页可添加/启停，当前书可选「本书」范围）
-      menus.push({
-        content: {
-          icon: $r('sys.symbol.textformat'),
-          label: '正文替换',
-          action: (): void => {
-            this.openReplaceRules();
-          },
-        },
-      });
-      // 全屏/窗口切换按钮紧随书签之后
-      this.appendPcFullscreenMenu(menus);
-      // 分享：拉起系统分享面板（书旗走链接直达，本地导入书分享正文文件本体）
-      menus.push({
-        content: {
-          icon: $r('sys.symbol.share'),
-            label: '分享',
-          action: (): void => {
-            FqShareKit.shareRead();
-          },
-        },
-      });
-      // 应用流转：拉起系统设备选择面板（接续到其他设备续读）
-      menus.push({
-        content: {
-          icon: $r('sys.symbol.superdevice'),
-            label: '流转',
-          action: (): void => {
-            FqContinueKit.startInAppContinuation();
-          },
-        },
-      });
-      const nextOp: TitleBarContentOptions = titleBarOf(this.bookTitle, undefined, menus);
-      this.applyTitleBarOp(nextOp, forceRefresh);
-    }
-  }
-
-  /** 应用标题栏配置：forceRefresh 时先清空再回填，让 HDS 重新挂载标题栏菜单（收藏菜单文案随在架状态刷新）。 */
-  private applyTitleBarOp(op: TitleBarContentOptions, forceRefresh: boolean): void {
-    if (!forceRefresh) {
-      this.titleBarOp = op;
-      return;
-    }
-    this.titleBarOp = undefined;
-    setTimeout((): void => {
-      this.titleBarOp = op;
-    }, 60);
-  }
-
-  /** PC 布局：标题栏右上角末尾追加全屏/窗口切换菜单项（手机 useSidebarLayout 为 false 不追加）。 */
-  private appendPcFullscreenMenu(menus: Array<HdsNavigationMenuItemOptions>): void {
-    if (!useSidebarLayout(appState.WidthBp, appState.windowWidthVp, appState.displayWidthVp)) {
-      return;
     }
     menus.push({
       content: {
-        icon: appState.pcImmersiveFullscreen
-          ? $r('sys.symbol.arrow_down_right_and_arrow_up_left')
-          : $r('sys.symbol.arrow_up_left_and_arrow_down_right'),
-        label: appState.pcImmersiveFullscreen ? '窗口' : '全屏',
+        icon: $r('sys.symbol.waveform_headphones'),
+        label: '听书',
         action: (): void => {
-          this.togglePcFullscreen();
+          this.openListenFromReader();
         },
       },
     });
+    menus.push({
+      content: {
+        icon: $r('sys.symbol.dot_grid_2x2'),
+        label: '更多',
+        action: (): void => {
+          this.openReaderMoreMenu();
+        },
+      },
+    });
+    this.titleBarOp = titleBarOf(this.bookTitle, undefined, menus);
+  }
+
+  /** 标题栏是否显示评论/书评快捷入口（非只读且非本地书=段评；书旗只读=书评）。 */
+  private showReaderCommentQuickEntry(): boolean {
+    if (this.readOnly) {
+      return fqIsShuqiBookId(this.bookId);
+    }
+    return !FqLocalBookStore.isLocalBookId(this.bookId);
+  }
+
+  /** 向阅读页更多菜单追加条目（FqMenu 文本条目）。 */
+  private appendReaderMenuItem(items: FqMenuItem[], label: string, onAction: () => void): void {
+    const item: FqMenuItem = new FqMenuItem();
+    item.label = label;
+    item.onAction = onAction;
+    items.push(item);
+  }
+
+  /** 标题栏「更多」菜单（对齐书源页「更多」）：每次打开按当前在架状态重建条目，书架项文案实时为「加入书架 / 移出书架」。 */
+  private openReaderMoreMenu(): void {
+    const items: FqMenuItem[] = [];
+    const isLocalBook: boolean = FqLocalBookStore.isLocalBookId(this.bookId);
+    if (!this.readOnly && !isLocalBook) {
+      this.appendReaderMenuItem(items, this.isInShelf() ? '移出书架' : '加入书架', (): void => {
+        this.toggleShelf();
+      });
+    }
+    this.appendReaderMenuItem(items, '书签', (): void => {
+      this.openBookmarkSheet();
+    });
+    this.appendReaderMenuItem(items, '正文替换', (): void => {
+      this.openReplaceRules();
+    });
+    if (this.readOnly && fqIsLegadoShelfId(this.bookId)) {
+      this.appendReaderMenuItem(items, '换源', (): void => {
+        this.openSwitchSource();
+      });
+    }
+    if (useSidebarLayout(appState.WidthBp, appState.windowWidthVp, appState.displayWidthVp)) {
+      this.appendReaderMenuItem(items, appState.pcImmersiveFullscreen ? '窗口' : '全屏', (): void => {
+        this.togglePcFullscreen();
+      });
+    }
+    this.appendReaderMenuItem(items, '分享', (): void => {
+      FqShareKit.shareRead();
+    });
+    this.appendReaderMenuItem(items, '流转', (): void => {
+      FqContinueKit.startInAppContinuation();
+    });
+    FqMenu.open(this.getUIContext(), READER_TITLE_MORE_ANCHOR_ID, items);
   }
 
   /** PC 沉浸全屏切换：进入时 maximize(ENTER_IMMERSIVE) 窗口铺满；退出时 recover 还原窗口形态。 */
@@ -1171,6 +1058,18 @@ export struct ReaderPage {
               this.sheetVisible = false;
             })
         }
+        // 「更多」菜单锚点（对齐标题栏右上角 dot_grid_2x2 按钮：右缘 16，垂直居中于 56 高标题栏）
+        Row() {
+          Column()
+            .id(READER_TITLE_MORE_ANCHOR_ID)
+            .width(24)
+            .height(24)
+        }
+        .width('100%')
+        .justifyContent(FlexAlign.End)
+        .padding({ right: 16 })
+        .margin({ top: appState.topRect + 16 })
+        .hitTestBehavior(HitTestMode.None)
       }
       .width('100%')
       .height('100%')
@@ -1589,7 +1488,7 @@ export struct ReaderPage {
           .width(this.cachedMetrics.bubbleIconFp)
           .height(this.cachedMetrics.bubbleIconFp)
           .supportSvg2(true)
-          .colorFilter(fqParagraphCommentColorFilter(this.paragraphCommentColor))
+          .colorFilter(fqParagraphCommentColorFilter(this.paragraphCommentColor, this.effFontColor()))
           .onClick(() => {
             this.openParaSheet(item.paraIndex);
           })
@@ -4904,8 +4803,6 @@ export struct ReaderPage {
     FqShelfAdd.toggle(
       new FqShelfItem(this.bookId, this.kind, this.bookTitle, this.readerCover),
       (added: boolean): void => {
-        this.shelfRefresh += 1;
-        this.rebuildTitleBar(true);
         promptAction.showToast({ message: added ? '已加入书架' : '已移出书架', duration: 1500 });
       });
   }

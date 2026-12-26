@@ -727,6 +727,7 @@ export struct DramaPage {
       return;
     }
     this.loadMoreInFlight = true;
+    fqDockAutoHide.suppressExpand();
     const token: number = this.feedToken;
     try {
       await FqBackend.get().start(getContext(this));
