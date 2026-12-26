@@ -60,6 +60,8 @@ const STAT_MAX: number = 40;
 const STAT_QUOTE_CHARS: number = 80;
 /** 识别结束后端侧会话保留时长（热复用省冷加载；超时自动销毁回收内存）。 */
 const SCAN_SESSION_WARM_MS: number = 60000;
+/** 角色产出低于此数（且还有未读章）→ 自动再换一批章节二次采样（P2）。 */
+const LOW_ROLE_MIN: number = 3;
 /** 端侧单次输出 token 上限（只输出 11 个角色的 name/aliases/gender，约 300 token 足够）。 */
 const LOCAL_MAX_NEW_TOKENS: number = 512;
 /** 角色数量上限（方案上限 12，留 1 位给用户手加）。 */
@@ -257,6 +259,8 @@ export class FqBookRoleProfile {
   sourceKind: string = '';
   /** 上次自动分配音色使用的规则版本（0 = 未分配过）。 */
   autoAssignVersion: number = 0;
+  /** 上次识别总耗时（毫秒；慢设备提示用）。 */
+  scanMs: number = 0;
   /** 已统计过的章节下标（增量识别：再次识别只扫新章，全部扫过则重扫）。 */
   analyzedChapters: number[] = [];
   /** 聚合角色统计（本地线索：对白次数 / 性别票 / 证据片段）。 */
@@ -290,6 +294,7 @@ export class FqBookRoleProfile {
     rec['editedByUser'] = this.editedByUser;
     rec['sourceKind'] = this.sourceKind;
     rec['autoAssignVersion'] = this.autoAssignVersion;
+    rec['scanMs'] = this.scanMs;
     rec['analyzedChapters'] = this.analyzedChapters;
     const statRecords: Object[] = [];
     for (const stat of this.stats) {
@@ -334,6 +339,8 @@ export class FqBookRoleProfile {
     const assignVersion: number = Number(rec['autoAssignVersion']);
     profile.autoAssignVersion = Number.isFinite(assignVersion)
       ? Math.max(0, Math.trunc(assignVersion)) : 0;
+    const scanMsRaw: number = Number(rec['scanMs']);
+    profile.scanMs = Number.isFinite(scanMsRaw) ? Math.max(0, Math.trunc(scanMsRaw)) : 0;
     const rawAnalyzed: Object[] | null = fqAsArray(rec['analyzedChapters']);
     if (rawAnalyzed !== null) {
       for (const item of rawAnalyzed) {
@@ -878,6 +885,13 @@ class FqReadChapter {
   }
 }
 
+/** 单轮 AI 尝试结果（候选 + 模型来源 + 耗时）。 */
+class FqAiAttempt {
+  candidates: FqBookRoleCandidate[] = [];
+  model: string = 'rule';
+  aiMs: number = 0;
+}
+
 
 /** 角色中间草稿（模型名集合 + 性别票）。 */
 class FqRoleDraft {
@@ -1402,6 +1416,73 @@ export class FqBookRoleScanner {
     }
   }
 
+  /** 单轮模型尝试：在线 → 端侧（按 mode），含「解析 0 条时一次严格格式重试」。 */
+  private static async tryAiModels(context: common.Context, ai: FqVoiceAiConfig,
+    mode: string, stats: FqBookRoleStat[], corpusText: string,
+    hooks: FqBookRoleScanHooks): Promise<FqAiAttempt> {
+    const attempt: FqAiAttempt = new FqAiAttempt();
+    const prompt: string = fqBuildRolePrompt(stats);
+    const cloudReady: boolean = ai.configured() && (mode === 'auto' || mode === 'cloud');
+    const localReady: boolean = mode === 'auto' || mode === 'llm';
+    if (cloudReady) {
+      try {
+        FqBookRoleScanner.throwIfCancelled();
+        hooks.onProgress('cloud', 1, 1);
+        const tCloud: number = Date.now();
+        let output: string = await fqRoleCloudChat(ai, prompt);
+        let parsed: FqBookRoleCandidate[] =
+          fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
+        if (parsed.length === 0) {
+          // 解析/输出不合规：一次纠错重试（只补一句格式约束）
+          output = await fqRoleCloudChat(ai,
+            `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
+          parsed = fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
+        }
+        const ms: number = Date.now() - tCloud;
+        hilog.info(0x0001, TAG, 'cloud parsed=%{public}d ms=%{public}d', parsed.length, ms);
+        if (parsed.length > 0) {
+          attempt.candidates = parsed;
+          attempt.model = 'llm-cloud';
+          attempt.aiMs = ms;
+          return attempt;
+        }
+      } catch (error) {
+        hilog.warn(0x0001, TAG, 'cloud scan failed: %{public}s', `${error}`);
+        // 中断不是失败：直接结束，不落规则兜底
+        FqBookRoleScanner.throwIfCancelled();
+      }
+    }
+    if (localReady) {
+      try {
+        FqBookRoleScanner.throwIfCancelled();
+        hooks.onProgress('local', 1, 1);
+        const tLocal: number = Date.now();
+        let output: string = await FqRoleLocalEngine.chat(context, prompt);
+        FqBookRoleScanner.throwIfCancelled();
+        let parsed: FqBookRoleCandidate[] =
+          fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
+        if (parsed.length === 0) {
+          FqBookRoleScanner.throwIfCancelled();
+          output = await FqRoleLocalEngine.chat(context,
+            `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
+          FqBookRoleScanner.throwIfCancelled();
+          parsed = fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
+        }
+        const ms: number = Date.now() - tLocal;
+        hilog.info(0x0001, TAG, 'local parsed=%{public}d ms=%{public}d', parsed.length, ms);
+        if (parsed.length > 0) {
+          attempt.candidates = parsed;
+          attempt.model = 'llm-local';
+          attempt.aiMs = ms;
+        }
+      } catch (error) {
+        hilog.warn(0x0001, TAG, 'local scan failed: %{public}s', `${error}`);
+        FqBookRoleScanner.throwIfCancelled();
+      }
+    }
+    return attempt;
+  }
+
   private static async doScan(context: common.Context, bookId: string, bookTitle: string,
     chapterCount: number,
     readChapter: (index: number) => Promise<string>,
@@ -1436,122 +1517,98 @@ export class FqBookRoleScanner {
         analyzed.push(index);
       }
     }
-    const remaining: number[] = [];
-    for (const index of usable) {
-      if (analyzed.indexOf(index) < 0) {
-        remaining.push(index);
-      }
-    }
-    const incremental: boolean = remaining.length > 0 && analyzed.length > 0;
-    let todo: number[] = [];
-    if (remaining.length > 0) {
-      todo = FqBookRoleScanner.pickSpread(remaining, SAMPLE_CHAPTERS + READ_EXTRA);
-    } else {
-      statsMap.clear();
-      analyzed = [];
-      todo = FqBookRoleScanner.pickSpread(usable, SAMPLE_CHAPTERS + READ_EXTRA);
-    }
-    hilog.info(0x0001, TAG,
-      'scan plan book=%{public}s usable=%{public}d analyzed=%{public}d todo=%{public}d incremental=%{public}s',
-      bookId, usable.length, analyzed.length, todo.length, incremental ? 'yes' : 'no');
     const corpus: string[] = [];
-    const readChapters: FqReadChapter[] = [];
-    for (let i: number = 0; i < todo.length; i++) {
-      FqBookRoleScanner.throwIfCancelled();
-      hooks.onProgress('sample', i + 1, todo.length);
-      const raw: string = await readChapter(todo[i]);
-      FqBookRoleScanner.throwIfCancelled();
-      readChapters.push(new FqReadChapter(todo[i],
-        raw.trim().substring(0, CHAPTER_SCAN_CHARS)));
-    }
-    // 对白密度筛选：丢掉无对白章（序/说明/公告等）；整本都无引号时退回全部已读章
-    const dense: FqReadChapter[] = [];
-    for (const chapter of readChapters) {
-      if (fqDialogueParagraphCount(chapter.text) > 0) {
-        dense.push(chapter);
-      }
-    }
-    const keep: FqReadChapter[] = dense.length > 0 ? dense : readChapters;
-    for (const chapter of keep) {
-      fqAccumulateChapter(chapter.text, chapter.index, statsMap, corpus);
-    }
-    // 读过的章都记「已评估」，避免下次重复抽到空白章
-    for (const chapter of readChapters) {
-      analyzed.push(chapter.index);
-    }
-    hilog.info(0x0001, TAG, 'scan density read=%{public}d keep=%{public}d',
-      readChapters.length, keep.length);
-    const readMs: number = Date.now() - tScanStart;
-    const stats: FqBookRoleStat[] = fqSortedStats(statsMap).slice(0, STAT_MAX);
     let candidates: FqBookRoleCandidate[] = [];
     let model: string = 'rule';
     let aiMs: number = 0;
-    if (stats.length > 0) {
-      const prompt: string = fqBuildRolePrompt(stats);
-      const corpusText: string = corpus.join('\n');
+    let readMs: number = 0;
+    let stats: FqBookRoleStat[] = [];
+    let pass: number = 0;
+    while (true) {
+      const remaining: number[] = [];
+      for (const index of usable) {
+        if (analyzed.indexOf(index) < 0) {
+          remaining.push(index);
+        }
+      }
+      const incremental: boolean = remaining.length > 0 && analyzed.length > 0;
+      let todo: number[] = [];
+      if (remaining.length > 0) {
+        todo = FqBookRoleScanner.pickSpread(remaining, SAMPLE_CHAPTERS + READ_EXTRA);
+      } else {
+        if (pass > 0) {
+          break;
+        }
+        statsMap.clear();
+        analyzed = [];
+        todo = FqBookRoleScanner.pickSpread(usable, SAMPLE_CHAPTERS + READ_EXTRA);
+      }
       hilog.info(0x0001, TAG,
-        'scan evidence stats=%{public}d promptChars=%{public}d readMs=%{public}d',
-        stats.length, prompt.length, readMs);
-      const cloudReady: boolean = ai.configured() && (mode === 'auto' || mode === 'cloud');
-      const localReady: boolean = mode === 'auto' || mode === 'llm';
-      if (cloudReady) {
-        try {
-          FqBookRoleScanner.throwIfCancelled();
-          hooks.onProgress('cloud', 1, 1);
-          const tCloud: number = Date.now();
-          let output: string = await fqRoleCloudChat(ai, prompt);
-          let parsed: FqBookRoleCandidate[] =
-            fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
-          if (parsed.length === 0) {
-            // 解析/输出不合规：一次纠错重试（只补一句格式约束）
-            output = await fqRoleCloudChat(ai,
-              `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
-            parsed = fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
-          }
-          hilog.info(0x0001, TAG, 'cloud parsed=%{public}d ms=%{public}d',
-            parsed.length, Date.now() - tCloud);
-          if (parsed.length > 0) {
-            candidates = parsed;
-            model = 'llm-cloud';
-          }
-        } catch (error) {
-          hilog.warn(0x0001, TAG, 'cloud scan failed: %{public}s', `${error}`);
-          // 中断不是失败：直接结束，不落规则兜底
-          FqBookRoleScanner.throwIfCancelled();
+        'scan plan pass=%{public}d book=%{public}s usable=%{public}d analyzed=%{public}d todo=%{public}d incremental=%{public}s',
+        pass, bookId, usable.length, analyzed.length, todo.length, incremental ? 'yes' : 'no');
+      const readChapters: FqReadChapter[] = [];
+      for (let i: number = 0; i < todo.length; i++) {
+        FqBookRoleScanner.throwIfCancelled();
+        hooks.onProgress('sample', i + 1, todo.length);
+        const raw: string = await readChapter(todo[i]);
+        FqBookRoleScanner.throwIfCancelled();
+        readChapters.push(new FqReadChapter(todo[i],
+          raw.trim().substring(0, CHAPTER_SCAN_CHARS)));
+      }
+      // 对白密度筛选：丢掉无对白章（序/说明/公告等）；整本都无引号时退回全部已读章
+      const dense: FqReadChapter[] = [];
+      for (const chapter of readChapters) {
+        if (fqDialogueParagraphCount(chapter.text) > 0) {
+          dense.push(chapter);
         }
       }
-      if (candidates.length === 0 && localReady) {
-        try {
-          FqBookRoleScanner.throwIfCancelled();
-          hooks.onProgress('local', 1, 1);
-          const tLocal: number = Date.now();
-          let output: string = await FqRoleLocalEngine.chat(context, prompt);
-          FqBookRoleScanner.throwIfCancelled();
-          let parsed: FqBookRoleCandidate[] =
-            fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
-          if (parsed.length === 0) {
-            FqBookRoleScanner.throwIfCancelled();
-            output = await FqRoleLocalEngine.chat(context,
-              `${prompt}\n只输出 JSON，不要任何解释或代码块。`);
-            FqBookRoleScanner.throwIfCancelled();
-            parsed = fqFinalizeRoles(fqExtractLogged('role', output), stats, corpusText);
-          }
-          aiMs = Date.now() - tLocal;
-          hilog.info(0x0001, TAG, 'local parsed=%{public}d ms=%{public}d',
-            parsed.length, aiMs);
-          if (parsed.length > 0) {
-            candidates = parsed;
-            model = 'llm-local';
-          }
-        } catch (error) {
-          hilog.warn(0x0001, TAG, 'local scan failed: %{public}s', `${error}`);
-          FqBookRoleScanner.throwIfCancelled();
+      const keep: FqReadChapter[] = dense.length > 0 ? dense : readChapters;
+      for (const chapter of keep) {
+        fqAccumulateChapter(chapter.text, chapter.index, statsMap, corpus);
+      }
+      // 读过的章都记「已评估」，避免下次重复抽到空白章
+      for (const chapter of readChapters) {
+        analyzed.push(chapter.index);
+      }
+      readMs = Date.now() - tScanStart;
+      hilog.info(0x0001, TAG, 'scan density pass=%{public}d read=%{public}d keep=%{public}d',
+        pass, readChapters.length, keep.length);
+      stats = fqSortedStats(statsMap).slice(0, STAT_MAX);
+      const promptChars: number = stats.length > 0 ? fqBuildRolePrompt(stats).length : 0;
+      hilog.info(0x0001, TAG,
+        'scan evidence pass=%{public}d stats=%{public}d promptChars=%{public}d readMs=%{public}d',
+        pass, stats.length, promptChars, readMs);
+      if (stats.length > 0) {
+        const attempt: FqAiAttempt = await FqBookRoleScanner.tryAiModels(context, ai, mode,
+          stats, corpus.join('\n'), hooks);
+        aiMs += attempt.aiMs;
+        if (attempt.candidates.length > 0) {
+          candidates = attempt.candidates;
+          model = attempt.model;
         }
       }
+      if (candidates.length >= LOW_ROLE_MIN || pass >= 1) {
+        break;
+      }
+      let hasMore: boolean = false;
+      for (const index of usable) {
+        if (analyzed.indexOf(index) < 0) {
+          hasMore = true;
+          break;
+        }
+      }
+      if (!hasMore) {
+        break;
+      }
+      // 低产出且还有章节可读：自动再换一批章节二次采样（P2）
+      hilog.info(0x0001, TAG, 'scan low roles=%{public}d → resample pass=%{public}d',
+        candidates.length, pass + 1);
+      pass += 1;
     }
+    const startStats: FqBookRoleStat[] = stats;
     if (candidates.length === 0) {
       hooks.onProgress('rule', 1, 1);
-      candidates = fqRolesFromStats(stats);
+      candidates = fqRolesFromStats(startStats);
       model = 'rule';
     }
     analyzed.sort((a: number, b: number): number => a - b);
@@ -1568,6 +1625,7 @@ export class FqBookRoleScanner {
     profile.editedByUser = keepManual;
     profile.analyzedChapters = analyzed;
     profile.stats = stats;
+    profile.scanMs = Date.now() - tScanStart;
     FqVoiceBookRoleStore.put(profile);
     hilog.info(0x0001, TAG,
       'scan done model=%{public}s stats=%{public}d analyzed=%{public}d roles=%{public}d readMs=%{public}d aiMs=%{public}d totalMs=%{public}d',

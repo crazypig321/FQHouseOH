@@ -269,7 +269,7 @@ export struct BookRolesPage {
         hilog.info(0x0001, TAG, 'scan done model=%{public}s roles=%{public}d',
           profile.model, profile.roles.length);
         this.toast(profile.roles.length > 0
-          ? `识别到 ${profile.roles.length} 个角色${this.roleFallbackHint(profile)}`
+          ? `识别到 ${profile.roles.length} 个角色${this.roleFallbackHint(profile)}${this.roleSlowHint(profile)}`
           : '未识别到有对白的角色');
       })
       .catch((error: Error): void => {
@@ -283,6 +283,15 @@ export struct BookRolesPage {
         const message: string = error.message.length > 0 ? error.message : '角色识别失败';
         this.toast(message);
       });
+  }
+
+  /** 慢设备提示（端侧识别耗时 ≥ 90s 时提示可切在线识别）。 */
+  private roleSlowHint(profile: FqBookRoleProfile): string {
+    if (profile.model !== 'llm-local' || profile.scanMs < 90000) {
+      return '';
+    }
+    const sec: number = Math.round(profile.scanMs / 1000);
+    return `（耗时约 ${sec}s，端侧较慢，可在分角色朗读页切换在线识别）`;
   }
 
   /** 识别方式降级说明（端侧模型未下载/在线未配置时退回规则识别，结果可能不全）。 */
