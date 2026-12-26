@@ -9,6 +9,8 @@ import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { TitleBarContentOptions, HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import { common } from '@kit.AbilityKit';
 import { BookRoleNavParams } from '../../model/FqNavModels';
+import { FqChapter } from '../../model/FqModels';
+import { fqLoadBookChapterText } from '../../core/FqBookChapterText';
 import {
   FqBookCastPick,
   FqBookRoleApplyOutcome,
@@ -45,18 +47,61 @@ export struct BookRolesPage {
   @Local phaseText: string = '';
   private bookId: string = '';
   private bookTitle: string = '';
+  /** 识别用的目录章节与正文加载器（详情页带入，或听书会话同书时取会话目录）。 */
+  private chapters: FqChapter[] = [];
+  private loader: ((chapter: FqChapter) => Promise<string>) | null = null;
+  private sourceKind: string = '';
 
   aboutToAppear(): void {
     this.bookId = BookRoleNavParams.bookId;
     this.bookTitle = BookRoleNavParams.bookTitle;
+    this.chapters = BookRoleNavParams.chapters.slice();
+    const legadoCtx = BookRoleNavParams.legadoTextCtx;
+    this.loader = legadoCtx !== null
+      ? (chapter: FqChapter): Promise<string> => legadoCtx.loadText(chapter)
+      : null;
+    this.sourceKind = BookRoleNavParams.sourceKind;
+    const autoScan: boolean = BookRoleNavParams.autoScan;
     BookRoleNavParams.bookId = '';
     BookRoleNavParams.bookTitle = '';
+    BookRoleNavParams.chapters = [];
+    BookRoleNavParams.legadoTextCtx = null;
+    BookRoleNavParams.sourceKind = '';
+    BookRoleNavParams.autoScan = false;
     if (this.bookId.length === 0) {
       this.bookId = fqAudioSession.bookId;
       this.bookTitle = fqAudioSession.title;
     }
-    hilog.info(0x0001, TAG, 'enter book=%{public}s title=%{public}s', this.bookId, this.bookTitle);
+    if (this.chapters.length === 0 && fqAudioSession.bookId === this.bookId) {
+      this.chapters = fqAudioSession.chapters.slice();
+    }
+    hilog.info(0x0001, TAG, 'enter book=%{public}s title=%{public}s chapters=%{public}d autoScan=%{public}s',
+      this.bookId, this.bookTitle, this.chapters.length, autoScan ? 'yes' : 'no');
     this.refresh();
+    if (autoScan && this.profile === null) {
+      this.autoStartScan();
+    }
+  }
+
+  /** 从详情页进入且无画像时自动开始识别（无需确认弹窗）。 */
+  private autoStartScan(): void {
+    if (FqBookRoleScanner.isScanning()) {
+      this.toast('角色识别进行中，请稍候');
+      return;
+    }
+    if (this.chapters.length === 0) {
+      this.toast('本书暂无章节，无法识别角色');
+      return;
+    }
+    if (FqVoiceCastStore.getAiConfig().mode === 'off') {
+      this.toast('识别方式已关闭，请先在分角色朗读页把「识别方式」改为自动/端侧/在线');
+      return;
+    }
+    if (fqAudioSession.isSpeakingNow()) {
+      this.toast('请先暂停朗读，再识别本书角色');
+      return;
+    }
+    this.runScan();
   }
 
   @Monitor('storeBus.bookRoleVersion')
@@ -108,7 +153,7 @@ export struct BookRolesPage {
   /** 目录标题（供识别跳过序/公告等非正文章）。 */
   private chapterTitles(): string[] {
     const titles: string[] = [];
-    for (const chapter of fqAudioSession.chapters) {
+    for (const chapter of this.chapters) {
       titles.push(chapter.title);
     }
     return titles;
@@ -166,7 +211,7 @@ export struct BookRolesPage {
         },
       },
     });
-    return titleBarOf('本书角色', this.subTitleText(), menus);
+    return titleBarOf('AI识别本书角色', this.subTitleText(), menus);
   }
 
   /** 应用：并入本书专属方案，并按角色性别自动分配音色（只填空位）。 */
@@ -213,7 +258,8 @@ export struct BookRolesPage {
         const outcome: FqBookRoleApplyOutcome = fqApplyBookRolesAndAssign(profile, cast);
         hilog.info(0x0001, TAG, 'apply done summary=%{public}s', outcome.summary);
         this.roleRev += 1;
-        if (FqAppSettingsStore.getTtsCastId() !== cast.id) {
+        if (fqAudioSession.bookId === this.bookId
+          && FqAppSettingsStore.getTtsCastId() !== cast.id) {
           fqAudioSession.selectTtsCast(cast.id);
         }
         this.toast(outcome.summary);
@@ -226,11 +272,7 @@ export struct BookRolesPage {
       this.toast('角色识别进行中，请稍候');
       return;
     }
-    if (fqAudioSession.bookId !== this.bookId) {
-      this.toast('请先在听书页打开本书再重新识别');
-      return;
-    }
-    if (fqAudioSession.chapters.length === 0) {
+    if (this.chapters.length === 0) {
       this.toast('本书暂无章节，无法识别角色');
       return;
     }
@@ -254,17 +296,23 @@ export struct BookRolesPage {
   private runScan(): void {
     const context: common.Context = this.getUIContext().getHostContext() as common.Context;
     const title: string = this.bookTitle.trim().length > 0 ? this.bookTitle : fqAudioSession.title;
+    const chapters: FqChapter[] = this.chapters;
     this.scanning = true;
     this.phaseText = '抽样章节';
     hilog.info(0x0001, TAG, 'scan start book=%{public}s chapters=%{public}d',
-      this.bookId, fqAudioSession.chapters.length);
-    FqBookRoleScanner.scan(context, this.bookId, title, fqAudioSession.chapters.length,
-      (index: number): Promise<string> => fqAudioSession.chapterTextAt(index),
+      this.bookId, chapters.length);
+    FqBookRoleScanner.scan(context, this.bookId, title, chapters.length,
+      (index: number): Promise<string> => {
+        if (index < 0 || index >= chapters.length) {
+          return Promise.resolve('');
+        }
+        return fqLoadBookChapterText(this.bookId, chapters[index], this.loader);
+      },
       {
         onProgress: (phase: string, current: number, total: number): void => {
           this.phaseText = `${this.phaseLabel(phase)} ${current}/${total}`;
         },
-      }, '', this.chapterTitles())
+      }, this.sourceKind, this.chapterTitles())
       .then((profile: FqBookRoleProfile): void => {
         this.scanning = false;
         this.phaseText = '';

@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 详情页（NavDestination）：按原版小说详情布局复刻。
  *
  * 对齐 fqapp lib/pages/detail_page.dart 与 widgets/detail/*（M1 子集）：
@@ -149,6 +149,21 @@ export struct DetailPage {
   /** 进入页面时捕获的顶部避让：阅读页隐藏状态栏期间 topRect 变小，
    * 用捕获值保持 List 顶部内边稳定（返回详情页内容位置与首进一致）。 */
   private stableTopInset: number = 0;
+
+  /** 详情页「识别角色」用的书 id（与听书/整本缓存一致的书标识）。 */
+  private roleBookId(): string {
+    if (this.shuqiMode) {
+      return `shuqi:${this.itemId}`;
+    }
+    if (this.qimaoMode) {
+      return `qimao:${this.itemId}`;
+    }
+    if (this.legadoMode) {
+      return this.itemId;
+    }
+    return this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId;
+  }
+
   /** 详情页右上角「识别角色」：进入本书角色页；无画像时角色页自动开始识别。 */
   private openBookRolesPage(): void {
     if (this.effKind() !== 'book') {
@@ -284,7 +299,7 @@ export struct DetailPage {
         this.toggleShelf();
       }, this.inShelf, undefined, undefined, false, undefined,
         this.effKind() === 'book' ? (): void => {
-          this.startRoleAiScan();
+          this.openBookRolesPage();
         } : undefined),
       scroller: this.scroller,
       doubleTapToTop: true,
