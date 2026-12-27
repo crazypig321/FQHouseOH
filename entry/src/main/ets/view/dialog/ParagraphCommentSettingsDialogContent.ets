@@ -1,6 +1,6 @@
 ﻿/**
  * 「段评设置」二级弹窗内容（经 DialogManager.OpenDialog('段评设置') 打开，宿主页 centerDialog 装配）：
- * 是否开启段评 + 选择段评颜色（跟随字色/墨色灰阶预设/自定义色）+ 选择段评样式（圆角/方形/胶囊，图标见 rawfile bubble 系列）；
+ * 是否开启段评 + 选择段评颜色（跟随字色/墨色灰阶预设/自定义色）+ 选择段评样式（圆角/方形/胶囊/五角星/心形/六边形，图标见 rawfile bubble 系列）；
  * 变更即生效（经 @Event 回调设置总线 → 阅读页更新并持久化），点「完成」/外部关闭弹窗回到阅读设置。
  */
 import { appState } from '../../entryability/AppState';
@@ -20,7 +20,7 @@ export struct ParagraphCommentSettingsDialogContent {
   @Param commentEnabled: boolean = true;
   /** 段评气泡颜色（空 = 跟随正文文字色；#RRGGBB / #AARRGGBB）。 */
   @Param commentColor: string = '';
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊 / 3 五角星 / 4 心形 / 5 六边形）。 */
   @Param commentStyle: number = 0;
   @Event commentEnabledChange: (on: boolean) => void = (_on: boolean): void => {};
   @Event commentColorChange: (color: string) => void = (_color: string): void => {};

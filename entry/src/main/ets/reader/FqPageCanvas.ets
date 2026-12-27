@@ -20,7 +20,7 @@ export struct FqPageCanvas {
   @Param commentCounts: number[] = [];
   /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
   @Param bubbleColor: string = '';
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊 / 3 五角星 / 4 心形 / 5 六边形）。 */
   @Param bubbleStyle: number = 0;
   @Param fontFamily: string = '';
   @Param highlightParaIndex: number = -1;
@@ -361,7 +361,7 @@ struct FqPageColumnCanvas {
   @Param commentCounts: number[] = [];
   /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
   @Param bubbleColor: string = '';
-  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊）。 */
+  /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊 / 3 五角星 / 4 心形 / 5 六边形）。 */
   @Param bubbleStyle: number = 0;
   @Param fontFamily: string = '';
   @Param highlightParaIndex: number = -1;

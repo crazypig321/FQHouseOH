@@ -3,13 +3,17 @@
  * - 1 ~ 99 → bubble-XX.svg（两位补零，图标即数值气泡）；
  * - > 99（≥100）→ bubble_99plus.svg（统一 99+）；
  * - ≤ 0 无对应图标，钳到 bubble-01.svg；
- * - 样式下标：0 圆角（bubble/，默认）/ 1 方形（bubble_square/）/ 2 胶囊（bubble_capsule/）。
+ * - 样式下标：0 圆角（bubble/，默认）/ 1 方形（bubble_square/）/ 2 胶囊（bubble_capsule/）
+ *   / 3 五角星（bubble_star/）/ 4 心形（bubble_heart/）/ 5 六边形（bubble_hexagon/）。
  * 返回路径可直接用于 Image($rawfile(path))，或用 fqBubbleIcon() 一步取 Resource。
  */
 import { drawing } from '@kit.ArkGraphics2D';
 
 /** 气泡图标 rawfile 子目录（下标 = 段评样式）。 */
-const FQ_BUBBLE_DIRS: string[] = ['bubble', 'bubble_square', 'bubble_capsule'];
+const FQ_BUBBLE_DIRS: string[] = [
+  'bubble', 'bubble_square', 'bubble_capsule',
+  'bubble_star', 'bubble_heart', 'bubble_hexagon',
+];
 /** 数值气泡上限（超过统一显示 99+ 图标）。 */
 const FQ_BUBBLE_MAX: number = 99;
 
