@@ -2,8 +2,8 @@
   "app": {
     "bundleName": "com.crazypig321.FQhouseOH",
     "vendor": "example",
-        "versionCode": 1040400,
-    "versionName": "1.4.4",
+        "versionCode": 1040500,
+    "versionName": "1.4.5",
     "icon": "$media:layered_image",
     "label": "$string:app_name"
   }
