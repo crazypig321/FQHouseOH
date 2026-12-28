@@ -825,6 +825,15 @@ export class FqLibraryBackupData {
     }
     return total;
   }
+
+  /** AI规则仓库规则条数（预览统计用；旧备份无此段返回 0）。 */
+  public voiceAiRuleCount(): number {
+    if (this.voiceAiRules === null) {
+      return 0;
+    }
+    const rulesRaw: Object[] | null = fqAsArray(this.voiceAiRules['rules']);
+    return rulesRaw !== null ? rulesRaw.length : 0;
+  }
 }
 
 /** 恢复结果统计（页面提示文案用）。 */
@@ -847,12 +856,15 @@ export class FqLibraryBackupRestoreResult {
   readonly legadoShelfAdded: number;
   /** 正文替换规则新增条数（旧备份无此段/全部已存在时为 0）。 */
   readonly replaceRulesAdded: number;
+  /** AI规则仓库合并条数（旧备份无此段时为 0）。 */
+  readonly voiceAiRulesMerged: number;
 
   constructor(shelfAdded: number, browseAdded: number, listenAdded: number,
     readerAdded: number, episodesAdded: number, progressAdded: number,
     settingsApplied: boolean, playbackApplied: boolean = false,
     groupsApplied: boolean = false, legadoSourcesAdded: number = 0,
-    legadoShelfAdded: number = 0, replaceRulesAdded: number = 0) {
+    legadoShelfAdded: number = 0, replaceRulesAdded: number = 0,
+    voiceAiRulesMerged: number = 0) {
     this.shelfAdded = shelfAdded;
     this.browseAdded = browseAdded;
     this.listenAdded = listenAdded;
@@ -865,6 +877,7 @@ export class FqLibraryBackupRestoreResult {
     this.legadoSourcesAdded = legadoSourcesAdded;
     this.legadoShelfAdded = legadoShelfAdded;
     this.replaceRulesAdded = replaceRulesAdded;
+    this.voiceAiRulesMerged = voiceAiRulesMerged;
   }
 }
 
@@ -2476,8 +2489,9 @@ export class FqLibraryBackup {
       FqVoiceCastStore.setAiConfig(data.voiceCastAi);
     }
     // AI 规则仓库段（旧备份无此段跳过）：按 id 合并规则，缺失的全局/按书覆盖补入
+    let voiceAiRulesMerged: number = 0;
     if (data.voiceAiRules !== null) {
-      FqVoiceRuleStore.mergeBackup(data.voiceAiRules);
+      voiceAiRulesMerged = FqVoiceRuleStore.mergeBackup(data.voiceAiRules);
     }
     // Legado 书源段（旧备份无此段跳过）：按 bookSourceUrl 合并
     // （已存在的覆盖更新，新书源追加；达上限静默停止）。
@@ -2718,7 +2732,7 @@ export class FqLibraryBackup {
     }
     return new FqLibraryBackupRestoreResult(shelfAdded, browseAdded, listenAdded,
       readerAdded, episodesAdded, progressAdded, settingsApplied, playbackApplied, groupsApplied,
-      legadoSourcesAdded, legadoShelfAdded, replaceRulesAdded);
+      legadoSourcesAdded, legadoShelfAdded, replaceRulesAdded, voiceAiRulesMerged);
   }
 
   /** 当前应用版本号（备份元信息；获取失败返回空串）。 */

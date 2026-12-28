@@ -621,8 +621,9 @@ export class FqVoiceRuleStore {
     return rec;
   }
 
-  /** 备份恢复合并：按 id 合并规则（备份覆盖同 id）；全局与按书覆盖仅在本机为空时补入。 */
-  public static mergeBackup(payload: Record<string, Object>): void {
+  /** 备份恢复合并：按 id 合并规则（备份覆盖同 id）；全局与按书覆盖仅在本机为空时补入。返回合并的规则条数。 */
+  public static mergeBackup(payload: Record<string, Object>): number {
+    let merged: number = 0;
     const rulesRaw: Object[] | null = fqAsArray(payload['rules']);
     if (rulesRaw !== null) {
       for (const item of rulesRaw) {
@@ -639,11 +640,13 @@ export class FqVoiceRuleStore {
           if (FqVoiceRuleStore.rules[i].id === rule.id) {
             FqVoiceRuleStore.rules[i] = rule;
             found = true;
+            merged += 1;
             break;
           }
         }
         if (!found && FqVoiceRuleStore.rules.length < FQ_VOICE_RULE_MAX) {
           FqVoiceRuleStore.rules.push(rule);
+          merged += 1;
         }
       }
     }
@@ -678,6 +681,7 @@ export class FqVoiceRuleStore {
     }
     FqVoiceRuleStore.persist();
     fqStoreBus.voiceAiRuleVersion++;
+    return merged;
   }
 
   private static persist(): void {

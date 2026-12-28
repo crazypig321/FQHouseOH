@@ -393,6 +393,9 @@ export struct WebdavPage {
       if (data.replaceRules !== null && data.replaceRules.length > 0) {
         summary += `\n正文替换规则已同步（新增 ${restoreResult.replaceRulesAdded} 条，本机已有规则保持不变）。`;
       }
+      if (data.voiceAiRules !== null && data.voiceAiRuleCount() > 0) {
+        summary += `\nAI规则已同步（合并 ${restoreResult.voiceAiRulesMerged} 条）。`;
+      }
       this.message = summary;
     } catch (error) {
       this.messageIsError = true;

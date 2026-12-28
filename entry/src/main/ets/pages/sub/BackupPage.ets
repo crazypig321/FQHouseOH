@@ -269,7 +269,8 @@ export struct BackupPage {
         `${data.legadoSources !== null && data.legadoSources.length > 0
           ? `、Legado 书源 ${data.legadoSources.length} 个` : ''}` +
         `${data.replaceRules !== null && data.replaceRules.length > 0
-          ? `、正文规则 ${data.replaceRules.length} 条` : ''}。\n` +
+          ? `、正文规则 ${data.replaceRules.length} 条` : ''}` +
+        `${data.voiceAiRuleCount() > 0 ? `、AI规则 ${data.voiceAiRuleCount()} 条` : ''}。\n` +
         '将文件传到新设备，在本页选择导入即可。';
       if (data.excludedLocalRecords > 0) {
         summary += `\n已排除 ${data.excludedLocalRecords} 条本地书籍相关记录。`;
@@ -361,6 +362,9 @@ export struct BackupPage {
       }
       if (data.replaceRules !== null && data.replaceRules.length > 0) {
         summary += `\n正文替换规则已同步（新增 ${result.replaceRulesAdded} 条，本机已有规则保持不变）。`;
+      }
+      if (data.voiceAiRules !== null && data.voiceAiRuleCount() > 0) {
+        summary += `\nAI规则已同步（合并 ${result.voiceAiRulesMerged} 条）。`;
       }
       if (data.bookmarks !== null) {
         summary += '\n阅读书签已同步（已有书签保持不变）。';
@@ -589,6 +593,9 @@ export struct BackupPage {
         }
         if (data.replaceRules !== null && data.replaceRules.length > 0) {
           this.StatCell(`${data.replaceRules.length}`, '正文规则')
+        }
+        if (data.voiceAiRuleCount() > 0) {
+          this.StatCell(`${data.voiceAiRuleCount()}`, 'AI规则')
         }
       }
       .width('100%')
