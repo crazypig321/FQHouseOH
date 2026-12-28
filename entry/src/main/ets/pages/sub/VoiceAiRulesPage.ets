@@ -551,7 +551,7 @@ export struct VoiceAiRulesPage {
           guide = await this.fetchRuleGuide(guideUrl);
         } catch (error) {
           if (!localReady) {
-            throw error;
+            throw error as Error;
           }
           guide = '';
         }

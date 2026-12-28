@@ -28,6 +28,8 @@ export struct FqReaderMenuSideControls {
   @Param dark: boolean = true;
   /** 菜单呼出态：true 时左右控件分别从两侧滑入，false 时向两侧滑出。 */
   @Param visible: boolean = false;
+  /** 是否显示右侧阅读模式组件（漫画阅读页传 false，仅保留左侧亮度组件）。 */
+  @Param showModePanel: boolean = true;
   /** 环境光自动亮度是否激活（图标主题色 / 正常色）。 */
   @Param autoBrightness: boolean = false;
   @Event onBrightnessChange: (value: number) => void = (_value: number): void => {
@@ -157,7 +159,7 @@ export struct FqReaderMenuSideControls {
           }))
         SymbolGlyph($r('sys.symbol.minus_sun'))
           .fontSize(20)
-          .fontColor([this.autoBrightness ? appState.accentColor : this.unselectedText()])
+          .fontColor([this.unselectedText()])
           .onTouch((event: TouchEvent): void => {
             if (event.type === TouchType.Down) {
               this.startAdjust(-1);
@@ -244,14 +246,16 @@ export struct FqReaderMenuSideControls {
         .transition(TransitionEffect.translate({ x: -120, y: 0 })
           .animation({ duration: 280, curve: Curve.EaseOut }))
 
-        Row() {
-          this.modePanel()
+        if (this.showModePanel) {
+          Row() {
+            this.modePanel()
+          }
+          .layoutGravity(LocalizedAlignment.END)
+          .margin({ right: 12 })
+          .hitTestBehavior(HitTestMode.Default)
+          .transition(TransitionEffect.translate({ x: 120, y: 0 })
+            .animation({ duration: 280, curve: Curve.EaseOut }))
         }
-        .layoutGravity(LocalizedAlignment.END)
-        .margin({ right: 12 })
-        .hitTestBehavior(HitTestMode.Default)
-        .transition(TransitionEffect.translate({ x: 120, y: 0 })
-          .animation({ duration: 280, curve: Curve.EaseOut }))
       }
     }
     .width('100%')
