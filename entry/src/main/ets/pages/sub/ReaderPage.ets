@@ -1353,7 +1353,8 @@ export struct ReaderPage {
           brightnessValue: this.brightnessPercent,
           colorMode: this.readerColorMode,
           dark: this.readerPageDark,
-          visible: this.menuVisible && !this.findVisible,
+          visible: this.menuVisible && !this.findVisible && !this.sheetVisible
+            && !appState.settingsDialogVisible,
           autoBrightness: this.autoBrightness,
           onBrightnessChange: (value: number): void => {
             this.onBrightnessSliderChange(value);

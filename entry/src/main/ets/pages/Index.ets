@@ -264,6 +264,7 @@ struct Index {
     };
     DialogManager.Register((): void => {
       if (DialogManager.dialogChangeKey === '阅读设置' || DialogManager.dialogChangeKey === '漫画设置') {
+        appState.settingsDialogVisible = true;
         this.settingsDialog.open()
       } else {
         this.centerDialog.open()
@@ -272,6 +273,7 @@ struct Index {
       this.getUIContext().getPromptAction().showToast({ message: message, duration: 2000 })
     }, (): void => {
       if (DialogManager.dialogChangeKey === '阅读设置' || DialogManager.dialogChangeKey === '漫画设置') {
+        appState.settingsDialogVisible = false;
         this.settingsDialog.close()
       } else {
         this.centerDialog.close()
@@ -592,6 +594,7 @@ struct Index {
     autoCancel: true,
     // 「阅读设置」/「漫画设置」不触发前景模糊（阅读内容保持原样，规则见 AGENTS.md）
     onWillDisappear: (): void => {
+      appState.settingsDialogVisible = false;
       DialogManager.DisappearDialog(DialogManager.dialogChangeKey);
     },
   });

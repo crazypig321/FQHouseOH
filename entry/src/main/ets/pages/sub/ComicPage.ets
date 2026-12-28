@@ -790,7 +790,7 @@ export struct ComicPage {
           FqReaderMenuSideControls({
             brightnessValue: this.brightnessPercent,
             dark: true,
-            visible: this.menuVisible,
+            visible: this.menuVisible && !this.sheetVisible && !appState.settingsDialogVisible,
             showModePanel: false,
             autoBrightness: this.autoBrightness,
             onBrightnessChange: (value: number): void => {

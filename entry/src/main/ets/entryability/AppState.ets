@@ -96,6 +96,9 @@ export class AppState {
   /** 阅读页是否正在临时锁定应用 colorMode（true 时配置更新不代表系统真实深浅） */
   public readerColorModeLocked: boolean = false;
 
+  /** 阅读设置 / 漫画设置弹窗是否打开（打开时隐藏阅读页与漫画页左右侧边快捷控件） */
+  @Trace settingsDialogVisible: boolean = false;
+
   /** 主题色 key（外观设置；'' = 跟随系统，默认 'orange' 番茄橙；持久化于 FqAppSettingsStore） */
   @Trace themeColorKey: string = 'orange';
 
