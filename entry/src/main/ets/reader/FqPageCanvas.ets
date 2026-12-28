@@ -46,8 +46,9 @@ export struct FqPageCanvas {
   @Event onParaDoubleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
   /** 段落单击转发（窗口全局 x，vp；宿主转发现有触区分发）。 */
   @Event onParaZoneTap: (globalXVp: number) => void = (_globalXVp: number): void => {};
-  /** 长按段落文本 → 呼出正文替换编辑框（保留单点翻页/菜单手势）。 */
-  @Event onParaLongPress: (text: string) => void = (_text: string): void => {};
+  /** 长按段落文本 → 呼出段落操作菜单（保留单点翻页/菜单手势）。 */
+  @Event onParaLongPress: (text: string, globalXVp: number, globalYVp: number) => void =
+    (_text: string, _globalXVp: number, _globalYVp: number): void => {};
   /** 长按选中正文 → 「加入正文替换规则」（翻页正文由行 Text 渲染，可选文本）。 */
 
 
@@ -55,6 +56,14 @@ export struct FqPageCanvas {
   private tapGlobalXVp(event?: GestureEvent): number {
     if (event !== undefined && event.fingerList.length > 0) {
       return event.fingerList[0].globalX;
+    }
+    return 0;
+  }
+
+  /** 手势事件首个触点窗口全局 y（vp；无触点回退 0）。 */
+  private tapGlobalYVp(event?: GestureEvent): number {
+    if (event !== undefined && event.fingerList.length > 0) {
+      return event.fingerList[0].globalY;
     }
     return 0;
   }
@@ -106,8 +115,8 @@ export struct FqPageCanvas {
           onParaZoneTap: (globalXVp: number): void => {
             this.onParaZoneTap(globalXVp);
           },
-          onParaLongPress: (text: string): void => {
-            this.onParaLongPress(text);
+          onParaLongPress: (text: string, globalXVp: number, globalYVp: number): void => {
+            this.onParaLongPress(text, globalXVp, globalYVp);
           },
 
         })
@@ -143,8 +152,8 @@ export struct FqPageCanvas {
           onParaZoneTap: (globalXVp: number): void => {
             this.onParaZoneTap(globalXVp);
           },
-          onParaLongPress: (text: string): void => {
-            this.onParaLongPress(text);
+          onParaLongPress: (text: string, globalXVp: number, globalYVp: number): void => {
+            this.onParaLongPress(text, globalXVp, globalYVp);
           },
 
         })
@@ -267,10 +276,10 @@ export struct FqPageCanvas {
       .width('100%')
       // 长按段落 → 呼出正文替换编辑框（仅长按手势，不启用文本选择，保证单点翻页/菜单可用）
       .gesture(LongPressGesture({ repeat: false, duration: 400 })
-        .onAction((): void => {
+        .onAction((event: GestureEvent): void => {
           const text: string = frag.paraIndex >= 0 && frag.paraIndex < this.paragraphs.length
             ? this.paragraphs[frag.paraIndex] : '';
-          this.onParaLongPress(text);
+          this.onParaLongPress(text, this.tapGlobalXVp(event), this.tapGlobalYVp(event));
         }))
     }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.bubbleColor}_${this.bubbleStyle}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
     // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）
@@ -383,8 +392,9 @@ struct FqPageColumnCanvas {
   @Event onParaDoubleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
   /** 段落单击转发（窗口全局 x，vp；宿主转发现有触区分发）。 */
   @Event onParaZoneTap: (globalXVp: number) => void = (_globalXVp: number): void => {};
-  /** 长按段落文本 → 呼出正文替换编辑框（保留单点翻页/菜单手势）。 */
-  @Event onParaLongPress: (text: string) => void = (_text: string): void => {};
+  /** 长按段落文本 → 呼出段落操作菜单（保留单点翻页/菜单手势）。 */
+  @Event onParaLongPress: (text: string, globalXVp: number, globalYVp: number) => void =
+    (_text: string, _globalXVp: number, _globalYVp: number): void => {};
   /** 长按选中正文 → 「加入正文替换规则」（翻页正文由行 Text 渲染，可选文本）。 */
 
 
@@ -392,6 +402,14 @@ struct FqPageColumnCanvas {
   private tapGlobalXVp(event?: GestureEvent): number {
     if (event !== undefined && event.fingerList.length > 0) {
       return event.fingerList[0].globalX;
+    }
+    return 0;
+  }
+
+  /** 手势事件首个触点窗口全局 y（vp；无触点回退 0）。 */
+  private tapGlobalYVp(event?: GestureEvent): number {
+    if (event !== undefined && event.fingerList.length > 0) {
+      return event.fingerList[0].globalY;
     }
     return 0;
   }
@@ -493,10 +511,10 @@ struct FqPageColumnCanvas {
       .width('100%')
       // 长按段落 → 呼出正文替换编辑框（仅长按手势，不启用文本选择，保证单点翻页/菜单可用）
       .gesture(LongPressGesture({ repeat: false, duration: 400 })
-        .onAction((): void => {
+        .onAction((event: GestureEvent): void => {
           const text: string = frag.paraIndex >= 0 && frag.paraIndex < this.paragraphs.length
             ? this.paragraphs[frag.paraIndex] : '';
-          this.onParaLongPress(text);
+          this.onParaLongPress(text, this.tapGlobalXVp(event), this.tapGlobalYVp(event));
         }))
     }, (line: string, lineIdx: number): string => `${lineIdx}_${line.length}_${line}_${this.lineStretchText(frag, lineIdx)}_${this.fontFamily}_${this.bubbleColor}_${this.bubbleStyle}_${this.dialogueHighlightColor}_${this.dialogueBgOn ? 1 : 0}_${this.dialogueUnderlineOn ? 1 : 0}_${this.dialogueFontColorOn ? 1 : 0}_${this.dialogueUnderlineStyle}`)
     // 引擎判定末行放不下气泡：图标独立成行（行高与装页记账同为一行行高，零分歧）

@@ -103,6 +103,8 @@ import { fqAmbientLuxToBrightnessPercent, fqCurrentScreenBrightnessPercent } fro
 /** 眉页「第N章」前缀匹配（N 支持数字与中文数字，量词：章节回卷集话篇）。 */
 /** 标题栏「更多」菜单锚点（对齐书源页右上角 dot_grid_2x2 按钮：右缘 16，标题栏垂直居中）。 */
 const READER_TITLE_MORE_ANCHOR_ID: string = 'reader_title_more_anchor';
+/** 长按段落操作菜单锚点（随长按坐标动态定位）。 */
+const READER_TEXT_MENU_ANCHOR_ID: string = 'reader_text_menu_anchor';
 const FQ_HEADER_PREFIX_RE: RegExp = new RegExp('^第[0-9零一二三四五六七八九十百千万]+[章节回卷集话篇]');
 
 /** 眉页前缀剥离（含其后空白），用于提取纯章节名。 */
@@ -307,6 +309,9 @@ export struct ReaderPage {
   /** 选中正文 → 添加替换规则半模态（预填选中文本，填写替换内容后保存）。 */
   @Local replaceEditorVisible: boolean = false;
   @Local replaceEditorPattern: string = '';
+  /** 长按段落菜单锚点坐标（窗口全局 vp，长按时更新）。 */
+  @Local textMenuAnchorX: number = 0;
+  @Local textMenuAnchorY: number = 0;
   /** 换源半模态（书源书）：状态与搜索执行在 FqLegadoSwitchSheet（view/sheet 独立文件），
    *  页面只持有实例与显隐；关闭即停止后台搜索。 */
   @Local switchSheetVisible: boolean = false;
@@ -763,7 +768,7 @@ export struct ReaderPage {
     NavPathUtils.push(ROUTE_REPLACE_RULES);
   }
 
-  private openListenFromReader(): void {
+  private openListenFromReader(startText: string = ''): void {
     if (this.chapters.length === 0) {
       promptAction.showToast({ message: '目录加载中，请稍后再试', duration: 1500 });
       return;
@@ -774,7 +779,8 @@ export struct ReaderPage {
     ListenNavParams.cover = this.readerCover;
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = this.chapterIndex;
-    ListenNavParams.startCueText = this.currentReadingParaText();
+    ListenNavParams.startCueText = startText.trim().length > 0
+      ? startText.trim() : this.currentReadingParaText();
     // 书源小说：注入书源正文上下文（听书页离线朗读/TTS 按章拉正文）
     ListenNavParams.legadoTextCtx = this.legadoCtx;
     // 覆盖跳转前复位本页手动隐藏的播控球（听书页自身经 CommonNav 隐藏球，先复位不冲突）
@@ -1115,6 +1121,14 @@ export struct ReaderPage {
             this.onReaderColorModeChange(mode);
           },
         })
+        // 长按段落操作菜单锚点（随长按坐标动态定位）
+        Column()
+          .id(READER_TEXT_MENU_ANCHOR_ID)
+          .width(1)
+          .height(1)
+          .opacity(0)
+          .position({ x: this.textMenuAnchorX, y: this.textMenuAnchorY })
+          .hitTestBehavior(HitTestMode.None)
         // 「更多」菜单锚点（对齐标题栏右上角 dot_grid_2x2 按钮：右缘 16，垂直居中于 56 高标题栏）
         Row() {
           Column()
@@ -1228,8 +1242,8 @@ export struct ReaderPage {
       onParaZoneTap: (globalXVp: number): void => {
         this.onParaZoneTap(globalXVp);
       },
-      onParaLongPress: (text: string): void => {
-        this.addSelectedTextToReplaceRule(text);
+      onParaLongPress: (text: string, globalXVp: number, globalYVp: number): void => {
+        this.showParagraphActionMenu(text, globalXVp, globalYVp);
       },
     })
   }
@@ -1564,10 +1578,16 @@ export struct ReaderPage {
     .fontFamily(this.readerFontFamily)
     .textAlign(TextAlign.JUSTIFY)
     .width('100%')
-    // 长按段落 → 呼出正文替换编辑框（预填本段文本；不在正文上启用选择，保证单点手势正常）
+    // 长按段落 → 呼出段落操作菜单（编辑正文替换规则 / 从此段开始听书）
     .gesture(LongPressGesture({ repeat: false, duration: 400 })
-      .onAction((): void => {
-        this.addSelectedTextToReplaceRule(item.layout.paragraphs[item.paraIndex]);
+      .onAction((event: GestureEvent): void => {
+        let globalXVp: number = 0;
+        let globalYVp: number = 0;
+        if (event.fingerList.length > 0) {
+          globalXVp = event.fingerList[0].globalX;
+          globalYVp = event.fingerList[0].globalY;
+        }
+        this.showParagraphActionMenu(item.layout.paragraphs[item.paraIndex], globalXVp, globalYVp);
       }))
     .margin({
       top: item.paraIndex === 0 ? this.cachedMetrics.titleTopVp
@@ -1585,6 +1605,32 @@ export struct ReaderPage {
       return item.layout.commentCounts[item.paraIndex];
     }
     return 0;
+  }
+
+  /** 长按段落呼出操作菜单：编辑正文替换规则 / 从此段开始听书（锚点随长按位置）。 */
+  private showParagraphActionMenu(rawText: string, globalXVp: number, globalYVp: number): void {
+    const selected: string = rawText.trim();
+    if (selected.length === 0) {
+      return;
+    }
+    this.textMenuAnchorX = Math.max(0, globalXVp);
+    this.textMenuAnchorY = Math.max(0, globalYVp);
+    setTimeout((): void => {
+      const items: FqMenuItem[] = [];
+      const editItem: FqMenuItem = new FqMenuItem();
+      editItem.label = '编辑正文替换规则';
+      editItem.onAction = (): void => {
+        this.addSelectedTextToReplaceRule(selected);
+      };
+      items.push(editItem);
+      const listenItem: FqMenuItem = new FqMenuItem();
+      listenItem.label = '从此段开始听书';
+      listenItem.onAction = (): void => {
+        this.openListenFromReader(selected);
+      };
+      items.push(listenItem);
+      FqMenu.open(this.getUIContext(), READER_TEXT_MENU_ANCHOR_ID, items);
+    }, 16);
   }
 
   /** 打开正文替换编辑框（预填长按段落文本；用户可编辑/在输入框内选择片段）。 */
