@@ -43,9 +43,11 @@ const RULES_SEARCH_FOCUS_ID: string = 'voice_ai_rules_search';
 const RULES_SEARCH_ROW_HEIGHT: number = 64;
 const RULES_BATCH_BAR_HEIGHT: number = 130;
 const RULES_EXPORT_DIR: string = 'AI规则';
-/** 规则生成方法链接（待补充网址）。 */
-const AI_RECOGNIZE_RULE_GUIDE_URL: string = '';
-const AI_ASSIGN_RULE_GUIDE_URL: string = '';
+/** 规则生成方法链接。 */
+const AI_RECOGNIZE_RULE_GUIDE_URL: string =
+  'https://gitee.com/crazypig321/FQHouseOH_TTS/blob/master/ai_rule/AI%E8%AF%86%E5%88%AB%E8%A7%84%E5%88%99%E7%94%9F%E6%88%90%E6%8C%87%E5%8D%97.md';
+const AI_ASSIGN_RULE_GUIDE_URL: string =
+  'https://gitee.com/crazypig321/FQHouseOH_TTS/blob/master/ai_rule/AI%E9%9F%B3%E8%89%B2%E5%88%86%E9%85%8D%E8%A7%84%E5%88%99%E7%94%9F%E6%88%90%E6%8C%87%E5%8D%97.md';
 
 @ComponentV2
 export struct VoiceAiRulesPage {
