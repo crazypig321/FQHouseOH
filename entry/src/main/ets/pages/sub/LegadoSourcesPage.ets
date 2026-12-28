@@ -2423,7 +2423,7 @@ export struct LegadoSourcesPage {
   private openPasteImportDialog(): void {
     DialogManager.InputMultiTextField('导入书源', '', '粘贴书源 JSON（单对象或数组）',
       '兼容 Legado（开源阅读）书源格式，bookSourceUrl、bookSourceName 必填',
-      FQ_LEGADO_PASTE_MAX_CHARS, (text: string): void => {
+      FQ_LEGADO_PASTE_MAX_CHARS, (text: string, _name: string): void => {
         this.importFromText(text);
       });
   }

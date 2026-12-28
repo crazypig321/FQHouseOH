@@ -32,7 +32,7 @@ import { FqReaderStore } from '../core/FqReaderStore';
 import { FqReaderBookmarkStore } from '../core/FqReaderBookmarkStore';
 import { FqReadStatsStore } from '../core/FqReadStatsStore';
 import { FqLocalBookStore } from '../core/FqLocalBookStore';
-import { FqAppSettingsStore } from '../core/FqAppSettingsStore';
+import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../core/FqAppSettingsStore';
 import { FqTtsEngineStore } from '../core/FqTtsEngineStore';
 import { FqVoiceCastStore } from '../core/FqVoiceCast';
 import { FqVoiceRuleStore } from '../core/FqVoiceAiRules';
@@ -183,7 +183,13 @@ export default class EntryAbility extends UIAbility {
 
   /** 同步系统深浅色到全局状态（启动与配置变化时调用）。 */
   private applyColorMode(colorMode: ConfigurationConstant.ColorMode): void {
-    appState.isDark = colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    const dark: boolean = colorMode === ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    appState.isDark = dark;
+    // 软件设置跟随系统且无阅读页临时锁色时，配置变化即系统真实深浅
+    const appMode: number = FqAppSettingsStore.getThemeMode();
+    if (!appState.readerColorModeLocked && appMode !== FQ_THEME_DARK && appMode !== FQ_THEME_LIGHT) {
+      appState.systemDark = dark;
+    }
     themeUtils.colorModeChange(colorMode);
     FqWindowManager.syncStatusBarColor(true);
   }
@@ -194,6 +200,7 @@ export default class EntryAbility extends UIAbility {
       hilog.info(DOMAIN, 'testTag', 'config colorMode: %{public}s', `${config.colorMode}`);
       const isDark: boolean = config.colorMode === resourceManager.ColorMode.DARK;
       appState.isDark = isDark;
+      appState.systemDark = isDark;
       themeUtils.colorModeChange(isDark ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
         : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
       FqWindowManager.syncStatusBarColor(true);
@@ -213,11 +220,13 @@ export default class EntryAbility extends UIAbility {
       const listener: mediaquery.MediaQueryListener =
         mediaquery.matchMediaSync('(dark-mode: true)');
       appState.isDark = listener.matches;
+      appState.systemDark = listener.matches;
       FqWindowManager.syncStatusBarColor(true);
       hilog.info(DOMAIN, 'testTag', 'dark-mode matches: %{public}s', `${listener.matches}`);
       listener.on('change', (result: mediaquery.MediaQueryResult) => {
         const isDark: boolean = result.matches === true;
         hilog.info(DOMAIN, 'testTag', 'dark-mode change: %{public}s', `${isDark}`);
+        appState.systemDark = isDark;
         this.applyColorMode(isDark ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
           : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT);
       });

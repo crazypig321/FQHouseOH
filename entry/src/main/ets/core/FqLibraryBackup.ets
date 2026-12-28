@@ -612,6 +612,14 @@ export class FqBackupAppSettings {
   readonly readerTapPagingMode: number;
   /** 漫画阅读页屏幕方向（0 跟随系统 / 1 竖屏 / 2 横屏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerComicScreenOrientation: number;
+  /** 阅读页/漫画页窗口亮度百分比（-1 未自定义跟随屏幕实际亮度 / 0-100；旧备份缺省 -1）。 */
+  readonly readerBrightness: number;
+  /** 阅读页/漫画页环境光自动亮度开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerAutoBrightness: boolean | null;
+  /** 小说阅读页阅读模式（-1 未设置 / 0 跟随软件设置 / 1 深色 / 2 浅色；旧备份缺省 -1）。 */
+  readonly readerAppearanceMode: number;
+  /** 漫画阅读页阅读模式（-1 未设置 / 0 跟随软件设置 / 1 深色 / 2 浅色；旧备份缺省 -1）。 */
+  readonly comicAppearanceMode: number;
   /** 自定义阅读主题参数（旧备份缺省为空列表）。 */
   readonly readerCustomThemes: FqBackupCustomTheme[];
   /** 当前选中的自定义主题 id（旧备份缺省为空串）。 */
@@ -676,7 +684,11 @@ export class FqBackupAppSettings {
     legadoExploreTabEnabled: boolean | null = null,
     readerComicScreenOrientation: number = -1,
     readerParagraphCommentColor: string | null = null,
-    readerParagraphCommentStyle: number = -1) {
+    readerParagraphCommentStyle: number = -1,
+    readerBrightness: number = -1,
+    readerAutoBrightness: boolean | null = null,
+    readerAppearanceMode: number = -1,
+    comicAppearanceMode: number = -1) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -712,6 +724,10 @@ export class FqBackupAppSettings {
     this.addShelfPickGroup = addShelfPickGroup;
     this.legadoExploreTabEnabled = legadoExploreTabEnabled;
     this.readerComicScreenOrientation = readerComicScreenOrientation;
+    this.readerBrightness = readerBrightness;
+    this.readerAutoBrightness = readerAutoBrightness;
+    this.readerAppearanceMode = readerAppearanceMode;
+    this.comicAppearanceMode = comicAppearanceMode;
     this.playback = playback;
   }
 }
@@ -1030,7 +1046,11 @@ export class FqLibraryBackup {
       FqAppSettingsStore.getLegadoExploreTabEnabled(),
       readerSettings.comicScreenOrientation,
       readerSettings.paragraphCommentColor,
-      readerSettings.paragraphCommentStyle);
+      readerSettings.paragraphCommentStyle,
+      readerSettings.readerBrightness,
+      readerSettings.readerAutoBrightness,
+      readerSettings.readerAppearanceMode,
+      readerSettings.comicAppearanceMode);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1272,6 +1292,17 @@ export class FqLibraryBackup {
         settings['readerParagraphCommentStyle'] = data.settings.readerParagraphCommentStyle;
       }
       settings['readerVolumeKeyPaging'] = data.settings.readerVolumeKeyPaging;
+      // 阅读页/漫画页菜单侧边控件（亮度 / 自动亮度 / 阅读模式）
+      settings['readerBrightness'] = data.settings.readerBrightness;
+      if (data.settings.readerAutoBrightness !== null) {
+        settings['readerAutoBrightness'] = data.settings.readerAutoBrightness;
+      }
+      if (data.settings.readerAppearanceMode >= 0) {
+        settings['readerAppearanceMode'] = data.settings.readerAppearanceMode;
+      }
+      if (data.settings.comicAppearanceMode >= 0) {
+        settings['comicAppearanceMode'] = data.settings.comicAppearanceMode;
+      }
       const customThemes: Object[] = [];
       for (const theme of data.settings.readerCustomThemes) {
         const themeRec: Record<string, Object> = {};
@@ -2025,6 +2056,15 @@ export class FqLibraryBackup {
       const readerComicScreenOrientation: number =
         settingsRec['readerComicScreenOrientation'] === undefined ? -1
           : fqBackupCheckRange(settingsRec, 'readerComicScreenOrientation', 0, 2);
+      // 阅读页/漫画页菜单侧边控件（亮度 -1..100 / 自动亮度布尔 / 阅读模式 -1..2；旧备份缺省跳过）
+      const readerBrightness: number = settingsRec['readerBrightness'] === undefined ? -1
+        : fqBackupCheckRange(settingsRec, 'readerBrightness', -1, 100);
+      const readerAutoBrightness: boolean | null = settingsRec['readerAutoBrightness'] === undefined ? null
+        : fqBackupCheckBool(settingsRec, 'readerAutoBrightness');
+      const readerAppearanceMode: number = settingsRec['readerAppearanceMode'] === undefined ? -1
+        : fqBackupCheckRange(settingsRec, 'readerAppearanceMode', 0, 2);
+      const comicAppearanceMode: number = settingsRec['comicAppearanceMode'] === undefined ? -1
+        : fqBackupCheckRange(settingsRec, 'comicAppearanceMode', 0, 2);
       // 加入书架时可选分组（旧备份无此字段：null，恢复时跳过不重置本机已有设置）
       const addShelfPickGroup: boolean | null = settingsRec['addShelfPickGroup'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'addShelfPickGroup');
@@ -2181,7 +2221,11 @@ export class FqLibraryBackup {
         legadoExploreTabEnabled,
         readerComicScreenOrientation,
         readerParagraphCommentColor,
-        readerParagraphCommentStyle);
+        readerParagraphCommentStyle,
+        readerBrightness,
+        readerAutoBrightness,
+        readerAppearanceMode,
+        comicAppearanceMode);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2617,6 +2661,18 @@ export class FqLibraryBackup {
       // 漫画屏幕方向（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.readerComicScreenOrientation >= 0) {
         FqReaderStore.saveComicScreenOrientation(settings.readerComicScreenOrientation);
+      }
+      // 阅读页/漫画页亮度与自动亮度（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerAutoBrightness !== null || settings.readerBrightness >= 0) {
+        FqReaderStore.saveReaderBrightness(settings.readerBrightness,
+          settings.readerAutoBrightness ?? FqReaderStore.getSettings().readerAutoBrightness);
+      }
+      // 小说/漫画阅读模式（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerAppearanceMode >= 0) {
+        FqReaderStore.saveReaderAppearanceMode(settings.readerAppearanceMode);
+      }
+      if (settings.comicAppearanceMode >= 0) {
+        FqReaderStore.saveComicAppearanceMode(settings.comicAppearanceMode);
       }
       // 加入书架时可选分组（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.addShelfPickGroup !== null) {

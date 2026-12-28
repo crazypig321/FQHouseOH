@@ -23,6 +23,8 @@ export class FqWindowManager {
   private static mainTabDark: boolean = false;
   /** 路由栈顶处于前台可见的深底页 owner 集合（如 'player'）。 */
   private static routeDarkOwners: Set<string> = new Set<string>();
+  /** 路由栈顶显式要求深色状态栏图标的浅底页 owner 集合（如漫画页浅色模式）。 */
+  private static routeLightOwners: Set<string> = new Set<string>();
   /** 最近一次下发的状态栏前景色（'' = 尚未下发）。 */
   private static appliedStatusBarContentColor: string = '';
 
@@ -64,6 +66,16 @@ export class FqWindowManager {
       FqWindowManager.routeDarkOwners.add(owner);
     } else {
       FqWindowManager.routeDarkOwners.delete(owner);
+    }
+    FqWindowManager.flushStatusBarColor(false);
+  }
+
+  /** 更新路由浅底页 owner（漫画页浅色模式置 true 强制深色图标，离页置 false）。 */
+  public static setRouteLightStatusBar(owner: string, light: boolean): void {
+    if (light) {
+      FqWindowManager.routeLightOwners.add(owner);
+    } else {
+      FqWindowManager.routeLightOwners.delete(owner);
     }
     FqWindowManager.flushStatusBarColor(false);
   }
@@ -114,6 +126,9 @@ export class FqWindowManager {
   }
 
   private static shouldUseLightStatusBarContent(): boolean {
+    if (FqWindowManager.routeLightOwners.size > 0) {
+      return false;
+    }
     if (appState.isDark) {
       return true;
     }

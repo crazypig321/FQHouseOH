@@ -24,6 +24,7 @@ import { common, ConfigurationConstant } from '@kit.AbilityKit';
 import { curves, display, LengthMetrics, promptAction, SymbolGlyphModifier, window } from '@kit.ArkUI';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { batteryInfo } from '@kit.BasicServicesKit';
+import { sensor } from '@kit.SensorServiceKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
@@ -55,6 +56,8 @@ import { FqLegadoPrefs } from '../../core/FqLegadoPrefs';
 import { FqLegadoSwitchSheet, FqLegadoSwitchState } from '../../view/sheet/FqLegadoSwitchSheet';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
+import { FQ_READER_MODE_DARK, FQ_READER_MODE_FOLLOW, FQ_READER_MODE_LIGHT,
+  FqReaderMenuSideControls } from '../../view/FqReaderMenuSideControls';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
 import { FqBookmarkRibbon } from '../../view/FqBookmarkRibbon';
@@ -95,6 +98,7 @@ import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
 import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy, fqNoteImmersiveExit, fqSchedulePendingShelfRefresh } from '../../utils/FqImmersiveBar';
 import { fqBubbleIcon, fqParagraphCommentColorFilter } from '../../utils/FqBubbleIcon';
+import { fqAmbientLuxToBrightnessPercent, fqCurrentScreenBrightnessPercent } from '../../utils/FqReaderBrightness';
 
 /** 眉页「第N章」前缀匹配（N 支持数字与中文数字，量词：章节回卷集话篇）。 */
 /** 标题栏「更多」菜单锚点（对齐书源页右上角 dot_grid_2x2 按钮：右缘 16，标题栏垂直居中）。 */
@@ -330,6 +334,15 @@ export struct ReaderPage {
   @Local fontSize: number = 19;
   @Local lineHeight: number = 1.9;
   @Local themeIndex: number = 0;
+  /** 阅读页深浅模式（仅本页生效，离页恢复系统）：跟随系统 / 深色 / 浅色。 */
+  @Local readerColorMode: number = FQ_READER_MODE_FOLLOW;
+  /** 阅读页窗口亮度百分比（仅本页生效，离页恢复跟随系统）。 */
+  @Local brightnessPercent: number = 100;
+  /** 环境光自动亮度开关（激活时图标主题色，订阅环境光实时调亮度）。 */
+  @Local autoBrightness: boolean = false;
+  private brightnessApplied: boolean = false;
+  private ambientListening: boolean = false;
+  private ambientSmoothPercent: number = -1;
   @Local flipIndex: number = 0;
   /** 双页栏布局：0 自动 / 1 单栏（默认）/ 2 双栏；仅分页模式生效（上下滚动恒单栏）。 */
   @Local columnMode: number = 1;
@@ -549,6 +562,13 @@ export struct ReaderPage {
     this.customFonts = settings.customFonts;
     this.customFontId = settings.customFontId;
     this.systemFontFamily = settings.systemFontFamily;
+    this.readerColorMode = settings.readerAppearanceMode >= 0
+      ? settings.readerAppearanceMode : this.initialReaderMode();
+    // 侧边亮度/自动亮度：持久化值优先；未自定义（-1）时滑块对齐当前屏幕实际亮度
+    this.brightnessPercent = settings.readerBrightness >= 0
+      ? settings.readerBrightness : fqCurrentScreenBrightnessPercent();
+    this.autoBrightness = settings.readerAutoBrightness;
+    this.brightnessApplied = settings.readerBrightness >= 0 || this.autoBrightness;
     this.syncReaderColorMode();
     this.filesDir = getContext(this).filesDir;
     // 章页表按 bookId 键隔离（书旗 shuqi: 前缀与番茄互不干扰）
@@ -571,6 +591,11 @@ export struct ReaderPage {
 
   aboutToDisappear(): void {
     this.restoreSystemColorMode();
+    this.stopAmbientLight();
+    if (this.autoBrightness) {
+      FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+    }
+    this.restoreWindowBrightness();
     this.cancelSystemBarHide();
     // 记录退出时刻（≈pop 转场起点，backpress 未走到的退出路径在此兜底记录）
     fqNoteImmersiveExit();
@@ -818,10 +843,23 @@ export struct ReaderPage {
         }
         // 阅读主题管理页可能新建/编辑/删除过主题：以 store 为准同步（无变更时为空操作）
         void this.syncCustomThemesFromStore();
+        // 重新接管本页深浅模式锁定与窗口亮度（被压栈时已还原系统）
+        this.syncReaderColorMode();
+        this.applyWindowBrightness();
+        if (this.autoBrightness) {
+          this.startAmbientLight();
+        }
       },
       onHidden: (): void => {
         this.pageShown = false;
         this.syncVolumeKeyConsumer();
+        // 被压栈隐藏期间不把本页亮度/深浅模式锁定泄漏给覆盖页
+        this.stopAmbientLight();
+        if (this.autoBrightness) {
+          FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+        }
+        this.restoreWindowBrightness();
+        this.restoreSystemColorMode();
         // 被压栈期间不定时隐藏状态栏，交由覆盖页管理；返回时 onShown 重挂
         this.cancelSystemBarHide();
         // PC 布局：被压栈隐藏时恢复左侧主导航，覆盖页正常展示
@@ -1058,6 +1096,25 @@ export struct ReaderPage {
               this.sheetVisible = false;
             })
         }
+        FqReaderMenuSideControls({
+          brightnessValue: this.brightnessPercent,
+          colorMode: this.readerColorMode,
+          dark: this.readerPageDark,
+          visible: this.menuVisible,
+          autoBrightness: this.autoBrightness,
+          onBrightnessChange: (value: number): void => {
+            this.onBrightnessSliderChange(value);
+          },
+          onBrightnessCommit: (value: number): void => {
+            this.onBrightnessSliderCommit(value);
+          },
+          onAutoBrightnessToggle: (): void => {
+            this.onToggleAutoBrightness();
+          },
+          onColorModeChange: (mode: number): void => {
+            this.onReaderColorModeChange(mode);
+          },
+        })
         // 「更多」菜单锚点（对齐标题栏右上角 dot_grid_2x2 按钮：右缘 16，垂直居中于 56 高标题栏）
         Row() {
           Column()
@@ -2086,6 +2143,15 @@ export struct ReaderPage {
 
   @Monitor('systemDark')
   onSystemDarkChange(): void {
+    // 显式选中深色/浅色模式时不再跟随软件设置变化
+    if (this.readerColorMode !== FQ_READER_MODE_FOLLOW) {
+      return;
+    }
+    // 软件设置强制深/浅时，系统深浅翻转不影响页面
+    const appMode: number = FqAppSettingsStore.getThemeMode();
+    if (appMode === FQ_THEME_DARK || appMode === FQ_THEME_LIGHT) {
+      return;
+    }
     if (this.themeIndex === -1) {
       this.applySettingChange(false);
       return;
@@ -2096,8 +2162,13 @@ export struct ReaderPage {
       if (custom !== null && fqCustomThemeBothModesSet(custom)) {
         void this.applyThemeSelection((): void => {
         });
+        return;
       }
+      this.applySettingChange(false);
+      return;
     }
+    // 预设主题下显式选「跟随软件设置」：系统深浅翻转驱动 chrome 与生效主题刷新
+    this.applySettingChange(false);
   }
 
   /** 窗口宽度/高度（供 @Monitor 监听小窗/全屏切换）。 */
@@ -2896,16 +2967,191 @@ export struct ReaderPage {
     fqApplyImmersiveSystemBar(context, show);
   }
 
+  /** 软件设置档位对应的基础深浅（设置页强制深/浅取对应，跟随系统时取系统深浅）。 */
+  private appBaseDark(): boolean {
+    const mode: number = FqAppSettingsStore.getThemeMode();
+    if (mode === FQ_THEME_DARK) {
+      return true;
+    }
+    if (mode === FQ_THEME_LIGHT) {
+      return false;
+    }
+    // 系统真实深浅：不受本页临时 setColorMode 锁定影响
+    return appState.systemDark;
+  }
+
   /** 实际生效的主题下标：-1 跟随应用深浅模式（深 → 夜间，浅 → 纸白）；
-   *  4 自定义主题字色同样随深浅；应用档位跟随系统时随系统。 */
+   *  4 自定义主题字色同样随深浅；跟随软件设置档随设置页档位。 */
   private effectiveThemeIndex(): number {
-    return this.themeIndex === -1 || this.themeIndex === 4
-      ? (this.systemDark ? 3 : 0)
-      : this.themeIndex;
+    if (this.themeIndex === -1 || this.themeIndex === 4) {
+      let dark: boolean;
+      if (this.readerColorMode === FQ_READER_MODE_DARK) {
+        dark = true;
+      } else if (this.readerColorMode === FQ_READER_MODE_LIGHT) {
+        dark = false;
+      } else {
+        dark = this.appBaseDark();
+      }
+      return dark ? 3 : 0;
+    }
+    if (this.readerColorMode === FQ_READER_MODE_DARK) {
+      return 3;
+    }
+    if (this.readerColorMode === FQ_READER_MODE_LIGHT) {
+      return this.themeIndex === 3 ? 0 : this.themeIndex;
+    }
+    // 显式跟随软件设置：忽略预设白天/夜间档，按设置档位取夜间/纸白
+    return this.appBaseDark() ? 3 : 0;
+  }
+
+  /** 根据当前阅读主题推导初始阅读模式（进入页面时保持原有外观，不主动改写）。 */
+  private initialReaderMode(): number {
+    if (this.themeIndex === 3) {
+      return FQ_READER_MODE_DARK;
+    }
+    if (this.themeIndex >= 0 && this.themeIndex <= 2) {
+      return FQ_READER_MODE_LIGHT;
+    }
+    const appMode: number = FqAppSettingsStore.getThemeMode();
+    if (appMode === FQ_THEME_DARK) {
+      return FQ_READER_MODE_DARK;
+    }
+    if (appMode === FQ_THEME_LIGHT) {
+      return FQ_READER_MODE_LIGHT;
+    }
+    return FQ_READER_MODE_FOLLOW;
+  }
+
+  /** 右侧阅读模式按钮：仅切换本页深浅模式，不改全局设置，离页恢复。 */
+  private onReaderColorModeChange(mode: number): void {
+    if (mode === this.readerColorMode) {
+      return;
+    }
+    void this.applyThemeSelection((): void => {
+      this.readerColorMode = mode;
+    });
+  }
+
+  /** 左侧亮度滑块：即时写窗口亮度（仅本页生效，离页/被压栈恢复系统）；手动拖动即退出自动亮度。 */
+  private onBrightnessSliderChange(value: number): void {
+    const next: number = Math.min(100, Math.max(0, Math.round(value)));
+    if (this.autoBrightness) {
+      this.autoBrightness = false;
+      this.stopAmbientLight();
+      this.ambientSmoothPercent = -1;
+    }
+    this.brightnessPercent = next;
+    this.brightnessApplied = true;
+    this.applyWindowBrightness();
+  }
+
+  /** 滑块松手/点击落点：持久化亮度设置。 */
+  private onBrightnessSliderCommit(value: number): void {
+    const next: number = Math.min(100, Math.max(0, Math.round(value)));
+    FqReaderStore.saveReaderBrightness(next, this.autoBrightness);
+  }
+
+  /** 环境光自动亮度球：开关切换（激活主题色图标并订阅环境光实时调亮度）。 */
+  private onToggleAutoBrightness(): void {
+    if (this.autoBrightness) {
+      this.autoBrightness = false;
+      this.stopAmbientLight();
+      this.ambientSmoothPercent = -1;
+      FqReaderStore.saveReaderBrightness(this.brightnessPercent, false);
+      return;
+    }
+    if (!this.startAmbientLight()) {
+      promptAction.showToast({ message: '当前设备不支持环境光自动亮度' });
+      return;
+    }
+    this.autoBrightness = true;
+    this.ambientSmoothPercent = -1;
+    this.brightnessApplied = true;
+    FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+  }
+
+  private startAmbientLight(): boolean {
+    if (this.ambientListening) {
+      return true;
+    }
+    try {
+      sensor.on(sensor.SensorId.AMBIENT_LIGHT, (data: sensor.LightResponse): void => {
+        this.onAmbientLightData(data.intensity);
+      }, { interval: 200000000 });
+      this.ambientListening = true;
+      return true;
+    } catch (error) {
+      this.ambientListening = false;
+      return false;
+    }
+  }
+
+  private stopAmbientLight(): void {
+    if (!this.ambientListening) {
+      return;
+    }
+    try {
+      sensor.off(sensor.SensorId.AMBIENT_LIGHT);
+    } catch (error) {
+      // 退订失败忽略
+    }
+    this.ambientListening = false;
+  }
+
+  private onAmbientLightData(intensity: number): void {
+    if (!this.autoBrightness || !this.pageShown) {
+      return;
+    }
+    const target: number = fqAmbientLuxToBrightnessPercent(intensity);
+    let next: number = target;
+    if (this.ambientSmoothPercent >= 0) {
+      next = Math.round(this.ambientSmoothPercent + (target - this.ambientSmoothPercent) * 0.35);
+    }
+    this.ambientSmoothPercent = next;
+    this.brightnessPercent = next;
+    this.brightnessApplied = true;
+    this.applyWindowBrightness();
+  }
+
+  private applyWindowBrightness(): void {
+    if (!this.brightnessApplied) {
+      return;
+    }
+    const brightness: number = Math.max(0.01, this.brightnessPercent / 100);
+    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      win.setWindowBrightness(brightness).catch((): void => {
+        // 亮度设置失败保持当前亮度
+      });
+    }).catch((): void => {
+      // 窗口未就绪忽略
+    });
+  }
+
+  private restoreWindowBrightness(): void {
+    if (!this.brightnessApplied) {
+      return;
+    }
+    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      win.setWindowBrightness(-1).catch((): void => {
+        // 恢复失败忽略
+      });
+    }).catch((): void => {
+      // 窗口未就绪忽略
+    });
   }
 
   private theme(): FqReaderTheme {
     return FQ_READER_THEMES[this.effectiveThemeIndex()] ?? FQ_READER_THEMES[0];
+  }
+
+  /** 当前阅读页是否深色（侧边控件外观随深浅模式切换）。 */
+  @Computed
+  get readerPageDark(): boolean {
+    const custom: FqCustomReaderTheme | null = this.activeCustomTheme();
+    if (custom !== null) {
+      return this.usingDarkVariant();
+    }
+    return this.theme().night;
   }
 
   /** 当前生效的自定义主题条目（主题档 4 且 id 匹配；未选中/未找到返回 null）。 */
@@ -2935,16 +3181,15 @@ export struct ReaderPage {
     return this.activeCustomTheme() !== null;
   }
 
-  /** 阅读基础深浅（未计阅读主题锁色）：应用强制深/浅取对应，跟随系统取系统深浅。 */
+  /** 阅读基础深浅（未计阅读主题锁色）：显式模式取对应，跟随软件设置取设置档位深浅。 */
   private readerBaseDark(): boolean {
-    const mode: number = FqAppSettingsStore.getThemeMode();
-    if (mode === FQ_THEME_DARK) {
+    if (this.readerColorMode === FQ_READER_MODE_DARK) {
       return true;
     }
-    if (mode === FQ_THEME_LIGHT) {
+    if (this.readerColorMode === FQ_READER_MODE_LIGHT) {
       return false;
     }
-    return appState.isDark;
+    return this.appBaseDark();
   }
 
   /** 双模式主题当前应使用的模式：仅设深色图 → 深；仅设浅色图 → 浅；双设 → 阅读基础深浅。 */
@@ -3117,24 +3362,16 @@ export struct ReaderPage {
    * 双模式齐备且应用跟随系统时不锁定（变体随系统切换，chrome 同步跟随）。
    */
   private syncReaderColorMode(): void {
-    const custom: FqCustomReaderTheme | null = this.activeCustomTheme();
     let mode: ConfigurationConstant.ColorMode;
-    if (this.themeIndex === -1) {
-      mode = this.appColorMode();
-    } else if (this.themeIndex === 4 && custom !== null) {
-      const appMode: number = FqAppSettingsStore.getThemeMode();
-      const followSystem: boolean = appMode !== FQ_THEME_DARK && appMode !== FQ_THEME_LIGHT;
-      if (followSystem && fqCustomThemeBothModesSet(custom)) {
-        mode = ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
-      } else {
-        mode = this.usingDarkVariant()
-          ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
-          : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
-      }
+    if (this.readerColorMode === FQ_READER_MODE_DARK) {
+      mode = ConfigurationConstant.ColorMode.COLOR_MODE_DARK;
+    } else if (this.readerColorMode === FQ_READER_MODE_LIGHT) {
+      mode = ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
     } else {
-      mode = this.theme().night ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
-        : ConfigurationConstant.ColorMode.COLOR_MODE_LIGHT;
+      // 跟随软件设置：软件设置本身为跟随系统时保持 NOT_SET，否则会锁死全局深浅导致系统切换失效
+      mode = this.appColorMode();
     }
+    appState.readerColorModeLocked = mode !== ConfigurationConstant.ColorMode.COLOR_MODE_NOT_SET;
     if (this.appliedColorMode === mode) {
       return;
     }
@@ -3154,9 +3391,11 @@ export struct ReaderPage {
   /** 退出阅读页：恢复设置页深浅模式档位（跟随系统/浅色/深色），并刷新全局系统色绑定。 */
   private restoreSystemColorMode(): void {
     this.appliedColorMode = null;
+    appState.readerColorModeLocked = false;
     try {
-      const context: common.UIAbilityContext =
-        this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const context: common.UIAbilityContext = appState.abilityContext !== null
+        ? appState.abilityContext
+        : (this.getUIContext().getHostContext() as common.UIAbilityContext);
       context.getApplicationContext().setColorMode(this.appColorMode());
       themeUtils.colorModeChange(appState.isDark
         ? ConfigurationConstant.ColorMode.COLOR_MODE_DARK
@@ -3954,6 +4193,7 @@ export struct ReaderPage {
     }
     void this.applyThemeSelection((): void => {
       this.themeIndex = index;
+      this.readerColorMode = this.initialReaderMode();
     });
   }
 
@@ -3966,6 +4206,7 @@ export struct ReaderPage {
       this.customThemeId = id;
       this.themeIndex = 4;
       FqReaderStore.selectCustomTheme(id);
+      this.readerColorMode = this.initialReaderMode();
     });
   }
 
@@ -3983,6 +4224,7 @@ export struct ReaderPage {
       || `${this.effFontSize()}_${this.effLineHeight()}` !== beforeMetricsKey);
     fqReaderSettingsBus.themeIndex = this.themeIndex;
     fqReaderSettingsBus.customThemeId = this.customThemeId;
+    FqReaderStore.saveReaderAppearanceMode(this.readerColorMode);
   }
 
   /**
@@ -4003,9 +4245,14 @@ export struct ReaderPage {
     const beforeFontKey: string =
       `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}`;
     const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}`;
+    const prevThemeIndex: number = this.themeIndex;
     this.customThemes = settings.customThemes;
     this.customThemeId = settings.customThemeId;
     this.themeIndex = settings.themeIndex;
+    if (prevThemeIndex !== this.themeIndex) {
+      this.readerColorMode = this.initialReaderMode();
+      FqReaderStore.saveReaderAppearanceMode(this.readerColorMode);
+    }
     fqReaderSettingsBus.customThemes = this.customThemes;
     fqReaderSettingsBus.customThemeId = this.customThemeId;
     fqReaderSettingsBus.themeIndex = this.themeIndex;
@@ -4185,6 +4432,7 @@ export struct ReaderPage {
         void this.applyThemeSelection((): void => {
           this.customThemeId = '';
           this.themeIndex = -1;
+          this.readerColorMode = this.initialReaderMode();
         });
       }
     });

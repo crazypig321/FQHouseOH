@@ -17,6 +17,7 @@ import { image } from '@kit.ImageKit';
 import { http } from '@kit.NetworkKit';
 import { fileIo as fs } from '@kit.CoreFileKit';
 import { batteryInfo, BusinessError } from '@kit.BasicServicesKit';
+import { sensor } from '@kit.SensorServiceKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqLog } from '../../core/FqLogStore';
 import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
@@ -27,6 +28,7 @@ import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
 import { fqLegadoImageUrlExpired } from '../../model/FqLegadoModels';
 import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
+import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { fqStoreBus } from '../../core/FqStoreBus';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
@@ -35,6 +37,9 @@ import { FqShelfAdd } from '../../utils/FqShelfAdd';
 import { ComicNavParams, ROUTE_CACHED_COMICS, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
+import { FQ_READER_MODE_DARK, FQ_READER_MODE_LIGHT, FQ_READER_MODE_FOLLOW,
+  FqReaderMenuSideControls } from '../../view/FqReaderMenuSideControls';
+import { FqWindowManager } from '../../utils/FqWindowManager';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
 import { FqBookmarkRibbon } from '../../view/FqBookmarkRibbon';
@@ -62,13 +67,18 @@ import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
 import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy, fqNoteImmersiveExit, fqSchedulePendingShelfRefresh } from '../../utils/FqImmersiveBar';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { FqContinueKit } from '../../utils/continue/FqContinueKit';
+import { fqAmbientLuxToBrightnessPercent, fqCurrentScreenBrightnessPercent } from '../../utils/FqReaderBrightness';
 
-/** 漫画正文底色（纯黑）。 */
+/** 漫画正文底色（深色纯黑）。 */
 const FQ_COMIC_BG: string = '#000000';
+/** 漫画正文底色（浅色）。 */
+const FQ_COMIC_BG_LIGHT: string = '#F6F4EF';
 /** 日志标签。 */
 const FQ_COMIC_TAG: string = 'FqComicPage';
-/** 漫画眉页/眉脚文字色（黑底白字）。 */
+/** 漫画眉页/眉脚文字色（深色黑底白字）。 */
 const FQ_COMIC_TEXT: string = '#E6E6E6';
+/** 漫画眉页/眉脚文字色（浅色）。 */
+const FQ_COMIC_TEXT_LIGHT: string = '#1F2329';
 
 /** 上下滚动模式单图条目（所属章下标 + 章内图下标 + 图片地址）。 */
 export class FqComicImageItem {
@@ -135,6 +145,15 @@ export struct ComicPage {
   @Local errorMsg: string = '';
   @Local menuVisible: boolean = false;
   @Local sheetVisible: boolean = false;
+  /** 漫画页深浅模式（仅本页生效）：跟随系统 / 深色 / 浅色；默认深色保持纯黑底。 */
+  @Local comicColorMode: number = FQ_READER_MODE_DARK;
+  /** 漫画页窗口亮度百分比（仅本页生效，离页恢复跟随系统）。 */
+  @Local brightnessPercent: number = 100;
+  /** 环境光自动亮度开关（激活时图标主题色，订阅环境光实时调亮度）。 */
+  @Local autoBrightness: boolean = false;
+  private brightnessApplied: boolean = false;
+  private ambientListening: boolean = false;
+  private ambientSmoothPercent: number = -1;
   /** 目录打开令牌：每次打开 +1（公共 FqCatalogSheet 据此重置搜索/排序并定位当前章）。 */
   @Local sheetOpenToken: number = 0;
   /** 漫评半模态（标题栏评论键呼出）。 */
@@ -147,6 +166,169 @@ export struct ComicPage {
   @Computed
   get volumeKeyPaging(): boolean {
     return appState.volumeKeyPaging;
+  }
+  /** 软件设置档位对应的基础深浅（强制深/浅取对应，跟随系统时取系统深浅）。 */
+  private appBaseDark(): boolean {
+    const mode: number = FqAppSettingsStore.getThemeMode();
+    if (mode === FQ_THEME_DARK) {
+      return true;
+    }
+    if (mode === FQ_THEME_LIGHT) {
+      return false;
+    }
+    // 系统真实深浅：不受阅读页临时 setColorMode 锁定影响
+    return appState.systemDark;
+  }
+  /** 当前生效深浅（跟随软件设置模式读设置档位深浅）。 */
+  @Computed
+  get comicDark(): boolean {
+    if (this.comicColorMode === FQ_READER_MODE_DARK) {
+      return true;
+    }
+    if (this.comicColorMode === FQ_READER_MODE_LIGHT) {
+      return false;
+    }
+    return this.appBaseDark();
+  }
+  /** 正文底色（深色纯黑 / 浅色米白）。 */
+  private comicBgColor(): string {
+    return this.comicDark ? FQ_COMIC_BG : FQ_COMIC_BG_LIGHT;
+  }
+  /** 眉页/眉脚及正文浮层文字色。 */
+  private comicTextColor(): string {
+    return this.comicDark ? FQ_COMIC_TEXT : FQ_COMIC_TEXT_LIGHT;
+  }
+  /** 标题栏/底部工具栏前景色（深色白字 / 浅色深字）。 */
+  private comicBarForeground(): string {
+    return this.comicDark ? '#FFFFFF' : '#1F2329';
+  }
+  /** 同步漫画页对状态栏前景色的占有（深色页白字 / 浅色页黑字；隐藏或离页释放）。 */
+  private syncComicStatusBar(): void {
+    if (!this.pageShown) {
+      FqWindowManager.setRouteDarkStatusBar('comic_reader', false);
+      FqWindowManager.setRouteLightStatusBar('comic_reader', false);
+    } else if (this.comicDark) {
+      FqWindowManager.setRouteLightStatusBar('comic_reader', false);
+      FqWindowManager.setRouteDarkStatusBar('comic_reader', true);
+    } else {
+      FqWindowManager.setRouteDarkStatusBar('comic_reader', false);
+      FqWindowManager.setRouteLightStatusBar('comic_reader', true);
+    }
+    FqWindowManager.syncStatusBarColor();
+  }
+  /** 生效深浅变化（跟随系统模式系统翻转）：同步状态栏前景色。 */
+  @Monitor('comicDark')
+  onComicDarkChange(): void {
+    this.syncComicStatusBar();
+  }
+  /** 右侧阅读模式切换：仅本页深浅，不改全局设置，离页恢复；持久化。 */
+  private onComicColorModeChange(mode: number): void {
+    if (mode === this.comicColorMode) {
+      return;
+    }
+    this.comicColorMode = mode;
+    this.syncComicStatusBar();
+    FqReaderStore.saveComicAppearanceMode(mode);
+  }
+  /** 左侧亮度滑块：即时写窗口亮度（仅本页生效，离页/被压栈恢复系统）；手动拖动即退出自动亮度。 */
+  private onBrightnessSliderChange(value: number): void {
+    const next: number = Math.min(100, Math.max(0, Math.round(value)));
+    if (this.autoBrightness) {
+      this.autoBrightness = false;
+      this.stopAmbientLight();
+      this.ambientSmoothPercent = -1;
+    }
+    this.brightnessPercent = next;
+    this.brightnessApplied = true;
+    this.applyWindowBrightness();
+  }
+  /** 滑块松手/点击落点：持久化亮度设置。 */
+  private onBrightnessSliderCommit(value: number): void {
+    const next: number = Math.min(100, Math.max(0, Math.round(value)));
+    FqReaderStore.saveReaderBrightness(next, this.autoBrightness);
+  }
+  /** 环境光自动亮度球：开关切换（激活主题色图标并订阅环境光实时调亮度）。 */
+  private onToggleAutoBrightness(): void {
+    if (this.autoBrightness) {
+      this.autoBrightness = false;
+      this.stopAmbientLight();
+      this.ambientSmoothPercent = -1;
+      FqReaderStore.saveReaderBrightness(this.brightnessPercent, false);
+      return;
+    }
+    if (!this.startAmbientLight()) {
+      promptAction.showToast({ message: '当前设备不支持环境光自动亮度' });
+      return;
+    }
+    this.autoBrightness = true;
+    this.ambientSmoothPercent = -1;
+    this.brightnessApplied = true;
+    FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+  }
+  private startAmbientLight(): boolean {
+    if (this.ambientListening) {
+      return true;
+    }
+    try {
+      sensor.on(sensor.SensorId.AMBIENT_LIGHT, (data: sensor.LightResponse): void => {
+        this.onAmbientLightData(data.intensity);
+      }, { interval: 200000000 });
+      this.ambientListening = true;
+      return true;
+    } catch (error) {
+      this.ambientListening = false;
+      return false;
+    }
+  }
+  private stopAmbientLight(): void {
+    if (!this.ambientListening) {
+      return;
+    }
+    try {
+      sensor.off(sensor.SensorId.AMBIENT_LIGHT);
+    } catch (error) {
+      // 退订失败忽略
+    }
+    this.ambientListening = false;
+  }
+  private onAmbientLightData(intensity: number): void {
+    if (!this.autoBrightness || !this.pageShown) {
+      return;
+    }
+    const target: number = fqAmbientLuxToBrightnessPercent(intensity);
+    let next: number = target;
+    if (this.ambientSmoothPercent >= 0) {
+      next = Math.round(this.ambientSmoothPercent + (target - this.ambientSmoothPercent) * 0.35);
+    }
+    this.ambientSmoothPercent = next;
+    this.brightnessPercent = next;
+    this.brightnessApplied = true;
+    this.applyWindowBrightness();
+  }
+  private applyWindowBrightness(): void {
+    if (!this.brightnessApplied) {
+      return;
+    }
+    const brightness: number = Math.max(0.01, this.brightnessPercent / 100);
+    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      win.setWindowBrightness(brightness).catch((): void => {
+        // 亮度设置失败保持当前亮度
+      });
+    }).catch((): void => {
+      // 窗口未就绪忽略
+    });
+  }
+  private restoreWindowBrightness(): void {
+    if (!this.brightnessApplied) {
+      return;
+    }
+    window.getLastWindow(getContext(this)).then((win: window.Window): void => {
+      win.setWindowBrightness(-1).catch((): void => {
+        // 恢复失败忽略
+      });
+    }).catch((): void => {
+      // 窗口未就绪忽略
+    });
   }
   /** 书架状态刷新令牌（toggle 后 +1 驱动 inShelf 重算）。 */
   @Local shelfRefresh: number = 0;
@@ -279,9 +461,17 @@ export struct ComicPage {
     this.rebuildTitleBar();
     FqReaderStore.init(getContext(this));
     FqReadStatsStore.init(getContext(this));
-    this.comicFlipIndex = FqReaderStore.getSettings().comicFlipIndex;
+    const readerSettings = FqReaderStore.getSettings();
+    this.comicFlipIndex = readerSettings.comicFlipIndex;
+    this.comicColorMode = readerSettings.comicAppearanceMode >= 0
+      ? readerSettings.comicAppearanceMode : FQ_READER_MODE_DARK;
+    // 侧边亮度/自动亮度：持久化值优先；未自定义（-1）时滑块对齐当前屏幕实际亮度
+    this.brightnessPercent = readerSettings.readerBrightness >= 0
+      ? readerSettings.readerBrightness : fqCurrentScreenBrightnessPercent();
+    this.autoBrightness = readerSettings.readerAutoBrightness;
+    this.brightnessApplied = readerSettings.readerBrightness >= 0 || this.autoBrightness;
     // 屏幕方向设置（0 跟随系统 / 1 竖屏 / 2 横屏）：进页应用，离页还原
-    this.applyScreenOrientation(FqReaderStore.getSettings().comicScreenOrientation);
+    this.applyScreenOrientation(readerSettings.comicScreenOrientation);
     this.updateZones();
     this.refreshFooterStatus();
     this.clockTimer = setInterval((): void => {
@@ -298,6 +488,13 @@ export struct ComicPage {
 
   aboutToDisappear(): void {
     this.disposed = true;
+    this.stopAmbientLight();
+    if (this.autoBrightness) {
+      FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+    }
+    this.restoreWindowBrightness();
+    FqWindowManager.setRouteDarkStatusBar('comic_reader', false);
+    FqWindowManager.setRouteLightStatusBar('comic_reader', false);
     // 离页还原系统方向（避免竖屏/横屏设置泄漏到其他页面）
     this.restoreScreenOrientation();
     this.releasePixelCache();
@@ -465,15 +662,15 @@ export struct ComicPage {
     CommonNav({
       hideTitleBar: !this.menuVisible,
       titleBarOp: this.titleBarOp,
-      pageBackgroundColor: FQ_COMIC_BG,
+      pageBackgroundColor: this.comicBgColor(),
       showBrandGradient: false,
       scrollMaskExtraHeight: 0,
       tabMaskHeight: 0,
       isShowBar: true,
       isShowBarController: this.menuVisible,
       readBarKind: 'reader',
-      // 纯黑底：标题栏/底部工具条前景固定白色，不随深浅模式（sheet 内仍走系统色）
-      barForegroundColor: Color.White,
+      // 标题栏/底部工具条前景随本页深浅模式（深色白字 / 浅色深字；sheet 内仍走系统色）
+      barForegroundColor: this.comicBarForeground(),
       readerBarClick: (key: string): void => {
         this.onReadBarAction(key);
       },
@@ -488,6 +685,12 @@ export struct ComicPage {
         appState.hidePcSideNav = true;
         // 重新接管沉浸系统栏仲裁（onShown 在转场早期即触发，先于上层页销毁）
         this.immersiveToken = fqAcquireImmersiveBar();
+        // 重新应用本页窗口亮度与状态栏前景色（被压栈时已还原系统）
+        this.applyWindowBrightness();
+        if (this.autoBrightness) {
+          this.startAmbientLight();
+        }
+        this.syncComicStatusBar();
         // 返回本页的转场同样不在中途隐藏状态栏（onShown 在转场早期即触发，重挂延迟窗口）
         if (!this.menuVisible) {
           this.deferSystemBarHide();
@@ -496,6 +699,14 @@ export struct ComicPage {
       onHidden: (): void => {
         this.pageShown = false;
         this.syncVolumeKeyConsumer();
+        // 被压栈隐藏期间不把本页亮度/状态栏前景色标记泄漏给覆盖页
+        this.stopAmbientLight();
+        if (this.autoBrightness) {
+          FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+        }
+        this.restoreWindowBrightness();
+        FqWindowManager.setRouteDarkStatusBar('comic_reader', false);
+        FqWindowManager.setRouteLightStatusBar('comic_reader', false);
         // 被压栈期间不定时隐藏状态栏，交由覆盖页管理；返回时 onShown 重挂
         this.cancelSystemBarHide();
         // PC 布局：被压栈隐藏时恢复左侧主导航，覆盖页正常展示
@@ -518,7 +729,7 @@ export struct ComicPage {
               canTurn: (isNext: boolean): boolean => this.flipTargetReady(isNext),
               headerZoneVp: this.headerZoneVp,
               footerZoneVp: this.footerZoneVp,
-              pageBgColor: FQ_COMIC_BG,
+              pageBgColor: this.comicBgColor(),
               pageRenderer: (slot: number): void => {
                 this.imageSlot(slot);
               },
@@ -563,10 +774,10 @@ export struct ComicPage {
               LoadingProgress()
                 .width(18)
                 .height(18)
-                .color(Color.White)
+                .color(this.comicTextColor())
               Text('加载中…')
                 .fontSize(12)
-                .fontColor(Color.White)
+                .fontColor(this.comicTextColor())
             }
             .padding({ left: 14, right: 14, top: 7, bottom: 7 })
             .backgroundColor('#66000000')
@@ -605,17 +816,17 @@ export struct ComicPage {
               CommonLoading({ sizeValue: 36, loadColor: appState.accentColor })
               Text('正在加载本话内容')
                 .fontSize(14)
-                .fontColor(FQ_COMIC_TEXT)
+                .fontColor(this.comicTextColor())
             }
             .width('100%')
             .height('100%')
             .justifyContent(FlexAlign.Center)
-            .backgroundColor(FQ_COMIC_BG)
+            .backgroundColor(this.comicBgColor())
           } else if (this.errorMsg.length > 0) {
             Column({ space: 12 }) {
               Text(this.errorMsg)
                 .fontSize(14)
-                .fontColor(FQ_COMIC_TEXT)
+                .fontColor(this.comicTextColor())
                 .textAlign(TextAlign.Center)
                 .padding({ left: 32, right: 32 })
               Button('重试')
@@ -625,7 +836,7 @@ export struct ComicPage {
             .width('100%')
             .height('100%')
             .justifyContent(FlexAlign.Center)
-            .backgroundColor(FQ_COMIC_BG)
+            .backgroundColor(this.comicBgColor())
           }
 
           // 下拉书签提示条（跟手位移渐显；armed 后文案切「松手…」+ 箭头向上）
@@ -633,12 +844,12 @@ export struct ComicPage {
             Row({ space: 6 }) {
               SymbolGlyph(this.pullArmed ? $r('sys.symbol.arrow_up') : $r('sys.symbol.arrow_down'))
                 .fontSize(14)
-                .fontColor([FQ_COMIC_TEXT])
+                .fontColor([this.comicTextColor()])
               Text(this.pullRemoving
                 ? (this.pullArmed ? '松手删除书签' : '下拉删除书签')
                 : (this.pullArmed ? '松手添加书签' : '下拉添加书签'))
                 .fontSize(13)
-                .fontColor(FQ_COMIC_TEXT)
+                .fontColor(this.comicTextColor())
             }
             .width('100%')
             .justifyContent(FlexAlign.End)
@@ -655,12 +866,31 @@ export struct ComicPage {
                 this.sheetVisible = false;
               })
           }
+          FqReaderMenuSideControls({
+            brightnessValue: this.brightnessPercent,
+            colorMode: this.comicColorMode,
+            dark: this.comicDark,
+            visible: this.menuVisible,
+            autoBrightness: this.autoBrightness,
+            onBrightnessChange: (value: number): void => {
+              this.onBrightnessSliderChange(value);
+            },
+            onBrightnessCommit: (value: number): void => {
+              this.onBrightnessSliderCommit(value);
+            },
+            onAutoBrightnessToggle: (): void => {
+              this.onToggleAutoBrightness();
+            },
+            onColorModeChange: (mode: number): void => {
+              this.onComicColorModeChange(mode);
+            },
+          })
         }
         .width('100%')
         .height(this.bodyHeightVp > 0 ? this.bodyHeightVp : '100%')
         .offset({ y: -this.bodyTopCompVp })
         .alignContent(Alignment.Top)
-        .backgroundColor(FQ_COMIC_BG)
+        .backgroundColor(this.comicBgColor())
         .bindSheet(this.sheetVisible, this.CatalogSheet(), FqSheetOptions((): void => {
           this.onSheetClose();
         }))
@@ -957,7 +1187,7 @@ export struct ComicPage {
   private slotHeader(slot: number) {
     if (!this.menuVisible && !this.isLandscapeNow() && this.slotChapterIndex(slot) >= 0) {
       Text(this.slotChapterTitle(slot))
-        .fontColor(FQ_COMIC_TEXT)
+        .fontColor(this.comicTextColor())
         .fontSize(14)
         .opacity(0.5)
         .maxLines(1)
@@ -976,16 +1206,16 @@ export struct ComicPage {
       Row({ space: 5 }) {
         TextClock()
           .format('HH:mm')
-          .fontColor(FQ_COMIC_TEXT)
+          .fontColor(this.comicTextColor())
           .fontSize(12)
           .opacity(0.5)
         SymbolGlyph(this.batteryIcon())
           .fontSize(14)
-          .fontColor([FQ_COMIC_TEXT])
+          .fontColor([this.comicTextColor()])
           .opacity(0.5)
         Blank()
         Text(this.slotFooterPages(slot))
-          .fontColor(FQ_COMIC_TEXT)
+          .fontColor(this.comicTextColor())
           .fontSize(12)
           .opacity(0.5)
           .maxLines(1)
@@ -1098,10 +1328,10 @@ export struct ComicPage {
 
       if (this.verticalAppending) {
         Row({ space: 8 }) {
-          CommonLoading({ sizeValue: 18, loadColor: FQ_COMIC_TEXT })
+          CommonLoading({ sizeValue: 18, loadColor: this.comicTextColor() })
           Text('正在加载下一话')
             .fontSize(12)
-            .fontColor(FQ_COMIC_TEXT)
+            .fontColor(this.comicTextColor())
             .opacity(0.6)
         }
         .width('100%')
@@ -1111,7 +1341,7 @@ export struct ComicPage {
     }
     .width('100%')
     .height('100%')
-    .backgroundColor(FQ_COMIC_BG)
+    .backgroundColor(this.comicBgColor())
   }
 
   /** 上下滚动模式重建：当前章图片入源并定位（startImage 章内图下标）。 */

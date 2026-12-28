@@ -87,8 +87,14 @@ export class AppState {
    *  播控球据此把「进入听书页」改为覆盖进入，避免 跟读↔听书 经球体来回切换无限叠栈。 */
   @Trace listenAlongReading: boolean = false;
 
-  /** 系统当前是否深色模式（EntryAbility 启动与 onConfigurationUpdate 同步） */
+  /** 应用当前生效是否深色模式（EntryAbility 启动与 onConfigurationUpdate 同步，含应用强制深浅） */
   @Trace isDark: boolean = false;
+
+  /** 系统真实深浅色（系统切换/配置更新同步；阅读页跟随软件设置判色用） */
+  @Trace systemDark: boolean = false;
+
+  /** 阅读页是否正在临时锁定应用 colorMode（true 时配置更新不代表系统真实深浅） */
+  public readerColorModeLocked: boolean = false;
 
   /** 主题色 key（外观设置；'' = 跟随系统，默认 'orange' 番茄橙；持久化于 FqAppSettingsStore） */
   @Trace themeColorKey: string = 'orange';

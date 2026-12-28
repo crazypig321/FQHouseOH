@@ -67,6 +67,14 @@ export class FqReaderSettings {
   tapPagingMode: number = 0;
   /** 漫画阅读页屏幕方向（0 跟随系统：四向可转且受系统旋转锁定约束 / 1 竖屏 / 2 横屏）。 */
   comicScreenOrientation: number = 0;
+  /** 阅读页/漫画页窗口亮度百分比（0-100；-1 = 未自定义，进入页面按当前屏幕实际亮度）。 */
+  readerBrightness: number = -1;
+  /** 阅读页/漫画页环境光自动亮度开关。 */
+  readerAutoBrightness: boolean = false;
+  /** 小说阅读页阅读模式（-1 未设置按主题推导 / 0 跟随软件设置 / 1 深色 / 2 浅色）。 */
+  readerAppearanceMode: number = -1;
+  /** 漫画阅读页阅读模式（-1 未设置默认深色 / 0 跟随软件设置 / 1 深色 / 2 浅色）。 */
+  comicAppearanceMode: number = -1;
   /** 自定义阅读主题列表（背景图/背景色 + 独立排版参数；themeIndex=4 生效）。 */
   customThemes: FqCustomReaderTheme[] = [];
   /** 当前选中的自定义主题 id（themeIndex=4 时生效；空 = 无选中）。 */
@@ -411,6 +419,26 @@ export class FqReaderStore {
       FqReaderStore.settings.comicScreenOrientation =
         Math.min(2, Math.max(0, Math.trunc(comicScreenOrientation)));
     }
+    // 阅读页/漫画页菜单侧边控件（亮度 / 自动亮度 / 阅读模式；旧数据缺省保持默认）
+    const readerBrightness: Object | undefined = rec['readerBrightness'];
+    if (typeof readerBrightness === 'number') {
+      FqReaderStore.settings.readerBrightness =
+        Math.min(100, Math.max(-1, Math.trunc(readerBrightness)));
+    }
+    const readerAutoBrightness: Object | undefined = rec['readerAutoBrightness'];
+    if (typeof readerAutoBrightness === 'boolean') {
+      FqReaderStore.settings.readerAutoBrightness = readerAutoBrightness;
+    }
+    const readerAppearanceMode: Object | undefined = rec['readerAppearanceMode'];
+    if (typeof readerAppearanceMode === 'number') {
+      FqReaderStore.settings.readerAppearanceMode =
+        Math.min(2, Math.max(-1, Math.trunc(readerAppearanceMode)));
+    }
+    const comicAppearanceMode: Object | undefined = rec['comicAppearanceMode'];
+    if (typeof comicAppearanceMode === 'number') {
+      FqReaderStore.settings.comicAppearanceMode =
+        Math.min(2, Math.max(-1, Math.trunc(comicAppearanceMode)));
+    }
       // 旧版单张自定义背景（v4 及以前 customBgPath）迁移为自定义主题列表首项
       const customBgPath: Object | undefined = rec['customBgPath'];
       if (typeof customBgPath === 'string' && customBgPath.length > 0
@@ -730,6 +758,34 @@ export class FqReaderStore {
     const clamped: number = Math.min(2, Math.max(0, Math.trunc(mode)));
     FqReaderStore.settings.tapPagingMode = clamped;
     appState.tapPagingMode = clamped;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 阅读页/漫画页亮度与自动亮度保存（percent<0 表示跟随当前屏幕实际亮度）。 */
+  public static saveReaderBrightness(percent: number, auto: boolean): void {
+    const clamped: number = percent < 0 ? -1 : Math.min(100, Math.max(0, Math.round(percent)));
+    FqReaderStore.settings.readerBrightness = clamped;
+    FqReaderStore.settings.readerAutoBrightness = auto;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 小说阅读页阅读模式保存（-1 按主题推导 / 0 跟随软件设置 / 1 深色 / 2 浅色）。 */
+  public static saveReaderAppearanceMode(mode: number): void {
+    const clamped: number = Math.min(2, Math.max(-1, Math.trunc(mode)));
+    if (FqReaderStore.settings.readerAppearanceMode === clamped) {
+      return;
+    }
+    FqReaderStore.settings.readerAppearanceMode = clamped;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 漫画阅读页阅读模式保存（-1 默认深色 / 0 跟随软件设置 / 1 深色 / 2 浅色）。 */
+  public static saveComicAppearanceMode(mode: number): void {
+    const clamped: number = Math.min(2, Math.max(-1, Math.trunc(mode)));
+    if (FqReaderStore.settings.comicAppearanceMode === clamped) {
+      return;
+    }
+    FqReaderStore.settings.comicAppearanceMode = clamped;
     FqReaderStore.persistSettings();
   }
 
@@ -1473,6 +1529,10 @@ export class FqReaderStore {
     rec['volumeKeyPaging'] = FqReaderStore.settings.volumeKeyPaging;
     rec['tapPagingMode'] = FqReaderStore.settings.tapPagingMode;
     rec['comicScreenOrientation'] = FqReaderStore.settings.comicScreenOrientation;
+    rec['readerBrightness'] = FqReaderStore.settings.readerBrightness;
+    rec['readerAutoBrightness'] = FqReaderStore.settings.readerAutoBrightness;
+    rec['readerAppearanceMode'] = FqReaderStore.settings.readerAppearanceMode;
+    rec['comicAppearanceMode'] = FqReaderStore.settings.comicAppearanceMode;
     rec['dialogueHighlightColor'] = FqReaderStore.settings.dialogueHighlightColor;
     rec['dialogueBgOn'] = FqReaderStore.settings.dialogueBgOn;
     rec['dialogueUnderlineOn'] = FqReaderStore.settings.dialogueUnderlineOn;
