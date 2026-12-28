@@ -100,6 +100,11 @@ export function fqLogicalIndexOf(physicalIndex: number, style: number): number {
   return visible[physicalIndex] ?? 0;
 }
 
+/** 当前物理页签是否对应指定的主 Tab 逻辑下标。 */
+export function fqIsMainTabActive(logicalIndex: number): boolean {
+  return fqLogicalIndexOf(appState.currTabsIndex, appState.mineSettingsStyle) === logicalIndex;
+}
+
 /** 当前主 Tab 是否停在短剧页（短剧页关闭时恒 false）。 */
 export function fqIsDramaTabActive(): boolean {
   if (!appState.dramaPageEnabled) {

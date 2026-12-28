@@ -331,9 +331,12 @@ struct FqDramaPosterGrid {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .onDidScroll(() => {
-        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+        if (fqIsDramaTabActive()) {
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+        }
       })
       .onReachEnd((): void => {
+        fqDockAutoHide.suppressExpand(800);
         this.loadMoreClick();
       })
     }
@@ -441,7 +444,12 @@ struct FqDramaHistoryGrid {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .onDidScroll(() => {
-        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+        if (fqIsDramaTabActive()) {
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+        }
+      })
+      .onReachEnd((): void => {
+        fqDockAutoHide.suppressExpand(800);
       })
     }
   }

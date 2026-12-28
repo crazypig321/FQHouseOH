@@ -32,7 +32,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { DetailNavParams, LegadoExploreTabParams, ROUTE_DETAIL, ROUTE_LEGADO_SOURCES } from '../model/FqNavModels';
 import { fqDockAutoHide } from '../utils/FqDockAutoHide';
-import { EXPLORE_TAB_INDEX, fqPhysicalIndexOf } from '../model/FqTabsModels';
+import { EXPLORE_TAB_INDEX, fqPhysicalIndexOf, fqIsMainTabActive } from '../model/FqTabsModels';
 import { FqLegadoSearchBook, FqLegadoExploreKind } from '../model/FqLegadoModels';
 import { fqLegadoSources, FqLegadoSourceEntry } from '../core/FqLegadoSources';
 import { fqLegadoShelfId } from '../core/FqLegadoShelf';
@@ -767,7 +767,7 @@ export struct LegadoExplorePage {
         if (this.exploring) {
           ListItem() {
             this.BusyRow('正在加载…')
-          }
+          }.width('100%')
         }
       }
       .width('100%')
@@ -781,11 +781,12 @@ export struct LegadoExplorePage {
       .contentStartOffset(this.listTopInset())
       .contentEndOffset(appState.bottomRect + 12)
       .onDidScroll(() => {
-        if (!this.fromRoute && !this.exploring && !this.searching) {
+        if (!this.fromRoute && fqIsMainTabActive(EXPLORE_TAB_INDEX) && !this.exploring && !this.searching) {
           fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
         }
       })
       .onReachEnd((): void => {
+        fqDockAutoHide.suppressExpand(800);
         this.loadMore();
       })
     }
@@ -826,11 +827,12 @@ export struct LegadoExplorePage {
     .contentStartOffset(this.listTopInset())
     .contentEndOffset(appState.bottomRect + 12)
     .onDidScroll(() => {
-      if (!this.fromRoute) {
+      if (!this.fromRoute && fqIsMainTabActive(EXPLORE_TAB_INDEX)) {
         fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
       }
     })
     .onReachEnd((): void => {
+      fqDockAutoHide.suppressExpand(800);
       this.loadMore();
     })
     .onScrollStart((): void => {

@@ -29,6 +29,7 @@ import { FqLocalBookStore } from '../core/FqLocalBookStore';
 import { FqShareKit } from '../utils/share/FqShareKit';
 import { FqBackend } from '../core/FqBackend';
 import { FqMediaItem, FqSearchTab, fqKindLabel, fqKindToTab, FqBookDetail } from '../model/FqModels';
+import { fqIsMainTabActive } from '../model/FqTabsModels';
 import { FqShuqiBook, fqShuqiBookToDetail } from '../model/FqShuqiModels';
 import { FqQimaoBook, fqQimaoBookToDetail } from '../model/FqQimaoModels';
 import { FQ_DIRECT_READ_GLOBAL, FQ_DIRECT_READ_SHELF } from '../core/FqAppSettingsStore';
@@ -459,7 +460,9 @@ export struct ShelfPage {
           }
         })
         .onDidScroll(() => {
-          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+          if (fqIsMainTabActive(2)) {
+            fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+          }
         })
         .onReachEnd(() => {
           fqDockAutoHide.suppressExpand(800);

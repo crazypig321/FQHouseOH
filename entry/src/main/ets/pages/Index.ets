@@ -65,6 +65,8 @@ struct Index {
   private dockAnimAt: number = 0
   /** 切 Tab 后底栏收口重试定时器：HDS 滚动动画中途切页会停在半展开，动画结束后补一次点击展开兜底。 */
   private dockSettleTimer: number = -1
+  /** 收起态切页延迟展开定时器：用户切页后马上下滑时取消展开，避免底栏闪现一下又消失。 */
+  private dockRevealDelayTimer: number = -1
 
   /** 首次启动 / 版本升级后自动弹出的更新日志半模态。 */
   @Local showChangelogSheet: boolean = false
@@ -157,6 +159,14 @@ struct Index {
     fqDockAutoHide.consumeClickReveal();
     this.dockAnimAt = Date.now();
     if (this.dockAutoHide.collapsed) {
+      if (this.dockSettleTimer >= 0) {
+        clearTimeout(this.dockSettleTimer);
+        this.dockSettleTimer = -1;
+      }
+      if (this.dockRevealDelayTimer >= 0) {
+        clearTimeout(this.dockRevealDelayTimer);
+        this.dockRevealDelayTimer = -1;
+      }
       this.tabsController.applyHideAnimation(HdsAnimationMode.CLICK_ANIMATION);
     } else {
       this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);
@@ -166,15 +176,34 @@ struct Index {
   /** 切 Tab 时收口底栏显隐状态：收起态用点击动效展开；若刚触发过滚动收/展动画（动画中途切页），
    *  用点击动效强制落到完整展开态并在动画时长后补一次重试，避免新页面底栏停在半展开/显示不全。 */
   private settleDockOnTabSwitch(): void {
+    // onChange 晚于 onSelected：用户若已在切页动画中立刻下滑，不再强制展开（避免闪现）；
+    // 仍须清掉上一页遗留的偏移基线，否则新页首帧 onDidScroll 的跨页偏移差会被误判为上滑而展开底栏
+    if (fqDockAutoHide.hasScrolledAfterReveal()) {
+      fqDockAutoHide.resetBaselineKeepScroll();
+      return;
+    }
     const wasCollapsed: boolean = this.dockAutoHide.collapsed;
-    fqDockAutoHide.reveal(true);
     if (this.isPcLayout || appState.isBatchMode) {
+      fqDockAutoHide.reveal(false);
       return;
     }
     if (wasCollapsed) {
-      this.scheduleDockSettleRetry();
+      // 收起态切页延迟 160ms 展开；期间用户已开始下滑则保持收起
+      fqDockAutoHide.resetBaseline();
+      if (this.dockRevealDelayTimer >= 0) {
+        clearTimeout(this.dockRevealDelayTimer);
+      }
+      this.dockRevealDelayTimer = setTimeout((): void => {
+        this.dockRevealDelayTimer = -1;
+        if (this.isPcLayout || appState.isBatchMode || fqDockAutoHide.hasScrolledAfterReveal()) {
+          return;
+        }
+        fqDockAutoHide.reveal(true);
+        this.scheduleDockSettleRetry();
+      }, 160);
       return;
     }
+    fqDockAutoHide.reveal(true);
     if (this.dockAnimAt > 0 && Date.now() - this.dockAnimAt < 900) {
       this.dockAnimAt = 0;
       this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);
@@ -189,7 +218,8 @@ struct Index {
     }
     this.dockSettleTimer = setTimeout((): void => {
       this.dockSettleTimer = -1;
-      if (this.isPcLayout || appState.isBatchMode || this.dockAutoHide.collapsed) {
+      if (this.isPcLayout || appState.isBatchMode || this.dockAutoHide.collapsed
+        || fqDockAutoHide.hasScrolledAfterReveal()) {
         return;
       }
       this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);

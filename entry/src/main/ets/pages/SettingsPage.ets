@@ -41,7 +41,7 @@ import { FqUpdateChecker } from '../core/FqUpdateChecker';
 import { DialogManager } from '../utils/DialogUtils';
 import { FqSmartReach } from '../utils/FqSmartReach';
 import { FqColorUtils } from '../utils/FqColorUtils';
-import { MENU_CONFIG, fqVisibleTabIndexes } from '../model/FqTabsModels';
+import { MENU_CONFIG, fqVisibleTabIndexes, SETTINGS_TAB_INDEX, fqIsMainTabActive } from '../model/FqTabsModels';
 import { appState } from '../entryability/AppState';
 
 /** 滚动内容末尾偏移：悬浮底栏 56 + 底部悬浮边距 28。 */
@@ -318,8 +318,13 @@ export struct SettingsPage {
       .contentStartOffset(appState.topRect + FQ_TITLE_BAR_INSET)
       .contentEndOffset(appState.bottomRect + FQ_SETTINGS_BOTTOM_INSET)
       .onDidScroll(() => {
-        if (this.isTab) {
+        if (this.isTab && fqIsMainTabActive(SETTINGS_TAB_INDEX)) {
           fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+        }
+      })
+      .onReachEnd(() => {
+        if (this.isTab) {
+          fqDockAutoHide.suppressExpand(800);
         }
       })
       .width('100%')

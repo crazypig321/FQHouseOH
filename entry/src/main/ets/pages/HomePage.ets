@@ -15,6 +15,7 @@
 
 import { FqBackend, fqErrorMessage } from '../core/FqBackend';
 import { fqDockAutoHide } from '../utils/FqDockAutoHide';
+import { fqIsMainTabActive } from '../model/FqTabsModels';
 import { FqHomeFeed, FqHomeRowDataSource, FqHomeSource,
   FQ_SOURCE_HOMEPAGE,
   FQ_SOURCE_SEARCH, FQ_SOURCE_SEARCH_PAGED } from '../core/FqHomeFeed';
@@ -299,13 +300,19 @@ export struct HomePage {
         .contentStartOffset(appState.topRect + FQ_HOME_TOP_INSET)
         .contentEndOffset(appState.bottomRect + 60)
         .onDidScroll((scrollOffset: number, scrollState: ScrollState): void => {
+          if (!fqIsMainTabActive(0)) {
+            return;
+          }
           this.updateSearchBarHidden();
           // 加载更多上屏/布局重排期间不喂偏移，避免列表追加触发的回弹误展开底栏
           if (!this.loadingMore) {
             fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
           }
         })
-        .onReachEnd(() => this.loadMore())
+        .onReachEnd(() => {
+          fqDockAutoHide.suppressExpand(800);
+          this.loadMore();
+        })
         if (this.refreshing) {
           RefreshOverlay()
         }
