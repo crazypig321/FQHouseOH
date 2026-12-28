@@ -106,6 +106,14 @@ export const ROUTE_TTS_ENGINES: string = 'ttsEngines';
 export const ROUTE_VOICE_CASTS: string = 'voiceCasts';
 /** 本书角色页（听书页分角色朗读，按书自动识别的角色画像查看/编辑/应用）。 */
 export const ROUTE_BOOK_ROLES: string = 'bookRoles';
+/** AI 规则仓库页（分角色朗读 AI 识别规则 / AI 音色分配规则，支持导入与按书覆盖）。 */
+export const ROUTE_VOICE_AI_RULES: string = 'voiceAiRules';
+
+/** AI 规则仓库页参数（从本书角色页进入时带入当前书，可设置本书覆盖）。 */
+export class VoiceAiRuleNavParams {
+  static bookId: string = '';
+  static bookTitle: string = '';
+}
 
 /** 本书角色页参数（听书页/详情页进入时写入，角色页消费后复位）。 */
 export class BookRoleNavParams {

@@ -8,7 +8,9 @@
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { TitleBarContentOptions, HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
 import { common } from '@kit.AbilityKit';
-import { BookRoleNavParams } from '../../model/FqNavModels';
+import { BookRoleNavParams, ROUTE_VOICE_AI_RULES, VoiceAiRuleNavParams } from '../../model/FqNavModels';
+import { NavPathUtils } from '../../utils/NavPathUtils';
+import { FqVoiceRuleStore } from '../../core/FqVoiceAiRules';
 import { FqChapter } from '../../model/FqModels';
 import { fqLoadBookChapterText } from '../../core/FqBookChapterText';
 import {
@@ -18,7 +20,7 @@ import {
   FqBookRoleProfile,
   FqBookRoleScanner,
   FqVoiceBookRoleStore,
-  fqApplyBookRolesAndAssign,
+  fqApplyBookRolesAndAssignAsync,
   fqForkCastForBook,
   fqPickBookCastTarget,
 } from '../../core/FqVoiceBookRoles';
@@ -53,6 +55,7 @@ export struct BookRolesPage {
   private sourceKind: string = '';
 
   aboutToAppear(): void {
+    FqVoiceRuleStore.init(getContext(this));
     this.bookId = BookRoleNavParams.bookId;
     this.bookTitle = BookRoleNavParams.bookTitle;
     this.chapters = BookRoleNavParams.chapters.slice();
@@ -211,6 +214,17 @@ export struct BookRolesPage {
         },
       },
     });
+    menus.push({
+      content: {
+        icon: $r('sys.symbol.doc_text'),
+        label: 'AI规则',
+        action: (): void => {
+          VoiceAiRuleNavParams.bookId = this.bookId;
+          VoiceAiRuleNavParams.bookTitle = this.bookTitle;
+          NavPathUtils.push(ROUTE_VOICE_AI_RULES);
+        },
+      },
+    });
     return titleBarOf('AI识别本书角色', this.subTitleText(), menus);
   }
 
@@ -253,17 +267,23 @@ export struct BookRolesPage {
       `并入方案「${cast.name}」？方案里同名角色的名字与性别会按本页更新，音色按性别自动分配（手工配过的不动）。`,
       '应用',
       (): void => {
-        hilog.info(0x0001, TAG, 'apply start cast=%{public}s roles=%{public}d',
-          cast.id, profile.roles.length);
-        const outcome: FqBookRoleApplyOutcome = fqApplyBookRolesAndAssign(profile, cast);
-        hilog.info(0x0001, TAG, 'apply done summary=%{public}s', outcome.summary);
-        this.roleRev += 1;
-        if (fqAudioSession.bookId === this.bookId
-          && FqAppSettingsStore.getTtsCastId() !== cast.id) {
-          fqAudioSession.selectTtsCast(cast.id);
-        }
-        this.toast(outcome.summary);
+        void this.runApplyWithRules(profile, cast);
       });
+  }
+
+  /** 应用画像：并入角色后按「本书AI音色分配规则」或按性别自动分配音色。 */
+  private async runApplyWithRules(profile: FqBookRoleProfile, cast: FqVoiceCast): Promise<void> {
+    hilog.info(0x0001, TAG, 'apply start cast=%{public}s roles=%{public}d',
+      cast.id, profile.roles.length);
+    const outcome: FqBookRoleApplyOutcome =
+      await fqApplyBookRolesAndAssignAsync(profile, cast, getContext(this));
+    hilog.info(0x0001, TAG, 'apply done summary=%{public}s', outcome.summary);
+    this.roleRev += 1;
+    if (fqAudioSession.bookId === this.bookId
+      && FqAppSettingsStore.getTtsCastId() !== cast.id) {
+      fqAudioSession.selectTtsCast(cast.id);
+    }
+    this.toast(outcome.summary);
   }
 
   /** 重新识别（覆盖画像；用户手工改过的条目按同名保留名字/别名/性别）。 */

@@ -24,6 +24,7 @@ export class FqChangelogEntry {
 /** 全部版本更新日志（新版本在前）。 */
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
   new FqChangelogEntry('1.4.6', '2026-12-28', [
+    '分角色朗读新增「AI 规则仓库」：可导入或编辑角色识别规则与音色分配规则，支持全局启用和按书覆盖，让 AI 按规则识别角色并分配音色',
     '修复悬浮底栏在列表加载更多或下拉回弹时误显隐、切换页签时偶发放大或显示不全的问题',
   ]),
   new FqChangelogEntry('1.4.5', '2026-12-26', [

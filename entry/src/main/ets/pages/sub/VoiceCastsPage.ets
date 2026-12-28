@@ -12,7 +12,7 @@
 
 import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav } from '../../view/CommonNav';
-import { FqTitleBarTwoMenusOptions, ROUTE_LLM_MODEL } from '../../model/FqNavModels';
+import { FqTitleBarTwoMenusOptions, ROUTE_LLM_MODEL, ROUTE_VOICE_AI_RULES } from '../../model/FqNavModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession } from '../../core/FqAudioSession';
@@ -32,6 +32,7 @@ import {
   fqMissingVoiceGender,
   fqReleaseRoleReservations,
 } from '../../core/FqVoiceAutoAssign';
+import { fqAssignVoiceEnginesWithRule } from '../../core/FqVoiceAiRules';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { FqVoiceCastImportResult, exportVoiceCastFile,
@@ -504,7 +505,7 @@ export struct VoiceCastsPage {
       .alignItems(VerticalAlign.Center)
       .id(`cast_assign_${cast.id}`)
       .onClick((): void => {
-        this.autoAssignVoices(cast);
+        void this.autoAssignVoices(cast);
       })
       if (this.poolWarningOf(cast).length > 0) {
         Text(this.poolWarningOf(cast))
@@ -757,6 +758,39 @@ export struct VoiceCastsPage {
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.aiConfigExpanded = !this.aiConfigExpanded;
+      })
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
+
+      Row({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.doc_text'))
+          .fontSize(20)
+          .fontColor([appState.accentColor])
+        Column({ space: 3 }) {
+          Text('AI 规则仓库')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text('导入/管理角色识别规则与音色分配规则')
+            .fontSize(11.5)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        NavPathUtils.push(ROUTE_VOICE_AI_RULES);
       })
 
       if (this.aiConfigExpanded) {
@@ -1019,8 +1053,8 @@ export struct VoiceCastsPage {
     return '音色池未标注性别，自动分配无法按性别匹配';
   }
 
-  /** 按角色性别自动分配音色（只填空位，手工绑定的角色不动）。 */
-  private autoAssignVoices(cast: FqVoiceCast): void {
+  /** 按角色性别自动分配音色（若启用 AI 分配规则则按规则由 AI 分配后兜底；只填空位）。 */
+  private async autoAssignVoices(cast: FqVoiceCast): Promise<void> {
     if (!fqHasAssignableVoice(cast)) {
       this.getUIContext().getPromptAction().showToast({
         message: '先在「未指定角色随机音色」里添加已启用的引擎',
@@ -1028,7 +1062,8 @@ export struct VoiceCastsPage {
       });
       return;
     }
-    const result: FqVoiceAssignResult = fqAutoAssignRoleEngines(cast);
+    const result: FqVoiceAssignResult =
+      await fqAssignVoiceEnginesWithRule(cast, '', getContext(this));
     if (!result.hasChanges()) {
       this.getUIContext().getPromptAction().showToast({
         message: result.unassigned > 0

@@ -34,6 +34,8 @@ export class FqStoreBus {
   @Trace bookRoleVersion: number = 0;
   /** Legado 书源库数据版本（FqLegadoSourcesStore 每次变更 +1）。 */
   @Trace legadoSourceVersion: number = 0;
+  /** 分角色朗读 AI 规则仓库版本（规则增删改/全局或按书覆盖变更 +1）。 */
+  @Trace voiceAiRuleVersion: number = 0;
   /** Legado 书源页点击书源预选发现页书源事件版本（每次点击 +1；发现页据此消费 pendingSourceUrl 并切换）。 */
   @Trace legadoExploreSelectVersion: number = 0;
   /** Legado 书源书架收藏数据版本（FqLegadoShelfStore 每次变更 +1）。 */
