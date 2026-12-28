@@ -7,6 +7,7 @@ import { FqBackend } from '../core/FqBackend';
 import { FqMediaItem, FqMediaTag, fqEmptyMediaItem, fqKindLabel } from '../model/FqModels';
 import { appState } from '../entryability/AppState';
 import { FqColorUtils } from '../utils/FqColorUtils';
+import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const MARGIN_LABEL: Length = 5
 
@@ -53,18 +54,39 @@ export struct FqMediaCard {
   @Param serialStatus: number = -1;
   /** 检测到新章节（封面左下角半透红「有更新」角标；书架更新检测用）。 */
   @Param hasUpdate: boolean = false;
+  /** 封面加载失败（死链/防盗链/本地文件丢失）：回退占位图标，避免空白。 */
+  @Local coverFailed: boolean = false;
+  /** 封面加载失败回调：宿主可借此刷新失效的签名封面地址。 */
+  @Event onCoverError: () => void = (): void => {};
+
+  @Monitor('item')
+  onCoverChange(): void {
+    this.coverFailed = false;
+  }
 
   build() {
     Column({ space: 6 }) {
       Stack({ alignContent: Alignment.TopStart }) {
         Stack({ alignContent: Alignment.BottomStart }) {
-          if (this.item.cover.length > 0) {
+          if (this.item.cover.length > 0 && !this.coverFailed) {
             Image(FqBackend.get().resourceUrl(this.item.cover))
               .width('100%')
               .aspectRatio(5 / 7)
               .objectFit(ImageFit.Cover)
               .autoResize(true)
               .draggable(false)
+              .onComplete(() => {
+                hilog.info(0x0001, 'FqMediaCard',
+                  'cover-ok id=%{public}s raw=%{public}s url=%{public}s',
+                  this.item.id, this.item.cover, FqBackend.get().resourceUrl(this.item.cover));
+              })
+              .onError(() => {
+                hilog.warn(0x0001, 'FqMediaCard',
+                  'cover-error id=%{public}s raw=%{public}s url=%{public}s',
+                  this.item.id, this.item.cover, FqBackend.get().resourceUrl(this.item.cover));
+                this.coverFailed = true;
+                this.onCoverError();
+              })
           } else {
             Stack({ alignContent: Alignment.Center }) {
               SymbolGlyph(this.kindIcon())

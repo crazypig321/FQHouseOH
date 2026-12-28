@@ -37,7 +37,7 @@ import { FqSerialStatusStore } from '../core/FqSerialStatusStore';
 import { FqShelfUpdateStore } from '../core/FqShelfUpdateStore';
 import { fqLegadoShelf, fqIsLegadoShelfId, FqLegadoShelfRecord } from '../core/FqLegadoShelf';
 import { fqLegadoSources } from '../core/FqLegadoSources';
-import { fqLegadoSourceKind } from '../model/FqLegadoModels';
+import { fqLegadoSourceKind, fqLegadoCoverFromRaw, fqLegadoAbsoluteUrl } from '../model/FqLegadoModels';
 import { FqMediaCard, fqSerialStatusLabel, fqSerialStatusColor } from '../view/FqMediaCard';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { appState, AppState } from '../entryability/AppState';
@@ -70,6 +70,25 @@ const SHELF_SHUQI_CACHE_KIND: string = 'shuqi_book';
 const SHELF_QIMAO_CACHE_KIND: string = 'qimao_book';
 /** 更新检测日志 tag。 */
 const SHELF_LOG_TAG: string = 'FqShelfPage';
+
+/** 带签名的封面地址（fqnovelpic 的 x-expires 等）是否已过期/即将过期（60s 内）：
+ *  过期后 CDN 返回 403，Image 加载失败只能显示占位图标，需重新拉详情换新签名地址。 */
+function fqSignedCoverExpired(url: string): boolean {
+  const marker: string = 'x-expires=';
+  const idx: number = url.indexOf(marker);
+  if (idx < 0) {
+    return false;
+  }
+  let end: number = url.indexOf('&', idx);
+  if (end < 0) {
+    end = url.length;
+  }
+  const value: number = Number(url.substring(idx + marker.length, end));
+  if (!isFinite(value) || value <= 0) {
+    return false;
+  }
+  return value * 1000 <= Date.now() + 60000;
+}
 /** 书架筛选偏好：来源（0=全部 1=本地 2=在线）。 */
 const SHELF_PREF_FILTER_SOURCE: string = 'filter_source';
 /** 书架筛选偏好：类目（0=全部 1=小说 2=短剧 3=漫剧 4=漫画 5=听书）。 */
@@ -248,6 +267,8 @@ export struct ShelfPage {
   private pageVisible: boolean = true;
   /** 已尝试封面匹配的本地书（会话内去重，避免重复搜索）。 */
   private coverMatchTried: Set<string> = new Set<string>();
+  /** 签名封面过期后的刷新去重（每会话每条书目最多刷新一次）。 */
+  private coverRefreshTried: Set<string> = new Set<string>();
 
   /** 书架/浏览历史/已看剧集/阅读进度/听书记录/分组数据变化（详情页收藏、阅读/观看/听书记录、看剧/阅读进度、批量移除、归组等）实时刷新列表。 */
   @Monitor('storeBus.shelfVersion', 'storeBus.browseVersion', 'storeBus.watchedVersion',
@@ -408,6 +429,9 @@ export struct ShelfPage {
                   },
                   batchMode: appState.isBatchMode,
                   selected: appState.isBatchMode && this.isSelectedId(row.id),
+                  onCoverError: (): void => {
+                    this.scheduleShelfCoverRefresh(row.id, row.kind);
+                  },
                 })
               }
             }
@@ -416,7 +440,7 @@ export struct ShelfPage {
                 this.onRowLongPress(row);
               }))
           }, (row: ShelfRow, index: number): string =>
-            `${row.id}_${row.cover.length > 0 ? 'c' : 'n'}_${this.layout}_${row.percent}_${row.serial}_${row.hasUpdate}`)
+            `${row.id}_${row.cover.length > 0 ? row.cover : 'n'}_${this.layout}_${row.percent}_${row.serial}_${row.hasUpdate}`)
         }
         .width('100%')
         .height('100%')
@@ -436,6 +460,9 @@ export struct ShelfPage {
         })
         .onDidScroll(() => {
           fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+        })
+        .onReachEnd(() => {
+          fqDockAutoHide.suppressExpand(800);
         })
         .padding({
           left: this.layout === 2 ? 16 : 20,
@@ -519,6 +546,109 @@ export struct ShelfPage {
     this.rebuildRows();
   }
 
+  /** 书架条目封面解析：条目 cover 为空时从本地记录（Legado 收藏/bookJson、浏览/听书记录、
+   *  详情缓存）回退原封面，并统一补全协议相对/相对路径为可加载地址。 */
+  private resolveShelfCover(id: string, kind: string, cover: string): string {
+    let raw: string = cover.trim();
+    if (raw.length === 0) {
+      const fallback: string = this.fallbackShelfCover(id, kind);
+      hilog.info(0x0001, SHELF_LOG_TAG,
+        'cover-missing id=%{public}s kind=%{public}s fallback=%{public}s', id, kind, fallback);
+      raw = fallback;
+    }
+    if (raw.length === 0) {
+      hilog.info(0x0001, SHELF_LOG_TAG, 'cover-empty id=%{public}s kind=%{public}s', id, kind);
+      return '';
+    }
+    if (fqIsLegadoShelfId(id)) {
+      const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(id);
+      if (record !== null) {
+        raw = fqLegadoAbsoluteUrl(raw, record.sourceUrl);
+      }
+    } else if (raw.startsWith('//')) {
+      raw = `https:${raw}`;
+    }
+    hilog.info(0x0001, SHELF_LOG_TAG,
+      'cover-resolved id=%{public}s kind=%{public}s raw=%{public}s resolved=%{public}s',
+      id, kind, cover, raw);
+    if (fqSignedCoverExpired(raw) && !fqIsLegadoShelfId(id)) {
+      hilog.info(0x0001, SHELF_LOG_TAG,
+        'cover-expired id=%{public}s kind=%{public}s url=%{public}s', id, kind, raw);
+      this.scheduleShelfCoverRefresh(id, kind);
+    }
+    return raw;
+  }
+
+  /** 签名封面已过期（或加载失败）时申请刷新：每会话每条只试一次，异步拉详情换新签名封面地址。 */
+  private scheduleShelfCoverRefresh(id: string, kind: string): void {
+    if (this.coverRefreshTried.has(id) || fqIsLegadoShelfId(id)) {
+      return;
+    }
+    this.coverRefreshTried.add(id);
+    this.refreshShelfCover(id, kind);
+  }
+
+  /** 拉取详情刷新书架条目的签名封面地址（fqnovelpic 的 x-expires 过期后原地址 403）。 */
+  private async refreshShelfCover(id: string, kind: string): Promise<void> {
+    try {
+      await FqBackend.get().start(getContext(this));
+      let fresh: string = '';
+      if (id.startsWith('shuqi:')) {
+        const book: FqShuqiBook = await FqBackend.get().shuqiBook(id.substring('shuqi:'.length));
+        fresh = fqShuqiBookToDetail(book).cover.trim();
+      } else if (id.startsWith('qimao:')) {
+        const book: FqQimaoBook = await FqBackend.get().qimaoBook(id.substring('qimao:'.length));
+        fresh = fqQimaoBookToDetail(book).cover.trim();
+      } else {
+        const detail: FqBookDetail = await FqBackend.get().bookDetail(id, fqKindToTab(kind));
+        fresh = detail.cover.trim();
+      }
+      hilog.info(0x0001, SHELF_LOG_TAG,
+        'cover-refresh id=%{public}s kind=%{public}s fresh=%{public}s', id, kind, fresh);
+      if (fresh.length > 0 && !fqSignedCoverExpired(fresh) && FqShelfStore.updateCover(id, fresh)) {
+        this.rebuildRows();
+      }
+    } catch (error) {
+      hilog.warn(0x0001, SHELF_LOG_TAG, 'cover-refresh-fail id=%{public}s kind=%{public}s', id, kind);
+    }
+  }
+
+  /** 条目封面缺失时的本地回退来源（不触发网络，不修改 store）。 */
+  private fallbackShelfCover(id: string, kind: string): string {
+    if (fqIsLegadoShelfId(id)) {
+      const record: FqLegadoShelfRecord | null = fqLegadoShelf().byId(id);
+      if (record !== null) {
+        const recCover: string = record.cover.trim();
+        if (recCover.length > 0) {
+          return recCover;
+        }
+        return fqLegadoCoverFromRaw(record.bookJson).trim();
+      }
+    }
+    const browse = FqBrowseStore.byId(id);
+    if (browse !== null && browse.cover.trim().length > 0) {
+      return browse.cover.trim();
+    }
+    const listen: FqListenRecord | null = FqAudioHistory.get(id);
+    if (listen !== null && listen.cover.trim().length > 0) {
+      return listen.cover.trim();
+    }
+    let rawId: string = id;
+    let cacheKind: string = kind;
+    if (id.startsWith('shuqi:')) {
+      rawId = id.substring('shuqi:'.length);
+      cacheKind = SHELF_SHUQI_CACHE_KIND;
+    } else if (id.startsWith('qimao:')) {
+      rawId = id.substring('qimao:'.length);
+      cacheKind = SHELF_QIMAO_CACHE_KIND;
+    }
+    const cached: FqDetailCacheEntry | null = fqDetailCacheGet(cacheKind, rawId);
+    if (cached !== null && cached.detail.cover.trim().length > 0) {
+      return cached.detail.cover.trim();
+    }
+    return '';
+  }
+
   /** 当前 tab 应用搜索关键词后的展示行。 */
   private rebuildRows(): void {
     const keyword: string = this.searchKeyword;
@@ -549,11 +679,12 @@ export struct ShelfPage {
           // 书旗走 shuqiBook 链路；Legado 书源书无番茄连载状态，跳过）
           if (creationStatus === -1 && !FqLocalBookStore.isLocalBookId(entry.id)
             && !fqIsLegadoShelfId(entry.id)) {
-            serialUnknowns.push(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
-              '', percent, -1));
+            serialUnknowns.push(new ShelfRow(entry.id, entry.kind, entry.title,
+              this.resolveShelfCover(entry.id, entry.kind, entry.cover), '', percent, -1));
           }
           if (this.rowMatchesFilter(entry.id, entry.kind, percent, creationStatus)) {
-            entries.push(new ShelfSortEntry(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
+            entries.push(new ShelfSortEntry(new ShelfRow(entry.id, entry.kind, entry.title,
+              this.resolveShelfCover(entry.id, entry.kind, entry.cover),
               FqLocalBookStore.isLocalBookId(entry.id) ? '本地书籍' : fqKindLabel(entry.kind),
               percent, creationStatus, FqShelfUpdateStore.hasUpdate(entry.kind, entry.id)), addedIndex,
               this.lastUsedAt(entry.id, entry.kind, visitedAtMap.get(entry.id) ?? 0, watchAtMap)));
@@ -573,7 +704,8 @@ export struct ShelfPage {
           if (groupId.length > 0 && FqShelfGroupStore.isLocked(groupId)) {
             continue;
           }
-          rows.push(new ShelfRow(entry.id, entry.kind, entry.title, entry.cover,
+          rows.push(new ShelfRow(entry.id, entry.kind, entry.title,
+            this.resolveShelfCover(entry.id, entry.kind, entry.cover),
             this.relativeTime(entry.visitedAt),
             this.entryPercent(entry.id, entry.kind)));
         }

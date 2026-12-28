@@ -271,8 +271,15 @@ export class FqBackend {
     if (rawPath.startsWith('http://') || rawPath.startsWith('https://')) {
       return rawPath;
     }
+    if (rawPath.startsWith('//')) {
+      return `https:${rawPath}`;
+    }
     if (rawPath.startsWith('file://')) {
       return rawPath;
+    }
+    // 沙箱绝对路径（旧版本/恢复数据里本地书封面可能存裸路径）：补 file:// 让 Image 直接加载
+    if (rawPath.startsWith('/data/storage/') || rawPath.startsWith('/storage/')) {
+      return `file://${rawPath}`;
     }
     let path: string = rawPath;
     while (path.startsWith('/')) {
