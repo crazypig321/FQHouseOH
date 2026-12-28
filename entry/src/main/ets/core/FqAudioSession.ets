@@ -57,6 +57,7 @@ import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
   FqTtsTransientError,
   FQ_TTS_SYSTEM_ENGINE_ID } from './FqHttpTts';
 import { FqVoiceAnnotCache } from './FqVoiceAnnotCache';
+import { FqVoiceRuleStore } from './FqVoiceAiRules';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAnnotator,
   FqVoiceLlmAttributor, FqVoiceRole, FqSpeakerRun, FQ_VOICE_POOL_PREFIX } from './FqVoiceCast';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from './FqLlmModel';
@@ -1683,9 +1684,10 @@ export class FqAudioSession {
       return;
     }
     const text: string = this.ttsText;
+    const rulePrompt: string = FqVoiceRuleStore.recognitionPrompt(this.bookId);
     const cloudReady: boolean = ai.configured();
     if (cloudReady && (ai.mode === 'auto' || ai.mode === 'cloud')) {
-      this.runAiEnhance(FqVoiceAnnotator.enhanceRuns(text, cast, ai), cacheKey, text, 'cloud');
+      this.runAiEnhance(FqVoiceAnnotator.enhanceRuns(text, cast, ai, rulePrompt), cacheKey, text, 'cloud');
       return;
     }
     if (ai.mode === 'llm' || (ai.mode === 'auto' && !cloudReady)) {
@@ -1695,7 +1697,7 @@ export class FqAudioSession {
             return;
           }
           this.runAiEnhance(FqVoiceLlmAttributor.enhanceRuns(text, cast, context,
-            ai.emotionEnabled), cacheKey, text, 'llm');
+            ai.emotionEnabled, rulePrompt), cacheKey, text, 'llm');
         })
         .catch((_error: BusinessError): void => {
           // 模型状态查询失败保持 L1

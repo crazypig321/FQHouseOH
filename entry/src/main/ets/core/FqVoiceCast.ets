@@ -1359,7 +1359,7 @@ export class FqVoiceAnnotator {
   /** L2 AI 增强标注：AI 逐段识别说话人，引号组取覆盖段内首个非空角色段
    *  （narration 段恒旁白；失败由调用方回退 L1 结果）。 */
   public static async enhanceRuns(text: string, cast: FqVoiceCast,
-    ai: FqVoiceAiConfig): Promise<FqSpeakerRun[]> {
+    ai: FqVoiceAiConfig, extraPrompt: string = ''): Promise<FqSpeakerRun[]> {
     if (text.length === 0) {
       return [];
     }
@@ -1391,7 +1391,7 @@ export class FqVoiceAnnotator {
       const batchEnd: number = Math.min(contents.length, cursor + batchMax);
       const batch: string[] = contents.slice(cursor, batchEnd);
       const lines: FqAiSpeakerLine[] = await FqVoiceAiAnalyzer.detectSpeakers(cast,
-        batch, ai, ai.emotionEnabled);
+        batch, ai, ai.emotionEnabled, extraPrompt);
       for (let k: number = 0; k < batch.length && k < lines.length; k++) {
         const paragraphIndex: number = indices[cursor + k];
         const roleId: string = FqVoiceAnnotator.roleIdByName(cast, lines[k].name);
@@ -1970,7 +1970,8 @@ export class FqAiSpeakerLine {
 export class FqVoiceAiAnalyzer {
   /** 识别段落说话人/情绪；返回与 paragraphs 等长的结果数组（未识别 = '旁白'）。 */
   public static async detectSpeakers(cast: FqVoiceCast, paragraphs: string[],
-    ai: FqVoiceAiConfig, withEmotion: boolean = false): Promise<FqAiSpeakerLine[]> {
+    ai: FqVoiceAiConfig, withEmotion: boolean = false,
+    extraPrompt: string = ''): Promise<FqAiSpeakerLine[]> {
     const roleNames: string[] = [];
     for (const role of cast.roles) {
       for (const alias of FqVoiceAnnotator.roleAliases(role)) {
@@ -1996,10 +1997,11 @@ export class FqVoiceAiAnalyzer {
         + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
         + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名"}]}，'
         + 'i 为段落编号，s 为候选角色名之一或"旁白"，不要输出 JSON 以外的任何内容。';
+    const ruleBlock: string = extraPrompt.length > 0 ? `\n\n${extraPrompt}` : '';
     const userPrompt: string =
       `候选角色：${roleNames.join('、')}\n\n段落：\n${lines.join('\n')}`;
     const content: string =
-      await FqVoiceAiAnalyzer.chatCompletion(ai, systemPrompt, userPrompt);
+      await FqVoiceAiAnalyzer.chatCompletion(ai, `${systemPrompt}${ruleBlock}`, userPrompt);
     return FqVoiceAiAnalyzer.parseSpeakerLines(content, paragraphs.length, roleNames);
   }
 
@@ -2024,6 +2026,12 @@ export class FqVoiceAiAnalyzer {
     if (content.trim().length === 0) {
       throw new Error('AI 接口返回为空');
     }
+  }
+
+  /** 对外暴露通用 OpenAI 兼容对话调用（规则 AI 音色分配等复用）。 */
+  public static async complete(ai: FqVoiceAiConfig, systemPrompt: string,
+    userPrompt: string): Promise<string> {
+    return await FqVoiceAiAnalyzer.chatCompletion(ai, systemPrompt, userPrompt);
   }
 
   private static async requestOnce(ai: FqVoiceAiConfig, systemPrompt: string,
@@ -2237,10 +2245,11 @@ export class FqVoiceLlmAttributor {
 
   /** 端侧增强标注（全章串行；模型未下载/无角色/推理失败抛错，调用方回退 L1）。 */
   public static enhanceRuns(text: string, cast: FqVoiceCast,
-    context: common.Context, emotionEnabled: boolean = false): Promise<FqSpeakerRun[]> {
+    context: common.Context, emotionEnabled: boolean = false,
+    extraPrompt: string = ''): Promise<FqSpeakerRun[]> {
     const task: Promise<FqSpeakerRun[]> = FqVoiceLlmAttributor.chain
       .then((): Promise<FqSpeakerRun[]> =>
-        FqVoiceLlmAttributor.doEnhance(text, cast, context, emotionEnabled));
+        FqVoiceLlmAttributor.doEnhance(text, cast, context, emotionEnabled, extraPrompt));
     FqVoiceLlmAttributor.chain = task.then((): void => {}, (): void => {});
     return task;
   }
@@ -2309,7 +2318,8 @@ export class FqVoiceLlmAttributor {
   }
 
   private static async doEnhance(text: string, cast: FqVoiceCast,
-    context: common.Context, emotionEnabled: boolean = false): Promise<FqSpeakerRun[]> {
+    context: common.Context, emotionEnabled: boolean = false,
+    extraPrompt: string = ''): Promise<FqSpeakerRun[]> {
     const tokenized: FqVoiceTokenized | null = FqVoiceAnnotator.annotateGroups(text, cast);
     if (tokenized === null) {
       return [];
@@ -2349,7 +2359,7 @@ export class FqVoiceLlmAttributor {
         const batch: FqVoiceGroup[] =
           FqVoiceLlmAttributor.packBatch(paragraphs, pending, index);
         const prompt: string =
-          FqVoiceLlmAttributor.buildPrompt(text, paragraphs, batch, roleNames, emotionEnabled);
+          FqVoiceLlmAttributor.buildPrompt(text, paragraphs, batch, roleNames, emotionEnabled, extraPrompt);
         reset(sessionId);
         const result: FqLlmResult = await submit(sessionId, prompt,
           FqVoiceLlmAttributor.maxTokensFor(batch.length));
@@ -2509,7 +2519,8 @@ export class FqVoiceLlmAttributor {
 
   /** 批处理 prompt：单行指令 + 已知角色 + 命名/旁白规则 + 窗口片段 + 编号对白列表。 */
   private static buildPrompt(text: string, paragraphs: FqVoiceParagraph[],
-    batch: FqVoiceGroup[], roleNames: string[], emotionEnabled: boolean = false): string {
+    batch: FqVoiceGroup[], roleNames: string[], emotionEnabled: boolean = false,
+    extraPrompt: string = ''): string {
     const first: FqVoiceGroup = batch[0];
     const last: FqVoiceGroup = batch[batch.length - 1];
     const fullWindow: string = FqVoiceLlmAttributor.windowText(paragraphs,
@@ -2541,6 +2552,7 @@ export class FqVoiceLlmAttributor {
       + '规则：拟声音效（如"砰砰砰！""啪嗒。"）、短信提示音、屏幕/工牌/日期文字、电梯语音、'
       + '原文引用的词语，说话人是"旁白"；短信内容按发短信的人；结合动作描写、称呼、对话轮替判断；'
       + '不在已知角色中的人物按正文称呼原样输出名字，并判断其性别。'
+      + (extraPrompt.length > 0 ? `\n${extraPrompt}` : '')
       + outputRule
       + `小说片段：${windowText} 对白列表：${quoteParts.join(' ')}`;
   }

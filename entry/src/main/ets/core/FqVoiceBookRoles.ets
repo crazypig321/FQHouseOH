@@ -27,6 +27,7 @@ import {
   FQ_VOICE_NAME_MAX,
   FQ_VOICE_ROLE_MAX,
 } from './FqVoiceCast';
+import { FqVoiceRuleStore, fqAssignVoiceEnginesWithRule } from './FqVoiceAiRules';
 import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 import { FqAppSettingsStore } from './FqAppSettingsStore';
@@ -712,6 +713,37 @@ export function fqApplyBookRolesAndAssign(profile: FqBookRoleProfile,
 }
 
 
+/** 异步版应用：规则指定了 AI 分配规则时按规则分配音色，否则走按性别自动分配。 */
+export async function fqApplyBookRolesAndAssignAsync(profile: FqBookRoleProfile,
+  cast: FqVoiceCast, context: common.Context): Promise<FqBookRoleApplyOutcome> {
+  const outcome: FqBookRoleApplyOutcome = new FqBookRoleApplyOutcome();
+  outcome.roles = fqApplyBookRolesToCast(profile, cast);
+  outcome.voices = await fqAssignVoiceEnginesWithRule(cast, profile.bookId, context);
+  if (outcome.voices.hasChanges()) {
+    FqVoiceCastStore.put(cast);
+  }
+  profile.appliedCastId = cast.id;
+  profile.autoAssignVersion = FQ_VOICE_ASSIGN_VERSION;
+  FqVoiceBookRoleStore.put(profile);
+  FqVoiceCastStore.bindBook(profile.bookId, cast.id, profile.bookTitle);
+  const parts: string[] = [];
+  if (outcome.roles.added > 0) {
+    parts.push(`新增 ${outcome.roles.added} 个角色`);
+  }
+  if (outcome.roles.merged > 0) {
+    parts.push(`合并 ${outcome.roles.merged} 个角色`);
+  }
+  if (outcome.roles.skipped > 0) {
+    parts.push(`${outcome.roles.skipped} 个超出角色上限`);
+  }
+  const voiceText: string = fqAssignSummaryText(outcome.voices);
+  if (voiceText.length > 0) {
+    parts.push(voiceText);
+  }
+  outcome.summary = parts.length > 0 ? parts.join('，') : '方案角色已是最新，无需变更';
+  return outcome;
+}
+
 function fqHash(text: string): string {
   let hash: number = 5381;
   for (let i: number = 0; i < text.length; i++) {
@@ -1095,7 +1127,7 @@ function fqKeepManualEdits(fresh: FqBookRoleCandidate[],
 }
 
 /** 提示词：候选表 + 证据片段（约 2k token，模型只做合并/补漏/判性别）。 */
-function fqBuildRolePrompt(stats: FqBookRoleStat[]): string {
+function fqBuildRolePrompt(stats: FqBookRoleStat[], rulePrompt: string = ''): string {
   const parts: string[] = [];
   parts.push('你是小说角色抽取器。下面给出从多章对白本地统计的【候选角色表】和对应【证据片段】。');
   parts.push('任务：1) 把同一人的不同称呼归并为主名 + aliases；2) 补上候选表漏掉的有对白角色；'
@@ -1112,6 +1144,10 @@ function fqBuildRolePrompt(stats: FqBookRoleStat[]): string {
   parts.push('示例2（修仙）：{"roles":[{"name":"韩立","aliases":["韩道友","韩兄"],"gender":"male"},'
     + '{"name":"南宫婉","aliases":["南宫仙子"],"gender":"female"}]}');
   parts.push('若无法判断输出 {"roles":[]}。');
+  if (rulePrompt.length > 0) {
+    parts.push('');
+    parts.push(rulePrompt);
+  }
   parts.push('');
   parts.push('【候选角色表】');
   for (const stat of stats.slice(0, CANDIDATE_TABLE_MAX)) {
@@ -1419,9 +1455,9 @@ export class FqBookRoleScanner {
   /** 单轮模型尝试：在线 → 端侧（按 mode），含「解析 0 条时一次严格格式重试」。 */
   private static async tryAiModels(context: common.Context, ai: FqVoiceAiConfig,
     mode: string, stats: FqBookRoleStat[], corpusText: string,
-    hooks: FqBookRoleScanHooks): Promise<FqAiAttempt> {
+    hooks: FqBookRoleScanHooks, rulePrompt: string = ''): Promise<FqAiAttempt> {
     const attempt: FqAiAttempt = new FqAiAttempt();
-    const prompt: string = fqBuildRolePrompt(stats);
+    const prompt: string = fqBuildRolePrompt(stats, rulePrompt);
     const cloudReady: boolean = ai.configured() && (mode === 'auto' || mode === 'cloud');
     const localReady: boolean = mode === 'auto' || mode === 'llm';
     if (cloudReady) {
@@ -1490,6 +1526,7 @@ export class FqBookRoleScanner {
     chapterTitles: string[]): Promise<FqBookRoleProfile> {
     const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const mode: string = ai.mode;
+    const rulePrompt: string = FqVoiceRuleStore.recognitionPrompt(bookId);
     const tScanStart: number = Date.now();
     hilog.info(0x0001, TAG,
       'scan mode=%{public}s configured=%{public}s book=%{public}s chapters=%{public}d',
@@ -1574,13 +1611,13 @@ export class FqBookRoleScanner {
       hilog.info(0x0001, TAG, 'scan density pass=%{public}d read=%{public}d keep=%{public}d',
         pass, readChapters.length, keep.length);
       stats = fqSortedStats(statsMap).slice(0, STAT_MAX);
-      const promptChars: number = stats.length > 0 ? fqBuildRolePrompt(stats).length : 0;
+      const promptChars: number = stats.length > 0 ? fqBuildRolePrompt(stats, rulePrompt).length : 0;
       hilog.info(0x0001, TAG,
         'scan evidence pass=%{public}d stats=%{public}d promptChars=%{public}d readMs=%{public}d',
         pass, stats.length, promptChars, readMs);
       if (stats.length > 0) {
         const attempt: FqAiAttempt = await FqBookRoleScanner.tryAiModels(context, ai, mode,
-          stats, corpus.join('\n'), hooks);
+          stats, corpus.join('\n'), hooks, rulePrompt);
         aiMs += attempt.aiMs;
         if (attempt.candidates.length > 0) {
           candidates = attempt.candidates;
