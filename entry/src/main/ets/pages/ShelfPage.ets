@@ -1612,9 +1612,66 @@ export struct ShelfPage {
     return count;
   }
 
-  /** 分组菜单：重命名 / 加锁（取消加锁）/ 删除（管理 sheet 行点击、分组标签长按共用）。 */
-  private openGroupManageMenu(group: FqShelfGroup, anchorId: string): void {
+  /** 分组标签排序：输入序号（1-N）把该分组移到目标位置。 */
+  private openGroupTagSortDialog(group: FqShelfGroup): void {
+    const groups: FqShelfGroup[] = FqShelfGroupStore.all();
+    if (groups.length < 2) {
+      this.showToast('至少需要 2 个分组才能排序');
+      return;
+    }
+    let index: number = -1;
+    for (let i: number = 0; i < groups.length; i++) {
+      if (groups[i].id === group.id) {
+        index = i;
+        break;
+      }
+    }
+    if (index < 0) {
+      return;
+    }
+    DialogManager.InputSortJump(index, groups.length, (target: number): void => {
+      this.moveGroupTagTo(group.id, target);
+    });
+  }
+
+  /** 把分组移到目标序号（0 基索引，即时落盘）。 */
+  private moveGroupTagTo(groupId: string, target: number): void {
+    const groups: FqShelfGroup[] = FqShelfGroupStore.all().slice();
+    let from: number = -1;
+    for (let i: number = 0; i < groups.length; i++) {
+      if (groups[i].id === groupId) {
+        from = i;
+        break;
+      }
+    }
+    if (from < 0 || target < 0 || target >= groups.length || from === target) {
+      return;
+    }
+    const next: FqShelfGroup[] = groups.slice();
+    const moved: FqShelfGroup = next.splice(from, 1)[0];
+    next.splice(target, 0, moved);
+    const ids: string[] = [];
+    for (const item of next) {
+      ids.push(item.id);
+    }
+    FqShelfGroupStore.reorder(ids);
+    this.sheetGroups = next.slice();
+    this.showToast(`已移动到第 ${target + 1} 位`);
+  }
+
+  /** 分组菜单：重命名 / 加锁（取消加锁）/ 删除（管理 sheet 行点击、分组标签长按共用）；标签长按另带排序。 */
+  private openGroupManageMenu(group: FqShelfGroup, anchorId: string, withSort: boolean = false): void {
     const items: Array<FqMenuItem> = [];
+    if (withSort) {
+      const sortItem = new FqMenuItem();
+      sortItem.icon = $r('sys.symbol.text_and_arrow_down');
+      sortItem.label = '排序';
+      sortItem.onAction = (): void => {
+        FqMenu.dismiss();
+        this.openGroupTagSortDialog(group);
+      };
+      items.push(sortItem);
+    }
     const renameItem = new FqMenuItem();
     renameItem.label = '重命名';
     renameItem.onAction = (): void => {
@@ -2820,7 +2877,7 @@ export struct ShelfPage {
               })
               .gesture(LongPressGesture()
                 .onAction((): void => {
-                  this.openGroupManageMenu(group, SHELF_GROUP_TAG_ANCHOR_PREFIX + group.id);
+                  this.openGroupManageMenu(group, SHELF_GROUP_TAG_ANCHOR_PREFIX + group.id, true);
                 }))
             }
           // key 含名称/加锁位：锁与重命名即时刷新（仅 id 相同会被 ForEach 复用旧行不重渲染）
