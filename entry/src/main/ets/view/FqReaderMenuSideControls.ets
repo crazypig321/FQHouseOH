@@ -1,0 +1,261 @@
+/**
+ * 阅读页 / 漫画阅读页菜单侧边快捷控件：
+ * - 左侧竖向亮度滑块（圆点在滑轨内部，上下滑动调节当前阅读页窗口亮度）；
+ * - 右侧竖排三档阅读模式按钮（跟随软件设置 / 深色模式 / 浅色模式），仅作用于当前阅读页；
+ * - 控件外观随阅读页深浅模式自适应。
+ */
+
+import { appState } from '../entryability/AppState';
+import { uiMaterial } from '@kit.ArkUI';
+
+/** 阅读页深浅模式：跟随软件设置。 */
+export const FQ_READER_MODE_FOLLOW: number = 0;
+/** 阅读页深浅模式：深色。 */
+export const FQ_READER_MODE_DARK: number = 1;
+/** 阅读页深浅模式：浅色。 */
+export const FQ_READER_MODE_LIGHT: number = 2;
+
+const FQ_READER_MODE_LABELS: string[] = ['跟随软件设置', '深色模式', '浅色模式'];
+const FQ_READER_MODE_INDICES: number[] = [0, 1, 2];
+
+@ComponentV2
+export struct FqReaderMenuSideControls {
+  /** 亮度百分比（0-100）。 */
+  @Param brightnessValue: number = 100;
+  /** 当前阅读模式（FQ_READER_MODE_FOLLOW / DARK / LIGHT）。 */
+  @Param colorMode: number = FQ_READER_MODE_DARK;
+  /** 当前阅读页是否深色（控件外观随深浅模式变化）。 */
+  @Param dark: boolean = true;
+  /** 菜单呼出态：true 时左右控件分别从两侧滑入，false 时向两侧滑出。 */
+  @Param visible: boolean = false;
+  /** 环境光自动亮度是否激活（图标主题色 / 正常色）。 */
+  @Param autoBrightness: boolean = false;
+  @Event onBrightnessChange: (value: number) => void = (_value: number): void => {
+  };
+  @Event onBrightnessCommit: (value: number) => void = (_value: number): void => {
+  };
+  @Event onAutoBrightnessToggle: () => void = (): void => {
+  };
+  @Event onColorModeChange: (mode: number) => void = (_mode: number): void => {
+  };
+
+  private adjustTimer: number = -1;
+  private adjustDelta: number = 1;
+  private adjustNext: number = 0;
+  private adjustActive: boolean = false;
+
+  aboutToDisappear(): void {
+    this.stopAdjust();
+  }
+
+  private clampBrightness(value: number): number {
+    return Math.min(100, Math.max(0, Math.round(value)));
+  }
+
+  /** 亮度按钮按下：立即增减 1，按住则每 120ms 继续递增/递减 1。 */
+  private startAdjust(delta: number): void {
+    this.stopAdjust();
+    const current: number = this.clampBrightness(this.brightnessValue);
+    this.adjustDelta = delta;
+    this.adjustNext = this.clampBrightness(current + delta);
+    this.adjustActive = true;
+    if (this.adjustNext !== current) {
+      this.onBrightnessChange(this.adjustNext);
+    }
+    this.adjustTimer = setInterval((): void => {
+      const next: number = this.clampBrightness(this.adjustNext + this.adjustDelta);
+      if (next === this.adjustNext) {
+        this.stopAdjust();
+        return;
+      }
+      this.adjustNext = next;
+      this.onBrightnessChange(next);
+    }, 120);
+  }
+
+  /** 亮度按钮松开：停止连加/连减并持久化最终亮度。 */
+  private endAdjust(): void {
+    this.stopAdjust();
+    if (this.adjustActive) {
+      this.adjustActive = false;
+      this.onBrightnessCommit(this.adjustNext);
+    }
+  }
+
+  private stopAdjust(): void {
+    if (this.adjustTimer >= 0) {
+      clearInterval(this.adjustTimer);
+      this.adjustTimer = -1;
+    }
+  }
+
+  private panelBg(): string {
+    return this.dark ? 'rgba(28,28,30,0.72)' : 'rgba(255,255,255,0.78)';
+  }
+
+  private panelBorder(): string {
+    return this.dark ? 'rgba(255,255,255,0.16)' : 'rgba(255, 255, 255, 0.80)';
+  }
+
+  private panelShadow(): string {
+    return this.dark ? 'rgba(0,0,0,0.28)' : 'rgba(0,0,0,0.14)';
+  }
+
+  private trackColor(): string {
+    return this.dark ? 'rgba(255,255,255,0.28)' : 'rgba(0,0,0,0.14)';
+  }
+
+  private unselectedText(): string {
+    return this.dark ? 'rgba(255,255,255,0.82)' : 'rgba(0,0,0,0.78)';
+  }
+
+  private ballBg(): string {
+    if (this.autoBrightness) {
+      return this.dark ? 'rgba(255,255,255,0.08)' : 'rgba(255, 255, 255, 0.20)';
+    }
+    return this.dark ? 'rgba(255,255,255,0.08)' : 'rgba(255, 255, 255, 0.20)';
+  }
+
+  @Builder
+  private brightnessPanel() {
+    Column({ space: 8 }) {
+      Column({ space: 5 }) {
+        SymbolGlyph($r('sys.symbol.plus_sun'))
+          .fontSize(20)
+          .fontColor([this.unselectedText()])
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) {
+              this.startAdjust(1);
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.endAdjust();
+            }
+          })
+        Slider({
+          value: this.brightnessValue,
+          min: 0,
+          max: 100,
+          step: 1,
+          style: SliderStyle.InSet,
+          direction: Axis.Vertical,
+          reverse: true,
+        })
+          .width(40)
+          .height(196)
+          .trackThickness(20)
+          .trackColor(this.trackColor())
+          .selectedColor(appState.accentColor)
+          .blockColor(Color.White)
+          .blockSize({ width: 13, height: 13 })
+          .onChange((value: number, mode: SliderChangeMode): void => {
+            this.onBrightnessChange(value);
+            if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+              this.onBrightnessCommit(value);
+            }
+          })
+          .systemMaterial(new uiMaterial.ImmersiveMaterial({
+            style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+          }))
+        SymbolGlyph($r('sys.symbol.minus_sun'))
+          .fontSize(20)
+          .fontColor([this.autoBrightness ? appState.accentColor : this.unselectedText()])
+          .onTouch((event: TouchEvent): void => {
+            if (event.type === TouchType.Down) {
+              this.startAdjust(-1);
+            } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
+              this.endAdjust();
+            }
+          })
+      }
+      .width(52)
+      .justifyContent(FlexAlign.Center)
+      .alignItems(HorizontalAlign.Center)
+      .backgroundColor(this.ballBg())
+      .borderRadius(26)
+      .borderWidth(1)
+      .borderColor(this.panelBorder())
+      .backdropBlur(24)
+      .shadow({ radius: 14, color: this.panelShadow(), offsetY: 4 })
+      .padding({ top: 10, bottom: 10 })
+      .onClick((): void => {
+      })
+
+      // 环境光自动亮度开关（圆球形按钮：激活主题色图标 / 未激活正常色图标）
+      Stack() {
+        SymbolGlyph($r('sys.symbol.sun_max'))
+          .fontSize(26)
+          .fontColor([this.autoBrightness ? appState.accentColor : this.unselectedText()])
+
+        Text('A')
+          .fontSize(10)
+          .fontColor(this.autoBrightness ? appState.accentColor : this.unselectedText())
+      }
+      .width(52)
+      .height(52)
+      .borderRadius(100)
+      .backgroundColor(this.ballBg())
+      .backdropBlur(24)
+      .borderWidth(1)
+      .borderColor(this.autoBrightness ? appState.accentColor : this.panelBorder())
+      .shadow({ radius: 14, color: this.panelShadow(), offsetY: 4 })
+      .onClick((): void => {
+        this.onAutoBrightnessToggle();
+      })
+    }
+  }
+
+  @Builder
+  private modePanel() {
+    Column({ space: 2 }) {
+      ForEach(FQ_READER_MODE_INDICES, (index: number) => {
+        Text(FQ_READER_MODE_LABELS[index])
+          .fontSize(index === FQ_READER_MODE_FOLLOW ? 10.5 : 12.5)
+          .fontWeight(this.colorMode === index ? FontWeight.Medium : FontWeight.Regular)
+          .fontColor(this.colorMode === index ? Color.White : this.unselectedText())
+          .textAlign(TextAlign.Center)
+          .width(84)
+          .height(40)
+          .borderRadius(20)
+          .backgroundColor(this.colorMode === index ? appState.accentColor : Color.Transparent)
+          .onClick((): void => {
+            this.onColorModeChange(index);
+          })
+      }, (index: number): string => `reader-mode-${index}`)
+    }
+    .padding(4)
+    .backgroundColor(this.ballBg())
+    .borderRadius(24)
+    .borderWidth(1)
+    .borderColor(this.panelBorder())
+    .backdropBlur(24)
+    .shadow({ radius: 14, color: this.panelShadow(), offsetY: 4 })
+    .onClick((): void => {
+    })
+  }
+
+  build() {
+    Stack() {
+      if (this.visible) {
+        Row() {
+          this.brightnessPanel()
+        }
+        .layoutGravity(LocalizedAlignment.START)
+        .margin({ left: 12 })
+        .hitTestBehavior(HitTestMode.Default)
+        .transition(TransitionEffect.translate({ x: -120, y: 0 })
+          .animation({ duration: 280, curve: Curve.EaseOut }))
+
+        Row() {
+          this.modePanel()
+        }
+        .layoutGravity(LocalizedAlignment.END)
+        .margin({ right: 12 })
+        .hitTestBehavior(HitTestMode.Default)
+        .transition(TransitionEffect.translate({ x: 120, y: 0 })
+          .animation({ duration: 280, curve: Curve.EaseOut }))
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .hitTestBehavior(this.visible ? HitTestMode.Transparent : HitTestMode.None)
+  }
+}
