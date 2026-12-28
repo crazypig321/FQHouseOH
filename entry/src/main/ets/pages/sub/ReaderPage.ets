@@ -26,7 +26,7 @@ import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { batteryInfo } from '@kit.BasicServicesKit';
 import { sensor } from '@kit.SensorServiceKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, TitleBarContentOptions } from '@kit.UIDesignKit';
+import { BottomBuilderParams, HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqBookCommentPage, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
 import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
@@ -59,7 +59,7 @@ import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FQ_READER_MODE_DARK, FQ_READER_MODE_FOLLOW, FQ_READER_MODE_LIGHT,
   FqReaderMenuSideControls } from '../../view/FqReaderMenuSideControls';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
-import { CommonLoading } from '../../view/CommonCom';
+import { CommonLoading, CommonSearch } from '../../view/CommonCom';
 import { FqBookmarkRibbon } from '../../view/FqBookmarkRibbon';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { FqCommentSheet, FqCommentTile, fqCommentSheetHeightVp } from '../../view/sheet/FqCommentSheet';
@@ -91,6 +91,7 @@ import {
 } from '../../reader/ReaderTypes';
 import { FqPageCanvas } from '../../reader/FqPageCanvas';
 import { FqDialogueRange, FqDialogueSegment, fqDialogueChapterRanges, fqDialogueSegments } from '../../reader/FqDialogue';
+import { FqFindHit, FqFindOutcome, FqFindRange, FqFindSegment, fqFindLineSegments, fqFindParagraphHits } from '../../reader/FqFind';
 import { FqReaderFlip } from '../../reader/FqReaderFlip';
 import { FqFlipTurnController } from '../../reader/FqFlipTurn';
 import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition, FqLayoutYieldOptions } from '../../reader/FqPagination';
@@ -105,6 +106,14 @@ import { fqAmbientLuxToBrightnessPercent, fqCurrentScreenBrightnessPercent } fro
 const READER_TITLE_MORE_ANCHOR_ID: string = 'reader_title_more_anchor';
 /** 长按段落操作菜单锚点（随长按坐标动态定位）。 */
 const READER_TEXT_MENU_ANCHOR_ID: string = 'reader_text_menu_anchor';
+/** 章内查找搜索框焦点 id（titleBar bottomBuilder 重建后稳定命中）。 */
+const READER_FIND_FOCUS_ID: string = 'reader_find_search';
+/** 章内查找命中上限（超出截断提示）。 */
+const READER_FIND_MAX_HITS: number = 200;
+/** 章内查找标题栏扩展区高度：搜索行（CommonSearch 40）+ 命中导航行（30）+ 间距/底部留白（10）。 */
+const READER_FIND_SEARCH_ROW_HEIGHT: number = 40;
+const READER_FIND_NAV_ROW_HEIGHT: number = 30;
+const READER_FIND_EXTRA_PADDING: number = 10;
 const FQ_HEADER_PREFIX_RE: RegExp = new RegExp('^第[0-9零一二三四五六七八九十百千万]+[章节回卷集话篇]');
 
 /** 眉页前缀剥离（含其后空白），用于提取纯章节名。 */
@@ -396,6 +405,14 @@ export struct ReaderPage {
   @Local shownPageOffset: number = 0;
   /** 边听边读：高亮段落下标（-1 无高亮）。 */
   @Local highlightParaIndex: number = -1;
+  /** 章内查找：标题栏底部查找框展开/输入值/已应用关键词。 */
+  @Local findVisible: boolean = false;
+  @Local findInput: string = '';
+  @Local findQuery: string = '';
+  /** 章内查找命中（本章段落）与当前选中下标（-1 无）。 */
+  @Local findHits: FqFindHit[] = [];
+  @Local findHitIndex: number = -1;
+  @Local findTruncated: boolean = false;
   /** 边听边读模式（进入时消费 ReaderNavParams.listenAlong）。 */
   private listenAlong: boolean = false;
   /** 听书播控样式（'ball' 播控球（默认）/ 'bottom' 底部胶囊；仅阅读页生效，其他页面始终播控球）。 */
@@ -672,7 +689,16 @@ export struct ReaderPage {
         },
       },
     });
-    this.titleBarOp = titleBarOf(this.bookTitle, undefined, menus);
+    let bottom: BottomBuilderParams | undefined = undefined;
+    if (this.findVisible) {
+      bottom = {
+        builder: (): void => {
+          this.TitleFindBuilder();
+        },
+        height: this.findExtraHeight(),
+      };
+    }
+    this.titleBarOp = titleBarOf(this.bookTitle, undefined, menus, bottom);
   }
 
   /** 标题栏是否显示评论/书评快捷入口（非只读且非本地书=段评；书旗只读=书评）。 */
@@ -700,11 +726,14 @@ export struct ReaderPage {
         this.toggleShelf();
       });
     }
-    this.appendReaderMenuItem(items, '书签', (): void => {
-      this.openBookmarkSheet();
+    this.appendReaderMenuItem(items, '章内查找', (): void => {
+      this.openFind();
     });
     this.appendReaderMenuItem(items, '正文替换', (): void => {
       this.openReplaceRules();
+    });
+    this.appendReaderMenuItem(items, '书签', (): void => {
+      this.openBookmarkSheet();
     });
     if (this.readOnly && fqIsLegadoShelfId(this.bookId)) {
       this.appendReaderMenuItem(items, '换源', (): void => {
@@ -723,6 +752,224 @@ export struct ReaderPage {
       FqContinueKit.startInAppContinuation();
     });
     FqMenu.open(this.getUIContext(), READER_TITLE_MORE_ANCHOR_ID, items);
+  }
+
+  // ---------------------------------------------------------------------------
+  // 章内查找（标题栏底部查找框：CommonSearch + 命中计数导航行；仅查当前章正文）
+  // ---------------------------------------------------------------------------
+
+  /** 打开章内查找：展开标题栏底部查找框并请求聚焦（呼出软键盘）。 */
+  private openFind(): void {
+    this.menuVisible = true;
+    this.findVisible = true;
+    this.rebuildTitleBar();
+    const focusController = this.getUIContext().getFocusController();
+    setTimeout((): void => {
+      try {
+        focusController.requestFocus(READER_FIND_FOCUS_ID);
+      } catch (e) {
+        // 查找框尚未挂载时忽略
+      }
+    }, 320);
+  }
+
+  /** 关闭章内查找：收起查找框并清空命中高亮。 */
+  private closeFind(): void {
+    if (!this.findVisible) {
+      return;
+    }
+    this.findVisible = false;
+    this.findInput = '';
+    this.clearFindResult();
+    this.rebuildTitleBar();
+  }
+
+  /** 清空查找命中与当前项（输入清空/切章时；保留输入框文本）。 */
+  private clearFindResult(): void {
+    this.findQuery = '';
+    this.findHits = [];
+    this.findHitIndex = -1;
+    this.findTruncated = false;
+  }
+
+  /** 应用查找关键词：搜索当前章正文并跳到首处命中。 */
+  private applyFindQuery(): void {
+    const query: string = this.findInput.trim();
+    const layout: FqChapterLayout | null = this.curLayout;
+    if (query.length === 0 || layout === null) {
+      this.clearFindResult();
+      return;
+    }
+    const outcome: FqFindOutcome = fqFindParagraphHits(layout.paragraphs, query, READER_FIND_MAX_HITS);
+    this.findQuery = query;
+    this.findHits = outcome.hits;
+    this.findTruncated = outcome.truncated;
+    this.findHitIndex = outcome.hits.length > 0 ? 0 : -1;
+    if (outcome.hits.length > 0) {
+      this.jumpToFindHit(0);
+    }
+  }
+
+  /** 上一个/下一个命中（循环切换）。 */
+  private stepFindHit(step: number): void {
+    const total: number = this.findHits.length;
+    if (total === 0) {
+      return;
+    }
+    const cur: number = this.findHitIndex;
+    const next: number = cur < 0
+      ? (step > 0 ? 0 : total - 1) : (cur + step + total) % total;
+    this.jumpToFindHit(next);
+  }
+
+  /** 跳到第 index 处命中：翻页/滚到命中段落并刷新当前命中高亮。 */
+  private jumpToFindHit(index: number): void {
+    const layout: FqChapterLayout | null = this.curLayout;
+    if (layout === null || index < 0 || index >= this.findHits.length) {
+      return;
+    }
+    this.findHitIndex = index;
+    const para: number = this.findHits[index].paraIndex;
+    const pageIdx: number = fqPageIndexForPosition(layout.pages, para, 0);
+    if (pageIdx !== this.pageIndex) {
+      this.pageIndex = pageIdx;
+      this.shownPageOffset = pageIdx;
+      this.afterPageShown();
+    }
+    if (this.flipIndex === 2) {
+      const target: number = this.verticalSource.indexOf(this.chapterIndex, para);
+      if (target >= 0) {
+        this.verticalScroller.scrollToIndex(target, true);
+      }
+    }
+  }
+
+  /** 查找状态文案（初始提示 / 无结果 / 命中计数 / 截断提示）。 */
+  private findStatusText(): string {
+    if (this.findQuery.length === 0) {
+      return '查找本章正文，回车搜索';
+    }
+    if (this.findHits.length === 0) {
+      return '本章没有匹配文字';
+    }
+    const pos: string = this.findHitIndex >= 0
+      ? `第 ${this.findHitIndex + 1} / ${this.findHits.length} 处匹配`
+      : `共 ${this.findHits.length} 处匹配`;
+    return this.findTruncated ? `${pos} · 仅显示前 ${this.findHits.length} 处` : pos;
+  }
+
+  /** 标题栏查找扩展区高度：搜索行 + 命中导航行 + 间距/底部留白（与 TitleFindBuilder 内容高一致）。 */
+  private findExtraHeight(): number {
+    return this.findVisible
+      ? READER_FIND_SEARCH_ROW_HEIGHT + READER_FIND_NAV_ROW_HEIGHT + READER_FIND_EXTRA_PADDING : 0;
+  }
+
+  /** 章内查找命中区间（带当前选中标记；非当前章/未查时为空）。 */
+  private findRangesForLayout(layout: FqChapterLayout | null): FqFindRange[] {
+    const ranges: FqFindRange[] = [];
+    if (!this.findVisible || this.findQuery.length === 0 || layout === null) {
+      return ranges;
+    }
+    if (layout.chapterIndex !== this.chapterIndex) {
+      return ranges;
+    }
+    for (let i: number = 0; i < this.findHits.length; i++) {
+      const hit: FqFindHit = this.findHits[i];
+      ranges.push(new FqFindRange(hit.paraIndex, hit.start, hit.end, i === this.findHitIndex));
+    }
+    return ranges;
+  }
+
+  /** 查找命中底色（主题色派生；当前选中一处更深）。 */
+  private findHighlightColor(current: boolean): ResourceColor {
+    const night: boolean = this.theme().night;
+    if (current) {
+      return FqColorUtils.withOpacity(appState.accentColor, night ? 0.55 : 0.42);
+    }
+    return FqColorUtils.withOpacity(appState.accentColor, night ? 0.3 : 0.2);
+  }
+
+  /** 上下滚动模式：段落是否处于章内查找命中所在段（仅当前章，标题段不参与）。 */
+  private verticalFindActive(item: FqVerticalTextItem): boolean {
+    if (!this.findVisible || this.findQuery.length === 0 || item.chapterIndex !== this.chapterIndex
+      || item.paraIndex <= 0) {
+      return false;
+    }
+    for (const hit of this.findHits) {
+      if (hit.paraIndex === item.paraIndex) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 上下滚动模式段落：对话区间 + 查找命中联合分段（整段，baseOffset=0）。 */
+  private verticalFindSegments(item: FqVerticalTextItem): FqFindSegment[] {
+    if (item.paraIndex < 0 || item.paraIndex >= item.layout.paragraphs.length) {
+      return [];
+    }
+    const paragraph: string = item.layout.paragraphs[item.paraIndex];
+    const dialRanges: FqDialogueRange[] = this.effDialogueHighlightColor().length > 0 && this.effDialogueFormsOn()
+      ? this.verticalDialogueRanges(item) : [];
+    return fqFindLineSegments(paragraph, 0, item.paraIndex, dialRanges,
+      this.findRangesForLayout(item.layout));
+  }
+
+  /** 标题栏底部章内查找栏（搜索框 + 命中计数导航行：上一个/下一个/完成）。 */
+  @Builder
+  private TitleFindBuilder() {
+    Column({ space: 2 }) {
+      CommonSearch({
+        searchValue: this.findInput,
+        placeholderValue: '查找本章正文',
+        focusId: READER_FIND_FOCUS_ID,
+        submit: (_value: string, _event: SubmitEvent): void => {
+          this.applyFindQuery();
+        },
+        change: (value: string): void => {
+          this.findInput = value;
+        },
+        didDelete: (): void => {
+          this.clearFindResult();
+        },
+      })
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+      Row({ space: 14 }) {
+        Text(this.findStatusText())
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+          .layoutWeight(1)
+        if (this.findHits.length > 0) {
+          SymbolGlyph($r('sys.symbol.chevron_up'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.font_primary')])
+            .onClick((): void => {
+              this.stepFindHit(-1);
+            })
+          SymbolGlyph($r('sys.symbol.chevron_down'))
+            .fontSize(18)
+            .fontColor([$r('sys.color.font_primary')])
+            .onClick((): void => {
+              this.stepFindHit(1);
+            })
+        }
+        Text('完成')
+          .fontSize(13)
+          .fontColor(appState.accentColor)
+          .onClick((): void => {
+            this.closeFind();
+          })
+      }
+      .width('100%')
+      .height(READER_FIND_NAV_ROW_HEIGHT)
+      .padding({ left: 16, right: 16 })
+      .alignItems(VerticalAlign.Center)
+    }
+    .width('100%')
+    .padding({ bottom: READER_FIND_EXTRA_PADDING - 2 })
   }
 
   /** PC 沉浸全屏切换：进入时 maximize(ENTER_IMMERSIVE) 窗口铺满；退出时 recover 还原窗口形态。 */
@@ -1106,7 +1353,7 @@ export struct ReaderPage {
           brightnessValue: this.brightnessPercent,
           colorMode: this.readerColorMode,
           dark: this.readerPageDark,
-          visible: this.menuVisible,
+          visible: this.menuVisible && !this.findVisible,
           autoBrightness: this.autoBrightness,
           onBrightnessChange: (value: number): void => {
             this.onBrightnessSliderChange(value);
@@ -1232,6 +1479,9 @@ export struct ReaderPage {
       fontFamily: this.readerFontFamily,
       highlightParaIndex: this.slotHighlightPara(slot),
       highlightColor: this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1),
+      findRanges: this.findRangesForLayout(this.layoutForSlot(slot)),
+      findColor: this.findHighlightColor(false),
+      findCurrentColor: this.findHighlightColor(true),
       listenAlongTap: this.listenAlong,
       onBubbleTap: (paraIndex: number): void => {
         this.openParaSheet(paraIndex);
@@ -1482,7 +1732,7 @@ export struct ReaderPage {
             }
           }
         }, (item: FqVerticalTextItem): string =>
-              `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.paragraphCommentColor}_${this.paragraphCommentStyle}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}`)
+              `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.paragraphCommentColor}_${this.paragraphCommentStyle}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}_${this.findVisible ? 1 : 0}_${this.findQuery}_${this.findHits.length}_${this.findHitIndex}`)
       }
       .width('100%')
       .layoutWeight(1)
@@ -1533,7 +1783,33 @@ export struct ReaderPage {
   @Builder
   private verticalParaText(item: FqVerticalTextItem) {
     Text() {
-      if (this.effDialogueHighlightColor().length > 0 && this.effDialogueFormsOn() && item.paraIndex > 0) {
+      if (this.verticalFindActive(item)) {
+        ForEach(this.verticalFindSegments(item), (seg: FqFindSegment) => {
+          if (seg.find) {
+            Span(seg.text)
+              .textBackgroundStyle({
+                color: seg.current ? this.findHighlightColor(true) : this.findHighlightColor(false),
+                radius: 2,
+              })
+              .fontColor(this.effFontColor())
+          } else if (seg.dialogue) {
+            Span(seg.text)
+              .textBackgroundStyle({
+                color: this.effDialogueBgOn() ? fqSemiDialogueColor(this.effDialogueHighlightColor()) : Color.Transparent,
+                radius: 4,
+              })
+              .decoration({
+                type: this.effDialogueUnderlineOn() ? TextDecorationType.Underline : TextDecorationType.None,
+                color: this.effDialogueHighlightColor(),
+                style: FQ_DIALOGUE_DECORATION_STYLES[this.effDialogueUnderlineStyle()],
+              })
+              .fontColor(this.effDialogueFontColorOn() ? this.effDialogueHighlightColor() : this.effFontColor())
+          } else {
+            Span(seg.text)
+          }
+        }, (seg: FqFindSegment): string =>
+          `f_${seg.dialogue ? 1 : 0}_${seg.find ? 1 : 0}_${seg.current ? 1 : 0}_${seg.text}`)
+      } else if (this.effDialogueHighlightColor().length > 0 && this.effDialogueFormsOn() && item.paraIndex > 0) {
         ForEach(this.verticalSegments(item), (seg: FqDialogueSegment) => {
           if (seg.dialogue) {
             Span(seg.text)
@@ -1688,12 +1964,11 @@ export struct ReaderPage {
     })
   }
 
-  /** 上下滚动段落按对话区间分段（整章级区间：支持引号跨段延续；无引号返回单个普通段）。 */
-  private verticalSegments(item: FqVerticalTextItem): FqDialogueSegment[] {
+  /** 上下滚动段落对话区间（整章级：支持引号跨段延续；无引号返回空）。 */
+  private verticalDialogueRanges(item: FqVerticalTextItem): FqDialogueRange[] {
     if (item.paraIndex < 0 || item.paraIndex >= item.layout.paragraphs.length) {
       return [];
     }
-    const paragraph: string = item.layout.paragraphs[item.paraIndex];
     let box: FqDialogueRange[][] | undefined = this.dialogueChapterCache.get(item.layout);
     if (box === undefined) {
       if (this.dialogueChapterCache.size > 8) {
@@ -1702,8 +1977,16 @@ export struct ReaderPage {
       box = fqDialogueChapterRanges(item.layout.paragraphs);
       this.dialogueChapterCache.set(item.layout, box);
     }
-    const ranges: FqDialogueRange[] = item.paraIndex < box.length ? box[item.paraIndex] : [];
-    return fqDialogueSegments(paragraph, 0, ranges);
+    return item.paraIndex < box.length ? box[item.paraIndex] : [];
+  }
+
+  /** 上下滚动段落按对话区间分段（整章级区间：支持引号跨段延续；无引号返回单个普通段）。 */
+  private verticalSegments(item: FqVerticalTextItem): FqDialogueSegment[] {
+    if (item.paraIndex < 0 || item.paraIndex >= item.layout.paragraphs.length) {
+      return [];
+    }
+    const paragraph: string = item.layout.paragraphs[item.paraIndex];
+    return fqDialogueSegments(paragraph, 0, this.verticalDialogueRanges(item));
   }
 
   /** 整章对话区间缓存（引号跨段；布局对象为键，超 8 章清空）。 */
@@ -2881,6 +3164,10 @@ export struct ReaderPage {
    *  工具栏不在此拦截：左上角返回按钮点击即退出阅读页（对齐 fqapp 返回书籍），
    *  工具栏关闭走正文点击/菜单键。 */
   private handleBackPressed(): boolean {
+    if (this.findVisible) {
+      this.closeFind();
+      return true;
+    }
     if (this.paraSheetVisible) {
       this.onParaSheetClose();
       return true;
@@ -2905,6 +3192,14 @@ export struct ReaderPage {
     // 避免新进动画与仍在进行的退出动画重叠。
     fqNoteImmersiveExit();
     return false;
+  }
+
+  /** 切章：章内查找命中基于旧章段落坐标，清空命中（保留查找框与输入）。 */
+  @Monitor('chapterIndex')
+  onReaderChapterChange(): void {
+    if (this.findVisible && this.findQuery.length > 0) {
+      this.clearFindResult();
+    }
   }
 
   /** 沉浸控制：阅读时隐藏系统状态栏，菜单呼出（标题栏/工具栏出现）时恢复。
@@ -3627,6 +3922,9 @@ export struct ReaderPage {
     }
    // this.getUIContext().animateTo({ duration: 300 }, ()=>{
       this.menuVisible = !this.menuVisible;
+      if (!this.menuVisible && this.findVisible) {
+        this.closeFind();
+      }
    // })
   }
 

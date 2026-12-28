@@ -1,5 +1,6 @@
 import { FqPageFragment, FqReaderLayoutMetrics, FqReaderPageData } from './ReaderTypes';
-import { FqDialogueSegment, fqDialogueRanges, fqDialogueSegments } from './FqDialogue';
+import { FqDialogueRange, FqDialogueSegment, fqDialogueRanges, fqDialogueSegments } from './FqDialogue';
+import { FqFindRange, FqFindSegment, fqFindLineSegments } from './FqFind';
 import { FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../core/FqReaderStore';
 import { fqBubbleIcon, fqParagraphCommentColorFilter } from '../utils/FqBubbleIcon';
 import { FqColorUtils } from '../utils/FqColorUtils';
@@ -40,6 +41,12 @@ export struct FqPageCanvas {
   @Param dialogueFontColorOn: boolean = false;
   /** 下划线线型（0-4 对应 TextDecorationStyle）。 */
   @Param dialogueUnderlineStyle: number = 0;
+  /** 章内查找命中区间（当前章；current=true 为当前选中一处；空 = 无查找高亮）。 */
+  @Param findRanges: FqFindRange[] = [];
+  /** 章内查找命中底色（主题色派生，阅读页传入）。 */
+  @Param findColor: ResourceColor = Color.Transparent;
+  /** 章内查找当前选中命中底色（比 findColor 更深）。 */
+  @Param findCurrentColor: ResourceColor = Color.Transparent;
   /** 边听边读：段落挂双击/单击互斥手势组（双击定位听书进度，单击转发现有触区分发）。 */
   @Param listenAlongTap: boolean = false;
   /** 段落双击（边听边读：听书定位到该段）。 */
@@ -105,6 +112,9 @@ export struct FqPageCanvas {
           dialogueUnderlineOn: this.dialogueUnderlineOn,
           dialogueFontColorOn: this.dialogueFontColorOn,
           dialogueUnderlineStyle: this.dialogueUnderlineStyle,
+          findRanges: this.findRanges,
+          findColor: this.findColor,
+          findCurrentColor: this.findCurrentColor,
           listenAlongTap: this.listenAlongTap,
           onBubbleTap: (paraIndex: number): void => {
             this.onBubbleTap(paraIndex);
@@ -142,6 +152,9 @@ export struct FqPageCanvas {
           dialogueUnderlineOn: this.dialogueUnderlineOn,
           dialogueFontColorOn: this.dialogueFontColorOn,
           dialogueUnderlineStyle: this.dialogueUnderlineStyle,
+          findRanges: this.findRanges,
+          findColor: this.findColor,
+          findCurrentColor: this.findCurrentColor,
           listenAlongTap: this.listenAlongTap,
           onBubbleTap: (paraIndex: number): void => {
             this.onBubbleTap(paraIndex);
@@ -232,7 +245,33 @@ export struct FqPageCanvas {
   private fragLines(frag: FqPageFragment) {
     ForEach(frag.lines, (line: string, lineIdx: number) => {
       Text() {
-        if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
+        if (this.findActive(frag)) {
+          ForEach(this.findLineSegments(frag, line, lineIdx), (seg: FqFindSegment) => {
+            if (seg.find) {
+              Span(seg.text)
+                .textBackgroundStyle({
+                  color: seg.current ? this.findCurrentColor : this.findColor,
+                  radius: 2,
+                })
+                .fontColor(this.fontColor)
+            } else if (seg.dialogue) {
+              Span(seg.text)
+                .textBackgroundStyle({
+                  color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
+                  radius: 4,
+                })
+                .decoration({
+                  type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
+                  color: this.dialogueHighlightColor,
+                  style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
+                })
+                  .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.fontColor)
+            } else {
+              Span(seg.text)
+            }
+          }, (seg: FqFindSegment): string =>
+            `f_${seg.dialogue ? 1 : 0}_${seg.find ? 1 : 0}_${seg.current ? 1 : 0}_${seg.text}`)
+        } else if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
           ForEach(this.lineSegments(frag, line, lineIdx), (seg: FqDialogueSegment) => {
             if (seg.dialogue) {
               Span(seg.text)
@@ -307,6 +346,28 @@ export struct FqPageCanvas {
 
   private paraHighlighted(frag: FqPageFragment): boolean {
     return this.highlightParaIndex >= 0 && frag.paraIndex === this.highlightParaIndex;
+  }
+
+  /** 本片段是否有章内查找命中（标题段与空区间不参与）。 */
+  private findActive(frag: FqPageFragment): boolean {
+    if (frag.isTitle || this.findRanges.length === 0) {
+      return false;
+    }
+    for (const r of this.findRanges) {
+      if (r.paraIndex === frag.paraIndex) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 行文本按对话区间 + 查找命中区间联合分段。 */
+  private findLineSegments(frag: FqPageFragment, line: string, lineIdx: number): FqFindSegment[] {
+    const dialRanges: FqDialogueRange[] = this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn()
+      && !frag.isTitle && frag.paraIndex < this.paragraphs.length
+      ? fqDialogueRanges(this.paragraphs[frag.paraIndex]) : [];
+    return fqFindLineSegments(line, this.lineBaseOffset(frag, lineIdx), frag.paraIndex,
+      dialRanges, this.findRanges);
   }
 
   /** 行在段内的起始字符（含缩进前缀；行是段落连续子串，前序行长求和 + 片段起始）。 */
@@ -385,6 +446,12 @@ struct FqPageColumnCanvas {
   @Param dialogueFontColorOn: boolean = false;
   /** 下划线线型（0-4 对应 TextDecorationStyle）。 */
   @Param dialogueUnderlineStyle: number = 0;
+  /** 章内查找命中区间（当前章；current=true 为当前选中一处；空 = 无查找高亮）。 */
+  @Param findRanges: FqFindRange[] = [];
+  /** 章内查找命中底色（主题色派生，阅读页传入）。 */
+  @Param findColor: ResourceColor = Color.Transparent;
+  /** 章内查找当前选中命中底色（比 findColor 更深）。 */
+  @Param findCurrentColor: ResourceColor = Color.Transparent;
   @Event onBubbleTap: (paraIndex: number) => void = (_paraIndex: number): void => {};
   /** 边听边读：段落挂双击/单击互斥手势组（双击定位听书进度，单击转发现有触区分发）。 */
   @Param listenAlongTap: boolean = false;
@@ -467,7 +534,33 @@ struct FqPageColumnCanvas {
   private fragLines(frag: FqPageFragment) {
     ForEach(frag.lines, (line: string, lineIdx: number) => {
       Text() {
-        if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
+        if (this.findActive(frag)) {
+          ForEach(this.findLineSegments(frag, line, lineIdx), (seg: FqFindSegment) => {
+            if (seg.find) {
+              Span(seg.text)
+                .textBackgroundStyle({
+                  color: seg.current ? this.findCurrentColor : this.findColor,
+                  radius: 2,
+                })
+                .fontColor(this.fontColor)
+            } else if (seg.dialogue) {
+              Span(seg.text)
+                .textBackgroundStyle({
+                  color: this.dialogueBgOn ? fqSemiDialogueColor(this.dialogueHighlightColor) : Color.Transparent,
+                  radius: 4,
+                })
+                .decoration({
+                  type: this.dialogueUnderlineOn ? TextDecorationType.Underline : TextDecorationType.None,
+                  color: this.dialogueHighlightColor,
+                  style: FQ_DIALOGUE_DECORATION_STYLES[this.dialogueUnderlineStyle],
+                })
+                  .fontColor(this.dialogueFontColorOn ? this.dialogueHighlightColor : this.fontColor)
+            } else {
+              Span(seg.text)
+            }
+          }, (seg: FqFindSegment): string =>
+            `f_${seg.dialogue ? 1 : 0}_${seg.find ? 1 : 0}_${seg.current ? 1 : 0}_${seg.text}`)
+        } else if (this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn() && !frag.isTitle) {
           ForEach(this.lineSegments(frag, line, lineIdx), (seg: FqDialogueSegment) => {
             if (seg.dialogue) {
               Span(seg.text)
@@ -542,6 +635,28 @@ struct FqPageColumnCanvas {
 
   private paraHighlighted(frag: FqPageFragment): boolean {
     return this.highlightParaIndex >= 0 && frag.paraIndex === this.highlightParaIndex;
+  }
+
+  /** 本片段是否有章内查找命中（标题段与空区间不参与）。 */
+  private findActive(frag: FqPageFragment): boolean {
+    if (frag.isTitle || this.findRanges.length === 0) {
+      return false;
+    }
+    for (const r of this.findRanges) {
+      if (r.paraIndex === frag.paraIndex) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 行文本按对话区间 + 查找命中区间联合分段。 */
+  private findLineSegments(frag: FqPageFragment, line: string, lineIdx: number): FqFindSegment[] {
+    const dialRanges: FqDialogueRange[] = this.dialogueHighlightColor.length > 0 && this.dialogueFormsOn()
+      && !frag.isTitle && frag.paraIndex < this.paragraphs.length
+      ? fqDialogueRanges(this.paragraphs[frag.paraIndex]) : [];
+    return fqFindLineSegments(line, this.lineBaseOffset(frag, lineIdx), frag.paraIndex,
+      dialRanges, this.findRanges);
   }
 
   /** 行在段内的起始字符（含缩进前缀；行是段落连续子串，前序行长求和 + 片段起始）。 */
