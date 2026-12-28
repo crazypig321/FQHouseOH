@@ -20,10 +20,11 @@ export function fqCurrentScreenBrightnessPercent(): number {
   return 50;
 }
 
-/** 环境光强度（lux）→ 亮度百分比（15-100，按对数曲线映射）。 */
+/** 环境光强度（lux）→ 亮度百分比（1-100，低照度段压暗，夜间 0-1 lux 可降至 1%-4%）。 */
 export function fqAmbientLuxToBrightnessPercent(lux: number): number {
-  const rawLux: number = typeof lux === 'number' && Number.isFinite(lux) && lux > 0 ? lux : 1;
-  const clamped: number = Math.min(1000, Math.max(1, rawLux));
-  const ratio: number = Math.log(clamped) / Math.log(1000);
-  return Math.min(100, Math.max(15, Math.round(15 + ratio * 85)));
+  const rawLux: number = typeof lux === 'number' && Number.isFinite(lux) && lux > 0 ? lux : 0;
+  const clamped: number = Math.min(1000, Math.max(0, rawLux));
+  const ratio: number = Math.log(clamped + 1) / Math.log(1001);
+  const shaped: number = Math.pow(ratio, 1.6);
+  return Math.min(100, Math.max(1, Math.round(1 + shaped * 99)));
 }
