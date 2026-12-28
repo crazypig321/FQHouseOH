@@ -30,8 +30,9 @@ import {
   fqParseVoiceRulesText,
 } from '../../core/FqVoiceAiRules';
 import { FqTitleBarThreeMenusOptions, VoiceAiRuleNavParams } from '../../model/FqNavModels';
-import { FqVoiceAiAnalyzer, FqVoiceAiConfig, FqVoiceCastStore, FqVoiceLlmAttributor } from '../../core/FqVoiceCast';
+import { FqVoiceAiConfig, FqVoiceCastStore, FqVoiceLlmAttributor } from '../../core/FqVoiceCast';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
+import { fqAsArray, fqAsRecord, fqStr } from '../../core/FqJson';
 
 const ANCHOR_IMPORT_TITLE: string = 'voice_ai_rules_import_anchor';
 const ANCHOR_MORE_TITLE: string = 'voice_ai_rules_more_anchor';
@@ -78,6 +79,10 @@ export struct VoiceAiRulesPage {
   @Local batchMode: boolean = false;
   @Local batchKind: string = '';
   @Local selectedIds: string[] = [];
+  /** AI生成任务序号（返回/离页递增，异步结果据此丢弃并中断在线请求）。 */
+  private aiGenerateSeq: number = 0;
+  private guideFetchClient: http.HttpRequest | null = null;
+  private onlineRuleClient: http.HttpRequest | null = null;
 
   aboutToAppear(): void {
     FqVoiceRuleStore.init(getContext(this));
@@ -86,6 +91,10 @@ export struct VoiceAiRulesPage {
     VoiceAiRuleNavParams.bookId = '';
     VoiceAiRuleNavParams.bookTitle = '';
     this.reload();
+  }
+
+  aboutToDisappear(): void {
+    this.cancelAiGeneration();
   }
 
   @Monitor('storeBusUse.voiceAiRuleVersion')
@@ -324,9 +333,38 @@ export struct VoiceAiRulesPage {
     return subItems;
   }
 
-  /** 获取规则生成指南原始文本。 */
+  /** 返回/离页中断AI生成：递增任务序号、关闭加载遮罩并销毁进行中的网络请求。 */
+  private cancelAiGeneration(): void {
+    if (!this.aiGenerating && this.guideFetchClient === null && this.onlineRuleClient === null) {
+      return;
+    }
+    this.aiGenerateSeq += 1;
+    this.aiGenerating = false;
+    this.aiGeneratingTip = '';
+    if (this.guideFetchClient !== null) {
+      const client: http.HttpRequest = this.guideFetchClient;
+      this.guideFetchClient = null;
+      try {
+        client.destroy();
+      } catch (error) {
+        // 已销毁时忽略
+      }
+    }
+    if (this.onlineRuleClient !== null) {
+      const client: http.HttpRequest = this.onlineRuleClient;
+      this.onlineRuleClient = null;
+      try {
+        client.destroy();
+      } catch (error) {
+        // 已销毁时忽略
+      }
+    }
+  }
+
+  /** 获取规则生成指南原始文本（可在返回时通过 cancelAiGeneration 销毁请求中断）。 */
   private async fetchRuleGuide(url: string): Promise<string> {
     const client: http.HttpRequest = http.createHttp();
+    this.guideFetchClient = client;
     try {
       const response: http.HttpResponse = await client.request(url, {
         method: http.RequestMethod.GET,
@@ -339,8 +377,103 @@ export struct VoiceAiRulesPage {
       }
       return typeof response.result === 'string' ? response.result : '';
     } finally {
-      client.destroy();
+      if (this.guideFetchClient === client) {
+        this.guideFetchClient = null;
+      }
+      try {
+        client.destroy();
+      } catch (error) {
+        // 已销毁时忽略
+      }
     }
+  }
+
+  /** 在线AI请求（独立持有 client，返回时可销毁中断）。 */
+  private async requestOnlineRule(ai: FqVoiceAiConfig, systemPrompt: string,
+    userPrompt: string): Promise<string> {
+    const base: string = ai.baseUrl.trim().replace(/\/+$/, '');
+    const url: string = base.endsWith('/chat/completions') ? base : `${base}/chat/completions`;
+    const messages: Object[] = [];
+    const systemMessage: Record<string, Object> = {
+      'role': 'system',
+      'content': systemPrompt,
+    };
+    const userMessage: Record<string, Object> = {
+      'role': 'user',
+      'content': userPrompt,
+    };
+    messages.push(systemMessage);
+    messages.push(userMessage);
+    const body: Record<string, Object> = {
+      'model': ai.model.trim(),
+      'temperature': 0,
+      'messages': messages,
+    };
+    const client: http.HttpRequest = http.createHttp();
+    this.onlineRuleClient = client;
+    try {
+      const response: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.POST,
+        header: {
+          'Content-Type': 'application/json',
+          'Authorization': `Bearer ${ai.apiKey.trim()}`,
+        },
+        extraData: JSON.stringify(body),
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 15000,
+        readTimeout: 90000,
+      });
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error(`AI接口返回 ${response.responseCode}`);
+      }
+      const text: string = typeof response.result === 'string' ? response.result : '';
+      if (text.length === 0) {
+        throw new Error('AI接口返回为空');
+      }
+      let root: Record<string, Object> | null = null;
+      try {
+        root = fqAsRecord(JSON.parse(text));
+      } catch (parseError) {
+        root = null;
+      }
+      if (root === null) {
+        throw new Error('AI接口返回不是有效 JSON');
+      }
+      const choices: Object[] | null = fqAsArray(root['choices']);
+      if (choices === null || choices.length === 0) {
+        throw new Error('AI接口返回缺少 choices');
+      }
+      const choiceRec: Record<string, Object> | null = fqAsRecord(choices[0]);
+      const messageRec: Record<string, Object> | null = choiceRec === null
+        ? null : fqAsRecord(choiceRec['message']);
+      const content: string = messageRec === null ? '' : fqStr(messageRec, 'content');
+      if (content.trim().length === 0) {
+        throw new Error('AI接口返回缺少回复内容');
+      }
+      return content;
+    } finally {
+      if (this.onlineRuleClient === client) {
+        this.onlineRuleClient = null;
+      }
+      try {
+        client.destroy();
+      } catch (error) {
+        // 已销毁时忽略
+      }
+    }
+  }
+
+  /** 端侧AI精简版生成指令（不拉取整份指南，缩短 prefill 耗时）。 */
+  private buildCompactRulePrompt(kind: string): string {
+    if (kind === FQ_VOICE_RULE_KIND_ASSIGN) {
+      return '你是FQHouseOH的AI音色分配规则生成助手。请生成一条通用、可直接导入的AI音色分配规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n'
+        + 'JSON结构：{"kind":"assign","name":"不超过20字","description":"不超过60字","prompt":"分配规则正文，不超过800字","roles":[],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}\n'
+        + '规则要求：1.严格使用候选音色列表中的引擎名或id，不要编造音色；2.角色性别与音色性别标签匹配优先，未标性别的音色仅在无同性别可选时使用；3.旁白优先选择名称含“旁白/叙述”的音色；4.同一音色不重复分配给多个角色；5.结合身份、年龄、性格选择气质合适的音色。\n'
+        + 'prompt中明确要求AI只输出严格JSON：{"assign":[{"role":"角色名","voice":"候选音色名或id"}]}。roles可留空，genderVoices给出男/女备选音色关键词。';
+    }
+    return '你是FQHouseOH的AI识别规则生成助手。请生成一条通用、可直接导入的AI识别规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n'
+      + 'JSON结构：{"kind":"recognize","name":"不超过20字","description":"不超过60字","prompt":"识别规则正文，不超过1200字","roles":[],"exclude":["排除词"],"genderVoices":[]}\n'
+      + '规则要求：1.旁白、心理活动、动作、环境描写、引号外文字一律判为旁白；2.引号内对白按说话动词、动作描写、称呼、对话轮替和上下文判断说话人；3.拟声词、语气词、短信/屏幕/牌匾/日期文字、系统播报等非人物对白一律判为旁白，短信内容按发信人归属；4.角色称呼优先归到方案角色主名或别名，无法确定时判为旁白；5.roles可留空，exclude列出常见拟声词与干扰项。';
   }
 
   /** 从AI回复中提取 JSON 文本（兼容 Markdown 代码块与前后说明）。 */
@@ -372,6 +505,7 @@ export struct VoiceAiRulesPage {
       this.toast('正在生成AI规则，请稍候…');
       return;
     }
+    const token: number = ++this.aiGenerateSeq;
     this.aiGenerating = true;
     this.aiGeneratingTip = '正在准备AI规则生成…';
     try {
@@ -387,6 +521,9 @@ export struct VoiceAiRulesPage {
       if (localAllowed) {
         localReady = await FqLlmModel.isInstalled(context, FQ_LLM_MODEL_QWEN3_4B);
       }
+      if (token !== this.aiGenerateSeq) {
+        return;
+      }
       if (!onlineReady && !localReady) {
         if (ai.mode === 'cloud') {
           this.toast('请先在分角色朗读页配置在线识别接口');
@@ -397,41 +534,72 @@ export struct VoiceAiRulesPage {
         }
         return;
       }
-      this.aiGeneratingTip = '正在获取AI规则生成指南…';
-      const guideUrl: string = kind === FQ_VOICE_RULE_KIND_ASSIGN
-        ? AI_ASSIGN_RULE_GUIDE_RAW_URL : AI_RECOGNIZE_RULE_GUIDE_RAW_URL;
-      const guide: string = await this.fetchRuleGuide(guideUrl);
-      if (guide.trim().length === 0) {
-        throw new Error('AI规则生成指南为空');
-      }
       const isAssign: boolean = kind === FQ_VOICE_RULE_KIND_ASSIGN;
       const kindLabel: string = isAssign ? 'AI音色分配规则' : 'AI识别规则';
-      const schemaHint: string = isAssign
-        ? '{"kind":"assign","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":"音色名或关键词"}],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}'
-        : '{"kind":"recognize","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":""}],"exclude":["排除词"],"genderVoices":[]}';
-      const guideText: string = guide.length > 8000 ? guide.substring(0, 8000) : guide;
-      const systemPrompt: string = `你是 FQHouseOH 的${kindLabel}生成助手。请严格遵循用户提供的官方生成指南，`
-        + `生成一条可直接导入的${kindLabel}；只输出一个合法 JSON 对象，不要输出解释、Markdown 代码块或任何额外文字。`;
-      const userPrompt: string = `官方生成指南：\n${guideText}\n\n`
-        + `请生成一条通用、可直接导入的${kindLabel}。要求：kind 必须为 "${isAssign ? 'assign' : 'recognize'}"；`
-        + 'name 不超过 20 字；prompt 清晰可执行；字段遵守指南中的结构、数量与长度限制。'
-        + `输出 JSON 结构参考：${schemaHint}`;
-      this.aiGeneratingTip = `正在生成${kindLabel}…`;
       let output: string = '';
       if (onlineReady) {
+        this.aiGeneratingTip = '正在获取AI规则生成指南…';
+        const guideUrl: string = isAssign ? AI_ASSIGN_RULE_GUIDE_RAW_URL : AI_RECOGNIZE_RULE_GUIDE_RAW_URL;
+        let guide: string = '';
         try {
-          output = await FqVoiceAiAnalyzer.complete(ai, systemPrompt, userPrompt);
+          guide = await this.fetchRuleGuide(guideUrl);
         } catch (error) {
-          output = '';
+          if (!localReady) {
+            throw error;
+          }
+          guide = '';
+        }
+        if (token !== this.aiGenerateSeq) {
+          return;
+        }
+        if (guide.trim().length > 0) {
+          const schemaHint: string = isAssign
+            ? '{"kind":"assign","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":"音色名或关键词"}],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}'
+            : '{"kind":"recognize","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":""}],"exclude":["排除词"],"genderVoices":[]}';
+          const guideText: string = guide.length > 8000 ? guide.substring(0, 8000) : guide;
+          const systemPrompt: string = `你是 FQHouseOH 的${kindLabel}生成助手。请严格遵循用户提供的官方生成指南，`
+            + `生成一条可直接导入的${kindLabel}；只输出一个合法 JSON 对象，不要输出解释、Markdown 代码块或任何额外文字。`;
+          const userPrompt: string = `官方生成指南：\n${guideText}\n\n`
+            + `请生成一条通用、可直接导入的${kindLabel}。要求：kind 必须为 "${isAssign ? 'assign' : 'recognize'}"；`
+            + 'name 不超过 20 字；prompt 清晰可执行；字段遵守指南中的结构、数量与长度限制。'
+            + `输出 JSON 结构参考：${schemaHint}`;
+          this.aiGeneratingTip = `正在生成${kindLabel}…`;
+          let lastError: Error = new Error('AI规则生成失败，请重试');
+          for (let attempt: number = 0; attempt < 2 && output.trim().length === 0; attempt++) {
+            if (token !== this.aiGenerateSeq) {
+              return;
+            }
+            try {
+              output = await this.requestOnlineRule(ai, systemPrompt, userPrompt);
+            } catch (error) {
+              lastError = error instanceof Error ? error : new Error('AI调用失败');
+              if (token !== this.aiGenerateSeq) {
+                return;
+              }
+            }
+          }
+          if (output.trim().length === 0 && !localReady) {
+            throw lastError;
+          }
         }
       }
       if (output.trim().length === 0 && localReady) {
-        output = await FqVoiceLlmAttributor.runText(context, `${systemPrompt}\n\n${userPrompt}`, 1024);
+        if (token !== this.aiGenerateSeq) {
+          return;
+        }
+        this.aiGeneratingTip = `正在用端侧AI生成${kindLabel}…`;
+        output = await FqVoiceLlmAttributor.runText(context, this.buildCompactRulePrompt(kind), 1024);
+      }
+      if (token !== this.aiGenerateSeq) {
+        return;
       }
       if (output.trim().length === 0) {
         throw new Error('AI未返回有效内容，请稍后重试');
       }
       const parsed: FqVoiceRule[] = fqParseVoiceRulesText(this.extractRuleJson(output));
+      if (token !== this.aiGenerateSeq) {
+        return;
+      }
       if (parsed.length === 0) {
         throw new Error('AI生成的规则格式无效，请重试');
       }
@@ -449,11 +617,16 @@ export struct VoiceAiRulesPage {
       this.reload();
       this.toast(`已生成${kindLabel}：${rule.name}`);
     } catch (error) {
+      if (token !== this.aiGenerateSeq) {
+        return;
+      }
       this.toast(error instanceof Error && error.message.length > 0
         ? error.message : 'AI规则生成失败，请重试');
     } finally {
-      this.aiGenerating = false;
-      this.aiGeneratingTip = '';
+      if (token === this.aiGenerateSeq) {
+        this.aiGenerating = false;
+        this.aiGeneratingTip = '';
+      }
     }
   }
 
@@ -1120,6 +1293,11 @@ export struct VoiceAiRulesPage {
       isSearchBarScroller: false,
       doubleTapToTop: true,
       backPressed: (): boolean => {
+        if (this.aiGenerating) {
+          this.cancelAiGeneration();
+          this.toast('已取消AI规则生成');
+          return true;
+        }
         if (this.batchMode) {
           this.exitBatchMode();
           return true;
