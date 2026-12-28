@@ -7,7 +7,6 @@ import { FqBackend } from '../core/FqBackend';
 import { FqMediaItem, FqMediaTag, fqEmptyMediaItem, fqKindLabel } from '../model/FqModels';
 import { appState } from '../entryability/AppState';
 import { FqColorUtils } from '../utils/FqColorUtils';
-import { hilog } from '@kit.PerformanceAnalysisKit';
 
 const MARGIN_LABEL: Length = 5
 
@@ -75,15 +74,7 @@ export struct FqMediaCard {
               .objectFit(ImageFit.Cover)
               .autoResize(true)
               .draggable(false)
-              .onComplete(() => {
-                hilog.info(0x0001, 'FqMediaCard',
-                  'cover-ok id=%{public}s raw=%{public}s url=%{public}s',
-                  this.item.id, this.item.cover, FqBackend.get().resourceUrl(this.item.cover));
-              })
               .onError(() => {
-                hilog.warn(0x0001, 'FqMediaCard',
-                  'cover-error id=%{public}s raw=%{public}s url=%{public}s',
-                  this.item.id, this.item.cover, FqBackend.get().resourceUrl(this.item.cover));
                 this.coverFailed = true;
                 this.onCoverError();
               })
