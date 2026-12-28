@@ -616,7 +616,7 @@ export function FqTitleBarOptions(mainTitle: ResourceStr, showSearch: boolean,
   if (onAiRoles !== undefined) {
     menus.push({
       content: {
-        icon: $r('sys.symbol.wand_and_stars'),
+        icon: $r('sys.symbol.AI'),
         label: '识别角色',
         action: onAiRoles,
       },
