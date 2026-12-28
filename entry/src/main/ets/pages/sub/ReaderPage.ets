@@ -3202,6 +3202,14 @@ export struct ReaderPage {
     }
   }
 
+  /** 标题栏隐藏（点屏关闭菜单/换章等任何路径）时同步关闭章内查找，避免查找框与命中残留。 */
+  @Monitor('menuVisible')
+  onReaderMenuVisibilityChange(): void {
+    if (!this.menuVisible && this.findVisible) {
+      this.closeFind();
+    }
+  }
+
   /** 沉浸控制：阅读时隐藏系统状态栏，菜单呼出（标题栏/工具栏出现）时恢复。
    *  同时驱动音量键翻页拦截同步：菜单/半模态/开关任一变化即重算注册态。 */
   @Monitor('menuVisible', 'flipIndex', 'volumeKeyPaging', 'sheetVisible',
@@ -3922,9 +3930,6 @@ export struct ReaderPage {
     }
    // this.getUIContext().animateTo({ duration: 300 }, ()=>{
       this.menuVisible = !this.menuVisible;
-      if (!this.menuVisible && this.findVisible) {
-        this.closeFind();
-      }
    // })
   }
 

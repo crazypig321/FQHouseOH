@@ -589,7 +589,7 @@ export class DialogManager {
    * onConfirm 确认后回传 trim 后文本与名称（取消/关闭不触发）。 */
   public static InputMultiTextField(title: string, initial: string, placeholder: string,
     hint: string, maxLength: number, onConfirm: (text: string, name: string) => void,
-    confirmLabel: string = '导入', showName: boolean = false): void {
+    confirmLabel: string = '导入', showName: boolean = false, initialName: string = ''): void {
     DialogManager.multiTextInputTitle = title;
     DialogManager.multiTextInputValue = initial;
     DialogManager.multiTextInputPlaceholder = placeholder;
@@ -597,7 +597,7 @@ export class DialogManager {
     DialogManager.multiTextInputMaxLength = maxLength > 0 ? maxLength : 20000;
     DialogManager.multiTextInputConfirmLabel = confirmLabel;
     DialogManager.multiTextInputShowName = showName;
-    DialogManager.multiTextInputName = '';
+    DialogManager.multiTextInputName = showName ? initialName : '';
     DialogManager.multiTextInputConfirm = onConfirm;
     DialogManager.OpenDialog('多行文本输入');
   }
