@@ -16,7 +16,7 @@ import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqCacheEmptyView } from '../../view/FqCacheCommon';
 import { FqBatchBar, FqBatchBarAction } from '../../view/FqBatchBar';
-import { CommonSearch } from '../../view/CommonCom';
+import { CommonLoading, CommonSearch } from '../../view/CommonCom';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqShareKit } from '../../utils/share/FqShareKit';
 import { fqExportTextFileSubdir } from '../../core/FqCacheExport';
@@ -30,6 +30,8 @@ import {
   fqParseVoiceRulesText,
 } from '../../core/FqVoiceAiRules';
 import { FqTitleBarThreeMenusOptions, VoiceAiRuleNavParams } from '../../model/FqNavModels';
+import { FqVoiceAiAnalyzer, FqVoiceAiConfig, FqVoiceCastStore, FqVoiceLlmAttributor } from '../../core/FqVoiceCast';
+import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
 
 const ANCHOR_IMPORT_TITLE: string = 'voice_ai_rules_import_anchor';
 const ANCHOR_MORE_TITLE: string = 'voice_ai_rules_more_anchor';
@@ -48,6 +50,11 @@ const AI_RECOGNIZE_RULE_GUIDE_URL: string =
   'https://gitee.com/crazypig321/FQHouseOH_TTS/blob/master/ai_rule/AI%E8%AF%86%E5%88%AB%E8%A7%84%E5%88%99%E7%94%9F%E6%88%90%E6%8C%87%E5%8D%97.md';
 const AI_ASSIGN_RULE_GUIDE_URL: string =
   'https://gitee.com/crazypig321/FQHouseOH_TTS/blob/master/ai_rule/AI%E9%9F%B3%E8%89%B2%E5%88%86%E9%85%8D%E8%A7%84%E5%88%99%E7%94%9F%E6%88%90%E6%8C%87%E5%8D%97.md';
+/** 规则生成指南原始文本地址（供 AI 自动生成规则读取）。 */
+const AI_RECOGNIZE_RULE_GUIDE_RAW_URL: string =
+  'https://gitee.com/crazypig321/FQHouseOH_TTS/raw/master/ai_rule/AI%E8%AF%86%E5%88%AB%E8%A7%84%E5%88%99%E7%94%9F%E6%88%90%E6%8C%87%E5%8D%97.md';
+const AI_ASSIGN_RULE_GUIDE_RAW_URL: string =
+  'https://gitee.com/crazypig321/FQHouseOH_TTS/raw/master/ai_rule/AI%E9%9F%B3%E8%89%B2%E5%88%86%E9%85%8D%E8%A7%84%E5%88%99%E7%94%9F%E6%88%90%E6%8C%87%E5%8D%97.md';
 
 @ComponentV2
 export struct VoiceAiRulesPage {
@@ -63,6 +70,8 @@ export struct VoiceAiRulesPage {
   @Local bookTitle: string = '';
   @Local version: number = 0;
   @Local netImporting: boolean = false;
+  @Local aiGenerating: boolean = false;
+  @Local aiGeneratingTip: string = '';
   @Local showSearchBox: boolean = false;
   @Local searchInput: string = '';
   @Local searchKeyword: string = '';
@@ -287,7 +296,165 @@ export struct VoiceAiRulesPage {
       this.openNetImportDialog();
     };
     items.push(netItem);
+    const autoGenItem: FqMenuItem = new FqMenuItem();
+    autoGenItem.label = 'AI自动生成规则';
+    autoGenItem.icon = $r('sys.symbol.wand_and_stars');
+    autoGenItem.subItems = this.buildAutoGenerateSubItems();
+    items.push(autoGenItem);
     FqMenu.open(this.getUIContext(), ANCHOR_IMPORT_TITLE, items);
+  }
+
+  /** AI自动生成规则二级菜单：自动生成AI识别规则 / 自动生成AI音色分配规则。 */
+  private buildAutoGenerateSubItems(): FqMenuItem[] {
+    const subItems: FqMenuItem[] = [];
+    const recognizeItem: FqMenuItem = new FqMenuItem();
+    recognizeItem.label = '自动生成AI识别规则';
+    recognizeItem.onAction = (): void => {
+      FqMenu.dismiss();
+      void this.generateRuleFromGuide(FQ_VOICE_RULE_KIND_RECOGNIZE);
+    };
+    subItems.push(recognizeItem);
+    const assignItem: FqMenuItem = new FqMenuItem();
+    assignItem.label = '自动生成AI音色分配规则';
+    assignItem.onAction = (): void => {
+      FqMenu.dismiss();
+      void this.generateRuleFromGuide(FQ_VOICE_RULE_KIND_ASSIGN);
+    };
+    subItems.push(assignItem);
+    return subItems;
+  }
+
+  /** 获取规则生成指南原始文本。 */
+  private async fetchRuleGuide(url: string): Promise<string> {
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const response: http.HttpResponse = await client.request(url, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 10000,
+        readTimeout: 15000,
+      });
+      if (response.responseCode < 200 || response.responseCode >= 300) {
+        throw new Error(`获取AI规则生成指南失败（${response.responseCode}）`);
+      }
+      return typeof response.result === 'string' ? response.result : '';
+    } finally {
+      client.destroy();
+    }
+  }
+
+  /** 从AI回复中提取 JSON 文本（兼容 Markdown 代码块与前后说明）。 */
+  private extractRuleJson(raw: string): string {
+    const cleaned: string = raw.replace(/```json/g, '').replace(/```/g, '').trim();
+    const objStart: number = cleaned.indexOf('{');
+    const arrStart: number = cleaned.indexOf('[');
+    let start: number = -1;
+    if (objStart < 0) {
+      start = arrStart;
+    } else if (arrStart < 0) {
+      start = objStart;
+    } else {
+      start = Math.min(objStart, arrStart);
+    }
+    if (start < 0) {
+      return cleaned;
+    }
+    const end: number = start === objStart ? cleaned.lastIndexOf('}') : cleaned.lastIndexOf(']');
+    if (end <= start) {
+      return cleaned;
+    }
+    return cleaned.substring(start, end + 1);
+  }
+
+  /** 调用在线或端侧AI，按生成指南自动生成一条规则并加入对应规则分类。 */
+  private async generateRuleFromGuide(kind: string): Promise<void> {
+    if (this.aiGenerating) {
+      this.toast('正在生成AI规则，请稍候…');
+      return;
+    }
+    this.aiGenerating = true;
+    this.aiGeneratingTip = '正在准备AI规则生成…';
+    try {
+      const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+      if (ai.mode === 'off') {
+        this.toast('识别方式已关闭，请先在分角色朗读页开启端侧或在线AI');
+        return;
+      }
+      const context: common.Context = getContext(this);
+      const onlineReady: boolean = ai.configured() && (ai.mode === 'auto' || ai.mode === 'cloud');
+      const localAllowed: boolean = ai.mode === 'llm' || ai.mode === 'auto';
+      let localReady: boolean = false;
+      if (localAllowed) {
+        localReady = await FqLlmModel.isInstalled(context, FQ_LLM_MODEL_QWEN3_4B);
+      }
+      if (!onlineReady && !localReady) {
+        if (ai.mode === 'cloud') {
+          this.toast('请先在分角色朗读页配置在线识别接口');
+        } else if (ai.mode === 'llm') {
+          this.toast('请先在分角色朗读页下载端侧识别模型');
+        } else {
+          this.toast('请先配置在线识别或下载端侧识别模型');
+        }
+        return;
+      }
+      this.aiGeneratingTip = '正在获取AI规则生成指南…';
+      const guideUrl: string = kind === FQ_VOICE_RULE_KIND_ASSIGN
+        ? AI_ASSIGN_RULE_GUIDE_RAW_URL : AI_RECOGNIZE_RULE_GUIDE_RAW_URL;
+      const guide: string = await this.fetchRuleGuide(guideUrl);
+      if (guide.trim().length === 0) {
+        throw new Error('AI规则生成指南为空');
+      }
+      const isAssign: boolean = kind === FQ_VOICE_RULE_KIND_ASSIGN;
+      const kindLabel: string = isAssign ? 'AI音色分配规则' : 'AI识别规则';
+      const schemaHint: string = isAssign
+        ? '{"kind":"assign","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":"音色名或关键词"}],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}'
+        : '{"kind":"recognize","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":""}],"exclude":["排除词"],"genderVoices":[]}';
+      const guideText: string = guide.length > 8000 ? guide.substring(0, 8000) : guide;
+      const systemPrompt: string = `你是 FQHouseOH 的${kindLabel}生成助手。请严格遵循用户提供的官方生成指南，`
+        + `生成一条可直接导入的${kindLabel}；只输出一个合法 JSON 对象，不要输出解释、Markdown 代码块或任何额外文字。`;
+      const userPrompt: string = `官方生成指南：\n${guideText}\n\n`
+        + `请生成一条通用、可直接导入的${kindLabel}。要求：kind 必须为 "${isAssign ? 'assign' : 'recognize'}"；`
+        + 'name 不超过 20 字；prompt 清晰可执行；字段遵守指南中的结构、数量与长度限制。'
+        + `输出 JSON 结构参考：${schemaHint}`;
+      this.aiGeneratingTip = `正在生成${kindLabel}…`;
+      let output: string = '';
+      if (onlineReady) {
+        try {
+          output = await FqVoiceAiAnalyzer.complete(ai, systemPrompt, userPrompt);
+        } catch (error) {
+          output = '';
+        }
+      }
+      if (output.trim().length === 0 && localReady) {
+        output = await FqVoiceLlmAttributor.runText(context, `${systemPrompt}\n\n${userPrompt}`, 1024);
+      }
+      if (output.trim().length === 0) {
+        throw new Error('AI未返回有效内容，请稍后重试');
+      }
+      const parsed: FqVoiceRule[] = fqParseVoiceRulesText(this.extractRuleJson(output));
+      if (parsed.length === 0) {
+        throw new Error('AI生成的规则格式无效，请重试');
+      }
+      const rule: FqVoiceRule = parsed[0];
+      rule.kind = kind;
+      rule.source = 'json';
+      if (rule.name.trim().length === 0) {
+        rule.name = isAssign ? 'AI自动生成音色分配规则' : 'AI自动生成识别规则';
+      }
+      rule.name = rule.name.trim().substring(0, FQ_VOICE_RULE_NAME_MAX);
+      if (FqVoiceRuleStore.put(rule) === null) {
+        this.toast('AI规则数量已达上限');
+        return;
+      }
+      this.reload();
+      this.toast(`已生成${kindLabel}：${rule.name}`);
+    } catch (error) {
+      this.toast(error instanceof Error && error.message.length > 0
+        ? error.message : 'AI规则生成失败，请重试');
+    } finally {
+      this.aiGenerating = false;
+      this.aiGeneratingTip = '';
+    }
   }
 
   /** 网络导入弹窗：输入规则订阅网址，确认后下载并导入。 */
@@ -1140,6 +1307,22 @@ export struct VoiceAiRulesPage {
         .justifyContent(FlexAlign.End)
         .padding({ right: 16 })
         .margin({ top: appState.topRect + 16 })
+
+        if (this.aiGenerating) {
+          Column({ space: 12 }) {
+            CommonLoading({ sizeValue: 34, loadColor: appState.accentColor })
+            Text(this.aiGeneratingTip)
+              .fontSize(14)
+              .fontColor($r('sys.color.font_primary'))
+          }
+          .width('100%')
+          .height('100%')
+          .justifyContent(FlexAlign.Center)
+          .alignItems(HorizontalAlign.Center)
+          .backgroundColor('#66000000')
+          .onClick((): void => {
+          })
+        }
       }
       .width('100%')
       .height('100%')
