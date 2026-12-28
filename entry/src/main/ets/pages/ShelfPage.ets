@@ -1659,9 +1659,16 @@ export struct ShelfPage {
     this.showToast(`已移动到第 ${target + 1} 位`);
   }
 
-  /** 分组菜单：重命名 / 加锁（取消加锁）/ 删除（管理 sheet 行点击、分组标签长按共用）；标签长按另带排序。 */
+  /** 分组菜单：重命名 / 排序（标签长按另带，紧接重命名下方）/ 加锁（取消加锁）/ 删除（管理 sheet 行点击、分组标签长按共用）。 */
   private openGroupManageMenu(group: FqShelfGroup, anchorId: string, withSort: boolean = false): void {
     const items: Array<FqMenuItem> = [];
+    const renameItem = new FqMenuItem();
+    renameItem.label = '重命名';
+    renameItem.onAction = (): void => {
+      FqMenu.dismiss();
+      this.promptRenameGroup(group.id, group.name);
+    };
+    items.push(renameItem);
     if (withSort) {
       const sortItem = new FqMenuItem();
       sortItem.icon = $r('sys.symbol.text_and_arrow_down');
@@ -1672,13 +1679,6 @@ export struct ShelfPage {
       };
       items.push(sortItem);
     }
-    const renameItem = new FqMenuItem();
-    renameItem.label = '重命名';
-    renameItem.onAction = (): void => {
-      FqMenu.dismiss();
-      this.promptRenameGroup(group.id, group.name);
-    };
-    items.push(renameItem);
     const lockItem = new FqMenuItem();
     lockItem.icon = group.locked ? $r('sys.symbol.lock_open') : $r('sys.symbol.lock');
     lockItem.label = group.locked ? '取消加锁' : '加锁';

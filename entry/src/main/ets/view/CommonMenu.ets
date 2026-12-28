@@ -7,6 +7,7 @@
 import { ComponentContent, LengthMetrics, SymbolGlyphModifier, UIContext, uiMaterial } from '@kit.ArkUI';
 import { IsApiVersion_26 } from '../utils/ModifierUtils';
 import { appState } from '../entryability/AppState';
+import { FQ_DANGER_TINT } from './FqPageConst';
 
 /** 公共菜单项参数（icon 为空字符串时不显示图标；endIcon 仅支持 sys.symbol 资源，
  *  经 SymbolGlyphModifier 渲染——MenuItem.endIcon 不支持 Symbol 图标，直接赋值不显示；
@@ -49,6 +50,18 @@ export function fqMenuMaterial(): uiMaterial.Material | undefined {
 struct FqMenuContent {
   items: Array<FqMenuItem> = [];
 
+  /** 危险操作菜单项（标签含 删除/清除/清空）文字统一红色，便于识别。 */
+  private isDangerLabel(label: string): boolean {
+    return label.indexOf('删除') >= 0 || label.indexOf('清除') >= 0 || label.indexOf('清空') >= 0;
+  }
+
+  private contentColor(item: FqMenuItem): ResourceColor {
+    if (this.isDangerLabel(item.label)) {
+      return FQ_DANGER_TINT;
+    }
+    return item.enabled ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary');
+  }
+
   /** 叶子菜单项（无子菜单，点击触发 onAction）。 */
   @Builder
   EntryItem(item: FqMenuItem) {
@@ -59,7 +72,7 @@ struct FqMenuContent {
           ? undefined : new SymbolGlyphModifier(item.endIcon).fontColor([$r('sys.color.icon_tertiary')])
       })
         .selected(item.selected)
-        .contentFontColor($r('sys.color.font_tertiary'))
+        .contentFontColor(this.contentColor(item))
         .onClick(() => {
           if (item.disabledHint.length > 0) {
             this.getUIContext().getPromptAction()
@@ -76,6 +89,7 @@ struct FqMenuContent {
           ? undefined : new SymbolGlyphModifier(item.endIcon).fontColor([appState.accentColor])
       })
         .selected(item.selected)
+        .contentFontColor(this.contentColor(item))
         .onClick(() => {
           item.onAction();
         })
@@ -87,6 +101,7 @@ struct FqMenuContent {
             .fontColor([item.selected ? appState.accentColor : $r('sys.color.icon_primary')])
       })
         .selected(item.selected)
+        .contentFontColor(this.contentColor(item))
         .onClick(() => {
           item.onAction();
         })
@@ -99,6 +114,7 @@ struct FqMenuContent {
             .fontColor([item.selected ? appState.accentColor : $r('sys.color.icon_primary')])
       })
         .selected(item.selected)
+        .contentFontColor(this.contentColor(item))
         .onClick(() => {
           item.onAction();
         })
@@ -117,6 +133,7 @@ struct FqMenuContent {
       }
     })
       .selected(item.selected)
+      .contentFontColor(this.contentColor(item))
   }
 
   /** 级联子菜单（递归支持任意层级）。 */
