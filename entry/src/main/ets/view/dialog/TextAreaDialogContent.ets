@@ -6,6 +6,23 @@ import { DialogManager } from '../../utils/DialogUtils';
 export struct TextAreaDialogContent {
   build() {
     Column({ space: 8 }) {
+      if (DialogManager.multiTextInputShowName) {
+        TextInput({ text: DialogManager.multiTextInputName,
+          placeholder: 'AI规则名称（留空自动命名）' })
+          .width('100%')
+          .height(42)
+          .fontSize(14)
+          .fontColor($r('sys.color.font_primary'))
+          .placeholderColor($r('sys.color.font_tertiary'))
+          .placeholderFont({ size: 13 })
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
+          .borderRadius(10)
+          .padding({ left: 10, right: 10 })
+          .maxLength(40)
+          .onChange((value: string): void => {
+            DialogManager.multiTextInputName = value;
+          })
+      }
       TextArea({ text: DialogManager.multiTextInputValue,
         placeholder: DialogManager.multiTextInputPlaceholder })
         .width('100%')

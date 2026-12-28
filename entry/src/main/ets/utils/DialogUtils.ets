@@ -258,8 +258,12 @@ export class DialogManager {
   public static multiTextInputMaxLength: number = 20000;
   /** 通用多行文本输入弹窗确认按钮文案（默认「导入」）。 */
   public static multiTextInputConfirmLabel: string = '导入';
-  /** 通用多行文本输入确认回调（回传 trim 后文本；取消/关闭不触发）。 */
-  private static multiTextInputConfirm: ((text: string) => void) | null = null;
+  /** 通用多行文本输入弹窗是否在顶部显示自定义名称输入框。 */
+  public static multiTextInputShowName: boolean = false;
+  /** 通用多行文本输入弹窗顶部自定义名称输入框当前值。 */
+  public static multiTextInputName: string = '';
+  /** 通用多行文本输入确认回调（回传 trim 后文本与名称；取消/关闭不触发）。 */
+  private static multiTextInputConfirm: ((text: string, name: string) => void) | null = null;
 
   // ===== 宿主注册动作（由持有 CustomDialogController 的页面注入） =====
   private static opener: (() => void) | null = null;
@@ -581,16 +585,19 @@ export class DialogManager {
 
   /** 通用多行文本输入弹窗：title 标题、initial 预填、placeholder 占位文本、
    * hint 说明小字（空串不显示）、maxLength 文本域长度上限、confirmLabel 确认
-   * 按钮文案（默认「导入」），onConfirm 确认后回传 trim 后文本（取消/关闭不触发）。 */
+   * 按钮文案（默认「导入」）、showName 是否显示顶部自定义名称输入框，
+   * onConfirm 确认后回传 trim 后文本与名称（取消/关闭不触发）。 */
   public static InputMultiTextField(title: string, initial: string, placeholder: string,
-    hint: string, maxLength: number, onConfirm: (text: string) => void,
-    confirmLabel: string = '导入'): void {
+    hint: string, maxLength: number, onConfirm: (text: string, name: string) => void,
+    confirmLabel: string = '导入', showName: boolean = false): void {
     DialogManager.multiTextInputTitle = title;
     DialogManager.multiTextInputValue = initial;
     DialogManager.multiTextInputPlaceholder = placeholder;
     DialogManager.multiTextInputHint = hint;
     DialogManager.multiTextInputMaxLength = maxLength > 0 ? maxLength : 20000;
     DialogManager.multiTextInputConfirmLabel = confirmLabel;
+    DialogManager.multiTextInputShowName = showName;
+    DialogManager.multiTextInputName = '';
     DialogManager.multiTextInputConfirm = onConfirm;
     DialogManager.OpenDialog('多行文本输入');
   }
@@ -1089,9 +1096,10 @@ export class DialogManager {
         DialogManager.Toast('请输入内容');
         return;
       }
-      const cb: ((text: string) => void) | null = DialogManager.multiTextInputConfirm;
+      const name: string = DialogManager.multiTextInputName.trim();
+      const cb: ((text: string, name: string) => void) | null = DialogManager.multiTextInputConfirm;
       if (cb !== null) {
-        cb(text);
+        cb(text, name);
       }
     }
   }
@@ -1228,6 +1236,8 @@ export class DialogManager {
       DialogManager.multiTextInputHint = '';
       DialogManager.multiTextInputMaxLength = 20000;
       DialogManager.multiTextInputConfirmLabel = '导入';
+      DialogManager.multiTextInputShowName = false;
+      DialogManager.multiTextInputName = '';
       DialogManager.multiTextInputConfirm = null;
     }
     const cb: (() => void) | null = DialogManager.onDialogClosed;

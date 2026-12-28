@@ -210,7 +210,7 @@ export class FqVoiceRule {
     let name: string = fqStr(rec, 'name').trim().substring(0, FQ_VOICE_RULE_NAME_MAX);
     const prompt: string = fqStr(rec, 'prompt').trim().substring(0, FQ_VOICE_RULE_PROMPT_MAX);
     if (name.length === 0) {
-      name = prompt.length > 0 ? prompt.substring(0, 12) : (kind === FQ_VOICE_RULE_KIND_ASSIGN ? '自定义分配规则' : '自定义识别规则');
+      name = prompt.length > 0 ? prompt.substring(0, 12) : (kind === FQ_VOICE_RULE_KIND_ASSIGN ? '自定义AI音色分配规则' : '自定义AI识别规则');
     }
     const roles: FqVoiceRuleRole[] = [];
     const rolesRaw: Object[] | null = fqAsArray(rec['roles']);
@@ -392,7 +392,7 @@ export class FqVoiceRuleStore {
   /** 新增/更新规则（同 id 覆盖；超上限拒绝）；文本新规则 id 自动生成。返回写入后的规则或 null。 */
   public static put(rule: FqVoiceRule): FqVoiceRule | null {
     if (rule.name.trim().length === 0) {
-      rule.name = rule.kind === FQ_VOICE_RULE_KIND_ASSIGN ? '自定义分配规则' : '自定义识别规则';
+      rule.name = rule.kind === FQ_VOICE_RULE_KIND_ASSIGN ? '自定义AI音色分配规则' : '自定义AI识别规则';
     }
     if (rule.id.length === 0) {
       rule.id = `rule_${Date.now()}_${FqVoiceRuleStore.rules.length}`;

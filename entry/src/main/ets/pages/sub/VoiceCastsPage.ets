@@ -645,6 +645,39 @@ export struct VoiceCastsPage {
         .color($r('sys.color.comp_divider'))
         .margin({ left: 46, right: 12 })
 
+      Row({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.doc_text'))
+          .fontSize(20)
+          .fontColor([appState.accentColor])
+        Column({ space: 3 }) {
+          Text('AI规则')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text('导入/管理AI识别规则与AI音色分配规则')
+            .fontSize(11.5)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(14)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        NavPathUtils.push(ROUTE_VOICE_AI_RULES);
+      })
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
+
       // 情绪朗读（实验开关，默认关）：说话人归因同批多判情绪，带情绪风格的引擎按情绪换语气
       Row({ space: 12 }) {
         SymbolGlyph($r('sys.symbol.waveform_1'))
@@ -758,39 +791,6 @@ export struct VoiceCastsPage {
       .alignItems(VerticalAlign.Center)
       .onClick((): void => {
         this.aiConfigExpanded = !this.aiConfigExpanded;
-      })
-
-      Divider()
-        .strokeWidth(0.6)
-        .color($r('sys.color.comp_divider'))
-        .margin({ left: 46, right: 12 })
-
-      Row({ space: 12 }) {
-        SymbolGlyph($r('sys.symbol.doc_text'))
-          .fontSize(20)
-          .fontColor([appState.accentColor])
-        Column({ space: 3 }) {
-          Text('AI 规则仓库')
-            .fontSize(13.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_primary'))
-          Text('导入/管理角色识别规则与音色分配规则')
-            .fontSize(11.5)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(14)
-          .fontColor([$r('sys.color.icon_tertiary')])
-      }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-      .alignItems(VerticalAlign.Center)
-      .onClick((): void => {
-        NavPathUtils.push(ROUTE_VOICE_AI_RULES);
       })
 
       if (this.aiConfigExpanded) {
