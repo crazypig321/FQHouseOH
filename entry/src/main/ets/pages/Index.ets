@@ -61,6 +61,10 @@ struct Index {
   @Local appStateUse: AppState = appState
   /** 主 Tab 悬浮底栏滚动收起状态（@Local 持有 @ObservedV2 单例，@Monitor 才能绑定路径）。 */
   @Local dockAutoHide: FqDockAutoHide = fqDockAutoHide
+  /** 最近一次触发底栏滚动收/展动画的时刻（ms）：切 Tab 落在动画窗口内时用点击动效收口，避免新页底栏显示不全。 */
+  private dockAnimAt: number = 0
+  /** 切 Tab 后底栏收口重试定时器：HDS 滚动动画中途切页会停在半展开，动画结束后补一次点击展开兜底。 */
+  private dockSettleTimer: number = -1
 
   /** 首次启动 / 版本升级后自动弹出的更新日志半模态。 */
   @Local showChangelogSheet: boolean = false
@@ -136,10 +140,8 @@ struct Index {
     if (this.isPcLayout) {
       return;
     }
-    if (this.appStateUse.isBatchMode) {
+    if (this.appStateUse.isBatchMode || this.dockAutoHide.collapsed) {
       this.tabsController.applyHideAnimation(HdsAnimationMode.CLICK_ANIMATION)
-    } else if (this.dockAutoHide.collapsed) {
-      this.tabsController.applyHideAnimation(HdsAnimationMode.SCROLL_ANIMATION)
     } else {
       this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION)
     }
@@ -151,11 +153,47 @@ struct Index {
     if (this.isPcLayout || appState.isBatchMode) {
       return;
     }
+    // 统一用 CLICK_ANIMATION：SCROLL_ANIMATION 带滚动回弹放大，且切页打断时会让底栏停在半展开（显示不全）
+    fqDockAutoHide.consumeClickReveal();
+    this.dockAnimAt = Date.now();
     if (this.dockAutoHide.collapsed) {
-      this.tabsController.applyHideAnimation(HdsAnimationMode.SCROLL_ANIMATION);
+      this.tabsController.applyHideAnimation(HdsAnimationMode.CLICK_ANIMATION);
     } else {
-      this.tabsController.applyShowAnimation(HdsAnimationMode.SCROLL_ANIMATION);
+      this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);
     }
+  }
+
+  /** 切 Tab 时收口底栏显隐状态：收起态用点击动效展开；若刚触发过滚动收/展动画（动画中途切页），
+   *  用点击动效强制落到完整展开态并在动画时长后补一次重试，避免新页面底栏停在半展开/显示不全。 */
+  private settleDockOnTabSwitch(): void {
+    const wasCollapsed: boolean = this.dockAutoHide.collapsed;
+    fqDockAutoHide.reveal(true);
+    if (this.isPcLayout || appState.isBatchMode) {
+      return;
+    }
+    if (wasCollapsed) {
+      this.scheduleDockSettleRetry();
+      return;
+    }
+    if (this.dockAnimAt > 0 && Date.now() - this.dockAnimAt < 900) {
+      this.dockAnimAt = 0;
+      this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);
+      this.scheduleDockSettleRetry();
+    }
+  }
+
+  /** 动画时长后再补一次点击展开：HDS 滚动动画进行中切页时首次 applyShowAnimation 会被忽略/停在半展开。 */
+  private scheduleDockSettleRetry(): void {
+    if (this.dockSettleTimer >= 0) {
+      clearTimeout(this.dockSettleTimer);
+    }
+    this.dockSettleTimer = setTimeout((): void => {
+      this.dockSettleTimer = -1;
+      if (this.isPcLayout || appState.isBatchMode || this.dockAutoHide.collapsed) {
+        return;
+      }
+      this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);
+    }, 600);
   }
 
   /** 是否 PC 侧边栏布局（2in1/平板恒开；手机恒关；其余设备自由窗口判定）。 */
@@ -344,13 +382,13 @@ struct Index {
           })
           .onSelected((index: number) => {
             appState.currTabsIndex = index
-            fqDockAutoHide.reveal()
+            this.settleDockOnTabSwitch()
           })
           // 切换动画完成后才同步 index 绑定值，避免参数瞬时重放吃掉动画
           .onChange((index: number) => {
             this.mainTabIndex = index
             this.currentLogicalTab = fqVisibleTabIndexes(appState.mineSettingsStyle)[index] ?? 0
-            fqDockAutoHide.reveal()
+            this.settleDockOnTabSwitch()
           })
         }
         .titleMode(HdsNavigationTitleMode.MINI)

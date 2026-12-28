@@ -23,6 +23,9 @@ export class FqChangelogEntry {
 
 /** 全部版本更新日志（新版本在前）。 */
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
+  new FqChangelogEntry('1.4.6', '2026-12-28', [
+    '修复悬浮底栏在列表加载更多或下拉回弹时误显隐、切换页签时偶发放大或显示不全的问题',
+  ]),
   new FqChangelogEntry('1.4.5', '2026-12-26', [
     '分角色朗读新增「情绪朗读（实验）」开关，支持每本书独立绑定方案与按章缓存识别结果',
     '本书角色识别提速并增强：支持增量补扫与补采章节，详情页新增「识别角色」直达入口',

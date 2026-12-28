@@ -658,7 +658,7 @@ export struct ProfilePage {
         .contentEndOffset(appState.bottomRect + FQ_DETAIL_BOTTOM_INSET)
         .onDidScroll(() => {
           if (this.isTab) {
-            fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+            fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
           }
         })
         .width('100%')

@@ -300,7 +300,10 @@ export struct HomePage {
         .contentEndOffset(appState.bottomRect + 60)
         .onDidScroll((scrollOffset: number, scrollState: ScrollState): void => {
           this.updateSearchBarHidden();
-          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+          // 加载更多上屏/布局重排期间不喂偏移，避免列表追加触发的回弹误展开底栏
+          if (!this.loadingMore) {
+            fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
+          }
         })
         .onReachEnd(() => this.loadMore())
         if (this.refreshing) {
@@ -960,6 +963,7 @@ export struct HomePage {
     const channel: number = this.channelIndex;
     this.loadingMore = true;
     fqDockAutoHide.suppressExpand();
+    fqDockAutoHide.holdExpand();
     try {
       // 冷启动缓存态首次触底时 loadFirst 未跑过，需先确保后端就绪。
       await FqBackend.get().start(getContext(this));
@@ -1012,6 +1016,8 @@ export struct HomePage {
       if (token === this.loadToken && !this.autoMoreScheduled) {
         this.loadingMore = false;
       }
+      fqDockAutoHide.releaseExpand();
+      fqDockAutoHide.suppressExpand(400);
     }
   }
 }

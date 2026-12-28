@@ -319,7 +319,7 @@ export struct SettingsPage {
       .contentEndOffset(appState.bottomRect + FQ_SETTINGS_BOTTOM_INSET)
       .onDidScroll(() => {
         if (this.isTab) {
-          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
         }
       })
       .width('100%')

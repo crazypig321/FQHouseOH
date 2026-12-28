@@ -331,7 +331,7 @@ struct FqDramaPosterGrid {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .onDidScroll(() => {
-        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
       })
       .onReachEnd((): void => {
         this.loadMoreClick();
@@ -441,7 +441,7 @@ struct FqDramaHistoryGrid {
       .scrollBar(BarState.Off)
       .edgeEffect(EdgeEffect.Spring)
       .onDidScroll(() => {
-        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
       })
     }
   }
@@ -727,7 +727,7 @@ export struct DramaPage {
       return;
     }
     this.loadMoreInFlight = true;
-    fqDockAutoHide.suppressExpand();
+    fqDockAutoHide.suppressExpand(1500);
     const token: number = this.feedToken;
     try {
       await FqBackend.get().start(getContext(this));
@@ -755,6 +755,7 @@ export struct DramaPage {
       }
     } finally {
       this.loadMoreInFlight = false;
+      fqDockAutoHide.suppressExpand(400);
     }
   }
 

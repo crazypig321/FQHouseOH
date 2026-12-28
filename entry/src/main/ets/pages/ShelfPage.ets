@@ -435,7 +435,7 @@ export struct ShelfPage {
           }
         })
         .onDidScroll(() => {
-          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
         })
         .padding({
           left: this.layout === 2 ? 16 : 20,

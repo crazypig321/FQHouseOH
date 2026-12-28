@@ -781,8 +781,8 @@ export struct LegadoExplorePage {
       .contentStartOffset(this.listTopInset())
       .contentEndOffset(appState.bottomRect + 12)
       .onDidScroll(() => {
-        if (!this.fromRoute) {
-          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+        if (!this.fromRoute && !this.exploring && !this.searching) {
+          fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
         }
       })
       .onReachEnd((): void => {
@@ -827,7 +827,7 @@ export struct LegadoExplorePage {
     .contentEndOffset(appState.bottomRect + 12)
     .onDidScroll(() => {
       if (!this.fromRoute) {
-        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0);
+        fqDockAutoHide.onVerticalOffset(this.scroller.currentOffset()?.yOffset ?? 0, this.scroller.isAtEnd());
       }
     })
     .onReachEnd((): void => {
@@ -1853,7 +1853,7 @@ export struct LegadoExplorePage {
     if (!this.pageActive()) {
       return;
     }
-    fqDockAutoHide.suppressExpand();
+    fqDockAutoHide.suppressExpand(1500);
     if (this.searched) {
       // 分批上屏：先补一批已加载结果（20 条），全部上屏后才发网络翻页请求
       if (this.searchRevealed < this.searchMatchTotal) {
