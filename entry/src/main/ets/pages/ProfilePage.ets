@@ -22,7 +22,7 @@ import {
   ROUTE_SETTINGS,
 } from '../model/FqNavModels';
 import { SETTINGS_TAB_INDEX } from '../model/FqTabsModels';
-import { fqDockAutoHide } from '../core/FqDockAutoHide';
+import { fqDockAutoHide } from '../utils/FqDockAutoHide';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { FqReadStatsStore, FqStatsBookMeta } from '../core/FqReadStatsStore';
 import { FqBrowseItem, FqBrowseStore } from '../core/FqBrowseStore';

@@ -42,7 +42,7 @@ import { FqGroupPickSheet } from '../view/sheet/FqGroupPickSheet';
 import { FqShelfAdd, fqShelfPickBus } from '../utils/FqShelfAdd';
 import { FqAppSettingsStore, FQ_MINE_STYLE_MINE_WITH_SETTINGS } from '../core/FqAppSettingsStore';
 import { FqReaderStore } from '../core/FqReaderStore';
-import { FqDockAutoHide, fqDockAutoHide } from '../core/FqDockAutoHide';
+import { FqDockAutoHide, fqDockAutoHide } from '../utils/FqDockAutoHide';
 import { useSidebarLayout } from '../utils/BreakpointUtils';
 import { PcMainLayout } from '../view/pcUI/PcMainLayout';
 import { FqContinueKit } from '../utils/continue/FqContinueKit';

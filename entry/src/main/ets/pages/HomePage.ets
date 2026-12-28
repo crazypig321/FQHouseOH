@@ -14,7 +14,7 @@
  */
 
 import { FqBackend, fqErrorMessage } from '../core/FqBackend';
-import { fqDockAutoHide } from '../core/FqDockAutoHide';
+import { fqDockAutoHide } from '../utils/FqDockAutoHide';
 import { FqHomeFeed, FqHomeRowDataSource, FqHomeSource,
   FQ_SOURCE_HOMEPAGE,
   FQ_SOURCE_SEARCH, FQ_SOURCE_SEARCH_PAGED } from '../core/FqHomeFeed';

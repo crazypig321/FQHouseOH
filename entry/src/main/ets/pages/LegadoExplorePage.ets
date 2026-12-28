@@ -31,7 +31,7 @@ import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { DetailNavParams, LegadoExploreTabParams, ROUTE_DETAIL, ROUTE_LEGADO_SOURCES } from '../model/FqNavModels';
-import { fqDockAutoHide } from '../core/FqDockAutoHide';
+import { fqDockAutoHide } from '../utils/FqDockAutoHide';
 import { EXPLORE_TAB_INDEX, fqPhysicalIndexOf } from '../model/FqTabsModels';
 import { FqLegadoSearchBook, FqLegadoExploreKind } from '../model/FqLegadoModels';
 import { fqLegadoSources, FqLegadoSourceEntry } from '../core/FqLegadoSources';

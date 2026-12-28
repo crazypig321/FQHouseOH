@@ -7,7 +7,7 @@
  */
 
 import { ROUTE_READER2, ROUTE_CACHE_MANAGE, ROUTE_DETAIL, DetailNavParams, fqPushBookOrDetail, ReaderNavParams } from '../model/FqNavModels';
-import { fqDockAutoHide } from '../core/FqDockAutoHide';
+import { fqDockAutoHide } from '../utils/FqDockAutoHide';
 import { CommonNav, titleBarOf } from '../view/CommonNav';
 import { CommonSearch } from '../view/CommonCom';
 import { FqBatchBar, FqBatchBarAction } from '../view/FqBatchBar';

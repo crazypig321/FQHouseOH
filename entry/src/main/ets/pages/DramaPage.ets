@@ -30,7 +30,7 @@ import { TitleBarContentOptions, BlurStrategy } from '@kit.UIDesignKit';
 import { CommonNav } from '../view/CommonNav';
 import { CommonSearch, CommonLoading } from '../view/CommonCom';
 import { FqMediaItem, FqChapter, FqEpisodeSource, FqRelatedSeries, fqKindToTab } from '../model/FqModels';
-import { fqDockAutoHide } from '../core/FqDockAutoHide';
+import { fqDockAutoHide } from '../utils/FqDockAutoHide';
 import { fqIsDramaTabActive } from '../model/FqTabsModels';
 import { PlayerNavParams, SearchNavParams, fqPushBookOrDetail, ROUTE_PLAYER, ROUTE_SEARCH } from '../model/FqNavModels';
 import { FqHomeFeed, FqHomeSource, FQ_SOURCE_SEARCH_PAGED, FQ_SOURCE_SEARCH } from '../core/FqHomeFeed';
