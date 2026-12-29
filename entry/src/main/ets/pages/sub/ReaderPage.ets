@@ -385,7 +385,11 @@ export struct ReaderPage {
   /** 自动翻页开关与间隔（秒/页；仅阅读页生效，呼出菜单/弹窗/sheet 时自动暂停）。 */
   @Local autoPageTurn: boolean = false;
   @Local autoPageTurnSeconds: number = FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS;
-  private autoTurnTimer: number = -1;
+  /** 自动翻页扫描进度（0-1；扫过的段落覆盖半透暗色遮罩，暂停时保留进度）。 */
+  @Local autoPageTurnProgress: number = 0;
+  private autoTurnTickTimer: number = -1;
+  private autoTurnRemainingMs: number = 0;
+  private autoTurnDurationMs: number = 0;
   /** 当前书是否在书架（标题栏菜单书架项实时判定；直接查 store，避免 @Computed 在 bookId 就绪前缓存空值）。 */
   private isInShelf(): boolean {
     return this.bookId.length > 0 && FqShelfStore.contains(this.bookId);
@@ -1122,12 +1126,12 @@ export struct ReaderPage {
         if (this.autoBrightness) {
           this.startAmbientLight();
         }
-        this.scheduleAutoPageTurn();
+        this.syncAutoPageTurnTimer();
       },
       onHidden: (): void => {
         this.pageShown = false;
         this.syncVolumeKeyConsumer();
-        this.scheduleAutoPageTurn();
+        this.syncAutoPageTurnTimer();
         // 被压栈隐藏期间不把本页亮度/深浅模式锁定泄漏给覆盖页
         this.stopAmbientLight();
         if (this.autoBrightness) {
@@ -1197,6 +1201,20 @@ export struct ReaderPage {
             },
           })
             .translate({ y: this.bookmarkPullVp })
+        }
+
+        // 自动翻页扫描遮罩：覆盖整个阅读页面（含眉页/正文/眉脚），随进度向下推进并保留底部主题色扫描线
+        if (this.autoPageTurnScanActive()) {
+          Column()
+            .width('100%')
+            .height(this.autoPageScanHeight())
+            .backgroundColor('rgba(0, 0, 0, 0.35)')
+            .border({
+              width: { bottom: 1 },
+              color: { bottom: 'rgba(255, 255, 255, 0.20)' },
+            })
+            .hitTestBehavior(HitTestMode.None)
+            .animation({ duration: 100, curve: Curve.Linear })
         }
 
         // 当前页书签标识（上下滚动模式页面外右上角；仿真/覆盖在 pageOf 槽位页内）
@@ -1715,68 +1733,72 @@ export struct ReaderPage {
       .padding({ bottom: 10 })
       .justifyContent(FlexAlign.End)
 
-      List({ scroller: this.verticalScroller }) {
-        LazyForEach(this.verticalSource, (item: FqVerticalTextItem) => {
-          ListItem() {
-            if (this.listenAlong) {
-              Column() {
-                this.verticalParaText(item)
-              }
-              .width('100%')
-              .padding({
-                left: this.cachedMetrics.sidePaddingVp,
-                right: this.cachedMetrics.sidePaddingVp,
-              })
-              .backgroundColor(this.verticalParaHighlighted(item)
-                ? (this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1)) : 'transparent')
-              .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
-              .gesture(
-                GestureGroup(GestureMode.Exclusive,
-                  TapGesture({ count: 2 })
-                    .onAction((): void => {
-                      this.seekListenParaFromTap(item.paraIndex);
-                    }),
-                  TapGesture({ count: 1 })
-                    .onAction((event?: GestureEvent): void => {
-                      this.onVerticalTap(this.tapGlobalXVp(event) - this.verticalListGlobalXVp);
-                    })
+      Stack({ alignContent: Alignment.TopStart }) {
+        List({ scroller: this.verticalScroller }) {
+          LazyForEach(this.verticalSource, (item: FqVerticalTextItem) => {
+            ListItem() {
+              if (this.listenAlong) {
+                Column() {
+                  this.verticalParaText(item)
+                }
+                .width('100%')
+                .padding({
+                  left: this.cachedMetrics.sidePaddingVp,
+                  right: this.cachedMetrics.sidePaddingVp,
+                })
+                .backgroundColor(this.verticalParaHighlighted(item)
+                  ? (this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1)) : 'transparent')
+                .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
+                .gesture(
+                  GestureGroup(GestureMode.Exclusive,
+                    TapGesture({ count: 2 })
+                      .onAction((): void => {
+                        this.seekListenParaFromTap(item.paraIndex);
+                      }),
+                    TapGesture({ count: 1 })
+                      .onAction((event?: GestureEvent): void => {
+                        this.onVerticalTap(this.tapGlobalXVp(event) - this.verticalListGlobalXVp);
+                      })
+                  )
                 )
-              )
-            } else {
-              Column() {
-                this.verticalParaText(item)
+              } else {
+                Column() {
+                  this.verticalParaText(item)
+                }
+                .width('100%')
+                .padding({
+                  left: this.cachedMetrics.sidePaddingVp,
+                  right: this.cachedMetrics.sidePaddingVp,
+                })
+                .backgroundColor(this.verticalParaHighlighted(item)
+                  ? (this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1)) : 'transparent')
+                .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
               }
-              .width('100%')
-              .padding({
-                left: this.cachedMetrics.sidePaddingVp,
-                right: this.cachedMetrics.sidePaddingVp,
-              })
-              .backgroundColor(this.verticalParaHighlighted(item)
-                ? (this.theme().night ? FqColorUtils.withOpacity(appState.accentColor, 0.2) : FqColorUtils.withOpacity(appState.accentColor, 0.1)) : 'transparent')
-              .borderRadius(this.verticalParaHighlighted(item) ? 6 : 0)
             }
-          }
-        }, (item: FqVerticalTextItem): string =>
-              `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.paragraphCommentColor}_${this.paragraphCommentStyle}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}_${this.findVisible ? 1 : 0}_${this.findQuery}_${this.findHits.length}_${this.findHitIndex}`)
+          }, (item: FqVerticalTextItem): string =>
+            `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.paragraphCommentColor}_${this.paragraphCommentStyle}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}_${this.findVisible ? 1 : 0}_${this.findQuery}_${this.findHits.length}_${this.findHitIndex}`)
+        }
+        .width('100%')
+        .height('100%')
+        .scrollBar(BarState.Off)
+        .cachedCount(24)
+        .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(40) })
+        .onScrollIndex((first: number, last: number): void => {
+          this.onVerticalScrollIndex(first);
+        })
+        .onReachEnd((): void => {
+          this.onVerticalReachEnd();
+        })
+        .onAreaChange((_oldArea: Area, newArea: Area): void => {
+          // 记录列表窗口全局横向偏移（边听边读段落单击转发坐标换算用）
+          this.verticalListGlobalXVp = typeof newArea.globalPosition.x === 'number' ? newArea.globalPosition.x : 0;
+        })
+        .onClick((event: ClickEvent): void => {
+          this.onVerticalTap(event.x);
+        })
       }
       .width('100%')
       .layoutWeight(1)
-      .scrollBar(BarState.Off)
-      .cachedCount(24)
-      .fadingEdge(true, { fadingEdgeLength: LengthMetrics.vp(40) })
-      .onScrollIndex((first: number, last: number): void => {
-        this.onVerticalScrollIndex(first);
-      })
-      .onReachEnd((): void => {
-        this.onVerticalReachEnd();
-      })
-      .onAreaChange((_oldArea: Area, newArea: Area): void => {
-        // 记录列表窗口全局横向偏移（边听边读段落单击转发坐标换算用）
-        this.verticalListGlobalXVp = typeof newArea.globalPosition.x === 'number' ? newArea.globalPosition.x : 0;
-      })
-      .onClick((event: ClickEvent): void => {
-        this.onVerticalTap(event.x);
-      })
 
       if (this.verticalAppending) {
         Row({ space: 8 }) {
@@ -3281,7 +3303,7 @@ export struct ReaderPage {
 
   @Monitor('autoPageTurnBlocked')
   onAutoPageTurnBlockedChange(): void {
-    this.scheduleAutoPageTurn();
+    this.syncAutoPageTurnTimer();
   }
 
   private clampAutoPageTurnSeconds(seconds: number): number {
@@ -3295,9 +3317,16 @@ export struct ReaderPage {
   }
 
   private clearAutoPageTurnTimer(): void {
-    if (this.autoTurnTimer >= 0) {
-      clearTimeout(this.autoTurnTimer);
-      this.autoTurnTimer = -1;
+    this.stopAutoPageTurnTick();
+    this.autoTurnRemainingMs = 0;
+    this.autoTurnDurationMs = 0;
+    this.autoPageTurnProgress = 0;
+  }
+
+  private stopAutoPageTurnTick(): void {
+    if (this.autoTurnTickTimer >= 0) {
+      clearInterval(this.autoTurnTickTimer);
+      this.autoTurnTickTimer = -1;
     }
   }
 
@@ -3305,18 +3334,59 @@ export struct ReaderPage {
     FqWindowManager.setKeepScreenOn('reader_auto_turn', this.autoPageTurn && this.pageShown);
   }
 
-  /** 重排自动翻页计时：暂停/翻页/设置变化均从头计时，避免立即触发下一次翻页。 */
+  /** 重排自动翻页计时（翻页/开启/修改间隔后从设定秒数重新开始）。 */
   private scheduleAutoPageTurn(): void {
-    this.clearAutoPageTurnTimer();
+    this.stopAutoPageTurnTick();
+    const seconds: number = this.clampAutoPageTurnSeconds(this.autoPageTurnSeconds);
+    this.autoTurnDurationMs = seconds * 1000;
+    this.autoTurnRemainingMs = this.autoTurnDurationMs;
+    this.autoPageTurnProgress = 0;
+    this.syncAutoPageTurnTimer();
+  }
+
+  /** 同步自动翻页运行状态：阻塞/隐藏仅暂停并保留剩余时间与扫描进度，恢复后继续。 */
+  private syncAutoPageTurnTimer(): void {
     this.syncAutoPageTurnKeepScreen();
-    if (!this.autoPageTurnAllowed()) {
+    if (!this.autoPageTurn) {
+      this.clearAutoPageTurnTimer();
       return;
     }
-    const delay: number = this.clampAutoPageTurnSeconds(this.autoPageTurnSeconds) * 1000;
-    this.autoTurnTimer = setTimeout((): void => {
-      this.autoTurnTimer = -1;
+    if (!this.autoPageTurnAllowed()) {
+      this.stopAutoPageTurnTick();
+      return;
+    }
+    if (this.autoTurnDurationMs <= 0 || this.autoTurnRemainingMs <= 0) {
+      const seconds: number = this.clampAutoPageTurnSeconds(this.autoPageTurnSeconds);
+      this.autoTurnDurationMs = seconds * 1000;
+      this.autoTurnRemainingMs = this.autoTurnDurationMs;
+      this.autoPageTurnProgress = 0;
+    }
+    if (this.autoTurnTickTimer >= 0) {
+      return;
+    }
+    this.autoTurnTickTimer = setInterval((): void => {
+      if (!this.autoPageTurnAllowed()) {
+        this.stopAutoPageTurnTick();
+        return;
+      }
+      this.autoTurnRemainingMs = Math.max(0, this.autoTurnRemainingMs - 100);
+      this.autoPageTurnProgress = this.autoTurnDurationMs > 0
+        ? Math.min(1, 1 - this.autoTurnRemainingMs / this.autoTurnDurationMs) : 0;
+      if (this.autoTurnRemainingMs > 0) {
+        return;
+      }
+      this.stopAutoPageTurnTick();
       this.performAutoPageTurn();
-    }, delay);
+    }, 100);
+  }
+
+  private autoPageTurnScanActive(): boolean {
+    return this.autoPageTurn && !this.autoPageTurnBlocked && this.autoPageTurnProgress > 0;
+  }
+
+  private autoPageScanHeight(): string {
+    const progress: number = Math.min(1, Math.max(0, this.autoPageTurnProgress));
+    return `${(progress * 100).toFixed(2)}%`;
   }
 
   private performAutoPageTurn(): void {
@@ -3330,7 +3400,6 @@ export struct ReaderPage {
     }
     if (this.flipIndex === 2) {
       this.verticalScrollPage(true);
-      this.scheduleAutoPageTurn();
       return;
     }
     const lastPage: boolean = this.pageIndex + 1 >= layout.pages.length;
@@ -3371,7 +3440,12 @@ export struct ReaderPage {
   private changeAutoPageTurn(on: boolean): void {
     this.autoPageTurn = on;
     FqReaderStore.saveAutoPageTurn(on, this.autoPageTurnSeconds);
-    this.scheduleAutoPageTurn();
+    if (on) {
+      this.scheduleAutoPageTurn();
+    } else {
+      this.clearAutoPageTurnTimer();
+      this.syncAutoPageTurnKeepScreen();
+    }
   }
 
   private changeAutoPageTurnSeconds(seconds: number): void {

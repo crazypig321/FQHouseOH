@@ -91,7 +91,8 @@ export struct FqPageCanvas {
   }
 
   build() {
-    if (this.page !== null && this.metrics.columns > 1) {
+    Stack({ alignContent: Alignment.TopStart }) {
+      if (this.page !== null && this.metrics.columns > 1) {
       // 双页：Row space = (栏间距 - 分隔线 1vp) / 2，两栏 layoutWeight 均分，宽度与引擎栏宽一致
       Row({
         space: (this.metrics.columnGapPx / this.metrics.density - 1) / 2,
@@ -203,6 +204,10 @@ export struct FqPageCanvas {
       .backgroundColor(this.pageBgColor)
       .clip(true)
     }
+    }
+    .width('100%')
+    .height('100%')
+    .clip(true)
   }
 
   /** 段落片段节点：边听边读挂双击/单击互斥手势组（双击优先仲裁，单击延迟约 300ms 判定；
