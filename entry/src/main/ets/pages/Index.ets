@@ -13,6 +13,7 @@ import { DialogManager } from '../utils/DialogUtils';
 import { ReaderSettingsDialog } from '../view/dialog/ReaderSettingsDialog';
 import { ReaderThemeEditorContent } from '../view/dialog/ReaderThemeEditorContent';
 import { ParagraphCommentSettingsDialogContent } from '../view/dialog/ParagraphCommentSettingsDialogContent';
+import { AutoPageTurnSettingsDialogContent } from '../view/dialog/AutoPageTurnSettingsDialogContent';
 import { FqReaderSettingsHandler, fqReaderSettingsBus } from '../core/FqReaderSettingsBus';
 import { FqComicSettingsHandler, fqComicSettingsBus } from '../core/FqComicSettingsBus';
 import { ComicSettingsDialogContent } from '../view/dialog/ComicSettingsDialogContent';
@@ -532,7 +533,7 @@ struct Index {
   /** 居中弹窗内容边距：数据弹窗 15/24、分类类 6/12、主题编辑 18/12（键在 show 时读取）。 */
   private dialogContentPadding(): Padding {
     const key: string = DialogManager.dialogChangeKey;
-    if (key === '自定义主题编辑' || key === '段评设置') {
+    if (key === '自定义主题编辑' || key === '段评设置' || key === '自动翻页设置') {
       return { top: 18, bottom: 12, left: 22, right: 22 };
     }
     if (key === '首页分类' || key === '发现分类' || key === '发现书源' || key === '书源分组') {
@@ -647,6 +648,23 @@ struct Index {
           const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
           if (handler !== null) {
             handler.changeParagraphCommentStyle(style);
+          }
+        },
+      })
+    } else if (key === '自动翻页设置') {
+      AutoPageTurnSettingsDialogContent({
+        autoPageTurn: fqReaderSettingsBus.autoPageTurn,
+        autoPageTurnSeconds: fqReaderSettingsBus.autoPageTurnSeconds,
+        autoPageTurnChange: (on: boolean): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeAutoPageTurn(on);
+          }
+        },
+        autoPageTurnSecondsChange: (seconds: number): void => {
+          const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+          if (handler !== null) {
+            handler.changeAutoPageTurnSeconds(seconds);
           }
         },
       })

@@ -845,6 +845,9 @@ export class DialogManager {
     if (key === '段评设置') {
       return '段评设置';
     }
+    if (key === '自动翻页设置') {
+      return '自动翻页设置';
+    }
     return '';
   }
 
@@ -932,8 +935,8 @@ export class DialogManager {
       };
       return [cancel, confirm];
     }
-    // 段评设置：单按钮「完成」（内容即改即生效，点击关闭返回阅读设置）
-    if (key === '段评设置') {
+    // 段评设置 / 自动翻页设置：单按钮「完成」（内容即改即生效，点击关闭返回阅读设置）
+    if (key === '段评设置' || key === '自动翻页设置') {
       const done: ButtonOptions = {
         value: '完成',
         fontColor: Color.White,

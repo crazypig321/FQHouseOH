@@ -26,6 +26,8 @@ export struct ReaderSettingsDialog {
       dialogueFontColorOn: fqReaderSettingsBus.dialogueFontColorOn,
       dialogueUnderlineStyle: fqReaderSettingsBus.dialogueUnderlineStyle,
       volumeKeyPaging: appState.volumeKeyPaging,
+      autoPageTurn: fqReaderSettingsBus.autoPageTurn,
+      autoPageTurnSeconds: fqReaderSettingsBus.autoPageTurnSeconds,
       tapPagingMode: appState.tapPagingMode,
       customThemes: fqReaderSettingsBus.customThemes,
       customThemeId: fqReaderSettingsBus.customThemeId,

@@ -15,6 +15,9 @@ export class FqReaderSettingsBus {
   @Trace columnMode: number = 1;
   @Trace fontIndex: number = 0;
   @Trace showParagraphComment: boolean = true;
+  /** 阅读页自动翻页开关与间隔（秒/页）。 */
+  @Trace autoPageTurn: boolean = false;
+  @Trace autoPageTurnSeconds: number = 15;
   /** 段评气泡颜色（空 = 跟随主题默认图标色）。 */
   @Trace paragraphCommentColor: string = '';
   /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊 / 3 五角星 / 4 心形 / 5 六边形）。 */
@@ -54,6 +57,9 @@ export interface FqReaderSettingsHandler {
   /** 切换双页栏布局（0 自动 / 1 单栏 / 2 双栏；阅读页保位重排）。 */
   changeColumnMode: (mode: number) => void;
   changeShowParagraphComment: (on: boolean) => void;
+  /** 自动翻页开关 / 间隔（秒/页）。 */
+  changeAutoPageTurn: (on: boolean) => void;
+  changeAutoPageTurnSeconds: (seconds: number) => void;
   /** 段评气泡颜色（空串 = 跟随主题默认图标色）。 */
   changeParagraphCommentColor: (color: string) => void;
   /** 段评气泡样式（0 圆角 / 1 方形 / 2 胶囊 / 3 五角星 / 4 心形 / 5 六边形）。 */

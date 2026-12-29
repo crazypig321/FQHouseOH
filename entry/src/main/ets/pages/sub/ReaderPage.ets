@@ -29,7 +29,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BottomBuilderParams, HdsAnimationMode, HdsNavigationMenuItemOptions, HdsTabsController, TitleBarContentOptions } from '@kit.UIDesignKit';
 import { FqBackend, fqErrorMessage } from '../../core/FqBackend';
 import { FqBookComment, FqBookCommentPage, FqChapter, FqCommentReplyPage, fqKindToTab } from '../../model/FqModels';
-import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor } from '../../core/FqReaderStore';
+import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqCustomReaderFont, FqCustomReaderTheme, FqThemeDialogueConfig, fqCustomThemeUseDark, fqCustomThemeBothModesSet, FQ_DIALOGUE_DECORATION_STYLES, fqSemiDialogueColor, FQ_AUTO_PAGE_TURN_MIN_SECONDS, FQ_AUTO_PAGE_TURN_MAX_SECONDS, FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS } from '../../core/FqReaderStore';
 import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
 import { FQ_REPLACE_RULE_MAX, FqReplaceRule, FqReplaceRules } from '../../core/FqReplaceRules';
 import { FqReplaceRuleEditorSheet } from '../../view/sheet/FqReplaceRuleEditorSheet';
@@ -97,6 +97,7 @@ import { FqFlipTurnController } from '../../reader/FqFlipTurn';
 import { FqMeasureFn, FqPaginationEngine, fqPageIndexForPosition, FqLayoutYieldOptions } from '../../reader/FqPagination';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
+import { FqWindowManager } from '../../utils/FqWindowManager';
 import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy, fqNoteImmersiveExit, fqSchedulePendingShelfRefresh } from '../../utils/FqImmersiveBar';
 import { fqBubbleIcon, fqParagraphCommentColorFilter } from '../../utils/FqBubbleIcon';
 import { fqAmbientLuxToBrightnessPercent, fqCurrentScreenBrightnessPercent } from '../../utils/FqReaderBrightness';
@@ -381,6 +382,10 @@ export struct ReaderPage {
   get volumeKeyPaging(): boolean {
     return appState.volumeKeyPaging;
   }
+  /** 自动翻页开关与间隔（秒/页；仅阅读页生效，呼出菜单/弹窗/sheet 时自动暂停）。 */
+  @Local autoPageTurn: boolean = false;
+  @Local autoPageTurnSeconds: number = FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS;
+  private autoTurnTimer: number = -1;
   /** 当前书是否在书架（标题栏菜单书架项实时判定；直接查 store，避免 @Computed 在 bookId 就绪前缓存空值）。 */
   private isInShelf(): boolean {
     return this.bookId.length > 0 && FqShelfStore.contains(this.bookId);
@@ -591,6 +596,9 @@ export struct ReaderPage {
       ? settings.readerBrightness : fqCurrentScreenBrightnessPercent();
     this.autoBrightness = settings.readerAutoBrightness;
     this.brightnessApplied = settings.readerBrightness >= 0 || this.autoBrightness;
+    this.autoPageTurn = settings.autoPageTurn;
+    this.autoPageTurnSeconds = Math.min(FQ_AUTO_PAGE_TURN_MAX_SECONDS,
+      Math.max(FQ_AUTO_PAGE_TURN_MIN_SECONDS, Math.round(settings.autoPageTurnSeconds)));
     this.syncReaderColorMode();
     this.filesDir = getContext(this).filesDir;
     // 章页表按 bookId 键隔离（书旗 shuqi: 前缀与番茄互不干扰）
@@ -612,6 +620,8 @@ export struct ReaderPage {
   }
 
   aboutToDisappear(): void {
+    this.clearAutoPageTurnTimer();
+    FqWindowManager.setKeepScreenOn('reader_auto_turn', false);
     this.restoreSystemColorMode();
     this.stopAmbientLight();
     if (this.autoBrightness) {
@@ -1112,10 +1122,12 @@ export struct ReaderPage {
         if (this.autoBrightness) {
           this.startAmbientLight();
         }
+        this.scheduleAutoPageTurn();
       },
       onHidden: (): void => {
         this.pageShown = false;
         this.syncVolumeKeyConsumer();
+        this.scheduleAutoPageTurn();
         // 被压栈隐藏期间不把本页亮度/深浅模式锁定泄漏给覆盖页
         this.stopAmbientLight();
         if (this.autoBrightness) {
@@ -1602,6 +1614,7 @@ export struct ReaderPage {
         this.openChapter(this.chapterIndex + 1, '');
       }
       hilog.info(0x0001, 'FqFlip', `onFlipTurn isNext=${isNext} pageIndex=${this.pageIndex}`);
+      this.scheduleAutoPageTurn();
     } else {
       if (this.pageIndex - 1 >= 0) {
         this.pageIndex -= 1;
@@ -1613,6 +1626,7 @@ export struct ReaderPage {
         this.openChapter(this.chapterIndex - 1, '');
       }
       hilog.info(0x0001, 'FqFlip', `onFlipTurn isNext=${isNext} pageIndex=${this.pageIndex}`);
+      this.scheduleAutoPageTurn();
     }
   }
 
@@ -2089,6 +2103,7 @@ export struct ReaderPage {
       FqReaderStore.saveProgress(this.bookId, this.chapterIndex, `p2:${item.paraIndex}:0`,
         this.bookPercent());
     }
+    this.scheduleAutoPageTurn();
   }
 
   /** 滚到已载内容末尾：兜底重试追加下一章（预取失败/未完成时）；无下章提示一次。 */
@@ -2098,6 +2113,10 @@ export struct ReaderPage {
     }
     const nextIndex: number = this.verticalMaxChapter + 1;
     if (nextIndex >= this.totalChapters) {
+      if (this.autoPageTurn) {
+        this.stopAutoPageTurnAtBookEnd();
+        return;
+      }
       if (!this.verticalEndedToastOnce) {
         this.verticalEndedToastOnce = true;
         promptAction.showToast({ message: '已经是最后一章了', duration: 1500 });
@@ -3250,6 +3269,118 @@ export struct ReaderPage {
     });
   }
 
+  /** 自动翻页暂停条件：标题栏菜单、全部 sheet/弹窗、查找、换源、跟读、加载/错误态任一出现即暂停。 */
+  @Computed
+  get autoPageTurnBlocked(): boolean {
+    return this.menuVisible || this.sheetVisible || this.commentSheetVisible
+      || this.paraSheetVisible || this.bookmarkSheetVisible || this.findVisible
+      || this.replaceEditorVisible || this.switchSheetVisible
+      || appState.settingsDialogVisible || this.listenAlong
+      || this.loadingState || this.errorMsg.length > 0;
+  }
+
+  @Monitor('autoPageTurnBlocked')
+  onAutoPageTurnBlockedChange(): void {
+    this.scheduleAutoPageTurn();
+  }
+
+  private clampAutoPageTurnSeconds(seconds: number): number {
+    return Math.min(FQ_AUTO_PAGE_TURN_MAX_SECONDS,
+      Math.max(FQ_AUTO_PAGE_TURN_MIN_SECONDS, Math.round(seconds)));
+  }
+
+  private autoPageTurnAllowed(): boolean {
+    return this.pageShown && this.autoPageTurn && !this.autoPageTurnBlocked
+      && this.chapters.length > 0 && this.curLayout !== null;
+  }
+
+  private clearAutoPageTurnTimer(): void {
+    if (this.autoTurnTimer >= 0) {
+      clearTimeout(this.autoTurnTimer);
+      this.autoTurnTimer = -1;
+    }
+  }
+
+  private syncAutoPageTurnKeepScreen(): void {
+    FqWindowManager.setKeepScreenOn('reader_auto_turn', this.autoPageTurn && this.pageShown);
+  }
+
+  /** 重排自动翻页计时：暂停/翻页/设置变化均从头计时，避免立即触发下一次翻页。 */
+  private scheduleAutoPageTurn(): void {
+    this.clearAutoPageTurnTimer();
+    this.syncAutoPageTurnKeepScreen();
+    if (!this.autoPageTurnAllowed()) {
+      return;
+    }
+    const delay: number = this.clampAutoPageTurnSeconds(this.autoPageTurnSeconds) * 1000;
+    this.autoTurnTimer = setTimeout((): void => {
+      this.autoTurnTimer = -1;
+      this.performAutoPageTurn();
+    }, delay);
+  }
+
+  private performAutoPageTurn(): void {
+    if (!this.autoPageTurnAllowed()) {
+      return;
+    }
+    const layout: FqChapterLayout | null = this.curLayout;
+    if (layout === null) {
+      this.scheduleAutoPageTurn();
+      return;
+    }
+    if (this.flipIndex === 2) {
+      this.verticalScrollPage(true);
+      this.scheduleAutoPageTurn();
+      return;
+    }
+    const lastPage: boolean = this.pageIndex + 1 >= layout.pages.length;
+    if (lastPage && this.chapterIndex + 1 >= this.totalChapters) {
+      this.stopAutoPageTurnAtBookEnd();
+      return;
+    }
+    if (lastPage) {
+      this.markChapterRead(this.chapterIndex);
+      if (this.nextLayout !== null && this.flipTurn.turn !== null) {
+        this.flipTurn.turn(true);
+      } else {
+        this.onFlipTurn(true);
+      }
+    } else {
+      const turn: ((isNext: boolean) => void) | null = this.flipTurn.turn;
+      if (turn !== null) {
+        turn(true);
+      } else {
+        this.onFlipTurn(true);
+      }
+    }
+    this.scheduleAutoPageTurn();
+  }
+
+  private stopAutoPageTurnAtBookEnd(): void {
+    this.clearAutoPageTurnTimer();
+    this.syncAutoPageTurnKeepScreen();
+    if (!this.autoPageTurn) {
+      return;
+    }
+    this.autoPageTurn = false;
+    fqReaderSettingsBus.autoPageTurn = false;
+    FqReaderStore.saveAutoPageTurn(false, this.autoPageTurnSeconds);
+    promptAction.showToast({ message: '已到全书末尾，自动翻页已停止', duration: 1500 });
+  }
+
+  private changeAutoPageTurn(on: boolean): void {
+    this.autoPageTurn = on;
+    FqReaderStore.saveAutoPageTurn(on, this.autoPageTurnSeconds);
+    this.scheduleAutoPageTurn();
+  }
+
+  private changeAutoPageTurnSeconds(seconds: number): void {
+    const clamped: number = this.clampAutoPageTurnSeconds(seconds);
+    this.autoPageTurnSeconds = clamped;
+    FqReaderStore.saveAutoPageTurn(this.autoPageTurn, clamped);
+    this.scheduleAutoPageTurn();
+  }
+
   /** 音量键/隔空手势动作：分页模式（仿真/横滑/覆盖）走触区点击同款动画翻页，上下滚动模式整屏平滑滚动。 */
   private onVolumeKey(next: boolean): void {
     if (this.flipIndex === 2) {
@@ -3273,6 +3404,7 @@ export struct ReaderPage {
     this.getUIContext().animateTo({ duration: 300, curve: Curve.EaseOut }, (): void => {
       this.verticalScroller.scrollBy(0, next ? deltaVp : -deltaVp);
     });
+    this.scheduleAutoPageTurn();
   }
 
   /** 上下滚动模式点击分区：左 1/3 / 右 1/3 滚一屏 / 中区呼出菜单；
@@ -4466,6 +4598,8 @@ export struct ReaderPage {
     fqReaderSettingsBus.flipIndex = this.flipIndex;
     fqReaderSettingsBus.fontIndex = this.fontIndex;
     fqReaderSettingsBus.showParagraphComment = this.showParagraphComment;
+    fqReaderSettingsBus.autoPageTurn = this.autoPageTurn;
+    fqReaderSettingsBus.autoPageTurnSeconds = this.autoPageTurnSeconds;
     fqReaderSettingsBus.paragraphCommentColor = this.paragraphCommentColor;
     fqReaderSettingsBus.paragraphCommentStyle = this.paragraphCommentStyle;
     fqReaderSettingsBus.dialogueHighlightColor = this.dialogueHighlightColor;
@@ -4505,6 +4639,14 @@ export struct ReaderPage {
       changeShowParagraphComment: (on: boolean): void => {
         this.changeShowParagraphComment(on);
         fqReaderSettingsBus.showParagraphComment = this.showParagraphComment;
+      },
+      changeAutoPageTurn: (on: boolean): void => {
+        this.changeAutoPageTurn(on);
+        fqReaderSettingsBus.autoPageTurn = this.autoPageTurn;
+      },
+      changeAutoPageTurnSeconds: (seconds: number): void => {
+        this.changeAutoPageTurnSeconds(seconds);
+        fqReaderSettingsBus.autoPageTurnSeconds = this.autoPageTurnSeconds;
       },
       changeParagraphCommentColor: (color: string): void => {
         this.changeParagraphCommentColor(color);

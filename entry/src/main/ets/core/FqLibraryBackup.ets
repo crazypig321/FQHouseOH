@@ -620,6 +620,10 @@ export class FqBackupAppSettings {
   readonly readerAppearanceMode: number;
   /** 漫画阅读页阅读模式（-1 未设置 / 0 跟随软件设置 / 1 深色 / 2 浅色；旧备份缺省 -1）。 */
   readonly comicAppearanceMode: number;
+  /** 阅读页自动翻页开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerAutoPageTurn: boolean | null;
+  /** 阅读页自动翻页间隔秒数（5-60；旧备份缺省 -1）。 */
+  readonly readerAutoPageTurnSeconds: number;
   /** 自定义阅读主题参数（旧备份缺省为空列表）。 */
   readonly readerCustomThemes: FqBackupCustomTheme[];
   /** 当前选中的自定义主题 id（旧备份缺省为空串）。 */
@@ -688,7 +692,9 @@ export class FqBackupAppSettings {
     readerBrightness: number = -1,
     readerAutoBrightness: boolean | null = null,
     readerAppearanceMode: number = -1,
-    comicAppearanceMode: number = -1) {
+    comicAppearanceMode: number = -1,
+    readerAutoPageTurn: boolean | null = null,
+    readerAutoPageTurnSeconds: number = -1) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -728,6 +734,8 @@ export class FqBackupAppSettings {
     this.readerAutoBrightness = readerAutoBrightness;
     this.readerAppearanceMode = readerAppearanceMode;
     this.comicAppearanceMode = comicAppearanceMode;
+    this.readerAutoPageTurn = readerAutoPageTurn;
+    this.readerAutoPageTurnSeconds = readerAutoPageTurnSeconds;
     this.playback = playback;
   }
 }
@@ -1063,7 +1071,9 @@ export class FqLibraryBackup {
       readerSettings.readerBrightness,
       readerSettings.readerAutoBrightness,
       readerSettings.readerAppearanceMode,
-      readerSettings.comicAppearanceMode);
+      readerSettings.comicAppearanceMode,
+      readerSettings.autoPageTurn,
+      readerSettings.autoPageTurnSeconds);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1315,6 +1325,13 @@ export class FqLibraryBackup {
       }
       if (data.settings.comicAppearanceMode >= 0) {
         settings['comicAppearanceMode'] = data.settings.comicAppearanceMode;
+      }
+      // 阅读页自动翻页开关与间隔
+      if (data.settings.readerAutoPageTurn !== null) {
+        settings['readerAutoPageTurn'] = data.settings.readerAutoPageTurn;
+      }
+      if (data.settings.readerAutoPageTurnSeconds >= 0) {
+        settings['readerAutoPageTurnSeconds'] = data.settings.readerAutoPageTurnSeconds;
       }
       const customThemes: Object[] = [];
       for (const theme of data.settings.readerCustomThemes) {
@@ -2078,6 +2095,11 @@ export class FqLibraryBackup {
         : fqBackupCheckRange(settingsRec, 'readerAppearanceMode', 0, 2);
       const comicAppearanceMode: number = settingsRec['comicAppearanceMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'comicAppearanceMode', 0, 2);
+      // 阅读页自动翻页（旧备份缺省跳过；间隔范围与 store 钳制一致 5-60）
+      const readerAutoPageTurn: boolean | null = settingsRec['readerAutoPageTurn'] === undefined ? null
+        : fqBackupCheckBool(settingsRec, 'readerAutoPageTurn');
+      const readerAutoPageTurnSeconds: number = settingsRec['readerAutoPageTurnSeconds'] === undefined ? -1
+        : fqBackupCheckRange(settingsRec, 'readerAutoPageTurnSeconds', 5, 60);
       // 加入书架时可选分组（旧备份无此字段：null，恢复时跳过不重置本机已有设置）
       const addShelfPickGroup: boolean | null = settingsRec['addShelfPickGroup'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'addShelfPickGroup');
@@ -2238,7 +2260,9 @@ export class FqLibraryBackup {
         readerBrightness,
         readerAutoBrightness,
         readerAppearanceMode,
-        comicAppearanceMode);
+        comicAppearanceMode,
+        readerAutoPageTurn,
+        readerAutoPageTurnSeconds);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2687,6 +2711,13 @@ export class FqLibraryBackup {
       }
       if (settings.comicAppearanceMode >= 0) {
         FqReaderStore.saveComicAppearanceMode(settings.comicAppearanceMode);
+      }
+      // 阅读页自动翻页（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerAutoPageTurn !== null || settings.readerAutoPageTurnSeconds >= 0) {
+        const curReader: FqReaderSettings = FqReaderStore.getSettings();
+        FqReaderStore.saveAutoPageTurn(settings.readerAutoPageTurn ?? curReader.autoPageTurn,
+          settings.readerAutoPageTurnSeconds >= 0
+            ? settings.readerAutoPageTurnSeconds : curReader.autoPageTurnSeconds);
       }
       // 加入书架时可选分组（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.addShelfPickGroup !== null) {

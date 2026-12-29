@@ -93,6 +93,9 @@ export struct ReaderSettingsDialogContent {
   @Param dialogueUnderlineStyle: number = 0;
   /** 音量键翻页开关（分页模式音量上/下 = 上/下一页，优先于调节音量）。 */
   @Param volumeKeyPaging: boolean = false;
+  /** 自动翻页开关与间隔（秒/页）。 */
+  @Param autoPageTurn: boolean = false;
+  @Param autoPageTurnSeconds: number = 15;
   /** 屏幕区域点击翻页模式（0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
   @Param tapPagingMode: number = 0;
   /** 自定义阅读主题列表（数组整体替换，经 @Monitor 同步数据源）。 */
@@ -430,6 +433,37 @@ export struct ReaderSettingsDialogContent {
 
       ListItem() {
         Row({ space: 12 }) {
+          Text('自动翻页')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text(this.autoPageTurn ? `每 ${this.autoPageTurnSeconds} 秒自动翻一页` : '关闭自动翻页')
+            .fontSize(12)
+            .fontColor(themeUtils.terTextColor)
+            .layoutWeight(1)
+          Row({ space: 2 }) {
+            Text(this.autoPageTurnChipLabel())
+              .fontSize(12)
+              .fontColor(this.autoPageTurn ? '#FFFFFF' : themeUtils.textColor)
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor([this.autoPageTurn ? '#FFFFFF' : themeUtils.textColor])
+          }
+          .backgroundColor(this.autoPageTurn ? appState.accentColor : $r('app.color.reader_chip_bg'))
+          .borderRadius(13)
+          .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+          .constraintSize({ maxWidth: 150 })
+          .onClick((): void => {
+            this.openAutoPageTurnDialog();
+          })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
+
+      ListItem() {
+        Row({ space: 12 }) {
           Text('屏幕区域点击翻页')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
@@ -656,6 +690,16 @@ export struct ReaderSettingsDialogContent {
       }
     }
     return `${colorText} · ${FQ_PARAGRAPH_COMMENT_STYLE_LABELS[styleIndex]}`;
+  }
+
+  /** 自动翻页行胶囊文案：开启显示「N秒/页」，关闭显示「关闭」。 */
+  private autoPageTurnChipLabel(): string {
+    return this.autoPageTurn ? `${this.autoPageTurnSeconds}秒/页` : '关闭';
+  }
+
+  /** 打开「自动翻页设置」二级弹窗（开关 + 翻页速度滑块）。 */
+  private openAutoPageTurnDialog(): void {
+    DialogManager.OpenDialog('自动翻页设置');
   }
 
   /** 打开「段评设置」二级弹窗（是否开启 + 选择段评颜色与样式）。 */

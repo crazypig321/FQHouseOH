@@ -18,6 +18,10 @@ const FQ_READER_KEY_SETTINGS: string = 'settings';
 const FQ_READER_KEY_PROGRESS: string = 'progress_';
 const FQ_READER_KEY_PAGES: string = 'pages_';
 const FQ_READER_KEY_READ: string = 'read_';
+/** 自动翻页间隔范围与默认值（秒/页）。 */
+export const FQ_AUTO_PAGE_TURN_MIN_SECONDS: number = 5;
+export const FQ_AUTO_PAGE_TURN_MAX_SECONDS: number = 60;
+export const FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS: number = 15;
 /** 自定义主题背景图压缩参数（导入即压缩，控制沙箱与备份内嵌体积）。 */
 const FQ_THEME_BG_MAX_EDGE: number = 1440;
 const FQ_THEME_BG_JPEG_QUALITY: number = 85;
@@ -63,6 +67,10 @@ export class FqReaderSettings {
   paragraphCommentStyle: number = 0;
   /** 音量键翻页开关（阅读页/漫画页共用；分页模式拦截音量上/下 = 上/下一页，上下滚动模式不拦截）。 */
   volumeKeyPaging: boolean = false;
+  /** 阅读页自动翻页开关（呼出菜单/弹窗/sheet 时自动暂停）。 */
+  autoPageTurn: boolean = false;
+  /** 自动翻页间隔（秒/页，5-60）。 */
+  autoPageTurnSeconds: number = FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS;
   /** 屏幕区域点击翻页模式（阅读页/漫画页共用；0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
   tapPagingMode: number = 0;
   /** 漫画阅读页屏幕方向（0 跟随系统：四向可转且受系统旋转锁定约束 / 1 竖屏 / 2 横屏）。 */
@@ -404,6 +412,15 @@ export class FqReaderStore {
       const volumeKeyPaging: Object | undefined = rec['volumeKeyPaging'];
       if (typeof volumeKeyPaging === 'boolean') {
         FqReaderStore.settings.volumeKeyPaging = volumeKeyPaging;
+      }
+      const autoPageTurn: Object | undefined = rec['autoPageTurn'];
+      if (typeof autoPageTurn === 'boolean') {
+        FqReaderStore.settings.autoPageTurn = autoPageTurn;
+      }
+      const autoPageTurnSeconds: Object | undefined = rec['autoPageTurnSeconds'];
+      if (typeof autoPageTurnSeconds === 'number') {
+        FqReaderStore.settings.autoPageTurnSeconds = Math.min(FQ_AUTO_PAGE_TURN_MAX_SECONDS,
+          Math.max(FQ_AUTO_PAGE_TURN_MIN_SECONDS, Math.round(autoPageTurnSeconds)));
       }
       const swapTapPaging: Object | undefined = rec['swapTapPaging'];
       if (typeof swapTapPaging === 'boolean') {
@@ -750,6 +767,14 @@ export class FqReaderStore {
   public static saveVolumeKeyPaging(enabled: boolean): void {
     FqReaderStore.settings.volumeKeyPaging = enabled;
     appState.volumeKeyPaging = enabled;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 阅读页自动翻页开关与间隔保存。 */
+  public static saveAutoPageTurn(enabled: boolean, seconds: number): void {
+    FqReaderStore.settings.autoPageTurn = enabled;
+    FqReaderStore.settings.autoPageTurnSeconds = Math.min(FQ_AUTO_PAGE_TURN_MAX_SECONDS,
+      Math.max(FQ_AUTO_PAGE_TURN_MIN_SECONDS, Math.round(seconds)));
     FqReaderStore.persistSettings();
   }
 
@@ -1527,6 +1552,8 @@ export class FqReaderStore {
     rec['paragraphCommentColor'] = FqReaderStore.settings.paragraphCommentColor;
     rec['paragraphCommentStyle'] = FqReaderStore.settings.paragraphCommentStyle;
     rec['volumeKeyPaging'] = FqReaderStore.settings.volumeKeyPaging;
+    rec['autoPageTurn'] = FqReaderStore.settings.autoPageTurn;
+    rec['autoPageTurnSeconds'] = FqReaderStore.settings.autoPageTurnSeconds;
     rec['tapPagingMode'] = FqReaderStore.settings.tapPagingMode;
     rec['comicScreenOrientation'] = FqReaderStore.settings.comicScreenOrientation;
     rec['readerBrightness'] = FqReaderStore.settings.readerBrightness;
