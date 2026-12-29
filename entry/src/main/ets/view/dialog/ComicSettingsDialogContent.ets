@@ -73,6 +73,9 @@ export struct ComicSettingsDialogContent {
     if (this.tapPagingMode === 2) {
       return '随握持手方向翻页，需软件设置智感握姿开启';
     }
+    if (this.tapPagingMode === 3) {
+      return '点击左侧或右侧均为下一页';
+    }
     return '点击右侧下一页，左侧上一页';
   }
 

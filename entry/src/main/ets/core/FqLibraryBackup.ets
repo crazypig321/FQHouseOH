@@ -608,7 +608,7 @@ export class FqBackupAppSettings {
   readonly readerParagraphCommentStyle: number;
   /** 音量键翻页开关（旧备份缺省为 false）。 */
   readonly readerVolumeKeyPaging: boolean;
-  /** 屏幕区域点击翻页模式（0 右翻页 / 1 左翻页 / 2 智感握姿；旧备份缺省 -1，恢复时跳过不重置本机）。 */
+  /** 屏幕区域点击翻页模式（0 右翻页 / 1 左翻页 / 2 智感握姿 / 3 双手翻页；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerTapPagingMode: number;
   /** 漫画阅读页屏幕方向（0 跟随系统 / 1 竖屏 / 2 横屏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerComicScreenOrientation: number;
@@ -2079,9 +2079,9 @@ export class FqLibraryBackup {
       // 点击书籍直接进入阅读档位（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-2）
       const directReadMode: number = settingsRec['directReadMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'directReadMode', 0, 2);
-      // 屏幕区域点击翻页模式（旧备份无此字段：-1，恢复时跳过不重置本机；范围与 store 钳制一致 0-2）
+      // 屏幕区域点击翻页模式（旧备份无此字段：-1，恢复时跳过不重置本机；范围与 store 钳制一致 0-3）
       const readerTapPagingMode: number = settingsRec['readerTapPagingMode'] === undefined ? -1
-        : fqBackupCheckRange(settingsRec, 'readerTapPagingMode', 0, 2);
+        : fqBackupCheckRange(settingsRec, 'readerTapPagingMode', 0, 3);
       // 漫画屏幕方向（旧备份无此字段：-1，恢复时跳过；范围与 store 钳制一致 0-2）
       const readerComicScreenOrientation: number =
         settingsRec['readerComicScreenOrientation'] === undefined ? -1

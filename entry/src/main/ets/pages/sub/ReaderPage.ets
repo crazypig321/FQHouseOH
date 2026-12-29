@@ -499,6 +499,8 @@ export struct ReaderPage {
   /** 沉浸系统栏仲裁令牌（fqAcquireImmersiveBar）：快速退出→再进入时，
    *  旧实例的在途状态栏恢复/延迟书架刷新凭此令牌跳过，不再落进新转场中途。 */
   private immersiveToken: number = 0;
+  /** 返回退出已发起（等待状态栏恢复落地后 pop）：防等待期间重复返回触发多次 pop。 */
+  private exitingByBack: boolean = false;
 
   aboutToAppear(): void {
     this.bookId = ReaderNavParams.id;
@@ -3238,14 +3240,24 @@ export struct ReaderPage {
       this.onSheetClose();
       return true;
     }
-    // 返回放行前先恢复系统状态栏：让状态栏在转场开始时即就位（随页面滑动出现），
-    // 而非转场结束后突兀弹出（aboutToDisappear 里仍兜底恢复一次）。
+    // 返回放行前先恢复系统状态栏，等窗口调用落地后再执行 pop：状态栏显隐会异步
+    // 触发 avoidAreaChange（topRect 0→状态栏高），若落在 pop 转场中途，返回页
+    // （书架/详情）标题栏与列表会在动画里被突然推下去一截；提前就位后转场全程稳定。
+    // （aboutToDisappear 里仍兜底恢复一次，幂等跳过重复写入。）
     this.cancelSystemBarHide();
-    this.applySystemBar(true);
-    // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
-    // 避免新进动画与仍在进行的退出动画重叠。
-    fqNoteImmersiveExit();
-    return false;
+    if (this.exitingByBack) {
+      return true;
+    }
+    this.exitingByBack = true;
+    const context: common.UIAbilityContext =
+      this.getUIContext().getHostContext() as common.UIAbilityContext;
+    fqApplyImmersiveSystemBar(context, true).then((): void => {
+      // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
+      // 避免新进动画与仍在进行的退出动画重叠。
+      fqNoteImmersiveExit();
+      NavPathUtils.pop();
+    });
+    return true;
   }
 
   /** 切章：章内查找命中基于旧章段落坐标，清空命中（保留查找框与输入）。 */
@@ -3484,18 +3496,19 @@ export struct ReaderPage {
   }
 
   /** 上下滚动模式点击分区：左 1/3 / 右 1/3 滚一屏 / 中区呼出菜单；
-   *  屏幕区域点击翻页（appState.tapPagingMode）：0 右翻页 / 1 左翻页 / 2 智感握姿随握持手，
+   *  屏幕区域点击翻页（appState.tapPagingMode）：0 右翻页 / 1 左翻页 / 2 智感握姿随握持手 / 3 双手翻页左右均下一页，
    *  决定次页滚动方向绑定哪侧触区。 */
   private onVerticalTap(xVp: number): void {
     const w: number = this.screenWidthVp();
-    const nextOnLeft: boolean = appState.tapPagingMode === 1
-      || (appState.tapPagingMode === 2 && appState.holdingHand === 'left');
+    const mode: number = appState.tapPagingMode;
+    const bothNext: boolean = mode === 3;
+    const nextOnLeft: boolean = mode === 1 || (mode === 2 && appState.holdingHand === 'left');
     if (xVp < w / 3) {
-      this.verticalScrollPage(nextOnLeft);
+      this.verticalScrollPage(bothNext ? true : nextOnLeft);
       return;
     }
     if (xVp >= w * 2 / 3) {
-      this.verticalScrollPage(!nextOnLeft);
+      this.verticalScrollPage(bothNext ? true : !nextOnLeft);
       return;
     }
     this.toggleMenu();

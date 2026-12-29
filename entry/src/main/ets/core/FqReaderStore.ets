@@ -71,7 +71,7 @@ export class FqReaderSettings {
   autoPageTurn: boolean = false;
   /** 自动翻页间隔（秒/页，5-60）。 */
   autoPageTurnSeconds: number = FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS;
-  /** 屏幕区域点击翻页模式（阅读页/漫画页共用；0 右翻页 / 1 左翻页 / 2 智感握姿随握持手）。 */
+  /** 屏幕区域点击翻页模式（阅读页/漫画页共用；0 右翻页 / 1 左翻页 / 2 智感握姿随握持手 / 3 双手翻页左右均下一页）。 */
   tapPagingMode: number = 0;
   /** 漫画阅读页屏幕方向（0 跟随系统：四向可转且受系统旋转锁定约束 / 1 竖屏 / 2 横屏）。 */
   comicScreenOrientation: number = 0;
@@ -428,7 +428,7 @@ export class FqReaderStore {
       }
     const tapPagingMode: Object | undefined = rec['tapPagingMode'];
     if (typeof tapPagingMode === 'number') {
-      FqReaderStore.settings.tapPagingMode = Math.min(2, Math.max(0, Math.trunc(tapPagingMode)));
+      FqReaderStore.settings.tapPagingMode = Math.min(3, Math.max(0, Math.trunc(tapPagingMode)));
     }
     // 漫画屏幕方向（旧数据缺省 0 跟随系统）
     const comicScreenOrientation: Object | undefined = rec['comicScreenOrientation'];
@@ -780,7 +780,7 @@ export class FqReaderStore {
 
   /** 屏幕区域点击翻页模式保存（阅读页/漫画页共用；同步 AppState 供触区点击实时读取）。 */
   public static saveTapPagingMode(mode: number): void {
-    const clamped: number = Math.min(2, Math.max(0, Math.trunc(mode)));
+    const clamped: number = Math.min(3, Math.max(0, Math.trunc(mode)));
     FqReaderStore.settings.tapPagingMode = clamped;
     appState.tapPagingMode = clamped;
     FqReaderStore.persistSettings();

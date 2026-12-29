@@ -111,7 +111,7 @@ export class AppState {
   @Trace volumeKeyPaging: boolean = false;
 
   /** 屏幕区域点击翻页模式（0 右翻页：右侧点击下一页 / 1 左翻页：左侧点击下一页 /
-   *  2 智感握姿：握持手一侧点击下一页；小说阅读/漫画阅读触区点击实时读取；
+   *  2 智感握姿：握持手一侧点击下一页 / 3 双手翻页：左右两侧点击均为下一页；小说阅读/漫画阅读触区点击实时读取；
    *  持久化于 FqReaderStore，EntryAbility 启动时初始化，写入统一走 FqReaderStore.saveTapPagingMode）。 */
   @Trace tapPagingMode: number = 0;
 

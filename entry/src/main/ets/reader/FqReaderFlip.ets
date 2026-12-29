@@ -231,19 +231,21 @@ export struct FqReaderFlip {
 
   /** 触区点击统一分发（xVp = 本容器内横向坐标 vp）：左/右三分之一翻页（按 x 定折点），
    *  中区呼出菜单。
-   *  屏幕区域点击翻页（appState.tapPagingMode）：0 右翻页 / 1 左翻页 / 2 智感握姿随握持手；
+   *  屏幕区域点击翻页（appState.tapPagingMode）：0 右翻页 / 1 左翻页 / 2 智感握姿随握持手 / 3 双手翻页左右均下一页；
    *  次页触区在左侧时仿真折点取镜像 x，动画与自然侧点击一致。 */
   private dispatchZoneTap(xVp: number): void {
     const w: number = this.pageWidthVp();
-    const nextOnLeft: boolean = appState.tapPagingMode === 1
-      || (appState.tapPagingMode === 2 && appState.holdingHand === 'left');
-    const foldX: number = nextOnLeft ? w - xVp : xVp;
+    const mode: number = appState.tapPagingMode;
+    const bothNext: boolean = mode === 3;
+    const nextOnLeft: boolean = mode === 1 || (mode === 2 && appState.holdingHand === 'left');
     if (xVp < w / 3) {
-      this.tapZoneFlip(foldX, nextOnLeft);
+      const foldX: number = bothNext ? w - xVp : (nextOnLeft ? w - xVp : xVp);
+      this.tapZoneFlip(foldX, bothNext ? true : nextOnLeft);
       return;
     }
     if (xVp >= w * 2 / 3) {
-      this.tapZoneFlip(foldX, !nextOnLeft);
+      const foldX: number = nextOnLeft ? w - xVp : xVp;
+      this.tapZoneFlip(foldX, bothNext ? true : !nextOnLeft);
       return;
     }
     if (!this.animating && !this.simDrawing && this.simTimer === -1) {

@@ -48,7 +48,7 @@ const FQ_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_dialogue_forms_anchor';
 const FQ_TAP_PAGING_ANCHOR_ID: string = 'fq_tap_paging_anchor';
 
 /** 屏幕区域点击翻页模式标签（下标与 tapPagingMode 对应；智感握姿档设置未开启时置灰不可选）。 */
-export const FQ_TAP_PAGING_LABELS: string[] = ['右翻页', '左翻页', '智感握姿'];
+export const FQ_TAP_PAGING_LABELS: string[] = ['右翻页', '左翻页', '智感握姿', '双手翻页'];
 
 /** 生效阅读主题（-1 跟随系统：深色→夜间，浅色→纸白；4 自定义主题：字色随系统；供弹窗宿主计算跟随色卡预览）。 */
 export function fqEffectiveReaderTheme(themeIndex: number, systemDark: boolean): FqReaderTheme {
@@ -799,6 +799,9 @@ export struct ReaderSettingsDialogContent {
     }
     if (this.tapPagingMode === 2) {
       return '随握持手方向翻页，需软件设置智感握姿开启';
+    }
+    if (this.tapPagingMode === 3) {
+      return '点击左侧或右侧均为下一页';
     }
     return '点击右侧下一页，左侧上一页';
   }
