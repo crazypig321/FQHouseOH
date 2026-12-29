@@ -689,15 +689,13 @@ export struct ReaderPage {
         },
       },
     });
-    let bottom: BottomBuilderParams | undefined = undefined;
-    if (this.findVisible) {
-      bottom = {
-        builder: (): void => {
-          this.TitleFindBuilder();
-        },
-        height: this.findExtraHeight(),
-      };
-    }
+    // 查找栏常驻 bottomBuilder 插槽（高度随 findVisible 0 ↔ 展开高），配合 animateTo 做展开/收起动画
+    const bottom: BottomBuilderParams = {
+      builder: (): void => {
+        this.TitleFindBuilder();
+      },
+      height: this.findExtraHeight(),
+    };
     this.titleBarOp = titleBarOf(this.bookTitle, undefined, menus, bottom);
   }
 
@@ -761,8 +759,10 @@ export struct ReaderPage {
   /** 打开章内查找：展开标题栏底部查找框并请求聚焦（呼出软键盘）。 */
   private openFind(): void {
     this.menuVisible = true;
-    this.findVisible = true;
-    this.rebuildTitleBar();
+    this.getUIContext().animateTo({ duration: 260, curve: Curve.EaseOut }, (): void => {
+      this.findVisible = true;
+      this.rebuildTitleBar();
+    });
     const focusController = this.getUIContext().getFocusController();
     setTimeout((): void => {
       try {
@@ -778,10 +778,12 @@ export struct ReaderPage {
     if (!this.findVisible) {
       return;
     }
-    this.findVisible = false;
     this.findInput = '';
     this.clearFindResult();
-    this.rebuildTitleBar();
+    this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseIn }, (): void => {
+      this.findVisible = false;
+      this.rebuildTitleBar();
+    });
   }
 
   /** 清空查找命中与当前项（输入清空/切章时；保留输入框文本）。 */
@@ -915,61 +917,69 @@ export struct ReaderPage {
       this.findRangesForLayout(item.layout));
   }
 
-  /** 标题栏底部章内查找栏（搜索框 + 命中计数导航行：上一个/下一个/完成）。 */
+  /** 标题栏底部章内查找栏（搜索框 + 命中计数导航行：上一个/下一个/完成）；展开/收起随 animateTo 滑动淡入淡出。 */
   @Builder
   private TitleFindBuilder() {
-    Column({ space: 2 }) {
-      CommonSearch({
-        searchValue: this.findInput,
-        placeholderValue: '查找本章正文',
-        focusId: READER_FIND_FOCUS_ID,
-        submit: (_value: string, _event: SubmitEvent): void => {
-          this.applyFindQuery();
-        },
-        change: (value: string): void => {
-          this.findInput = value;
-        },
-        didDelete: (): void => {
-          this.clearFindResult();
-        },
-      })
-        .width('100%')
-        .padding({ left: 16, right: 16 })
-      Row({ space: 14 }) {
-        Text(this.findStatusText())
-          .fontSize(12)
-          .fontColor($r('sys.color.font_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-          .layoutWeight(1)
-        if (this.findHits.length > 0) {
-          SymbolGlyph($r('sys.symbol.chevron_up'))
-            .fontSize(18)
-            .fontColor([$r('sys.color.font_primary')])
-            .onClick((): void => {
-              this.stepFindHit(-1);
-            })
-          SymbolGlyph($r('sys.symbol.chevron_down'))
-            .fontSize(18)
-            .fontColor([$r('sys.color.font_primary')])
-            .onClick((): void => {
-              this.stepFindHit(1);
-            })
-        }
-        Text('完成')
-          .fontSize(13)
-          .fontColor(appState.accentColor)
-          .onClick((): void => {
-            this.closeFind();
+    Column() {
+      if (this.findVisible) {
+        Column({ space: 2 }) {
+          CommonSearch({
+            searchValue: this.findInput,
+            placeholderValue: '查找本章正文',
+            focusId: READER_FIND_FOCUS_ID,
+            submit: (_value: string, _event: SubmitEvent): void => {
+              this.applyFindQuery();
+            },
+            change: (value: string): void => {
+              this.findInput = value;
+            },
+            didDelete: (): void => {
+              this.clearFindResult();
+            },
           })
+            .width('100%')
+            .padding({ left: 16, right: 16 })
+          Row({ space: 14 }) {
+            Text(this.findStatusText())
+              .fontSize(12)
+              .fontColor($r('sys.color.font_secondary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .layoutWeight(1)
+            if (this.findHits.length > 0) {
+              SymbolGlyph($r('sys.symbol.chevron_up'))
+                .fontSize(18)
+                .fontColor([$r('sys.color.font_primary')])
+                .onClick((): void => {
+                  this.stepFindHit(-1);
+                })
+              SymbolGlyph($r('sys.symbol.chevron_down'))
+                .fontSize(18)
+                .fontColor([$r('sys.color.font_primary')])
+                .onClick((): void => {
+                  this.stepFindHit(1);
+                })
+            }
+            Text('完成')
+              .fontSize(13)
+              .fontColor(appState.accentColor)
+              .onClick((): void => {
+                this.closeFind();
+              })
+          }
+          .width('100%')
+          .height(READER_FIND_NAV_ROW_HEIGHT)
+          .padding({ left: 16, right: 16 })
+          .alignItems(VerticalAlign.Center)
+        }
+        .width('100%')
+        .padding({ bottom: READER_FIND_EXTRA_PADDING - 2 })
+        .transition(TransitionEffect.move(TransitionEdge.TOP).combine(TransitionEffect.OPACITY))
       }
-      .width('100%')
-      .height(READER_FIND_NAV_ROW_HEIGHT)
-      .padding({ left: 16, right: 16 })
-      .alignItems(VerticalAlign.Center)
     }
     .width('100%')
-    .padding({ bottom: READER_FIND_EXTRA_PADDING - 2 })
+    .height('100%')
+    .justifyContent(FlexAlign.Start)
   }
 
   /** PC 沉浸全屏切换：进入时 maximize(ENTER_IMMERSIVE) 窗口铺满；退出时 recover 还原窗口形态。 */
