@@ -624,6 +624,7 @@ export struct ReaderPage {
   }
 
   aboutToDisappear(): void {
+    this.pageShown = false;
     this.clearAutoPageTurnTimer();
     FqWindowManager.setKeepScreenOn('reader_auto_turn', false);
     this.restoreSystemColorMode();
@@ -1131,7 +1132,8 @@ export struct ReaderPage {
       onHidden: (): void => {
         this.pageShown = false;
         this.syncVolumeKeyConsumer();
-        this.syncAutoPageTurnTimer();
+        this.clearAutoPageTurnTimer();
+        this.syncAutoPageTurnKeepScreen();
         // 被压栈隐藏期间不把本页亮度/深浅模式锁定泄漏给覆盖页
         this.stopAmbientLight();
         if (this.autoBrightness) {
@@ -3381,7 +3383,7 @@ export struct ReaderPage {
   }
 
   private autoPageTurnScanActive(): boolean {
-    return this.autoPageTurn && !this.autoPageTurnBlocked && this.autoPageTurnProgress > 0;
+    return this.pageShown && this.autoPageTurn && !this.autoPageTurnBlocked && this.autoPageTurnProgress > 0;
   }
 
   private autoPageScanHeight(): string {

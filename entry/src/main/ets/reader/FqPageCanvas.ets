@@ -59,18 +59,24 @@ export struct FqPageCanvas {
   /** 长按选中正文 → 「加入正文替换规则」（翻页正文由行 Text 渲染，可选文本）。 */
 
 
-  /** 手势事件首个触点窗口全局 x（vp；无触点回退 0）。 */
+  /** 手势事件首个触点窗口全局 x（vp；无触点或元素为 undefined 回退 0）。 */
   private tapGlobalXVp(event?: GestureEvent): number {
-    if (event !== undefined && event.fingerList.length > 0) {
-      return event.fingerList[0].globalX;
+    if (event !== undefined) {
+      const x: number | undefined = event.fingerList[0]?.globalX;
+      if (x !== undefined) {
+        return x;
+      }
     }
     return 0;
   }
 
-  /** 手势事件首个触点窗口全局 y（vp；无触点回退 0）。 */
+  /** 手势事件首个触点窗口全局 y（vp；无触点或元素为 undefined 回退 0）。 */
   private tapGlobalYVp(event?: GestureEvent): number {
-    if (event !== undefined && event.fingerList.length > 0) {
-      return event.fingerList[0].globalY;
+    if (event !== undefined) {
+      const y: number | undefined = event.fingerList[0]?.globalY;
+      if (y !== undefined) {
+        return y;
+      }
     }
     return 0;
   }
@@ -470,18 +476,24 @@ struct FqPageColumnCanvas {
   /** 长按选中正文 → 「加入正文替换规则」（翻页正文由行 Text 渲染，可选文本）。 */
 
 
-  /** 手势事件首个触点窗口全局 x（vp；无触点回退 0）。 */
+  /** 手势事件首个触点窗口全局 x（vp；无触点或元素为 undefined 回退 0）。 */
   private tapGlobalXVp(event?: GestureEvent): number {
-    if (event !== undefined && event.fingerList.length > 0) {
-      return event.fingerList[0].globalX;
+    if (event !== undefined) {
+      const x: number | undefined = event.fingerList[0]?.globalX;
+      if (x !== undefined) {
+        return x;
+      }
     }
     return 0;
   }
 
-  /** 手势事件首个触点窗口全局 y（vp；无触点回退 0）。 */
+  /** 手势事件首个触点窗口全局 y（vp；无触点或元素为 undefined 回退 0）。 */
   private tapGlobalYVp(event?: GestureEvent): number {
-    if (event !== undefined && event.fingerList.length > 0) {
-      return event.fingerList[0].globalY;
+    if (event !== undefined) {
+      const y: number | undefined = event.fingerList[0]?.globalY;
+      if (y !== undefined) {
+        return y;
+      }
     }
     return 0;
   }
