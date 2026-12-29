@@ -49,6 +49,7 @@ import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqColorUtils } from '../utils/FqColorUtils';
+import { fqStableTopInset } from '../utils/FqImmersiveBar';
 
 /** 书架页「更多」菜单锚点 id */
 const SHELF_MORE_ANCHOR_ID: string = 'shelf_more_anchor';
@@ -249,6 +250,10 @@ export struct ShelfPage {
   @Local storeBus: FqStoreBus = fqStoreBus;
   /** 全局状态引用（监听批量多选被外部退出，如 Index 返回手势）。 */
   @Local appStateUse: AppState = appState;
+  /** 稳定状态栏避让高：进阅读器（隐藏状态栏，topRect 塌 0）期间冻结旧值——
+   *  列表顶部避让与更多菜单锚点若跟随塌陷值，退出阅读器回显时会在转场里下移/上移一截；
+   *  仅页面可见且 topRect > 0 时跟进（折叠屏展开/折叠等）。 */
+  @Local stableTopInset: number = 0;
   private scroller: Scroller = new Scroller();
   private dataSource: ShelfDataSource = new ShelfDataSource();
   private layoutPref: preferences.Preferences | null = null;
@@ -319,6 +324,15 @@ export struct ShelfPage {
     }
   }
 
+  /** 状态栏避让变化：仅页面可见期间跟进（折叠屏展开/折叠等）；不可见期间
+   *  （阅读器隐藏状态栏 topRect 塌 0）冻结旧值，避免顶部避让跟随塌陷在转场里跳动。 */
+  @Monitor('appStateUse.topRect')
+  onTopRectChange(): void {
+    if (this.pageVisible && appState.topRect > 0) {
+      this.stableTopInset = appState.topRect;
+    }
+  }
+
   aboutToAppear(): void {
     FqShelfStore.init(getContext(this));
     FqBrowseStore.init(getContext(this));
@@ -364,6 +378,7 @@ export struct ShelfPage {
       this.layoutPref = null;
     }
     this.sheetGroups = FqShelfGroupStore.all().slice();
+    this.stableTopInset = fqStableTopInset(this.stableTopInset);
     this.tagsVisibleBefore = this.groupTagsVisible();
     this.refreshData();
     this.matchUncoveredLocalBooks();
@@ -406,6 +421,9 @@ export struct ShelfPage {
         // 去抖合并：退出阅读页时 onShown 与延迟进度总线（ReaderPage 离页 +1）撞车，
         // 直接重建会连续全量重排两次；排程合并为一次
         this.pageVisible = true;
+        if (appState.topRect > 0) {
+          this.stableTopInset = appState.topRect;
+        }
         this.scheduleRefresh();
       },
       onHidden: (): void => {
@@ -500,7 +518,7 @@ export struct ShelfPage {
         .width('100%')
         .justifyContent(FlexAlign.End)
         .padding({ right: 16 })
-        .margin({ top: appState.topRect + 16 })
+        .margin({ top: this.stableTopInset + 16 })
       }
       .width('100%')
       .height('100%')
@@ -526,9 +544,9 @@ export struct ShelfPage {
     return this.currentTab === 0 && this.sheetGroups.length > 0;
   }
 
-  /** 列表顶部避让：状态栏 + 标题行 56 + 标题栏扩展区（与插槽声明高同源，避免两处手算漂移）。 */
+  /** 列表顶部避让：稳定状态栏避让高 + 标题行 56 + 标题栏扩展区（与插槽声明高同源，避免两处手算漂移）。 */
   private listTopInset(): number {
-    return appState.topRect + SHELF_TITLE_BAR_HEIGHT + this.titleExtraHeight();
+    return this.stableTopInset + SHELF_TITLE_BAR_HEIGHT + this.titleExtraHeight();
   }
   /** 标题栏扩展区高度：胶囊行 + 分组标签行 + 搜索行。
    *  必须与 TitleExtraBuilder 实际内容高严格一致：插槽声明高与内容不符时，

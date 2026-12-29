@@ -1638,9 +1638,7 @@ export struct ComicPage {
       return true;
     }
     this.exitingByBack = true;
-    const context: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext;
-    fqApplyImmersiveSystemBar(context, true).then((): void => {
+    fqApplyImmersiveSystemBar(true).then((): void => {
       // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
       // 避免新进动画与仍在进行的退出动画重叠。
       fqNoteImmersiveExit();
@@ -1744,9 +1742,7 @@ export struct ComicPage {
   }
 
   private applySystemBar(show: boolean): void {
-    const context: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext;
-    fqApplyImmersiveSystemBar(context, show);
+    fqApplyImmersiveSystemBar(show);
   }
 
   /** 避让区高度（供 @Monitor 监听状态栏/手势条变化）。 */

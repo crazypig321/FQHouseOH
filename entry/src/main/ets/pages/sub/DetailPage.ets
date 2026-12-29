@@ -54,8 +54,9 @@ import { FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { FqLegadoSwitchSheet, FqLegadoSwitchState } from '../../view/sheet/FqLegadoSwitchSheet';
 import { FqCommentSheet, FqCommentTile, fqCommentSheetHeightVp } from '../../view/sheet/FqCommentSheet';
 import { FqCatalogSheet } from '../../view/sheet/FqCatalogSheet';
-import { appState } from '../../entryability/AppState';
+import { appState, AppState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
+import { fqStableTopInset } from '../../utils/FqImmersiveBar';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 /** 目录预览行数（对齐 fqapp _previewChapterCount）。 */
@@ -147,8 +148,11 @@ export struct DetailPage {
   /** 书旗书评 authorId（首拉由后端补，后续翻页回传省一次书页抓取）。 */
   private shuqiCommentAuthorId: string = '';
   /** 进入页面时捕获的顶部避让：阅读页隐藏状态栏期间 topRect 变小，
-   * 用捕获值保持 List 顶部内边稳定（返回详情页内容位置与首进一致）。 */
-  private stableTopInset: number = 0;
+   * 用捕获值保持 List 顶部内边稳定（返回详情页内容位置与首进一致）。
+   * 仅页面可见且 topRect > 0 时跟进（折叠屏展开/折叠等）。 */
+  @Local stableTopInset: number = 0;
+  /** 全局状态引用（监听状态栏避让高变化）。 */
+  @Local appStateUse: AppState = appState;
 
   /** 详情页「识别角色」用的书 id（与听书/整本缓存一致的书标识）。 */
   private roleBookId(): string {
@@ -202,7 +206,9 @@ export struct DetailPage {
     this.headerTitle = this.shuqiMode ? '书旗小说详情'
       : this.qimaoMode ? '七猫小说详情'
       : this.legadoMode ? '书源书详情' : `${fqKindLabel(this.itemKind)}详情`;
-    this.stableTopInset = appState.topRect;
+    // 初始避让高：进详情时状态栏可能仍处于阅读页隐藏期（topRect 塌 0，如从阅读页标题
+    // 覆盖进入详情），回退 maxTopRect 取状态栏可见期最大避让高，避免首屏顶到状态栏。
+    this.stableTopInset = fqStableTopInset(this.stableTopInset);
     if (this.legadoMode) {
       // 书架入口未随行带上下文：itemId 即 legado:{hash} 书架 id，按记录回填来源与搜索结果 JSON
       if (this.legadoSourceUrl.length === 0 && fqIsLegadoShelfId(this.itemId)) {
@@ -1278,10 +1284,21 @@ export struct DetailPage {
     this.inShelf = FqShelfStore.contains(this.shelfId());
   }
 
+  /** 状态栏避让变化：仅 topRect > 0 时跟进（阅读器隐藏状态栏期间 topRect 塌 0 保持冻结值）。 */
+  @Monitor('appStateUse.topRect')
+  onTopRectChange(): void {
+    if (appState.topRect > 0) {
+      this.stableTopInset = appState.topRect;
+    }
+  }
+
   /** 页面重新显示（从阅读页返回等）：List 回到顶部 + 书架态刷新。 */
   private onPageShown(): void {
     this.scroller.scrollEdge(Edge.Top);
     this.refreshShelfState();
+    if (appState.topRect > 0) {
+      this.stableTopInset = appState.topRect;
+    }
   }
 
   private coverUrl(): string {

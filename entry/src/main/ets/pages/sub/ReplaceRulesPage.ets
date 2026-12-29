@@ -91,9 +91,7 @@ export struct ReplaceRulesPage {
 
   /** 本页常驻状态栏：从阅读页（沉浸隐藏状态栏）进入时恢复显示；返回阅读页由阅读页 onShown 重新隐藏。 */
   private ensureStatusBarShown(): void {
-    const context: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext;
-    fqApplyImmersiveSystemBar(context, true);
+    fqApplyImmersiveSystemBar(true);
   }
 
   private refresh(): void {

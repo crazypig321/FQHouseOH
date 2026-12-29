@@ -27,6 +27,9 @@ export class FqWindowManager {
   private static routeLightOwners: Set<string> = new Set<string>();
   /** 最近一次下发的状态栏前景色（'' = 尚未下发）。 */
   private static appliedStatusBarContentColor: string = '';
+  /** 沉浸页隐藏状态栏内容（图标/文字透明）：不切 setWindowSystemBarEnable（会塌避让区），
+   *  改透明前景色 + enableStatusBarAnimation 系统渐变过渡，窗口避让区恒定不变。 */
+  private static immersiveStatusBarHidden: boolean = false;
 
   /** EntryAbility 主窗口就绪后立即绑定并冲刷待生效状态。 */
   public static attachWindow(win: window.Window): void {
@@ -83,6 +86,17 @@ export class FqWindowManager {
   /** 重算并同步状态栏前景色（深浅模式切换 / 路由显隐 / 回前台调用）。 */
   public static syncStatusBarColor(force: boolean = false): void {
     FqWindowManager.flushStatusBarColor(force);
+  }
+
+  /** 沉浸页隐藏/恢复状态栏内容：true = 内容色透明（视觉隐藏，避让区保留）；false = 恢复正常前景色。
+   *  切换走 setWindowSystemBarProperties（enableStatusBarAnimation 已开），系统渐变过渡，
+   *  不触发 avoidAreaChange，返回页标题栏与列表不会跳变。 */
+  public static setImmersiveStatusBarHidden(hidden: boolean): void {
+    if (FqWindowManager.immersiveStatusBarHidden === hidden) {
+      return;
+    }
+    FqWindowManager.immersiveStatusBarHidden = hidden;
+    FqWindowManager.flushStatusBarColor(false);
   }
 
   /** 兜底获取主窗口（attachWindow 之前被早调用时异步补齐并冲刷）。 */
@@ -143,8 +157,9 @@ export class FqWindowManager {
     if (win === null) {
       return;
     }
-    const contentColor: string = FqWindowManager.shouldUseLightStatusBarContent()
-      ? '#FFFFFF' : '#000000';
+    const contentColor: string = FqWindowManager.immersiveStatusBarHidden
+      ? '#00000000'
+      : (FqWindowManager.shouldUseLightStatusBarContent() ? '#FFFFFF' : '#000000');
     if (!force && FqWindowManager.appliedStatusBarContentColor === contentColor) {
       return;
     }

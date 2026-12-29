@@ -3249,9 +3249,7 @@ export struct ReaderPage {
       return true;
     }
     this.exitingByBack = true;
-    const context: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext;
-    fqApplyImmersiveSystemBar(context, true).then((): void => {
+    fqApplyImmersiveSystemBar(true).then((): void => {
       // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
       // 避免新进动画与仍在进行的退出动画重叠。
       fqNoteImmersiveExit();
@@ -3543,9 +3541,7 @@ export struct ReaderPage {
   }
 
   private applySystemBar(show: boolean): void {
-    const context: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext;
-    fqApplyImmersiveSystemBar(context, show);
+    fqApplyImmersiveSystemBar(show);
   }
 
   /** 软件设置档位对应的基础深浅（设置页强制深/浅取对应，跟随系统时取系统深浅）。 */

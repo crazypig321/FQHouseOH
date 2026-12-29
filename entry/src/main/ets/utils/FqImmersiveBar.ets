@@ -1,5 +1,5 @@
-import { window } from '@kit.ArkUI';
-import { common } from '@kit.AbilityKit';
+import { appState } from '../entryability/AppState';
+import { FqWindowManager } from './FqWindowManager';
 
 /**
  * 沉浸页（阅读/漫画）系统栏集中仲裁。
@@ -18,14 +18,16 @@ import { common } from '@kit.AbilityKit';
  * - 旧实例销毁时若已被新实例接管（fqImmersiveBarHeldBy 为 false），
  *   不再恢复状态栏、不再触发延迟书架刷新（新实例离场时会补上）。
  */
-let gRequestSeq: number = 0;
 let gHolderToken: number = 0;
+/** 当前已下发的状态栏可见性（true=显示 / false=沉浸隐藏 / null=未知）：
+ *  幂等判重，重复下发同一状态直接跳过（避免退出阅读页时 backpress 与
+ *  aboutToDisappear 双写状态栏）。启动时状态栏默认可见。 */
+let gSystemBarShown: boolean | null = true;
 /** 离页书架刷新定时器句柄（集中持有，供进书点击在 push 前取消）。 */
 let gShelfRefreshTimer: number = -1;
 
-/** 新沉浸实例接管：作废全部在途状态栏请求，返回持有者令牌。 */
+/** 新沉浸实例接管：返回持有者令牌（旧实例凭令牌判断是否仍持有仲裁权）。 */
 export function fqAcquireImmersiveBar(): number {
-  gRequestSeq++;
   return ++gHolderToken;
 }
 
@@ -34,20 +36,28 @@ export function fqImmersiveBarHeldBy(token: number): boolean {
   return gHolderToken === token;
 }
 
-/** 代际守卫的状态栏显示/隐藏：窗口调用落地前被更新请求作废则丢弃。 */
-export function fqApplyImmersiveSystemBar(context: common.UIAbilityContext, show: boolean): void {
-  const seq: number = ++gRequestSeq;
-  window.getLastWindow(context).then((win: window.Window): void => {
-    if (seq !== gRequestSeq) {
-      return;
-    }
-    if (show) {
-      win.setWindowSystemBarEnable(['status', 'navigation']);
-    } else {
-      win.setWindowSystemBarEnable(['navigation']);
-    }
-  }).catch((): void => {
-  });
+/** 沉浸页状态栏显示/隐藏：幂等（与已下发状态一致直接 resolve）；
+ *  不再调用 setWindowSystemBarEnable（系统栏显隐无动画且会改窗口避让区，返回页标题栏/
+ *  列表在转场里被推下或跳回）；改为仅切换状态栏内容色透明/正常（FqWindowManager，
+ *  enableStatusBarAnimation 系统渐变过渡），窗口避让区恒定不变 → 无布局跳变且渐显渐隐。
+ *  返回 Promise 保留给调用方（恢复后执行 pop，语义不变）。 */
+export function fqApplyImmersiveSystemBar(show: boolean): Promise<void> {
+  if (gSystemBarShown === show) {
+    return Promise.resolve();
+  }
+  gSystemBarShown = show;
+  FqWindowManager.setImmersiveStatusBarHidden(!show);
+  return Promise.resolve();
+}
+
+/** 稳定状态栏避让高（页面顶部布局用）：优先实时 topRect（>0），
+ *  否则保留调用方冻结值（阅读页隐藏状态栏期间 topRect 塌 0 不跟随），
+ *  再否则回退 maxTopRect（状态栏可见期间的最大避让高）。 */
+export function fqStableTopInset(current: number): number {
+  if (appState.topRect > 0) {
+    return appState.topRect;
+  }
+  return current > 0 ? current : appState.maxTopRect;
 }
 
 /**

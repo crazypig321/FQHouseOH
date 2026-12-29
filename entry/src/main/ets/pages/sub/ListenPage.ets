@@ -239,9 +239,7 @@ export struct ListenPage {
    *  期间经播控球 push 进本页，无人恢复状态栏，页面顶部不再避让状态栏/摄像头区；
    *  此处代际守卫重显状态栏，避让区恢复（topRect 回升）后标题栏与内容重新避让。 */
   private ensureStatusBarShown(): void {
-    const context: common.UIAbilityContext =
-      this.getUIContext().getHostContext() as common.UIAbilityContext;
-    fqApplyImmersiveSystemBar(context, true);
+    fqApplyImmersiveSystemBar(true);
   }
 
   /** 书源听书取源：已缓存音频直读本地文件；否则取直链并在后台落盘缓存
