@@ -1466,14 +1466,16 @@ export class FqBackend {
   /**
    * 评论回复一页（/api/v1/comments/{commentId}/replies，对齐 fqapp commentReplies）：
    * comment_id / group_id / book_id 三参必填；段评/章评/书评/漫评均 group_id=bookId
-   * （fqapp 段评回复实证）；后端单页返回（cursor 恒空串），count 即拉取条数。
+   * （fqapp 段评回复实证）；cursor 为上游游标续拉（响应 common_list_info.cursor，空串拉首屏），
+   * count 为单页条数（上游单页有上限，翻页靠游标推进，勿靠加大 count）。
    */
   public async commentReplies(commentId: string, groupId: string, bookId: string,
-    count: number = 20): Promise<FqCommentReplyPage> {
+    count: number = 20, cursor: string = ''): Promise<FqCommentReplyPage> {
     const query: string = `comment_id=${encodeURIComponent(commentId)}`
       + `&group_id=${encodeURIComponent(groupId)}`
       + `&book_id=${encodeURIComponent(bookId)}`
-      + `&count=${count < 1 ? 20 : count}`;
+      + `&count=${count < 1 ? 20 : count}`
+      + (cursor.length > 0 ? `&cursor=${encodeURIComponent(cursor)}` : '');
     const payload: Record<string, Object> = await this.getJson(
       `/api/v1/comments/${encodeURIComponent(commentId)}/replies`, query);
     this.ensureCommentBizOk(payload, `replies cid=${commentId}`);

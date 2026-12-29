@@ -4114,13 +4114,13 @@ export struct ReaderPage {
     );
   }
 
-  /** 段评回复加载器工厂（group_id=book_id=书 id，对齐 fqapp 段评回复；本地书不启用）。 */
-  private makeParaReplyLoader(): ((commentId: string, count: number) => Promise<FqCommentReplyPage>) | undefined {
+  /** 段评回复加载器工厂（group_id=book_id=书 id，对齐 fqapp 段评回复；cursor 游标续拉；本地书不启用）。 */
+  private makeParaReplyLoader(): ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined {
     if (this.bookId.length === 0 || FqLocalBookStore.isLocalBookId(this.bookId)) {
       return undefined;
     }
-    return (commentId: string, count: number): Promise<FqCommentReplyPage> =>
-      FqBackend.get().commentReplies(commentId, this.bookId, this.bookId, count < 1 ? 50 : count);
+    return (commentId: string, cursor: string): Promise<FqCommentReplyPage> =>
+      FqBackend.get().commentReplies(commentId, this.bookId, this.bookId, 20, cursor);
   }
 
   // ---------------------------------------------------------------------------

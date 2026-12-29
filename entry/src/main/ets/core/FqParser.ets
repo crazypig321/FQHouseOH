@@ -1389,17 +1389,21 @@ export function fqParseCommentReplies(payload: Record<string, Object>): FqCommen
   if (code !== 0 && code !== 200) {
     return new FqCommentReplyPage(replies, 0, false);
   }
-  const dataRec: Record<string, Object> | null = fqAsRecord(payload['data']);
-  if (dataRec === null) {
+  const outer: Record<string, Object> | null = fqAsRecord(payload['data']);
+  if (outer === null) {
     return new FqCommentReplyPage(replies, 0, false);
   }
-  const list: Object[] | null = fqAsArray(dataRec['reply_list']);
+  // 上游信封可单层（data）或双层（data.data）
+  const dataRec: Record<string, Object> = fqAsRecord(outer['data']) ?? outer;
+  const list: Object[] | null = fqAsArray(dataRec['reply_list']) ?? fqAsArray(dataRec['data_list']);
   if (list !== null) {
     for (const entry of list) {
-      const rec: Record<string, Object> | null = fqAsRecord(entry);
-      if (rec === null) {
+      const entryRec: Record<string, Object> | null = fqAsRecord(entry);
+      if (entryRec === null) {
         continue;
       }
+      // reply 条目可被 {"reply": {...}} 包裹（剧评/楼中楼形状）
+      const rec: Record<string, Object> = fqAsRecord(entryRec['reply']) ?? entryRec;
       const body: Record<string, Object> = fqAsRecord(rec['Common']) ?? fqAsRecord(rec['common'])
         ?? fqEmptyRecord();
       const content: Record<string, Object> = fqAsRecord(body['content']) ?? fqEmptyRecord();
@@ -1426,10 +1430,11 @@ export function fqParseCommentReplies(payload: Record<string, Object>): FqCommen
   }
   const info: Record<string, Object> = fqAsRecord(dataRec['common_list_info'])
     ?? fqAsRecord(dataRec['comment_list_info']) ?? fqEmptyRecord();
+  const hasMoreRaw: Object | undefined = info['has_more'];
   return new FqCommentReplyPage(
     replies,
     fqAsInt(info['total'], 0),
-    info['has_more'] === true,
+    hasMoreRaw === true || hasMoreRaw === 1,
     fqStr(info, 'cursor'),
   );
 }

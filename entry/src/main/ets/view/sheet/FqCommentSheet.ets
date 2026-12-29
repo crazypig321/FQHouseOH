@@ -110,7 +110,7 @@ export struct FqCommentTile {
   @Param textMaxLines: number = 0;
   @Param paddingValue: number = 20
   /** 回复加载器（宿主注入，group_id=book_id=书 id；count 为拉取条数）；未注入保持只读回复计数。 */
-  @Param replyLoader: ((commentId: string, count: number) => Promise<FqCommentReplyPage>) | undefined = undefined;
+  @Param replyLoader: ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined = undefined;
   /** 剧评回复加载器（宿主注入，series 剧评回复端点 cursor 分页）；非空优先于 replyLoader。 */
   @Param replyCursorLoader:
     ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined = undefined;
@@ -332,13 +332,13 @@ export struct FqCommentSheet {
     return this.total > 0 ? `${this.commentLabel} · ${this.total}` : this.commentLabel;
   }
 
-  /** 回复加载器工厂：replyBookId 为空（剧评等）不启用，返回 undefined 保持只读计数。 */
-  private makeReplyLoader(): ((commentId: string, count: number) => Promise<FqCommentReplyPage>) | undefined {
+  /** 回复加载器工厂：replyBookId 为空（剧评等）不启用，返回 undefined 保持只读计数；cursor 游标续拉。 */
+  private makeReplyLoader(): ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined {
     if (this.replyBookId.length === 0) {
       return undefined;
     }
-    return (commentId: string, count: number): Promise<FqCommentReplyPage> =>
-      FqBackend.get().commentReplies(commentId, this.replyBookId, this.replyBookId, count < 1 ? 50 : count);
+    return (commentId: string, cursor: string): Promise<FqCommentReplyPage> =>
+      FqBackend.get().commentReplies(commentId, this.replyBookId, this.replyBookId, 20, cursor);
   }
 
   /** 拉取评论一页：refresh 重置分页（首开/重试），否则触底续拉；

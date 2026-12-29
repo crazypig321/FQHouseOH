@@ -5,8 +5,8 @@
  *   表情内联渲染）+ 配图（点击一镜到底全屏放大）+ 点赞；除配图外不可点）；
  * - FqReplySection：评论卡片内「展开 N 条回复」区块（首次点击懒加载 + 失败重试 +
  *   List/LazyForEach 内联回复列表）；展开后「收起」行挪到展开回复的尾部；
- *   回复超出单页（50 条）时尾注提示可点击续拉（count 递增重拉：服务端 cursor
- *   恒空串无翻页，靠加大 count 换更多条目；无新增条目视为已达上限停止续拉）；
+ *   回复按游标分页续拉（响应 common_list_info.cursor，游标不前进即停止续拉）；
+ *   尾注提示可点击续拉；
  * - fqReplyListMaxHeightVp：展开回复列表最大高度（屏高 55%，超出内滚并联动外层滚动）。
  */
 
@@ -186,10 +186,11 @@ export struct FqReplySection {
   @Param replyCount: number = 0;
   /** 字体色随宿主主题。 */
   @Param fontColor: ResourceColor = $r('sys.color.font_primary');
-  /** 回复加载器（宿主注入，group_id=book_id=书 id；count 为拉取条数）；未注入保持只读计数不展开。 */
-  @Param replyLoader: ((commentId: string, count: number) => Promise<FqCommentReplyPage>) | undefined = undefined;
+  /** 回复加载器（宿主注入，group_id=book_id=书 id；cursor 为上游游标续拉，空串拉首屏）；
+   *  未注入保持只读计数不展开。 */
+  @Param replyLoader: ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined = undefined;
   /** 剧评回复加载器（宿主注入，series 剧评回复端点 cursor 分页：loader 收上页游标返回下一页）；
-   *  非空优先于 replyLoader（书评 count 单页模式），游标推进由本组件记账。 */
+   *  非空优先于 replyLoader，游标推进由本组件记账。 */
   @Param replyCursorLoader:
     ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined = undefined;
   @Local expanded: boolean = false;
@@ -200,7 +201,7 @@ export struct FqReplySection {
   @Local loadedCount: number = 0;
   @Local total: number = 0;
   @Local hasMore: boolean = false;
-  /** 剧评回复续拉游标（书评 count 模式恒空串）。 */
+  /** 回复续拉游标（首屏响应 common_list_info.cursor）。 */
   private nextCursor: string = '';
   private source: FqReplySource = new FqReplySource();
 
@@ -211,7 +212,7 @@ export struct FqReplySection {
     }
     const cursorLoader: ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined =
       this.replyCursorLoader;
-    const loader: ((commentId: string, count: number) => Promise<FqCommentReplyPage>) | undefined = this.replyLoader;
+    const loader: ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined = this.replyLoader;
     if ((cursorLoader === undefined && loader === undefined) || this.commentId.length === 0) {
       return;
     }
@@ -225,7 +226,7 @@ export struct FqReplySection {
     if (cursorLoader !== undefined) {
       first = cursorLoader(this.commentId, '');
     } else if (loader !== undefined) {
-      first = loader(this.commentId, 50);
+      first = loader(this.commentId, '');
     } else {
       return;
     }
@@ -236,7 +237,7 @@ export struct FqReplySection {
         this.source.setItems(page.replies);
         this.loadedCount = page.replies.length;
         this.total = page.totalCount;
-        this.hasMore = page.hasMore;
+        this.hasMore = page.hasMore && page.cursor.length > 0;
         this.nextCursor = page.cursor;
         this.expanded = true;
       })
@@ -246,16 +247,14 @@ export struct FqReplySection {
       });
   }
 
-  /** 续拉更多回复：剧评 cursor 模式按游标拉下一页直接追加（游标不前进即止拉）；
-   *  书评 cursor 恒空串无翻页，靠 count 递增（已载 + 50）重拉换更多条目，
-   *  返回条数无增长（服务端单页上限）即停止续拉。 */
+  /** 续拉更多回复：按游标拉下一页直接追加（游标不前进即止拉）。 */
   private loadMoreReplies(): void {
     if (this.loading || this.loadingMore || !this.hasMore) {
       return;
     }
     const cursorLoader: ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined =
       this.replyCursorLoader;
-    const loader: ((commentId: string, count: number) => Promise<FqCommentReplyPage>) | undefined = this.replyLoader;
+    const loader: ((commentId: string, cursor: string) => Promise<FqCommentReplyPage>) | undefined = this.replyLoader;
     if ((cursorLoader === undefined && loader === undefined) || this.commentId.length === 0) {
       return;
     }
@@ -265,29 +264,21 @@ export struct FqReplySection {
     if (cursorLoader !== undefined) {
       request = cursorLoader(this.commentId, cursorIn);
     } else if (loader !== undefined) {
-      request = loader(this.commentId, this.loadedCount + 50);
+      request = loader(this.commentId, cursorIn);
     } else {
       return;
     }
     request
       .then((page: FqCommentReplyPage): void => {
         this.loadingMore = false;
-        if (cursorLoader !== undefined) {
-          this.source.appendItems(page.replies);
-          this.loadedCount += page.replies.length;
-          if (page.totalCount > 0) {
-            this.total = page.totalCount;
-          }
-          this.nextCursor = page.cursor;
-          this.hasMore = page.hasMore && page.replies.length > 0 && page.cursor !== cursorIn;
-        } else if (page.replies.length > this.loadedCount) {
-          this.source.appendItems(page.replies.slice(this.loadedCount));
-          this.loadedCount = page.replies.length;
+        this.source.appendItems(page.replies);
+        this.loadedCount += page.replies.length;
+        if (page.totalCount > 0) {
           this.total = page.totalCount;
-          this.hasMore = page.hasMore;
-        } else {
-          this.hasMore = false;
         }
+        this.nextCursor = page.cursor;
+        this.hasMore = page.hasMore && page.replies.length > 0 && page.cursor !== cursorIn
+          && page.cursor.length > 0;
       })
       .catch((_error: BusinessError): void => {
         this.loadingMore = false;
