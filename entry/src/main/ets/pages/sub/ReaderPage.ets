@@ -3448,11 +3448,17 @@ export struct ReaderPage {
     this.ambientListening = false;
   }
 
+  /** 浅色阅读背景会向环境光传感器贡献屏幕自发光，需按当前亮度扣减估计值，避免浅色模式形成「越暗越亮」正反馈。 */
+  private ambientScreenSelfLux(): number {
+    return this.brightnessPercent * (this.readerPageDark ? 0.05 : 0.8);
+  }
+
   private onAmbientLightData(intensity: number): void {
     if (!this.autoBrightness || !this.pageShown) {
       return;
     }
-    const target: number = fqAmbientLuxToBrightnessPercent(intensity);
+    const ambientLux: number = Math.max(0, intensity - this.ambientScreenSelfLux());
+    const target: number = fqAmbientLuxToBrightnessPercent(ambientLux);
     let next: number = target;
     if (this.ambientSmoothPercent >= 0) {
       next = Math.round(this.ambientSmoothPercent + (target - this.ambientSmoothPercent) * 0.35);
