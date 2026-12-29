@@ -160,6 +160,7 @@ export struct LegadoExploreSourceContent {
             AlphabetIndexer({ arrayValue: this.indexerLabels, selected: this.indexerSelected })
               .usingPopup(true)
               .selectedColor(appState.accentColor)
+              .popupColor(appState.accentColor)
               .itemSize(18)
               .font({ size: 9 })
               .selectedFont({ size: 9, weight: FontWeight.Medium })
