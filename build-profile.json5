@@ -5,13 +5,13 @@
         "name": "default",
         "type": "HarmonyOS",
         "material": {
-          "certpath": "C:\\Users\\Administrator\\.ohos\\config\\default_FQHouseOH_QBidCFXAZwshEYLkFqL0o8Ot4lX_zMHV9SDnytOnQXY=.cer",
+          "certpath": "C:\\Users\\Administrator\\.ohos\\config\\default_FQHouseOH_M0p0y_kgum4IOcE02oW9mLl1_XYHtjh2ZdahvU5of-0=.cer",
           "keyAlias": "debugKey",
-          "keyPassword": "0000001BE2F2D2E98A33FB760E3DAFE6B314EFF8F67E6B33F67AB20B3A72C9B4837DA2952FC50C95285DF3",
-          "profile": "C:\\Users\\Administrator\\.ohos\\config\\default_FQHouseOH_QBidCFXAZwshEYLkFqL0o8Ot4lX_zMHV9SDnytOnQXY=.p7b",
+          "keyPassword": "0000001AAC71466B1BA7D9428595F8AAE306E28B056312450F3E5B796806A586F21C8C044DAF115AB6B5",
+          "profile": "C:\\Users\\Administrator\\.ohos\\config\\default_FQHouseOH_M0p0y_kgum4IOcE02oW9mLl1_XYHtjh2ZdahvU5of-0=.p7b",
           "signAlg": "SHA256withECDSA",
-          "storeFile": "C:\\Users\\Administrator\\.ohos\\config\\default_FQHouseOH_QBidCFXAZwshEYLkFqL0o8Ot4lX_zMHV9SDnytOnQXY=.p12",
-          "storePassword": "0000001BE4D484DF207B57319D4134DC4B48F1CFCE0BEB74F734A1782F03CF7259A1BB33D0CF6F0344A3F9"
+          "storeFile": "C:\\Users\\Administrator\\.ohos\\config\\default_FQHouseOH_M0p0y_kgum4IOcE02oW9mLl1_XYHtjh2ZdahvU5of-0=.p12",
+          "storePassword": "0000001A1133B893CA4EE6BC5F1882FE57CD7BE90ACE6458B5B7409B863E238FAD21DA70AE86734C7D93"
         }
       }
     ],
