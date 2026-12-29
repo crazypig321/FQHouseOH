@@ -36,6 +36,8 @@
  *   1 隐藏我的 Tab（设置页「用户」区入口路由进我的），2 保持双 Tab（我的页隐藏快捷入口）；
  * - dramaPageEnabled：启用短剧页开关（默认开）：关=底部隐藏短剧页签（fqVisibleTabIndexes
  *   过滤逻辑下标 1），开=恢复显示；appState.dramaPageEnabled 响应式联动主 Tab；
+ * - tabBarFollowScroll：悬浮底栏是否跟随滑动显隐（默认开）：开=页面下滑时隐藏、
+ *   上滑时显示，关=滚动时底栏始终显示；appState.tabBarFollowScroll 响应式联动；
  * - legadoExploreTabEnabled：开启书源发现页签（默认关）：开=底部在首页与短剧之间新增
  *   「发现」页签（fqVisibleTabIndexes 插入逻辑下标 5），关=隐藏；appState 响应式联动主 Tab；
  * - chapterCacheLimitMb：章节自动缓存大小上限（MB，默认 80，1-102400 即 1MB-100GB；
@@ -88,6 +90,7 @@ const FQ_SETTINGS_KEY_STARTUP_TAB_LEGACY: string = 'startupTabIndex';
 const FQ_SETTINGS_KEY_HOME_STYLE: string = 'homeStyle';
 const FQ_SETTINGS_KEY_MINE_SETTINGS_STYLE: string = 'mineSettingsStyle';
 const FQ_SETTINGS_KEY_DRAMA_PAGE_ENABLED: string = 'dramaPageEnabled';
+const FQ_SETTINGS_KEY_TAB_BAR_FOLLOW_SCROLL: string = 'tabBarFollowScroll';
 const FQ_SETTINGS_KEY_LEGADO_EXPLORE_TAB: string = 'legadoExploreTabEnabled';
 const FQ_SETTINGS_KEY_TTS_PERSON: string = 'ttsPerson';
 const FQ_SETTINGS_KEY_TTS_RATE: string = 'ttsRate';
@@ -223,6 +226,8 @@ export class FqAppSettingsStore {
   private static mineSettingsStyle: number = FQ_MINE_STYLE_SEPARATE;
   /** 启用短剧页开关（关=底部隐藏短剧页签；appState.dramaPageEnabled 响应式联动主 Tab）。 */
   private static dramaPageEnabled: boolean = true;
+  /** 悬浮底栏是否跟随滑动显隐（开=滚动时隐藏/显示，关=恒显；appState.tabBarFollowScroll 响应式联动）。 */
+  private static tabBarFollowScroll: boolean = true;
   /** 开启书源发现页签（开=底部在首页与短剧之间新增「发现」页签；appState 响应式联动主 Tab）。 */
   private static legadoExploreTabEnabled: boolean = false;
   /** 离线朗读音色（textToSpeech person；0 默认女声聆小珊）。 */
@@ -382,6 +387,11 @@ export class FqAppSettingsStore {
       if (typeof rawDramaPageEnabled === 'boolean') {
         FqAppSettingsStore.dramaPageEnabled = rawDramaPageEnabled;
       }
+      const rawTabBarFollowScroll: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_TAB_BAR_FOLLOW_SCROLL, true);
+      if (typeof rawTabBarFollowScroll === 'boolean') {
+        FqAppSettingsStore.tabBarFollowScroll = rawTabBarFollowScroll;
+      }
       const rawLegadoExploreTab: preferences.ValueType =
         pref.getSync(FQ_SETTINGS_KEY_LEGADO_EXPLORE_TAB, false);
       if (typeof rawLegadoExploreTab === 'boolean') {
@@ -519,6 +529,7 @@ export class FqAppSettingsStore {
     appState.homeStyle = FqAppSettingsStore.homeStyle;
     appState.mineSettingsStyle = FqAppSettingsStore.mineSettingsStyle;
     appState.dramaPageEnabled = FqAppSettingsStore.dramaPageEnabled;
+    appState.tabBarFollowScroll = FqAppSettingsStore.tabBarFollowScroll;
     appState.legadoExploreTabEnabled = FqAppSettingsStore.legadoExploreTabEnabled;
     appState.personalRecommend = FqAppSettingsStore.personalRecommend;
     appState.personalRecommendAccount = FqAppSettingsStore.personalRecommendAccount;
@@ -901,6 +912,29 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_DRAMA_PAGE_ENABLED, enabled);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 悬浮底栏是否跟随滑动显隐（开=跟随滑动收起/展开，关=恒显）。 */
+  public static isTabBarFollowScrollEnabled(): boolean {
+    return FqAppSettingsStore.tabBarFollowScroll;
+  }
+
+  /** 设置悬浮底栏是否跟随滑动显隐（appState.tabBarFollowScroll 即时联动）。 */
+  public static setTabBarFollowScrollEnabled(enabled: boolean): void {
+    FqAppSettingsStore.tabBarFollowScroll = enabled;
+    appState.tabBarFollowScroll = enabled;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_TAB_BAR_FOLLOW_SCROLL, enabled);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

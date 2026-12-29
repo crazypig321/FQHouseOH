@@ -8,6 +8,7 @@
  */
 
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { appState } from '../entryability/AppState';
 
 const FQ_DOCK_LOG_TAG: string = 'FqDockAutoHide';
 /** 方向判定最小位移阈值（vp）：过滤惯性回弹与列表重排的细微抖动。 */
@@ -44,6 +45,9 @@ export class FqDockAutoHide {
 
   /** 主滚动容器 onDidScroll 回调喂入当前纵向偏移（vp）与是否触底：下滚收起、上滑展开。 */
   onVerticalOffset(offsetY: number, atEnd: boolean = false): void {
+    if (!appState.tabBarFollowScroll) {
+      return;
+    }
     if (!this.hasBaseline) {
       this.lastOffset = offsetY;
       this.expandedAnchor = offsetY;

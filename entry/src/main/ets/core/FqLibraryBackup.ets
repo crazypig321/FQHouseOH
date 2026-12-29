@@ -636,6 +636,8 @@ export class FqBackupAppSettings {
   readonly mineSettingsStyle: number;
   /** 启用短剧页开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly dramaPageEnabled: boolean | null;
+  /** 悬浮底栏是否跟随滑动显隐（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly tabBarFollowScroll: boolean | null;
   /** 账号个性化推荐开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly personalRecommend: boolean | null;
   /** 推荐账号（auto/fanqie/hongguo；旧备份缺省 null，恢复时跳过不重置本机）。 */
@@ -694,7 +696,8 @@ export class FqBackupAppSettings {
     readerAppearanceMode: number = -1,
     comicAppearanceMode: number = -1,
     readerAutoPageTurn: boolean | null = null,
-    readerAutoPageTurnSeconds: number = -1) {
+    readerAutoPageTurnSeconds: number = -1,
+    tabBarFollowScroll: boolean | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -717,6 +720,7 @@ export class FqBackupAppSettings {
     this.readerCustomDialogueColors = readerCustomDialogueColors;
     this.mineSettingsStyle = mineSettingsStyle;
     this.dramaPageEnabled = dramaPageEnabled;
+    this.tabBarFollowScroll = tabBarFollowScroll;
     this.readerColumnMode = readerColumnMode;
     this.readerSystemFontFamily = readerSystemFontFamily;
     this.personalRecommend = personalRecommend;
@@ -1073,7 +1077,8 @@ export class FqLibraryBackup {
       readerSettings.readerAppearanceMode,
       readerSettings.comicAppearanceMode,
       readerSettings.autoPageTurn,
-      readerSettings.autoPageTurnSeconds);
+      readerSettings.autoPageTurnSeconds,
+      FqAppSettingsStore.isTabBarFollowScrollEnabled());
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1413,6 +1418,10 @@ export class FqLibraryBackup {
       // 启用短剧页开关（旧备份无此字段跳过）
       if (data.settings.dramaPageEnabled !== null) {
         settings['dramaPageEnabled'] = data.settings.dramaPageEnabled;
+      }
+      // 悬浮底栏跟随滑动显隐（旧备份无此字段跳过）
+      if (data.settings.tabBarFollowScroll !== null) {
+        settings['tabBarFollowScroll'] = data.settings.tabBarFollowScroll;
       }
       // 账号个性化推荐开关（旧备份无此字段跳过）
       if (data.settings.personalRecommend !== null) {
@@ -2064,6 +2073,9 @@ export class FqLibraryBackup {
       // 启用短剧页开关（旧备份无此字段：null，恢复时跳过不重置本机）
       const dramaPageEnabled: boolean | null = settingsRec['dramaPageEnabled'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'dramaPageEnabled');
+      // 悬浮底栏跟随滑动显隐（旧备份无此字段：null，恢复时跳过不重置本机）
+      const tabBarFollowScroll: boolean | null = settingsRec['tabBarFollowScroll'] === undefined ? null
+        : fqBackupCheckBool(settingsRec, 'tabBarFollowScroll');
       // 账号个性化推荐开关（旧备份无此字段：null，恢复时跳过不重置本机）
       const personalRecommend: boolean | null = settingsRec['personalRecommend'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'personalRecommend');
@@ -2262,7 +2274,8 @@ export class FqLibraryBackup {
         readerAppearanceMode,
         comicAppearanceMode,
         readerAutoPageTurn,
-        readerAutoPageTurnSeconds);
+        readerAutoPageTurnSeconds,
+        tabBarFollowScroll);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2679,6 +2692,10 @@ export class FqLibraryBackup {
       // 启用短剧页开关（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.dramaPageEnabled !== null) {
         FqAppSettingsStore.setDramaPageEnabled(settings.dramaPageEnabled);
+      }
+      // 悬浮底栏跟随滑动显隐（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.tabBarFollowScroll !== null) {
+        FqAppSettingsStore.setTabBarFollowScrollEnabled(settings.tabBarFollowScroll);
       }
       // 账号个性化推荐开关（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.personalRecommend !== null) {

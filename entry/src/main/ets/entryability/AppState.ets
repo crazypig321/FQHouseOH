@@ -133,6 +133,10 @@ export class AppState {
    *  持久化于 FqAppSettingsStore，写入统一走 FqAppSettingsStore.setDramaPageEnabled）。 */
   @Trace dramaPageEnabled: boolean = true;
 
+  /** 悬浮底栏是否跟随滑动显隐（开=上滑隐藏、下滑显示；关=滚动时始终显示；
+   *  持久化于 FqAppSettingsStore，写入统一走 FqAppSettingsStore.setTabBarFollowScrollEnabled）。 */
+  @Trace tabBarFollowScroll: boolean = true;
+
   /** 开启书源发现页签（开=底部在首页与短剧之间新增「发现」页签，主 Tab 可见列表据此响应式切换；
    *  持久化于 FqAppSettingsStore，写入统一走 FqAppSettingsStore.setLegadoExploreTabEnabled）。 */
   @Trace legadoExploreTabEnabled: boolean = false;

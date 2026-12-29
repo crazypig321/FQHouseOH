@@ -44,7 +44,7 @@ import { NavPathUtils } from '../utils/NavPathUtils';
 import { appState, AppState } from '../entryability/AppState';
 import { rowImmersiveModifier, stackImmersiveModifier } from '../utils/ModifierUtils';
 import { shelfColumns, useSidebarLayout } from '../utils/BreakpointUtils';
-import { HdsNavigationMenuItemOptions } from '@kit.UIDesignKit';
+import { HdsNavigationMenuItemOptions, TitleBarContentOptions } from '@kit.UIDesignKit';
 import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
@@ -72,6 +72,19 @@ const SHELF_SHUQI_CACHE_KIND: string = 'shuqi_book';
 const SHELF_QIMAO_CACHE_KIND: string = 'qimao_book';
 /** 更新检测日志 tag。 */
 const SHELF_LOG_TAG: string = 'FqShelfPage';
+
+/** 两份分组快照内容是否一致（id/name/locked 全等）：用于避免 @Local 无变化重赋值触发重渲染。 */
+function fqShelfGroupsEqual(a: FqShelfGroup[], b: FqShelfGroup[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i++) {
+    if (a[i].id !== b[i].id || a[i].name !== b[i].name || a[i].locked !== b[i].locked) {
+      return false;
+    }
+  }
+  return true;
+}
 
 /** 带签名的封面地址（fqnovelpic 的 x-expires 等）是否已过期/即将过期（60s 内）：
  *  过期后 CDN 返回 403，Image 加载失败只能显示占位图标，需重新拉详情换新签名地址。 */
@@ -271,6 +284,11 @@ export struct ShelfPage {
    *  回显（pop 转场中）执行，与转场动画同帧竞争掉帧；改为挂起，
    *  等 onShown（转场结束）后 scheduleRefresh 统一重建。 */
   private pageVisible: boolean = true;
+  /** 标题栏 op 缓存：内容未变时复用同一对象，避免页面重渲染换 content 致 HDS 重建
+   *  bottomBuilder（书架/浏览历史滑块与筛选 pill 的沉浸材质会闪一下）。 */
+  private cachedTitleBarOp: TitleBarContentOptions | undefined = undefined;
+  private cachedTitleSub: string = '';
+  private cachedTitleExtraHeight: number = -1;
   /** 已尝试封面匹配的本地书（会话内去重，避免重复搜索）。 */
   private coverMatchTried: Set<string> = new Set<string>();
   /** 签名封面过期后的刷新去重（每会话每条书目最多刷新一次）。 */
@@ -298,8 +316,12 @@ export struct ShelfPage {
     this.refreshTimer = setTimeout((): void => {
       this.refreshTimer = -1;
       this.refreshData();
-      // 分组快照常驻刷新：标签行与管理/归组 sheet 共用
-      this.sheetGroups = FqShelfGroupStore.all().slice();
+      // 分组快照常驻刷新：标签行与管理/归组 sheet 共用；
+      // 内容未变时不重赋值（@Local 数组每次新引用会触发整页重渲染，退出阅读页回显时滑块/筛选重绘闪一下）。
+      const groupsNow: FqShelfGroup[] = FqShelfGroupStore.all().slice();
+      if (!fqShelfGroupsEqual(this.sheetGroups, groupsNow)) {
+        this.sheetGroups = groupsNow;
+      }
       this.compensateTagRowChange();
     }, 120);
   }
@@ -402,13 +424,7 @@ export struct ShelfPage {
 
   build() {
     CommonNav({
-      titleBarOp: titleBarOf('书架', `今日已读${this.todayMinutesNum}分钟`, this.titleMenus(),
-        {
-          builder: (): void => {
-            this.TitleExtraBuilder();
-          },
-          height: this.titleExtraHeight()
-        }),
+      titleBarOp: this.titleBarOpNow(),
       embedded: true,
       isHideBackButton: true,
       scroller: this.scroller,
@@ -542,6 +558,26 @@ export struct ShelfPage {
   /** 分组标签行是否可见：书架 tab 且存在分组。 */
   private groupTagsVisible(): boolean {
     return this.currentTab === 0 && this.sheetGroups.length > 0;
+  }
+
+  /** 标题栏 op：副标题（今日已读分钟）或扩展区高度变化时才重建；
+   *  其余状态（当前 tab/筛选/分组/搜索框）由 bottomBuilder 内部 @Local 自刷新，
+   *  不换 content 对象以免 HDS 重建 bottomBuilder 致滑块/筛选组件闪一下。 */
+  private titleBarOpNow(): TitleBarContentOptions {
+    const sub: string = `今日已读${this.todayMinutesNum}分钟`;
+    const extraHeight: number = this.titleExtraHeight();
+    if (this.cachedTitleBarOp === undefined || this.cachedTitleSub !== sub
+      || this.cachedTitleExtraHeight !== extraHeight) {
+      this.cachedTitleSub = sub;
+      this.cachedTitleExtraHeight = extraHeight;
+      this.cachedTitleBarOp = titleBarOf('书架', sub, this.titleMenus(), {
+        builder: (): void => {
+          this.TitleExtraBuilder();
+        },
+        height: extraHeight,
+      });
+    }
+    return this.cachedTitleBarOp;
   }
 
   /** 列表顶部避让：稳定状态栏避让高 + 标题行 56 + 标题栏扩展区（与插槽声明高同源，避免两处手算漂移）。 */

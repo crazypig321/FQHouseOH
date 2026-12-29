@@ -506,6 +506,7 @@ export struct FqCatalogSheet {
             AlphabetIndexer({ arrayValue: this.indexerLabels, selected: this.indexerSelected })
               .usingPopup(true)
               .selectedColor(appState.accentColor)
+              .popupColor(appState.accentColor)
               .itemSize(24)
               .font({ size: 10 })
               .selectedFont({ size: 10, weight: FontWeight.Medium })

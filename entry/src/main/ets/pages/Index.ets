@@ -136,6 +136,22 @@ struct Index {
     appState.currTabsIndex = physical;
   }
 
+  /** 「Tab栏跟随滑动显隐」变化：关闭时强制展开底栏并重置滚动基线，开启后恢复正常跟随。 */
+  @Monitor('appStateUse.tabBarFollowScroll')
+  onTabBarFollowScrollChange(): void {
+    if (this.isPcLayout) {
+      return;
+    }
+    if (!this.appStateUse.tabBarFollowScroll) {
+      fqDockAutoHide.reveal(false);
+      if (!appState.isBatchMode) {
+        this.tabsController.applyShowAnimation(HdsAnimationMode.CLICK_ANIMATION);
+      }
+    } else {
+      fqDockAutoHide.resetBaseline();
+    }
+  }
+
   /** 监听 tabbar的显示和消失 */
   @Monitor('appStateUse.isBatchMode')
   isShowTabBar(){

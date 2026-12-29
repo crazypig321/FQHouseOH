@@ -3,6 +3,7 @@
  * - 外观：深色模式（跟随系统/浅色/深色，FqMenu 档位直选，即时生效）；
  *   启动默认展示页（首页/书架/我的/设置，FqMenu 直选，下次冷启动生效）；
  *   启用短剧页开关（关=底部隐藏短剧页签，即时生效）；
+ *   悬浮底栏跟随滑动显隐开关（关=滚动时保持显示，即时生效）；
  * - 播放：开启后台播放开关（开=支持后台播放，关=无法后台播放）；
  * - 数据：缓存与管理入口、备份与恢复入口、清除所有数据（确认弹窗提示重启，清全部 KV/缓存/设置后 restartApp）；
  * - 服务：本地接口入口（状态/自测、地址与局域网共享、可用端点，ApiServicePage）+ 运行日志入口；
@@ -185,6 +186,8 @@ export struct SettingsPage {
             this.MineSettingsStyleRow()
             this.RowDivider()
             this.DramaPageRow()
+            this.RowDivider()
+            this.TabBarFollowScrollRow()
             this.RowDivider()
             this.SettingRow($r('sys.symbol.paintpalette'), '#FF8B5CF6', '阅读主题',
               '新建、导入导出与管理自定义阅读主题', '', true,
@@ -928,6 +931,42 @@ export struct SettingsPage {
         .selectedColor(appState.accentColor)
         .onChange((isOn: boolean): void => {
           FqAppSettingsStore.setDramaPageEnabled(isOn);
+        })
+    }
+    .padding({ left: 14, right: 14, top: 11, bottom: 11 })
+    .width('100%')
+  }
+
+  /** 悬浮底栏跟随滑动显隐行（Toggle：开=滚动时收起/展开，关=恒显，即时生效）。 */
+  @Builder
+  private TabBarFollowScrollRow() {
+    Row({ space: 12 }) {
+      Stack() {
+        SymbolGlyph($r('sys.symbol.rectangle_stack'))
+          .fontSize(17)
+          .fontColor(['#FF0EA5E9'])
+      }
+      .width(34)
+      .height(34)
+      .borderRadius(10)
+      .backgroundColor(FqColorUtils.withOpacity('#FF0EA5E9', 0.12))
+
+      Column({ space: 3 }) {
+        Text('Tab栏跟随滑动显隐')
+          .fontSize(14.5)
+          .fontWeight(FontWeight.Medium)
+          .fontColor($r('sys.color.font_primary'))
+        Text('开启后滑动页面时自动隐藏或显示底部 Tab 栏')
+          .fontSize(11.5)
+          .fontColor($r('sys.color.font_secondary'))
+      }
+      .alignItems(HorizontalAlign.Start)
+      .layoutWeight(1)
+
+      Toggle({ type: ToggleType.Switch, isOn: appState.tabBarFollowScroll })
+        .selectedColor(appState.accentColor)
+        .onChange((isOn: boolean): void => {
+          FqAppSettingsStore.setTabBarFollowScrollEnabled(isOn);
         })
     }
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })
