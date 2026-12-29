@@ -2756,8 +2756,8 @@ export struct ShelfPage {
             .width('50%')
             .height(26)
             .borderRadius(13)
-            // 位移必须用绝对值：81 = 滑轨内宽 162 的一半
-            .offset({ x: this.currentTab === 1 ? 81 : 0 })
+            .layoutGravity( this.currentTab === 1 ? LocalizedAlignment.END : LocalizedAlignment.START )
+            .padding({ right: 2, left: 2 })
             .attributeModifier(rowImmersiveModifier)
 
           Row() {
