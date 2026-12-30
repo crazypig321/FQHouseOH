@@ -19,6 +19,7 @@
 
 > 🙏 本项目移植于 ch6vip 的 fqapp，感谢原项目提供的优秀设计与 Rust 后端核心。
 > 🔗 原项目仓库：<https://github.com/ch6vip/fqapp>
+> 📦 项目资源站：<https://crazypig321.github.io/FQHouseOH-Resources/>
 
 ---
 
