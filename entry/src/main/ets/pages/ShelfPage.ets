@@ -3153,7 +3153,7 @@ export struct ShelfPage {
           .width('100%')
         }
         .width(168)
-
+        .padding({ left: 16, right: 16 })
         .borderRadius(15)
         .backgroundColor($r('sys.color.comp_background_tertiary'))
         .padding(3)
@@ -3198,6 +3198,7 @@ export struct ShelfPage {
         }
       }
       .width('100%')
+      .padding({ left: 16, right: 16 })
 
       // 分组标签行（书架 tab 且有分组）：横向滑动，「全部」+ 各分组 + 固定「未分组」；
       // 点击切换分组筛选，长按分组标签呼出重命名/删除菜单（「未分组」无菜单）。
@@ -3315,6 +3316,7 @@ export struct ShelfPage {
             xOffset: 0
           })
         })
+        .padding({ left: 16, right: 16 })
       }
 
       if (this.showSearchBox) {
@@ -3323,7 +3325,6 @@ export struct ShelfPage {
     }
     .width('100%')
     .height('100%')
-    .padding({ left: 16, right: 16 })
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Center)
   }
