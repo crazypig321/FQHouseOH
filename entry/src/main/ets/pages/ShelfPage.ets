@@ -1028,6 +1028,11 @@ export struct ShelfPage {
         grouped.set(groupId, [row]);
       }
     }
+    // 未分组固定排在最上方
+    if (ungrouped.length > 0) {
+      const title: string = groups.length > 0 ? '未分组' : '全部书籍';
+      sections.push(new FqHoloShelfSection('', title, false, null, this.rowsToFxItems(ungrouped)));
+    }
     for (const group of groups) {
       const groupRows: ShelfRow[] = grouped.get(group.id) ?? [];
       if (group.locked) {
@@ -1040,10 +1045,6 @@ export struct ShelfPage {
         sections.push(new FqHoloShelfSection(group.id, group.name, false, group,
           this.rowsToFxItems(groupRows)));
       }
-    }
-    if (ungrouped.length > 0) {
-      const title: string = groups.length > 0 ? '未分组' : '全部书籍';
-      sections.push(new FqHoloShelfSection('', title, false, null, this.rowsToFxItems(ungrouped)));
     }
     return sections;
   }
