@@ -388,6 +388,14 @@ export struct ShelfPage {
     this.scheduleRefresh();
   }
 
+  /** 主 Tab 切离书架页（embedded 页不触发 CommonNav onHidden）：立体书架加锁分组重新上锁隐藏。 */
+  @Monitor('appStateUse.currTabsIndex')
+  onMainTabIndexChange(): void {
+    if (!fqIsMainTabActive(2)) {
+      this.resetHoloUnlocked();
+    }
+  }
+
   /** 总线/onShown 触发刷新的去抖合并：连发事件（退出阅读页时 onShown 与延迟进度总线
    *  撞车、转场期间的进度连发）重置排程合并为动画结束后的一次重建，避免全量重排
    *  与 pop 转场同帧竞争掉帧；本页内用户操作仍走 rebuildRows 即时刷新。 */
@@ -529,6 +537,8 @@ export struct ShelfPage {
         // 去抖合并：退出阅读页时 onShown 与延迟进度总线（ReaderPage 离页 +1）撞车，
         // 直接重建会连续全量重排两次；排程合并为一次
         this.pageVisible = true;
+        // 从其他页面返回书架：立体书架加锁分组重新上锁隐藏，需再次验证
+        this.resetHoloUnlocked();
         if (appState.topRect > 0) {
           this.stableTopInset = appState.topRect;
         }
@@ -536,6 +546,8 @@ export struct ShelfPage {
       },
       onHidden: (): void => {
         this.pageVisible = false;
+        // 离页后加锁分组的本会话解锁态失效：回来需重新验证
+        this.resetHoloUnlocked();
       },
     }) {
       Stack({ alignContent: Alignment.Top }) {
@@ -2099,7 +2111,12 @@ export struct ShelfPage {
    *  否则等当前弹窗（确认/命名）关闭后再弹设置密码（避免弹窗键冲突）。 */
   private ensurePasswordAndLock(group: FqShelfGroup): void {
     if (FqGroupLock.systemAuthAvailable() || FqGroupLockStore.hasPassword()) {
-      this.applyGroupLock(group);
+      // 加锁前先验证身份（与取消加锁一致，避免未验证直接上锁）
+      FqGroupLock.verifyGroupAccess((): void => {
+        this.applyGroupLock(group);
+      }, (): void => {
+        this.showToast('验证未通过');
+      });
       return;
     }
     DialogManager.onDialogClosed = (): void => {
@@ -2770,6 +2787,7 @@ export struct ShelfPage {
     if (this.currentTab === index) {
       return;
     }
+    this.resetHoloUnlocked();
     if (appState.isBatchMode) {
       this.exitBatchMode();
     }
@@ -3510,6 +3528,13 @@ export struct ShelfPage {
     this.getUIContext().animateTo({ duration: 280, curve: Curve.EaseInOut }, (): void => {
       this.holoUnlockedIds = next;
     });
+  }
+
+  /** 离页/切 tab 时重置所有分组解锁态（加锁分组重新隐藏，回来需再次验证）。 */
+  private resetHoloUnlocked(): void {
+    if (this.holoUnlockedIds.length > 0) {
+      this.holoUnlockedIds = [];
+    }
   }
 
   /** 立即清理分组解锁态（分组加锁/取消加锁/删除时）。 */

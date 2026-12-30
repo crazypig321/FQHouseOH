@@ -255,11 +255,9 @@ export struct FqHoloBookshelf {
       .borderRadius(8)
       .clip(true)
       .shadow({
-        radius: index === this.selectedIndex ? 14 : 6,
-        color: index === this.selectedIndex
-          ? FqColorUtils.withOpacity(this.accentOf(item), 0.32)
-          : '#26000000',
-        offsetY: index === this.selectedIndex ? 8 : 4,
+        radius: 8,
+        color: '#33000000',
+        offsetY: 4,
       })
       .rotate({ angle: index === this.selectedIndex ? 0 : (index % 2 === 0 ? 2.4 : -2.4) })
       .scale({
