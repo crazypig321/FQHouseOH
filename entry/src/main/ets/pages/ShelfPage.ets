@@ -124,6 +124,8 @@ const SHELF_FILTER_ANCHOR_ID: string = 'shelf_filter_anchor';
 const SHELF_GROUP_ROW_ANCHOR_PREFIX: string = 'shelf_group_row_';
 /** 分组标签行长按菜单锚点 id 前缀（区别于管理 sheet 行锚点，避免重复 id）。 */
 const SHELF_GROUP_TAG_ANCHOR_PREFIX: string = 'shelf_group_tag_';
+/** 立体书架分组标题锚点前缀（长按分组菜单定位）。 */
+const SHELF_HOLO_HEADER_ANCHOR_PREFIX: string = 'shelf_holo_header_';
 /** 分组标签行高度（标题栏避让与滚动补偿共用）。 */
 const SHELF_GROUP_TAGS_HEIGHT: number = 36;
 /** 分组管理 sheet 批量底栏高度（List contentEndOffset 避让用）。 */
@@ -151,9 +153,12 @@ class ShelfRow {
   readonly serial: number;
   /** 检测到新章节（封面左下角半透红「有更新」角标）。 */
   readonly hasUpdate: boolean;
+  /** 浏览历史最近访问时间戳（ms；仅浏览历史 tab 使用，0 = 未知）。 */
+  readonly visitedAt: number;
 
   constructor(id: string, kind: string, title: string, cover: string, sub: string,
-    percent: number = -1, serial: number = -1, hasUpdate: boolean = false) {
+    percent: number = -1, serial: number = -1, hasUpdate: boolean = false,
+    visitedAt: number = 0) {
     this.id = id;
     this.kind = kind;
     this.title = title;
@@ -162,6 +167,7 @@ class ShelfRow {
     this.percent = percent;
     this.serial = serial;
     this.hasUpdate = hasUpdate;
+    this.visitedAt = visitedAt;
   }
 }
 
@@ -177,6 +183,36 @@ class ShelfSortEntry {
     this.row = row;
     this.addedIndex = addedIndex;
     this.visitedAt = visitedAt;
+  }
+}
+
+/** 立体书架视图分组段：一个分组（或未分组）对应一条横向悬浮书架。 */
+class FqHoloShelfSection {
+  /** 分组 id（未分组为 ''）。 */
+  readonly groupId: string;
+  /** 展示标题（分组名 / 未分组 / 全部书籍）。 */
+  readonly title: string;
+  /** 是否加锁（加锁分组仅展示占位提示，不渲染书籍）。 */
+  readonly locked: boolean;
+  /** 分组对象（未分组为 null；长按菜单用）。 */
+  readonly group: FqShelfGroup | null;
+  /** 书架条目。 */
+  readonly items: FqShelfFxItem[];
+  /** 内容指纹（ForEach key 用，条目/标题变化时刷新节点）。 */
+  readonly stamp: string;
+
+  constructor(groupId: string, title: string, locked: boolean, group: FqShelfGroup | null,
+    items: FqShelfFxItem[]) {
+    this.groupId = groupId;
+    this.title = title;
+    this.locked = locked;
+    this.group = group;
+    this.items = items;
+    let stamp: string = `${groupId}_${title}_${locked ? '1' : '0'}`;
+    for (const item of items) {
+      stamp += `_${item.id}:${item.subtitle}:${item.badge}:${item.cover.length}`;
+    }
+    this.stamp = stamp;
   }
 }
 
@@ -226,10 +262,10 @@ export struct ShelfPage {
   @Local searchKeyword: string = '';
   /** 0=网格 1=双列卡片 2=列表 3=立体书架（两 tab 共享，持久化）。 */
   @Local layout: number = 0;
-  /** 立体书架视图条目（由 rebuildRows 同步生成）。 */
-  @Local shelfFxItems: FqShelfFxItem[] = [];
+  /** 立体书架视图分组段（一个分组一条书架，由 rebuildRows 同步生成）。 */
+  @Local holoSections: FqHoloShelfSection[] = [];
   /** 立体书架条目 id → 行数据映射（点击打开详情用）。 */
-  private fxRows: ShelfRow[] = [];
+  private holoRowMap: Map<string, ShelfRow> = new Map<string, ShelfRow>();
   /** 书架排序：0/1=名称正/倒序 2/3=进度正/倒序 4/5=最近观看正/倒序 6/7=加入时间正/倒序（持久化，默认 6 保持加入顺序）。 */
   @Local sortMode: number = 6;
   @Local todayMinutesNum: number = 0;
@@ -529,7 +565,7 @@ export struct ShelfPage {
         .contentEndOffset(appState.bottomRect + 60 + (appState.isBatchMode ? 130 : 0))
         }
 
-        if (this.visibleCount === 0) {
+        if (this.visibleCount === 0 && (this.layout !== 3 || this.holoSections.length === 0)) {
           this.EmptyHint()
         }
 
@@ -576,9 +612,9 @@ export struct ShelfPage {
     }
   }
 
-  /** 分组标签行是否可见：书架 tab 且存在分组。 */
+  /** 分组标签行是否可见：书架 tab、非立体书架视图且存在分组。 */
   private groupTagsVisible(): boolean {
-    return this.currentTab === 0 && this.sheetGroups.length > 0;
+    return this.currentTab === 0 && this.layout !== 3 && this.sheetGroups.length > 0;
   }
 
   /** 标题栏 op：副标题（今日已读分钟）或扩展区高度变化时才重建；
@@ -757,6 +793,7 @@ export struct ShelfPage {
     const keyword: string = this.searchKeyword;
     const rows: ShelfRow[] = [];
     const serialUnknowns: ShelfRow[] = [];
+    let holoBookCount: number = 0;
     if (this.currentTab === 0) {
       // 最近观看排序依据：浏览记录 + 阅读/观看/听书真实使用时间取最新（见 lastUsedAt）
       const visitedAtMap: Map<string, number> = new Map<string, number>();
@@ -772,6 +809,7 @@ export struct ShelfPage {
         }
       }
       const entries: ShelfSortEntry[] = [];
+      const holoEntries: ShelfSortEntry[] = [];
       let addedIndex: number = 0;
       for (const entry of FqShelfStore.all()) {
         if (keyword.length === 0 || entry.title.includes(keyword)) {
@@ -785,12 +823,21 @@ export struct ShelfPage {
             serialUnknowns.push(new ShelfRow(entry.id, entry.kind, entry.title,
               this.resolveShelfCover(entry.id, entry.kind, entry.cover), '', percent, -1));
           }
-          if (this.rowMatchesFilter(entry.id, entry.kind, percent, creationStatus)) {
-            entries.push(new ShelfSortEntry(new ShelfRow(entry.id, entry.kind, entry.title,
+          if (this.rowMatchesBaseFilter(entry.id, entry.kind, percent, creationStatus)) {
+            const shelfRow: ShelfRow = new ShelfRow(entry.id, entry.kind, entry.title,
               this.resolveShelfCover(entry.id, entry.kind, entry.cover),
               FqLocalBookStore.isLocalBookId(entry.id) ? '本地书籍' : fqKindLabel(entry.kind),
-              percent, creationStatus, FqShelfUpdateStore.hasUpdate(entry.kind, entry.id)), addedIndex,
-              this.lastUsedAt(entry.id, entry.kind, visitedAtMap.get(entry.id) ?? 0, watchAtMap)));
+              percent, creationStatus, FqShelfUpdateStore.hasUpdate(entry.kind, entry.id));
+            const sortEntry: ShelfSortEntry = new ShelfSortEntry(shelfRow, addedIndex,
+              this.lastUsedAt(entry.id, entry.kind, visitedAtMap.get(entry.id) ?? 0, watchAtMap));
+            // 立体书架：按分组分条展示（忽略分组筛选；加锁分组不入内容，仅保留占位）
+            const groupId: string = FqShelfGroupStore.groupOf(entry.id);
+            if (!(groupId.length > 0 && FqShelfGroupStore.isLocked(groupId))) {
+              holoEntries.push(sortEntry);
+            }
+            if (this.rowMatchesGroupFilter(entry.id)) {
+              entries.push(sortEntry);
+            }
           }
         }
         addedIndex++;
@@ -799,6 +846,17 @@ export struct ShelfPage {
       for (const entry of entries) {
         rows.push(entry.row);
       }
+      holoEntries.sort((a: ShelfSortEntry, b: ShelfSortEntry): number => this.compareShelfEntries(a, b));
+      const holoRows: ShelfRow[] = [];
+      for (const entry of holoEntries) {
+        holoRows.push(entry.row);
+      }
+      holoBookCount = holoRows.length;
+      this.holoRowMap.clear();
+      for (const row of holoRows) {
+        this.holoRowMap.set(row.id, row);
+      }
+      this.holoSections = this.buildHoloSections(holoRows);
     } else {
       for (const entry of FqBrowseStore.all()) {
         if (keyword.length === 0 || entry.title.includes(keyword)) {
@@ -810,17 +868,128 @@ export struct ShelfPage {
           rows.push(new ShelfRow(entry.id, entry.kind, entry.title,
             this.resolveShelfCover(entry.id, entry.kind, entry.cover),
             this.relativeTime(entry.visitedAt),
-            this.entryPercent(entry.id, entry.kind)));
+            this.entryPercent(entry.id, entry.kind), -1, false, entry.visitedAt));
         }
       }
     }
-    this.visibleCount = rows.length;
-    this.fxRows = rows;
-    this.shelfFxItems = this.rowsToFxItems(rows);
+    if (this.currentTab === 1) {
+      // 浏览历史：立体书架按最近访问日期分条（最近 4 天各一条，更早的合并为一条「更早」，最多 5 条）
+      this.holoRowMap.clear();
+      for (const row of rows) {
+        this.holoRowMap.set(row.id, row);
+      }
+      this.holoSections = this.buildHistoryHoloSections(rows);
+      holoBookCount = rows.length;
+    }
+    this.visibleCount = this.layout === 3 ? holoBookCount : rows.length;
     this.dataSource.reload(rows);
     if (this.currentTab === 0) {
       this.scheduleSerialFetch(serialUnknowns);
     }
+  }
+
+  /** 浏览历史立体书架：按最近访问日期分条；最多显示 5 条（最近 4 天 + 「更早」合并）。 */
+  private buildHistoryHoloSections(rows: ShelfRow[]): FqHoloShelfSection[] {
+    const dayMap: Map<string, ShelfRow[]> = new Map<string, ShelfRow[]>();
+    const dayOrder: string[] = [];
+    for (const row of rows) {
+      const dayKey: string = this.historyDayKey(row.visitedAt);
+      const list: ShelfRow[] | undefined = dayMap.get(dayKey);
+      if (list !== undefined) {
+        list.push(row);
+      } else {
+        dayMap.set(dayKey, [row]);
+        dayOrder.push(dayKey);
+      }
+    }
+    const sections: FqHoloShelfSection[] = [];
+    const recentDayLimit: number = 4;
+    const recentCount: number = Math.min(recentDayLimit, dayOrder.length);
+    for (let index: number = 0; index < recentCount; index++) {
+      const key: string = dayOrder[index];
+      const dayRows: ShelfRow[] = dayMap.get(key) ?? [];
+      if (dayRows.length === 0) {
+        continue;
+      }
+      sections.push(new FqHoloShelfSection(`day_${key}`, this.historyDayLabel(key), false, null,
+        this.rowsToFxItems(dayRows)));
+    }
+    if (dayOrder.length > recentDayLimit) {
+      const olderRows: ShelfRow[] = [];
+      for (let index: number = recentDayLimit; index < dayOrder.length; index++) {
+        const list: ShelfRow[] = dayMap.get(dayOrder[index]) ?? [];
+        for (const row of list) {
+          olderRows.push(row);
+        }
+      }
+      if (olderRows.length > 0) {
+        sections.push(new FqHoloShelfSection('older', '更早', false, null,
+          this.rowsToFxItems(olderRows)));
+      }
+    }
+    return sections;
+  }
+
+  /** 浏览历史日期分组 key（YYYY-M-D；时间戳缺失归 'unknown'）。 */
+  private historyDayKey(ts: number): string {
+    if (!Number.isFinite(ts) || ts <= 0) {
+      return 'unknown';
+    }
+    const date: Date = new Date(ts);
+    return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
+  }
+
+  /** 浏览历史日期分组展示名（当年「M月D日」，跨年「YYYY年M月D日」）。 */
+  private historyDayLabel(key: string): string {
+    if (key === 'unknown') {
+      return '更早';
+    }
+    const parts: string[] = key.split('-');
+    if (parts.length !== 3) {
+      return key;
+    }
+    const year: number = Number(parts[0]);
+    const month: number = Number(parts[1]);
+    const day: number = Number(parts[2]);
+    const nowYear: number = new Date().getFullYear();
+    return year === nowYear ? `${month}月${day}日` : `${year}年${month}月${day}日`;
+  }
+
+  /** 立体书架分组段构建：具名分组按序各一条（加锁组仅占位），未分组的书归入「未分组 / 全部书籍」。 */
+  private buildHoloSections(holoRows: ShelfRow[]): FqHoloShelfSection[] {
+    const sections: FqHoloShelfSection[] = [];
+    const groups: FqShelfGroup[] = FqShelfGroupStore.all();
+    const grouped: Map<string, ShelfRow[]> = new Map<string, ShelfRow[]>();
+    const ungrouped: ShelfRow[] = [];
+    for (const row of holoRows) {
+      const groupId: string = FqShelfGroupStore.groupOf(row.id);
+      if (groupId.length === 0) {
+        ungrouped.push(row);
+        continue;
+      }
+      const list: ShelfRow[] | undefined = grouped.get(groupId);
+      if (list !== undefined) {
+        list.push(row);
+      } else {
+        grouped.set(groupId, [row]);
+      }
+    }
+    for (const group of groups) {
+      if (group.locked) {
+        sections.push(new FqHoloShelfSection(group.id, group.name, true, group, []));
+        continue;
+      }
+      const groupRows: ShelfRow[] = grouped.get(group.id) ?? [];
+      if (groupRows.length > 0) {
+        sections.push(new FqHoloShelfSection(group.id, group.name, false, group,
+          this.rowsToFxItems(groupRows)));
+      }
+    }
+    if (ungrouped.length > 0) {
+      const title: string = groups.length > 0 ? '未分组' : '全部书籍';
+      sections.push(new FqHoloShelfSection('', title, false, null, this.rowsToFxItems(ungrouped)));
+    }
+    return sections;
   }
 
   /** 最近使用时间（ms）：浏览时间、阅读进度 updatedAt、观看历史 updatedAt、听书记录 updatedAt
@@ -912,11 +1081,9 @@ export struct ShelfPage {
 
   /** 立体书架点击已选中书：按 id 找行并走统一打开逻辑。 */
   private onFxBookTap(item: FqShelfFxItem): void {
-    for (const row of this.fxRows) {
-      if (row.id === item.id) {
-        this.onRowTap(row);
-        return;
-      }
+    const row: ShelfRow | undefined = this.holoRowMap.get(item.id);
+    if (row !== undefined) {
+      this.onRowTap(row);
     }
   }
 
@@ -944,9 +1111,8 @@ export struct ShelfPage {
         || this.filterKind !== 0);
   }
 
-  /** 书架行是否通过当前组合筛选（类目/阅读状态/连载状态/来源/分组 AND；
-   *  creationStatus 为条目连载状态（0 完结 / 1 连载中 / 4 停更 / -1 未知），由 rebuildRows 恒定查询）。 */
-  private rowMatchesFilter(id: string, kind: string, percent: number, creationStatus: number): boolean {
+  /** 非分组维度筛选（类目/阅读状态/连载状态/来源 AND；creationStatus 为条目连载状态 0/1/4/-1）。 */
+  private rowMatchesBaseFilter(id: string, kind: string, percent: number, creationStatus: number): boolean {
     // 类目：小说 = 其余 kind 归小说（fqKindLabel 同映射）
     if (this.filterKind !== 0 && fqKindLabel(kind) !== SHELF_FILTER_KIND_LABELS[this.filterKind]) {
       return false;
@@ -975,6 +1141,11 @@ export struct ShelfPage {
     if (this.filterSource === 2 && isLocal) {
       return false;
     }
+    return true;
+  }
+
+  /** 分组维度筛选（与 filterGroupId 联动；加锁分组仅在已通过验证进入该分组时可见）。 */
+  private rowMatchesGroupFilter(id: string): boolean {
     const groupId: string = FqShelfGroupStore.groupOf(id);
     // 加锁分组的作品：仅在通过验证进入该分组（filterGroupId 命中）时可见，
     // 「全部」/其他分组/搜索结果中一律隐藏。
@@ -990,6 +1161,11 @@ export struct ShelfPage {
       return false;
     }
     return true;
+  }
+
+  /** 书架行是否通过当前组合筛选（基础筛选 + 分组筛选）。 */
+  private rowMatchesFilter(id: string, kind: string, percent: number, creationStatus: number): boolean {
+    return this.rowMatchesBaseFilter(id, kind, percent, creationStatus) && this.rowMatchesGroupFilter(id);
   }
 
   /** 筛选 pill 标签：默认「筛选」，生效时组合类目/阅读状态/连载状态/来源维度（分组选择由分组标签行表达，不进 pill 文案）。 */
@@ -3081,30 +3257,39 @@ export struct ShelfPage {
       .transition(TransitionEffect.move(TransitionEdge.TOP))
   }
 
-  /** 立体书架视图：横向悬浮书架（点击选中浮起，再点已选中的书打开详情）。 */
+  /** 立体书架视图：按分组逐条书架纵向排列（每屏多条；点击选中浮起，再点已选中的书打开详情）。 */
   @Builder
   private HoloShelfView() {
-    List({ scroller: this.scroller }) {
-      ListItem() {
-        Column({ space: 8 }) {
-          if (this.visibleCount > 0) {
-            FqHoloBookshelf({
-              items: this.shelfFxItems,
-              onBookTap: (item: FqShelfFxItem, index: number): void => {
-                this.onFxBookTap(item);
-              },
-            })
-            Text('左右滑动选书 · 轻点选中 · 再点打开')
-              .fontSize(11)
-              .fontColor($r('sys.color.font_tertiary'))
+    List({ scroller: this.scroller, space: 4 }) {
+      ForEach(this.holoSections, (section: FqHoloShelfSection) => {
+        ListItem() {
+          Column({ space: 2 }) {
+            this.holoSectionHeader(section)
+            if (section.locked) {
+              Row({ space: 8 }) {
+                SymbolGlyph($r('sys.symbol.lock'))
+                  .fontSize(18)
+                  .fontColor([$r('sys.color.icon_tertiary')])
+                Text('该分组已加锁，组内作品已隐藏')
+                  .fontSize(12)
+                  .fontColor($r('sys.color.font_tertiary'))
+              }
               .width('100%')
-              .textAlign(TextAlign.Start)
-              .padding({ left: 20, right: 20 })
+              .height(88)
+              .justifyContent(FlexAlign.Center)
+            } else {
+              FqHoloBookshelf({
+                items: section.items,
+                onBookTap: (item: FqShelfFxItem, index: number): void => {
+                  this.onFxBookTap(item);
+                },
+              })
+            }
           }
+          .width('100%')
+          .padding({ top: 8, bottom: 4 })
         }
-        .width('100%')
-        .padding({ top: 14 })
-      }
+      }, (section: FqHoloShelfSection): string => section.stamp)
     }
     .width('100%')
     .height('100%')
@@ -3112,6 +3297,60 @@ export struct ShelfPage {
     .edgeEffect(EdgeEffect.Spring)
     .contentStartOffset(this.listTopInset())
     .contentEndOffset(appState.bottomRect + 60 + (appState.isBatchMode ? 130 : 0))
+  }
+
+  /** 立体书架分组标题：主题色竖条 + 分组名 + 数量胶囊（加锁显示锁图标），长按分组名呼出分组菜单。 */
+  @Builder
+  private holoSectionHeader(section: FqHoloShelfSection) {
+    Row({ space: 8 }) {
+      Column()
+        .width(4)
+        .height(10)
+        .borderRadius(2)
+        .backgroundColor(appState.accentColor)
+      Text(section.title)
+        .fontSize(17)
+        .fontWeight(800)
+        .fontColor($r('sys.color.font_primary'))
+        .maxLines(1)
+        .textOverflow({ overflow: TextOverflow.Ellipsis })
+        .constraintSize({ maxWidth: 200 })
+      if (section.locked) {
+        SymbolGlyph($r('sys.symbol.lock'))
+          .fontSize(13)
+          .fontColor([$r('sys.color.icon_tertiary')])
+      } else {
+        Text(`${section.items.length} 本`)
+          .fontSize(11)
+          .fontColor($r('sys.color.font_secondary'))
+          .padding({ left: 7, right: 7, top: 2, bottom: 2 })
+          .borderRadius(8)
+          .backgroundColor($r('sys.color.comp_background_secondary'))
+      }
+      Blank()
+      if (section.group !== null) {
+        Text('长按管理')
+          .fontSize(10)
+          .fontColor($r('sys.color.font_tertiary'))
+      }
+    }
+    .id(SHELF_HOLO_HEADER_ANCHOR_PREFIX + section.groupId)
+    .width('100%')
+    .alignItems(VerticalAlign.Center)
+    .padding({ left: 20, right: 20 })
+    .gesture(LongPressGesture()
+      .onAction((): void => {
+        this.openHoloGroupMenu(section);
+      }))
+  }
+
+  /** 立体书架分组标题长按：呼出重命名/排序/加锁/删除分组菜单。 */
+  private openHoloGroupMenu(section: FqHoloShelfSection): void {
+    const group: FqShelfGroup | null = section.group;
+    if (group === null) {
+      return;
+    }
+    this.openGroupManageMenu(group, SHELF_HOLO_HEADER_ANCHOR_PREFIX + section.groupId, true);
   }
 
   /** 列表版式行：勾选圈 + 封面缩略 + 标题/副标题。 */
