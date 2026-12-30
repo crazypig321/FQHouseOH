@@ -23,6 +23,9 @@ export class FqChangelogEntry {
 
 /** 全部版本更新日志（新版本在前）。 */
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
+  new FqChangelogEntry('1.4.8', '2026-12-31', [
+    '分角色朗读页在线识别接口地址填本机或局域网时仍显示密钥行，可正常填写密钥',
+  ]),
   new FqChangelogEntry('1.4.7', '2026-12-29', [
     '设置「关于」与关于页「检查更新」的新版本红点改为呼吸脉冲样式',
     '书架新增「立体书架」视图：按分组展示多条立体书架，支持分组管理、加锁验证与长按批量选择，浏览历史按日期分条',
