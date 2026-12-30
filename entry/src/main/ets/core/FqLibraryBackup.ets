@@ -32,6 +32,7 @@ import { FqLegadoSourceEntry, fqLegadoSources } from './FqLegadoSources';
 import { FqLegadoShelfRecord, FQ_LEGADO_MAX_SHELF_BOOKS, fqLegadoShelf } from './FqLegadoShelf';
 import { FqReplaceRule, FqReplaceRules, FQ_REPLACE_RULE_MAX } from './FqReplaceRules';
 import { FqVoiceRuleStore } from './FqVoiceAiRules';
+import { FqDeepSeekPrefs, FQ_DEEPSEEK_PASSWORD_MAX, FQ_DEEPSEEK_PORT_MAX, FQ_DEEPSEEK_PORT_MIN } from './FqDeepSeekPrefs';
 
 const FQ_BACKUP_FORMAT: string = 'fqhouse.library-backup';
 /** 备份格式版本：v2 起包含应用设置段（外观/阅读偏好）；decode 兼容 v1（无设置段）。 */
@@ -664,6 +665,10 @@ export class FqBackupAppSettings {
   readonly addShelfPickGroup: boolean | null;
   /** 开启书源发现页签（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）。 */
   readonly legadoExploreTabEnabled: boolean | null;
+  /** DeepSeek 网页反代端口（旧备份无此字段缺省 -1，恢复时跳过不重置本机）。 */
+  readonly deepSeekProxyPort: number;
+  /** DeepSeek 网页反代访问密码（旧备份无此字段为 null，恢复时跳过不重置本机）。 */
+  readonly deepSeekProxyPassword: string | null;
 
   constructor(themeMode: number, themeColor: string, themeCustomColor: string,
     backgroundAudio: boolean, readerFontSize: number, readerLineHeight: number,
@@ -700,7 +705,9 @@ export class FqBackupAppSettings {
     readerAutoPageTurn: boolean | null = null,
     readerAutoPageTurnSeconds: number = -1,
     tabBarFollowScroll: boolean | null = null,
-    readerFollowSystemBrightness: boolean | null = null) {
+    readerFollowSystemBrightness: boolean | null = null,
+    deepSeekProxyPort: number = -1,
+    deepSeekProxyPassword: string | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -745,6 +752,8 @@ export class FqBackupAppSettings {
     this.readerAutoPageTurn = readerAutoPageTurn;
     this.readerAutoPageTurnSeconds = readerAutoPageTurnSeconds;
     this.playback = playback;
+    this.deepSeekProxyPort = deepSeekProxyPort;
+    this.deepSeekProxyPassword = deepSeekProxyPassword;
   }
 }
 
@@ -1083,7 +1092,9 @@ export class FqLibraryBackup {
       readerSettings.autoPageTurn,
       readerSettings.autoPageTurnSeconds,
       FqAppSettingsStore.isTabBarFollowScrollEnabled(),
-      readerSettings.readerFollowSystemBrightness);
+      readerSettings.readerFollowSystemBrightness,
+      FqDeepSeekPrefs.getPort(),
+      FqDeepSeekPrefs.getPassword().length > 0 ? FqDeepSeekPrefs.getPassword() : null);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1325,6 +1336,13 @@ export class FqLibraryBackup {
         settings['readerParagraphCommentStyle'] = data.settings.readerParagraphCommentStyle;
       }
       settings['readerVolumeKeyPaging'] = data.settings.readerVolumeKeyPaging;
+      if (data.settings.deepSeekProxyPort >= FQ_DEEPSEEK_PORT_MIN
+        && data.settings.deepSeekProxyPort <= FQ_DEEPSEEK_PORT_MAX) {
+        settings['deepSeekProxyPort'] = data.settings.deepSeekProxyPort;
+      }
+      if (data.settings.deepSeekProxyPassword !== null) {
+        settings['deepSeekProxyPassword'] = data.settings.deepSeekProxyPassword;
+      }
       // 阅读页/漫画页菜单侧边控件（亮度 / 自动亮度 / 阅读模式）
       settings['readerBrightness'] = data.settings.readerBrightness;
       if (data.settings.readerAutoBrightness !== null) {
@@ -2247,6 +2265,22 @@ export class FqLibraryBackup {
         }
         readerSystemFontFamily = sysFamilyRaw.length > 0 ? sysFamilyRaw : null;
       }
+      // DeepSeek 网页反代端口与访问密码（旧备份无此字段跳过，不重置本机）
+      let deepSeekProxyPort: number = -1;
+      if (settingsRec['deepSeekProxyPort'] !== undefined) {
+        deepSeekProxyPort = fqBackupCheckRange(settingsRec, 'deepSeekProxyPort',
+          FQ_DEEPSEEK_PORT_MIN, FQ_DEEPSEEK_PORT_MAX);
+      }
+      let deepSeekProxyPassword: string | null = null;
+      if (settingsRec['deepSeekProxyPassword'] !== undefined) {
+        const passwordRaw: string = fqStr(settingsRec, 'deepSeekProxyPassword');
+        if (passwordRaw.length > 0) {
+          if (passwordRaw.length > FQ_DEEPSEEK_PASSWORD_MAX || !/^[\x21-\x7e]+$/.test(passwordRaw)) {
+            throw new Error('备份字段 deepSeekProxyPassword 无效');
+          }
+          deepSeekProxyPassword = passwordRaw;
+        }
+      }
       settings = new FqBackupAppSettings(themeMode, themeColor, themeCustomColor,
         settingsRec['backgroundAudio'] === true,
         readerFontSize,
@@ -2287,7 +2321,9 @@ export class FqLibraryBackup {
         readerAutoPageTurn,
         readerAutoPageTurnSeconds,
         tabBarFollowScroll,
-        readerFollowSystemBrightness);
+        readerFollowSystemBrightness,
+        deepSeekProxyPort,
+        deepSeekProxyPassword);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2758,6 +2794,14 @@ export class FqLibraryBackup {
       // 开启书源发现页签（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.legadoExploreTabEnabled !== null) {
         FqAppSettingsStore.setLegadoExploreTabEnabled(settings.legadoExploreTabEnabled);
+      }
+      // DeepSeek 网页反代配置（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.deepSeekProxyPort >= FQ_DEEPSEEK_PORT_MIN
+        && settings.deepSeekProxyPort <= FQ_DEEPSEEK_PORT_MAX) {
+        FqDeepSeekPrefs.setPort(settings.deepSeekProxyPort);
+      }
+      if (settings.deepSeekProxyPassword !== null) {
+        FqDeepSeekPrefs.setPassword(settings.deepSeekProxyPassword);
       }
       // 自定义阅读主题：先写回内嵌背景图文件（本机已有同名文件保留现状），
       // 再按模式校验重建条目（无内嵌数据的旧备份仍走沙箱文件存在性校验）

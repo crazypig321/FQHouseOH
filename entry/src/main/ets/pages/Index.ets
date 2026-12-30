@@ -37,6 +37,7 @@ import { TtsTokenDialogContent } from '../view/dialog/TtsTokenDialogContent';
 import { TextFieldDialogContent } from '../view/dialog/TextFieldDialogContent';
 import { TextAreaDialogContent } from '../view/dialog/TextAreaDialogContent';
 import { FqPlaybackBall } from '../view/FqPlaybackBall';
+import { FqDeepSeekWebHost } from '../view/FqDeepSeekWebHost';
 import { FqSheetOptions } from '../view/sheet/CommonSheet';
 import { FqChangelogSheet } from '../view/sheet/FqChangelogSheet';
 import { FqGroupPickSheet } from '../view/sheet/FqGroupPickSheet';
@@ -452,6 +453,8 @@ struct Index {
         .foregroundBlurStyle(appState.isForegroundBlur ? BlurStyle.Thin : BlurStyle.NONE,
           { colorMode: ThemeColorMode.SYSTEM, adaptiveColor: AdaptiveColor.DEFAULT, scale: 0.3 })
       }
+      // DeepSeek 网页反代隐藏 Web 宿主（常驻，1×1；承载已登录网页会话）
+      FqDeepSeekWebHost()
       if (this.showPlaybackBall) {
         FqPlaybackBall({ ballAtRight: appState.holdingHand !== 'left' })
       }

@@ -47,6 +47,7 @@ import { fqAudioDownloader } from '../core/FqAudioDownloader';
 import { FqComicCacheStore } from '../core/FqComicCacheStore';
 import { fqComicDownloader } from '../core/FqComicDownloader';
 import { FqWebDavConfigStore } from '../core/FqWebDavConfigStore';
+import { FqDeepSeekPrefs } from '../core/FqDeepSeekPrefs';
 import { FqWebDav } from '../core/FqWebDav';
 import { FqLegadoSourcesStore } from '../core/FqLegadoSources';
 import { FqLegadoLogin } from '../core/FqLegadoLogin';
@@ -114,6 +115,8 @@ export default class EntryAbility extends UIAbility {
     fqComicDownloader.init(this.context);
     // WebDAV 备份配置（备份与恢复-WebDAV）初始化
     FqWebDavConfigStore.init(this.context);
+    // DeepSeek 网页反代配置（备份导出需读取端口/访问密码）初始化
+    FqDeepSeekPrefs.init(this.context);
     // Legado 书源库（filesDir/legado/sources.json）：启动即初始化（备份导出需枚举全量书源）
     FqLegadoSourcesStore.get().init(this.context);
     // Legado 书源书收藏库（filesDir/legado/shelf.json）：书架 legado 条目的详情请求上下文
