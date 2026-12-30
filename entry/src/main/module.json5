@@ -44,8 +44,7 @@
         "exported": true,
         "continuable": true,
         "backgroundModes": [
-          "audioPlayback",
-          "dataTransfer"
+          "audioPlayback"
         ],
         "skills": [
           {

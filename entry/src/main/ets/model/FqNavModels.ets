@@ -131,8 +131,6 @@ export class BookRoleNavParams {
 export const ROUTE_LLM_MODEL: string = 'llmModel';
 /** 本地接口页（设置-服务-本地接口，接口地址/局域网共享/可用端点，对齐 fqapp ApiServicePage）。 */
 export const ROUTE_API_SERVICE: string = 'apiService';
-/** DeepSeek 网页反代页（设置-服务-DeepSeek 网页反代，网页登录 + OpenAI 兼容本地接口）。 */
-export const ROUTE_DEEPSEEK_PROXY: string = 'deepseekProxy';
 /** 使用技巧页（设置-关于-使用技巧，常用操作图文说明）。 */
 export const ROUTE_TIPS: string = 'tips';
 /** Legado 书源管理页（设置-服务-Legado 书源，书源导入/启停/删除）。 */
@@ -427,8 +425,7 @@ export function fqPushBookOrDetail(id: string, kind: string, title: string, cove
  * 标题 + 右上角单个自定义图标菜单（听视频页语速菜单等）。
  */
 export function FqTitleBarMenuOptions(mainTitle: ResourceStr, menuIcon: Resource,
-  menuLabel: string, menuAction: () => void, subTitle?: ResourceStr,
-  bottomBuilder?: BottomBuilderParams): TitleBarContentOptions {
+  menuLabel: string, menuAction: () => void, subTitle?: ResourceStr): TitleBarContentOptions {
   const title: HdsNavigationTitle = {
     mainTitle: mainTitle,
   };
@@ -446,9 +443,6 @@ export function FqTitleBarMenuOptions(mainTitle: ResourceStr, menuIcon: Resource
     title: title,
     menu: { value: fqWrapHdsMenuActions(menus) },
   };
-  if (bottomBuilder !== undefined) {
-    content.bottomBuilder = bottomBuilder;
-  }
   return content;
 }
 

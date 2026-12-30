@@ -12,8 +12,7 @@
 
 import { BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav } from '../../view/CommonNav';
-import { FqTitleBarTwoMenusOptions, ROUTE_LLM_MODEL, ROUTE_VOICE_AI_RULES,
-  ROUTE_DEEPSEEK_PROXY } from '../../model/FqNavModels';
+import { FqTitleBarTwoMenusOptions, ROUTE_LLM_MODEL, ROUTE_VOICE_AI_RULES } from '../../model/FqNavModels';
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession } from '../../core/FqAudioSession';
@@ -797,41 +796,6 @@ export struct VoiceCastsPage {
       if (this.aiConfigExpanded) {
         this.AiCloudConfigArea()
       }
-
-      Divider()
-        .strokeWidth(0.6)
-        .color($r('sys.color.comp_divider'))
-        .margin({ left: 46, right: 12 })
-
-      // DeepSeek 网页反代入口：登录 DeepSeek 网页后提供本地 OpenAI 兼容接口
-      Row({ space: 12 }) {
-        SymbolGlyph($r('sys.symbol.lightbulb'))
-          .fontSize(20)
-          .fontColor([appState.accentColor])
-        Column({ space: 3 }) {
-          Text('AI 网页反代')
-            .fontSize(13.5)
-            .fontWeight(FontWeight.Medium)
-            .fontColor($r('sys.color.font_primary'))
-          Text('登录 DeepSeek / 智谱清言网页，提供本地 OpenAI 兼容接口')
-            .fontSize(11.5)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-        }
-        .alignItems(HorizontalAlign.Start)
-        .layoutWeight(1)
-
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(12)
-          .fontColor([$r('sys.color.icon_tertiary')])
-      }
-      .width('100%')
-      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
-      .alignItems(VerticalAlign.Center)
-      .onClick((): void => {
-        NavPathUtils.push(ROUTE_DEEPSEEK_PROXY);
-      })
     }
     .borderRadius(16)
     .backgroundColor($r('sys.color.comp_background_list_card'))
@@ -900,31 +864,33 @@ export struct VoiceCastsPage {
         this.openAiModelPicker();
       })
 
-      Divider()
-        .strokeWidth(0.6)
-        .color($r('sys.color.comp_divider'))
-        .margin({ left: 46, right: 12 })
+      if (!this.aiIsLocalServer()) {
+        Divider()
+          .strokeWidth(0.6)
+          .color($r('sys.color.comp_divider'))
+          .margin({ left: 46, right: 12 })
 
-      Row({ space: 10 }) {
-        Text('密钥')
-          .fontSize(13)
-          .fontColor($r('sys.color.font_primary'))
-        Blank()
-        Text(this.aiFieldText('apiKey'))
-          .fontSize(12)
-          .fontColor($r('sys.color.font_secondary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
-        SymbolGlyph($r('sys.symbol.chevron_right'))
-          .fontSize(12)
-          .fontColor([$r('sys.color.icon_tertiary')])
+        Row({ space: 10 }) {
+          Text('密钥')
+            .fontSize(13)
+            .fontColor($r('sys.color.font_primary'))
+          Blank()
+          Text(this.aiFieldText('apiKey'))
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(12)
+            .fontColor([$r('sys.color.icon_tertiary')])
+        }
+        .width('100%')
+        .padding({ left: 46, right: 14, top: 12, bottom: 12 })
+        .alignItems(VerticalAlign.Center)
+        .onClick((): void => {
+          this.editAiField('apiKey');
+        })
       }
-      .width('100%')
-      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
-      .alignItems(VerticalAlign.Center)
-      .onClick((): void => {
-        this.editAiField('apiKey');
-      })
 
       Divider()
         .strokeWidth(0.6)

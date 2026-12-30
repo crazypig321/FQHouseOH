@@ -5,8 +5,7 @@
  * - 全部 preferences KV：浏览 / 搜索 / 收听 / 观看记录、阅读统计、书架收藏（含布局偏好 / 更新基线 / 连载状态）、
  *   阅读进度与阅读设置、应用设置（深色模式 / 后台播放 / 代理下载）、首页缓存、剧集 / 听书 / 漫画缓存索引、
  *   本地书籍索引、阅读书签、WebDAV 配置、个性化推荐设备快照、TTS 引擎配置、分角色朗读方案、
- *   书源管理页排序/分组偏好与发现页浏览偏好（书源/分类/筛选/布局）、书源登录 Cookie、
- *   DeepSeek 网页反代端口与访问密码（fq_deepseek_proxy）；
+ *   书源管理页排序/分组偏好与发现页浏览偏好（书源/分类/筛选/布局）、书源登录 Cookie；
  *   阅读正文替换规则（filesDir/replace_rules）；
  * - 登录信息：红果收藏导入的账号会话（hongguo_import_session.json）、番茄书架导入的账号采集快照
  *   （fanqie_library_capture.json）与网页登录 Cookie（WebCookieManager 全清，对齐各导入页「退出登录」）；
@@ -69,7 +68,6 @@ const FQ_PREF_NAMES: string[] = [
   'fq_voice_book_roles',
   'fq_legado_prefs',
   'fq_legado_login',
-  'fq_deepseek_proxy',
 ];
 
 /** filesDir 下需删除的数据目录名（新增数据目录时需同步维护）。 */
