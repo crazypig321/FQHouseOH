@@ -24,6 +24,7 @@ import { appState } from '../../entryability/AppState';
 import { FqChangelogSheet } from '../../view/sheet/FqChangelogSheet';
 import { FQ_DISCLAIMER_PARAGRAPHS } from '../../view/dialog/DisclaimerDialogContent';
 import { FQ_ROW_DIVIDER_INSET } from '../../view/FqPageConst';
+import { FqPulseDot } from '../../view/FqMotionFX';
 
 const FQ_ABOUT_TAG: string = 'FqAboutPage';
 const FQ_ABOUT_TOP_INSET: number = 56;
@@ -419,11 +420,7 @@ export struct AboutPage {
       .layoutWeight(1)
 
       if (item.isCheckUpdate && this.latestVersion.length > 0) {
-        Row()
-          .width(8)
-          .height(8)
-          .borderRadius(4)
-          .backgroundColor('#FFE5484D')
+        FqPulseDot({ dotSize: 6, ringSizeValue: 16, dotColor: '#FFE5484D' })
           .transition(TransitionEffect.OPACITY)
         Text(`新版本 ${this.latestVersion}`)
           .fontSize(12.5)

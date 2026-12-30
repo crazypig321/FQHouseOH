@@ -76,10 +76,18 @@ export struct FqHoloBookshelf {
   @Param items: FqShelfFxItem[] = [];
   /** 初始选中下标（仅首次生效，后续由点击驱动）。 */
   @Param initialIndex: number = 0;
-  /** 点击已选中书籍回调（首次点击仅选中，再点打开）。 */
+  /** 点击已选中书籍回调（首次点击仅选中，再点打开；批量模式下每次点击都触发）。 */
   @Event onBookTap: (item: FqShelfFxItem, index: number) => void =
     (_item: FqShelfFxItem, _index: number): void => {
     };
+  /** 长按书籍回调（宿主用于进入批量多选）。 */
+  @Event onBookLongPress: (item: FqShelfFxItem, index: number) => void =
+    (_item: FqShelfFxItem, _index: number): void => {
+    };
+  /** 是否处于批量多选模式（封面左上角显示勾选圈，点击直接触发回调）。 */
+  @Param batchMode: boolean = false;
+  /** 批量多选中已勾选的条目 id 列表。 */
+  @Param selectedIds: string[] = [];
   /** 当前选中下标。 */
   @Local selectedIndex: number = 0;
   private dataSource: FqShelfFxDataSource = new FqShelfFxDataSource();
@@ -110,7 +118,7 @@ export struct FqHoloBookshelf {
         .edgeEffect(EdgeEffect.Spring)
         .cachedCount(4)
         .width('100%')
-        .height(160)
+        .height(148)
         .padding({ left: 12, right: 12 })
 
         this.shelfBoard()
@@ -209,8 +217,23 @@ export struct FqHoloBookshelf {
           .position({ x: 0, y: '100%' })
           .markAnchor({ x: 0, y: '100%' })
 
+        // 批量多选：选中封面压暗 + 左上角勾选圈（与其他书架视图一致）
+        if (this.batchMode && this.isItemSelected(item.id)) {
+          Column()
+            .width('100%')
+            .height('100%')
+            .backgroundColor('#59000000')
+        }
+        if (this.batchMode) {
+          SymbolGlyph(this.isItemSelected(item.id) ? $r('sys.symbol.checkmark_circle_fill') : $r('sys.symbol.circle'))
+            .fontSize(20)
+            .fontColor([this.isItemSelected(item.id) ? appState.accentColor : Color.White])
+            .position({ x: 4, y: 4 })
+            .shadow({ radius: 4, color: '#66000000', offsetY: 1 })
+        }
+
         // 右上角角标（整宽行右对齐，避免长文案超出封面被裁剪）
-        if (item.badge.length > 0) {
+        if (!this.batchMode && item.badge.length > 0) {
           Row() {
             Text(item.badge)
               .fontSize(9)
@@ -246,10 +269,14 @@ export struct FqHoloBookshelf {
       .translate({ x: 0, y: index === this.selectedIndex ? -14 : 0 })
     }
     .width(108)
-    .height(160)
+    .height(148)
     .onClick((): void => {
       this.selectItem(item, index);
     })
+    .gesture(LongPressGesture()
+      .onAction((): void => {
+        this.onBookLongPress(item, index);
+      }))
   }
 
   /** 隔板：顶部高光 + 主题色灯带 + 立体台面渐变。 */
@@ -328,7 +355,16 @@ export struct FqHoloBookshelf {
     .padding({ left: 20, right: 20, top: 10 })
   }
 
+  private isItemSelected(id: string): boolean {
+    return this.selectedIds.indexOf(id) !== -1;
+  }
+
   private selectItem(item: FqShelfFxItem, index: number): void {
+    // 批量多选模式：点击直接交给宿主切换勾选
+    if (this.batchMode) {
+      this.onBookTap(item, index);
+      return;
+    }
     if (this.selectedIndex !== index) {
       this.getUIContext().animateTo({
         duration: 420,

@@ -13,6 +13,7 @@
 import { CommonNav } from '../view/CommonNav';
 import { FQ_ROW_DIVIDER_INSET, FQ_TITLE_BAR_INSET } from '../view/FqPageConst';
 import { FqMenu, FqMenuItem } from '../view/CommonMenu';
+import { FqPulseDot } from '../view/FqMotionFX';
 import { FqLegadoPrefs, FQ_LEGADO_CHAPTER_PRELOAD_OPTIONS, FQ_LEGADO_CONCURRENCY_OPTIONS,
   FQ_LEGADO_DEFAULT_CHAPTER_PRELOAD, FQ_LEGADO_DEFAULT_CONCURRENCY } from '../core/FqLegadoPrefs';
 import { common, Want } from '@kit.AbilityKit';
@@ -630,11 +631,7 @@ export struct SettingsPage {
       .layoutWeight(1)
 
       if (appState.latestVersion.length > 0) {
-        Row()
-          .width(8)
-          .height(8)
-          .borderRadius(4)
-          .backgroundColor('#FFE5484D')
+        FqPulseDot({ dotSize: 6, ringSizeValue: 16, dotColor: '#FFE5484D' })
           .transition(TransitionEffect.OPACITY)
       }
       SymbolGlyph($r('sys.symbol.chevron_right'))
