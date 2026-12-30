@@ -13,7 +13,6 @@ import { pasteboard, BusinessError } from '@kit.BasicServicesKit';
 import { CommonNav } from '../../view/CommonNav';
 import { FqTitleBarMenuOptions } from '../../model/FqNavModels';
 import { CommonLoading } from '../../view/CommonCom';
-import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import { appState } from '../../entryability/AppState';
 import { FQ_ROW_DIVIDER_INSET } from '../../view/FqPageConst';
@@ -111,6 +110,7 @@ export struct DeepSeekProxyPage {
   @Local lanAddresses: string[] = [];
   @Local showLoginWeb: boolean = false;
   @Local loginLoading: boolean = true;
+  @Local loginProgress: number = 0;
   @Local loginError: string = '';
 
   aboutToAppear(): void {
@@ -317,6 +317,7 @@ export struct DeepSeekProxyPage {
     // 每次弹窗新建控制器并挂载新 Web，避免旧 Web 销毁后控制器复用异常
     this.loginController = new webview.WebviewController();
     this.loginLoading = true;
+    this.loginProgress = 0;
     this.loginError = '';
     this.showLoginWeb = true;
   }
@@ -324,7 +325,17 @@ export struct DeepSeekProxyPage {
   private closeLoginSheet(): void {
     this.showLoginWeb = false;
     this.loginLoading = false;
+    this.loginProgress = 0;
     this.loginError = '';
+  }
+
+  /** 返回键拦截：登录弹窗打开时先关闭弹窗，不退出页面。 */
+  private handleBack(): boolean {
+    if (this.showLoginWeb) {
+      this.closeLoginSheet();
+      return true;
+    }
+    return false;
   }
 
   private completeLogin(): void {
@@ -447,7 +458,7 @@ export struct DeepSeekProxyPage {
 
   build() {
     CommonNav({
-      titleBarOp: FqTitleBarMenuOptions('AI 网页反代', $r('sys.symbol.trash'), '清除缓存',
+      titleBarOp: FqTitleBarMenuOptions('AI 网页反代', $r('sys.symbol.person_text_rectangle_fill'), '清除缓存',
         (): void => {
           this.clearSelectedCache();
         }, undefined, {
@@ -459,138 +470,177 @@ export struct DeepSeekProxyPage {
       scroller: this.scroller,
     //  navBlurRadius: 0,
       showBrandGradient: true,
-      pageBackgroundColor: $r('sys.color.background_primary')
+      pageBackgroundColor: $r('sys.color.background_primary'),
+      backPressed: (): boolean => this.handleBack(),
     }) {
-      List({ space: 12 }) {
-        ListItem() {
-          FqDeepSeekCard() {
-            this.LoginCardContent()
+      Stack() {
+        List({ space: 12 }) {
+          ListItem() {
+            FqDeepSeekCard() {
+              this.LoginCardContent()
+            }
+          }
+          ListItem() {
+            FqDeepSeekCard() {
+              this.ServiceCardContent()
+            }
+          }
+          ListItem() {
+            FqDeepSeekCard() {
+              this.AddressCardContent()
+            }
           }
         }
-        ListItem() {
-          FqDeepSeekCard() {
-            this.ServiceCardContent()
-          }
-        }
-        ListItem() {
-          FqDeepSeekCard() {
-            this.AddressCardContent()
-          }
-        }
-      }
-      .width('100%')
-      .padding({ left: 16, right: 16 })
-      .scrollBar(BarState.Off)
-      .edgeEffect(EdgeEffect.Spring)
-      .contentStartOffset(appState.topRect + FQ_DEEPSEEK_TOP_INSET + FQ_PROXY_TITLE_EXTRA_HEIGHT)
-      .contentEndOffset(appState.bottomRect + 24)
-      .bindSheet(this.showLoginWeb, this.LoginSheetBuilder(),
-        FqSheetOptions((): void => {
-          this.closeLoginSheet();
-        }, '94%'))
-    }
-  }
+        .width('100%')
+        .padding({ left: 16, right: 16 })
+        .scrollBar(BarState.Off)
+        .edgeEffect(EdgeEffect.Spring)
+        .contentStartOffset(appState.topRect + FQ_DEEPSEEK_TOP_INSET + FQ_PROXY_TITLE_EXTRA_HEIGHT)
+        .contentEndOffset(appState.bottomRect + 24)
 
-  /** 登录网页弹窗（半模态 sheet，不替换整页；返回手势只关闭弹窗）。 */
-  @Builder
-  private LoginSheetBuilder() {
-    CommonSheet({
-      sheetTitle: `登录 ${this.providerLabel()}`,
-      showClose: true,
-      closeClick: (): void => {
-        this.closeLoginSheet();
-      }
-    }) {
-      Stack({ alignContent: Alignment.Bottom }) {
         if (this.showLoginWeb) {
-          Web({ src: this.providerSite(), controller: this.loginController })
-            .width('100%')
-            .height('100%')
-            .domStorageAccess(true)
-            .javaScriptAccess(true)
-            .fileAccess(true)
-            .mixedMode(MixedMode.All)
-            .darkMode(WebDarkMode.Auto)
-            .forceDarkAccess(true)
-            .onPageBegin((_event): void => {
-              this.loginLoading = true;
-              this.loginError = '';
-            })
-            .onPageEnd((_event): void => {
-              this.loginLoading = false;
-            })
-            .onErrorReceive((event): void => {
-              this.loginLoading = false;
-              if (event !== undefined && event.error !== undefined) {
-                this.loginError = `${event.error.getErrorInfo()}（code=${event.error.getErrorCode()}）`;
-              } else {
-                this.loginError = '页面加载失败';
-              }
-            })
+          this.LoginOverlay()
         }
-
-        if (this.loginLoading) {
-          Column() {
-            CommonLoading({ sizeValue: 28, loadColor: appState.accentColor })
-          }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .hitTestBehavior(HitTestMode.None)
-        }
-
-        if (this.loginError.length > 0) {
-          Column({ space: 12 }) {
-            Text('登录页打开失败')
-              .fontSize(15)
-              .fontWeight(FontWeight.Medium)
-              .fontColor($r('sys.color.font_primary'))
-            Text(this.loginError)
-              .fontSize(12.5)
-              .fontColor($r('sys.color.font_secondary'))
-              .textAlign(TextAlign.Center)
-              .maxLines(4)
-              .textOverflow({ overflow: TextOverflow.Ellipsis })
-              .padding({ left: 24, right: 24 })
-            Button('重新加载')
-              .height(36)
-              .fontSize(14)
-              .borderRadius(18)
-              .backgroundColor(appState.accentColor)
-              .fontColor(Color.White)
-              .onClick((): void => {
-                this.loginError = '';
-                this.loginLoading = true;
-                try {
-                  this.loginController.loadUrl(this.providerSite());
-                } catch (error) {
-                  this.loginError = '无法重新加载登录页';
-                  this.loginLoading = false;
-                }
-              })
-          }
-          .width('100%')
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .backgroundColor($r('sys.color.background_primary'))
-        }
-
-        Button('完成登录')
-          .width('62%')
-          .height(40)
-          .fontSize(15)
-          .fontWeight(FontWeight.Medium)
-          .borderRadius(20)
-          .backgroundColor(appState.accentColor)
-          .fontColor(Color.White)
-          .margin({ bottom: appState.bottomRect + 8 })
-          .onClick((): void => {
-            this.completeLogin();
-          })
       }
       .width('100%')
       .height('100%')
     }
+  }
+
+  /** 登录网页弹窗（页面内浮层，无标题栏与关闭按钮；返回手势只关闭弹窗）。 */
+  @Builder
+  private LoginOverlay() {
+    Stack() {
+      Column()
+        .width('100%')
+        .height('100%')
+        .backgroundColor('#99000000')
+
+      Column() {
+        Column() {
+          Progress({ value: this.loginProgress, total: 100, type: ProgressType.Linear })
+          .width('100%')
+          .height(3)
+          .color(appState.accentColor)
+          .backgroundColor(Color.Transparent)
+
+        Stack({ alignContent: Alignment.Bottom }) {
+          if (this.showLoginWeb) {
+            Web({ src: this.providerSite(), controller: this.loginController })
+              .width('100%')
+              .height('100%')
+              .domStorageAccess(true)
+              .javaScriptAccess(true)
+              .fileAccess(true)
+              .mixedMode(MixedMode.All)
+              .darkMode(WebDarkMode.Auto)
+              .forceDarkAccess(true)
+              .onPageBegin((_event): void => {
+                this.loginLoading = true;
+                this.loginProgress = 0;
+                this.loginError = '';
+              })
+              .onProgressChange((event: OnProgressChangeEvent): void => {
+                if (event !== undefined) {
+                  this.loginProgress = event.newProgress;
+                }
+              })
+              .onPageEnd((_event): void => {
+                this.loginLoading = false;
+                this.loginProgress = 100;
+              })
+              .onErrorReceive((event): void => {
+                this.loginLoading = false;
+                this.loginProgress = 100;
+                if (event !== undefined && event.error !== undefined) {
+                  this.loginError = `${event.error.getErrorInfo()}（code=${event.error.getErrorCode()}）`;
+                } else {
+                  this.loginError = '页面加载失败';
+                }
+              })
+          }
+
+          if (this.loginLoading) {
+            Column() {
+              CommonLoading({ sizeValue: 28, loadColor: appState.accentColor })
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .hitTestBehavior(HitTestMode.None)
+          }
+
+          if (this.loginError.length > 0) {
+            Column({ space: 12 }) {
+              Text('登录页打开失败')
+                .fontSize(15)
+                .fontWeight(FontWeight.Medium)
+                .fontColor($r('sys.color.font_primary'))
+              Text(this.loginError)
+                .fontSize(12.5)
+                .fontColor($r('sys.color.font_secondary'))
+                .textAlign(TextAlign.Center)
+                .maxLines(4)
+                .textOverflow({ overflow: TextOverflow.Ellipsis })
+                .padding({ left: 24, right: 24 })
+              Button('重新加载')
+                .height(36)
+                .fontSize(14)
+                .borderRadius(18)
+                .backgroundColor(appState.accentColor)
+                .fontColor(Color.White)
+                .onClick((): void => {
+                  this.loginError = '';
+                  this.loginLoading = true;
+                  this.loginProgress = 0;
+                  try {
+                    this.loginController.loadUrl(this.providerSite());
+                  } catch (error) {
+                    this.loginError = '无法重新加载登录页';
+                    this.loginLoading = false;
+                    this.loginProgress = 100;
+                  }
+                })
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .backgroundColor($r('sys.color.background_primary'))
+          }
+
+          Button('完成登录')
+            .width('62%')
+            .height(40)
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .borderRadius(20)
+            .backgroundColor(appState.accentColor)
+            .fontColor(Color.White)
+            .margin({ bottom: 12 })
+            .onClick((): void => {
+              this.completeLogin();
+            })
+        }
+          .width('100%')
+          .layoutWeight(1)
+        }
+        .width('100%')
+        .height('100%')
+        .borderRadius(20)
+        .clip(true)
+        .backgroundColor($r('sys.color.background_primary'))
+      }
+      .width('100%')
+      .height('100%')
+      .padding({
+        left: 12,
+        right: 12,
+        top: appState.topRect + FQ_DEEPSEEK_TOP_INSET + 8,
+        bottom: appState.bottomRect + 12
+      })
+    }
+    .width('100%')
+    .height('100%')
   }
 
   @Builder
