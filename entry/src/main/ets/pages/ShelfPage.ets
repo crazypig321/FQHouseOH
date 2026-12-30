@@ -40,6 +40,7 @@ import { fqLegadoShelf, fqIsLegadoShelfId, FqLegadoShelfRecord } from '../core/F
 import { fqLegadoSources } from '../core/FqLegadoSources';
 import { fqLegadoSourceKind, fqLegadoCoverFromRaw, fqLegadoAbsoluteUrl } from '../model/FqLegadoModels';
 import { FqMediaCard, fqSerialStatusLabel, fqSerialStatusColor } from '../view/FqMediaCard';
+import { FqHoloBookshelf, FqShelfFxItem } from '../view/FqHoloShelf';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import { appState, AppState } from '../entryability/AppState';
 import { rowImmersiveModifier, stackImmersiveModifier } from '../utils/ModifierUtils';
@@ -223,8 +224,12 @@ export struct ShelfPage {
   @Local showSearchBox: boolean = false;
   @Local searchInput: string = '';
   @Local searchKeyword: string = '';
-  /** 0=网格 1=双列卡片 2=列表（两 tab 共享，持久化）。 */
+  /** 0=网格 1=双列卡片 2=列表 3=立体书架（两 tab 共享，持久化）。 */
   @Local layout: number = 0;
+  /** 立体书架视图条目（由 rebuildRows 同步生成）。 */
+  @Local shelfFxItems: FqShelfFxItem[] = [];
+  /** 立体书架条目 id → 行数据映射（点击打开详情用）。 */
+  private fxRows: ShelfRow[] = [];
   /** 书架排序：0/1=名称正/倒序 2/3=进度正/倒序 4/5=最近观看正/倒序 6/7=加入时间正/倒序（持久化，默认 6 保持加入顺序）。 */
   @Local sortMode: number = 6;
   @Local todayMinutesNum: number = 0;
@@ -373,7 +378,7 @@ export struct ShelfPage {
     try {
       this.layoutPref = preferences.getPreferencesSync(getContext(this), { name: SHELF_PREF_NAME });
       const raw: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_LAYOUT, 0);
-      if (typeof raw === 'number' && raw >= 0 && raw <= 2) {
+      if (typeof raw === 'number' && raw >= 0 && raw <= 3) {
         this.layout = raw;
       }
       const rawSort: preferences.ValueType = this.layoutPref.getSync(SHELF_PREF_SORT, 6);
@@ -459,6 +464,9 @@ export struct ShelfPage {
       },
     }) {
       Stack({ alignContent: Alignment.Top }) {
+        if (this.layout === 3) {
+          this.HoloShelfView()
+        } else {
         List({ space: 14, scroller: this.scroller }) {
           LazyForEach(this.dataSource, (row: ShelfRow, index: number) => {
             ListItem() {
@@ -519,6 +527,7 @@ export struct ShelfPage {
         })
         .contentStartOffset(this.listTopInset())
         .contentEndOffset(appState.bottomRect + 60 + (appState.isBatchMode ? 130 : 0))
+        }
 
         if (this.visibleCount === 0) {
           this.EmptyHint()
@@ -806,6 +815,8 @@ export struct ShelfPage {
       }
     }
     this.visibleCount = rows.length;
+    this.fxRows = rows;
+    this.shelfFxItems = this.rowsToFxItems(rows);
     this.dataSource.reload(rows);
     if (this.currentTab === 0) {
       this.scheduleSerialFetch(serialUnknowns);
@@ -874,6 +885,39 @@ export struct ShelfPage {
 
   private rowToMediaItem(row: ShelfRow): FqMediaItem {
     return new FqMediaItem(row.id, row.title, row.cover, '', '', '', row.kind, 0, '', '', '', 0);
+  }
+
+  /** 书架行 → 立体书架条目（封面走 backend 资源锚定；角标优先「有更新」，其次阅读进度）。 */
+  private rowsToFxItems(rows: ShelfRow[]): FqShelfFxItem[] {
+    const items: FqShelfFxItem[] = [];
+    for (const row of rows) {
+      const fx: FqShelfFxItem = new FqShelfFxItem();
+      fx.id = row.id;
+      fx.title = row.title;
+      let subtitle: string = row.sub;
+      if (row.percent >= 0) {
+        subtitle = subtitle.length > 0 ? `${subtitle} · 已读${row.percent}%` : `已读${row.percent}%`;
+      }
+      fx.subtitle = subtitle;
+      fx.cover = row.cover.length > 0 ? FqBackend.get().resourceUrl(row.cover) : '';
+      if (row.hasUpdate) {
+        fx.badge = '有更新';
+      } else if (row.percent >= 0) {
+        fx.badge = `${row.percent}%`;
+      }
+      items.push(fx);
+    }
+    return items;
+  }
+
+  /** 立体书架点击已选中书：按 id 找行并走统一打开逻辑。 */
+  private onFxBookTap(item: FqShelfFxItem): void {
+    for (const row of this.fxRows) {
+      if (row.id === item.id) {
+        this.onRowTap(row);
+        return;
+      }
+    }
   }
 
   /** 封面角标文案：本地导入书 / 书旗 / 七猫 / Legado 书源来源；其余空。 */
@@ -2289,6 +2333,9 @@ export struct ShelfPage {
     if (this.layout === layout) {
       return;
     }
+    if (layout === 3 && appState.isBatchMode) {
+      this.exitBatchMode();
+    }
     this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
       this.layout = layout;
     });
@@ -2306,9 +2353,9 @@ export struct ShelfPage {
     }
   }
 
-  /** 视图方式二级菜单（3 项，当前项打勾）。 */
+  /** 视图方式二级菜单（4 项，当前项打勾）。 */
   private buildViewSubItems(): Array<FqMenuItem> {
-    const labels: string[] = ['网格视图', '双列卡片', '列表视图'];
+    const labels: string[] = ['网格视图', '双列卡片', '列表视图', '立体书架'];
     const subItems: Array<FqMenuItem> = [];
     for (let layout: number = 0; layout < labels.length; layout++) {
       const sub = new FqMenuItem();
@@ -3032,6 +3079,39 @@ export struct ShelfPage {
       .padding({ left: 16, right: 16 })
       .margin({ bottom: 10 })
       .transition(TransitionEffect.move(TransitionEdge.TOP))
+  }
+
+  /** 立体书架视图：横向悬浮书架（点击选中浮起，再点已选中的书打开详情）。 */
+  @Builder
+  private HoloShelfView() {
+    List({ scroller: this.scroller }) {
+      ListItem() {
+        Column({ space: 8 }) {
+          if (this.visibleCount > 0) {
+            FqHoloBookshelf({
+              items: this.shelfFxItems,
+              onBookTap: (item: FqShelfFxItem, index: number): void => {
+                this.onFxBookTap(item);
+              },
+            })
+            Text('左右滑动选书 · 轻点选中 · 再点打开')
+              .fontSize(11)
+              .fontColor($r('sys.color.font_tertiary'))
+              .width('100%')
+              .textAlign(TextAlign.Start)
+              .padding({ left: 20, right: 20 })
+          }
+        }
+        .width('100%')
+        .padding({ top: 14 })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+    .contentStartOffset(this.listTopInset())
+    .contentEndOffset(appState.bottomRect + 60 + (appState.isBatchMode ? 130 : 0))
   }
 
   /** 列表版式行：勾选圈 + 封面缩略 + 标题/副标题。 */
