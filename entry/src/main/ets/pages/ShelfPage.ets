@@ -49,7 +49,10 @@ import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqColorUtils } from '../utils/FqColorUtils';
-import { fqStableTopInset } from '../utils/FqImmersiveBar';
+import { fqStableTopInset, fqImmersiveExitDelayMs } from '../utils/FqImmersiveBar';
+
+/** 沉浸页 pop 转场窗口：副标题（todayMinutesNum）更新推迟到窗口结束后，避免转场中重建 HDS 标题栏。 */
+const SHELF_EXIT_TRANSITION_WINDOW_MS: number = 480;
 
 /** 书架页「更多」菜单锚点 id */
 const SHELF_MORE_ANCHOR_ID: string = 'shelf_more_anchor';
@@ -274,6 +277,8 @@ export struct ShelfPage {
   private tagsVisibleBefore: boolean = false;
   /** 去抖刷新排程句柄（-1 = 无排程）。 */
   private refreshTimer: number = -1;
+  /** 副标题（今日已读分钟）延迟更新定时器：离页转场结束后再改 todayMinutesNum。 */
+  private todayMinutesTimer: number = -1;
   /** 列表滑动中（滑动期间挂起 store 刷新，滑停后补一次）：
    *  后台听书/阅读进度总线每几十秒 bump 一次，滑动中全量 reload 会与滚动手势同帧竞争掉帧。 */
   private scrolling: boolean = false;
@@ -419,6 +424,10 @@ export struct ShelfPage {
     if (this.refreshTimer >= 0) {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = -1;
+    }
+    if (this.todayMinutesTimer >= 0) {
+      clearTimeout(this.todayMinutesTimer);
+      this.todayMinutesTimer = -1;
     }
   }
 
@@ -599,8 +608,33 @@ export struct ShelfPage {
     if (!this.pageVisible) {
       return;
     }
-    this.todayMinutesNum = FqReadStatsStore.todayMinutes();
+    this.updateTodayMinutes();
     this.rebuildRows();
+  }
+
+  /** 副标题「今日已读N分钟」更新：离页转场窗口内先不更新 todayMinutesNum，
+   *  否则副标题一变就重建 HDS 标题栏 op（换 content 对象），pop 转场中底部滑块/筛选会闪一下；
+   *  推迟到转场窗口结束后再更新。 */
+  private updateTodayMinutes(): void {
+    const remainMs: number = fqImmersiveExitDelayMs(SHELF_EXIT_TRANSITION_WINDOW_MS);
+    if (remainMs > 0) {
+      if (this.todayMinutesTimer >= 0) {
+        clearTimeout(this.todayMinutesTimer);
+      }
+      this.todayMinutesTimer = setTimeout((): void => {
+        this.todayMinutesTimer = -1;
+        if (!this.pageVisible) {
+          return;
+        }
+        this.todayMinutesNum = FqReadStatsStore.todayMinutes();
+      }, remainMs + 60);
+      return;
+    }
+    if (this.todayMinutesTimer >= 0) {
+      clearTimeout(this.todayMinutesTimer);
+      this.todayMinutesTimer = -1;
+    }
+    this.todayMinutesNum = FqReadStatsStore.todayMinutes();
   }
 
   /** 书架条目封面解析：条目 cover 为空时从本地记录（Legado 收藏/bookJson、浏览/听书记录、
@@ -2785,7 +2819,7 @@ export struct ShelfPage {
           .width('100%')
         }
         .width(168)
-        .height(30)
+
         .borderRadius(15)
         .backgroundColor($r('sys.color.comp_background_tertiary'))
         .padding(3)
@@ -2830,7 +2864,6 @@ export struct ShelfPage {
         }
       }
       .width('100%')
-      .padding({ left: 16, right: 16 })
 
       // 分组标签行（书架 tab 且有分组）：横向滑动，「全部」+ 各分组 + 固定「未分组」；
       // 点击切换分组筛选，长按分组标签呼出重命名/删除菜单（「未分组」无菜单）。
@@ -2942,7 +2975,6 @@ export struct ShelfPage {
         .height(36)
         .scrollBar(BarState.Off)
         .alignListItem(ListItemAlign.Center)
-        .padding({ left: 16, right: 16 })
         .onAppear(()=>{
           this.scroller.scrollTo({
             yOffset: -this.listTopInset(),
@@ -2957,6 +2989,7 @@ export struct ShelfPage {
     }
     .width('100%')
     .height('100%')
+    .padding({ left: 16, right: 16 })
     .justifyContent(FlexAlign.Start)
     .alignItems(HorizontalAlign.Center)
   }
