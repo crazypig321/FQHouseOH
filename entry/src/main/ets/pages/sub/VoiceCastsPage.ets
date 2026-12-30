@@ -864,33 +864,31 @@ export struct VoiceCastsPage {
         this.openAiModelPicker();
       })
 
-      if (!this.aiIsLocalServer()) {
-        Divider()
-          .strokeWidth(0.6)
-          .color($r('sys.color.comp_divider'))
-          .margin({ left: 46, right: 12 })
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
 
-        Row({ space: 10 }) {
-          Text('密钥')
-            .fontSize(13)
-            .fontColor($r('sys.color.font_primary'))
-          Blank()
-          Text(this.aiFieldText('apiKey'))
-            .fontSize(12)
-            .fontColor($r('sys.color.font_secondary'))
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          SymbolGlyph($r('sys.symbol.chevron_right'))
-            .fontSize(12)
-            .fontColor([$r('sys.color.icon_tertiary')])
-        }
-        .width('100%')
-        .padding({ left: 46, right: 14, top: 12, bottom: 12 })
-        .alignItems(VerticalAlign.Center)
-        .onClick((): void => {
-          this.editAiField('apiKey');
-        })
+      Row({ space: 10 }) {
+        Text('密钥')
+          .fontSize(13)
+          .fontColor($r('sys.color.font_primary'))
+        Blank()
+        Text(this.aiFieldText('apiKey'))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_secondary'))
+          .maxLines(1)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        SymbolGlyph($r('sys.symbol.chevron_right'))
+          .fontSize(12)
+          .fontColor([$r('sys.color.icon_tertiary')])
       }
+      .width('100%')
+      .padding({ left: 46, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+      .onClick((): void => {
+        this.editAiField('apiKey');
+      })
 
       Divider()
         .strokeWidth(0.6)
