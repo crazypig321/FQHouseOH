@@ -17,6 +17,8 @@ export const FQ_READER_MODE_LIGHT: number = 2;
 
 const FQ_READER_MODE_LABELS: string[] = ['跟随软件设置', '深色模式', '浅色模式'];
 const FQ_READER_MODE_INDICES: number[] = [0, 1, 2];
+/** 亮度圆球按钮序列：'auto' 环境光自动亮度 / 'system' 跟随系统亮度。 */
+const FQ_BRIGHTNESS_TOGGLE_KEYS: string[] = ['auto', 'system'];
 
 @ComponentV2
 export struct FqReaderMenuSideControls {
@@ -32,11 +34,18 @@ export struct FqReaderMenuSideControls {
   @Param showModePanel: boolean = true;
   /** 环境光自动亮度是否激活（图标主题色 / 正常色）。 */
   @Param autoBrightness: boolean = false;
+  /** 是否跟随系统亮度（激活时滑块与自动亮度不可调）。 */
+  @Param followSystemBrightness: boolean = false;
   @Event onBrightnessChange: (value: number) => void = (_value: number): void => {
   };
   @Event onBrightnessCommit: (value: number) => void = (_value: number): void => {
   };
   @Event onAutoBrightnessToggle: () => void = (): void => {
+  };
+  @Event onFollowSystemToggle: () => void = (): void => {
+  };
+  /** 跟随系统亮度开启期间点击/拖动亮度控件时的气泡提示回调。 */
+  @Event onFollowSystemBlocked: () => void = (): void => {
   };
   @Event onColorModeChange: (mode: number) => void = (_mode: number): void => {
   };
@@ -56,6 +65,9 @@ export struct FqReaderMenuSideControls {
 
   /** 亮度按钮按下：立即增减 1，按住则每 120ms 继续递增/递减 1。 */
   private startAdjust(delta: number): void {
+    if (this.followSystemBrightness) {
+      return;
+    }
     this.stopAdjust();
     const current: number = this.clampBrightness(this.brightnessValue);
     this.adjustDelta = delta;
@@ -118,6 +130,26 @@ export struct FqReaderMenuSideControls {
     return this.dark ? 'rgba(255,255,255,0.08)' : 'rgba(255, 255, 255, 0.20)';
   }
 
+  private toggleActive(key: string): boolean {
+    return key === 'auto' ? this.autoBrightness : this.followSystemBrightness;
+  }
+
+  private toggleDisabled(key: string): boolean {
+    return key === 'auto' ? this.followSystemBrightness : false;
+  }
+
+  private toggleIcon(key: string): Resource {
+    return $r('sys.symbol.sun_max');
+  }
+
+  private toggleLetter(key: string): string {
+    return key === 'auto' ? 'A' : 'S';
+  }
+
+  private toggleFontSize(key: string): number {
+    return 26;
+  }
+
   @Builder
   private brightnessPanel() {
     Column({ space: 8 }) {
@@ -125,43 +157,74 @@ export struct FqReaderMenuSideControls {
         SymbolGlyph($r('sys.symbol.plus_sun'))
           .fontSize(20)
           .fontColor([this.unselectedText()])
+          .opacity(this.followSystemBrightness ? 0.4 : 1)
           .onTouch((event: TouchEvent): void => {
             if (event.type === TouchType.Down) {
+              if (this.followSystemBrightness) {
+                this.onFollowSystemBlocked();
+                return;
+              }
               this.startAdjust(1);
             } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
               this.endAdjust();
             }
           })
-        Slider({
-          value: this.brightnessValue,
-          min: 0,
-          max: 100,
-          step: 1,
-          style: SliderStyle.InSet,
-          direction: Axis.Vertical,
-          reverse: true,
-        })
-          .width(40)
-          .height(196)
-          .trackThickness(20)
-          .trackColor(this.trackColor())
-          .selectedColor(appState.accentColor)
-          .blockColor(Color.White)
-          .blockSize({ width: 13, height: 13 })
-          .onChange((value: number, mode: SliderChangeMode): void => {
-            this.onBrightnessChange(value);
-            if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-              this.onBrightnessCommit(value);
-            }
+        Stack() {
+          Slider({
+            value: this.brightnessValue,
+            min: 0,
+            max: 100,
+            step: 1,
+            style: SliderStyle.InSet,
+            direction: Axis.Vertical,
+            reverse: true,
           })
-          .systemMaterial(new uiMaterial.ImmersiveMaterial({
-            style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
-          }))
+            .width(40)
+            .height(196)
+            .trackThickness(20)
+            .trackColor(this.trackColor())
+            .selectedColor(appState.accentColor)
+            .blockColor(Color.White)
+            .blockSize({ width: 13, height: 13 })
+            .enabled(!this.followSystemBrightness)
+            .opacity(this.followSystemBrightness ? 0.55 : 1)
+            .onChange((value: number, mode: SliderChangeMode): void => {
+              if (this.followSystemBrightness) {
+                return;
+              }
+              this.onBrightnessChange(value);
+              if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                this.onBrightnessCommit(value);
+              }
+            })
+            .systemMaterial(new uiMaterial.ImmersiveMaterial({
+              style: uiMaterial.ImmersiveStyle.ULTRA_THIN,
+            }))
+          // 跟随系统亮度期间盖一层透明触控层：点击/拖动均弹出气泡提示
+          if (this.followSystemBrightness) {
+            Column()
+              .width(40)
+              .height(196)
+              .hitTestBehavior(HitTestMode.Block)
+              .onTouch((event: TouchEvent): void => {
+                if (event.type === TouchType.Down) {
+                  this.onFollowSystemBlocked();
+                }
+              })
+          }
+        }
+        .width(40)
+        .height(196)
         SymbolGlyph($r('sys.symbol.minus_sun'))
           .fontSize(20)
           .fontColor([this.unselectedText()])
+          .opacity(this.followSystemBrightness ? 0.4 : 1)
           .onTouch((event: TouchEvent): void => {
             if (event.type === TouchType.Down) {
+              if (this.followSystemBrightness) {
+                this.onFollowSystemBlocked();
+                return;
+              }
               this.startAdjust(-1);
             } else if (event.type === TouchType.Up || event.type === TouchType.Cancel) {
               this.endAdjust();
@@ -181,27 +244,38 @@ export struct FqReaderMenuSideControls {
       .onClick((): void => {
       })
 
-      // 环境光自动亮度开关（圆球形按钮：激活主题色图标 / 未激活正常色图标）
-      Stack() {
-        SymbolGlyph($r('sys.symbol.sun_max'))
-          .fontSize(26)
-          .fontColor([this.autoBrightness ? appState.accentColor : this.unselectedText()])
+      // 亮度圆球按钮（ForEach 统一渲染：'auto' 环境光自动亮度 / 'system' 跟随系统亮度）
+      ForEach(FQ_BRIGHTNESS_TOGGLE_KEYS, (key: string) => {
+        Stack() {
+          SymbolGlyph(this.toggleIcon(key))
+            .fontSize(this.toggleFontSize(key))
+            .fontColor([this.toggleActive(key) ? appState.accentColor : this.unselectedText()])
 
-        Text('A')
-          .fontSize(10)
-          .fontColor(this.autoBrightness ? appState.accentColor : this.unselectedText())
-      }
-      .width(52)
-      .height(52)
-      .borderRadius(100)
-      .backgroundColor(this.ballBg())
-      .backdropBlur(24)
-      .borderWidth(1)
-      .borderColor(this.autoBrightness ? appState.accentColor : this.panelBorder())
-      .shadow({ radius: 14, color: this.panelShadow(), offsetY: 4 })
-      .onClick((): void => {
-        this.onAutoBrightnessToggle();
-      })
+          Text(this.toggleLetter(key))
+            .fontSize(10)
+            .fontColor(this.toggleActive(key) ? appState.accentColor : this.unselectedText())
+        }
+        .width(52)
+        .height(52)
+        .borderRadius(100)
+        .backgroundColor(this.ballBg())
+        .backdropBlur(24)
+        .borderWidth(1)
+        .borderColor(this.toggleActive(key) ? appState.accentColor : this.panelBorder())
+        .shadow({ radius: 14, color: this.panelShadow(), offsetY: 4 })
+        .opacity(this.toggleDisabled(key) ? 0.4 : 1)
+        .onClick((): void => {
+          if (this.toggleDisabled(key)) {
+            this.onFollowSystemBlocked();
+            return;
+          }
+          if (key === 'auto') {
+            this.onAutoBrightnessToggle();
+          } else {
+            this.onFollowSystemToggle();
+          }
+        })
+      }, (key: string): string => `reader-brightness-toggle-${key}`)
     }
   }
 

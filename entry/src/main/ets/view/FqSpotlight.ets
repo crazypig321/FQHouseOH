@@ -9,6 +9,7 @@ import { FqBackend } from '../core/FqBackend';
 import { FqMediaItem, fqKindLabel } from '../model/FqModels';
 import { appState } from '../entryability/AppState';
 import { FqColorUtils } from '../utils/FqColorUtils';
+import { FqAuraBackdrop, FqPressCard, FqPulseDot, FqSheenSweep } from './FqMotionFX';
 
 const FQ_SPOTLIGHT_ACTIONS: Record<string, string> = {
   'video': '开始追剧',
@@ -68,13 +69,25 @@ export struct FqSpotlight {
           .fontSize(21)
           .fontWeight(800)
           .fontColor($r('sys.color.font_primary'))
-        Text('HOT')
-          .fontSize(10)
-          .fontWeight(800)
-          .fontColor(appState.accentColor)
-          .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.1))
-          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
-          .borderRadius(4)
+        // 旧版 HOT 徽标（保留对照，改用呼吸脉冲圆点 + HOT）
+        // Text('HOT')
+        //   .fontSize(10)
+        //   .fontWeight(800)
+        //   .fontColor(appState.accentColor)
+        //   .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.1))
+        //   .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+        //   .borderRadius(4)
+        Row({ space: 3 }) {
+          FqPulseDot({ dotSize: 4, ringSizeValue: 12 })
+          Text('HOT')
+            .fontSize(10)
+            .fontWeight(800)
+            .fontColor(appState.accentColor)
+        }
+        .alignItems(VerticalAlign.Center)
+        .padding({ left: 5, right: 6, top: 2, bottom: 2 })
+        .borderRadius(6)
+        .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.1))
         Blank()
         Text('总有一个故事，正合你意')
           .fontSize(11)
@@ -85,83 +98,174 @@ export struct FqSpotlight {
       .padding({ left: 20, right: 20 })
 
       Swiper(this.swiperController) {
-        ForEach(this.items, (item: FqMediaItem) => {
-          Stack({ alignContent: Alignment.TopStart }) {
-            FqSpotlightCover({ url: FqBackend.get().resourceUrl(item.cover) })
-            Column()
-              .width('100%')
-              .height('100%')
-              .linearGradient({
-                angle: 180,
-                colors: [
-                  ['#250C1513', 0],
-                  ['#350C1513', 0.45],
-                  ['#B50C1513', 0.75],
-                  ['#F60C1513', 1],
-                ],
-              })
-            Row({ space: 5 }) {
-              SymbolGlyph(this.kindIcon(item.kind))
-                .fontSize(12)
-                .fontColor([Color.White])
-              Text(fqKindLabel(item.kind))
-                .fontSize(11)
-                .fontWeight(600)
-                .fontColor(Color.White)
+        ForEach(this.items, (item: FqMediaItem, index: number) => {
+          // 旧版焦点卡（保留对照，改用 FqPressCard + 光晕 + 扫光）
+          // Stack({ alignContent: Alignment.TopStart }) {
+          //   FqSpotlightCover({ url: FqBackend.get().resourceUrl(item.cover) })
+          //   Column()
+          //     .width('100%')
+          //     .height('100%')
+          //     .linearGradient({
+          //       angle: 180,
+          //       colors: [
+          //         ['#250C1513', 0],
+          //         ['#350C1513', 0.45],
+          //         ['#B50C1513', 0.75],
+          //         ['#F60C1513', 1],
+          //       ],
+          //     })
+          //   Row({ space: 5 }) {
+          //     SymbolGlyph(this.kindIcon(item.kind))
+          //       .fontSize(12)
+          //       .fontColor([Color.White])
+          //     Text(fqKindLabel(item.kind))
+          //       .fontSize(11)
+          //       .fontWeight(600)
+          //       .fontColor(Color.White)
+          //     Column()
+          //       .width(1)
+          //       .height(10)
+          //       .backgroundColor('#61FFFFFF')
+          //     Text('精选')
+          //       .fontSize(11)
+          //       .fontColor(Color.White)
+          //   }
+          //   .alignItems(VerticalAlign.Center)
+          //   .padding({ top: 6, bottom: 6 })
+          //   .margin(18)
+          //   Column({ space: 6 }) {
+          //     Text(item.title)
+          //       .fontSize(24)
+          //       .fontWeight(800)
+          //       .fontColor(Color.White)
+          //       .maxLines(2)
+          //       .textOverflow({ overflow: TextOverflow.Ellipsis })
+          //       .textAlign(TextAlign.Start)
+          //       .width('100%')
+          //     if (this.authorEpLabel(item).length > 0) {
+          //       Text(this.authorEpLabel(item))
+          //         .fontSize(11)
+          //         .fontColor('#D6FFFFFF')
+          //         .maxLines(1)
+          //         .textOverflow({ overflow: TextOverflow.Ellipsis })
+          //         .width('100%')
+          //         .textAlign(TextAlign.Start)
+          //     }
+          //     Row({ space: 4 }) {
+          //       Text(this.actionLabel(item.kind))
+          //         .fontSize(11)
+          //         .fontWeight(700)
+          //         .fontColor('#1E201D')
+          //       SymbolGlyph($r('sys.symbol.arrow_up_right'))
+          //         .fontSize(14)
+          //         .fontColor(['#1E201D'])
+          //     }
+          //     .alignItems(VerticalAlign.Center)
+          //     .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+          //     .borderRadius(10)
+          //     .backgroundColor(Color.White)
+          //   }
+          //   .width('100%')
+          //   .alignItems(HorizontalAlign.Start)
+          //   .padding(18)
+          //   .position({ x: 0, y: '100%' })
+          //   .markAnchor({ x: 0, y: '100%' })
+          // }
+          // .width('100%')
+          // .height(228)
+          // .borderRadius(20)
+          // .clip(true)
+          // .onClick(() => this.onOpen(item))
+
+          // 新版焦点卡：按压回弹 + 主题光晕 + 封面扫光
+          FqPressCard({
+            fxCornerRadius: 20,
+            pressScaleValue: 0.97,
+            onTap: (): void => {
+              this.onOpen(item);
+            },
+          }) {
+            Stack({ alignContent: Alignment.TopStart }) {
+              FqSpotlightCover({ url: FqBackend.get().resourceUrl(item.cover) })
+              FqAuraBackdrop({ fxActive: index === this.activeIndex, fxIntensity: 0.2, fxDurationMs: 10000 })
               Column()
-                .width(1)
-                .height(10)
-                .backgroundColor('#61FFFFFF')
-              Text('精选')
-                .fontSize(11)
-                .fontColor(Color.White)
-            }
-            .alignItems(VerticalAlign.Center)
-            .padding({ top: 6, bottom: 6 })
-            .margin(18)
-            Column({ space: 6 }) {
-              Text(item.title)
-                .fontSize(24)
-                .fontWeight(800)
-                .fontColor(Color.White)
-                .maxLines(2)
-                .textOverflow({ overflow: TextOverflow.Ellipsis })
-                .textAlign(TextAlign.Start)
                 .width('100%')
-              if (this.authorEpLabel(item).length > 0) {
-                Text(this.authorEpLabel(item))
+                .height('100%')
+                .linearGradient({
+                  angle: 180,
+                  colors: [
+                    ['#250C1513', 0],
+                    ['#350C1513', 0.45],
+                    ['#B50C1513', 0.75],
+                    ['#F60C1513', 1],
+                  ],
+                })
+              Row({ space: 5 }) {
+                SymbolGlyph(this.kindIcon(item.kind))
+                  .fontSize(12)
+                  .fontColor([Color.White])
+                Text(fqKindLabel(item.kind))
                   .fontSize(11)
-                  .fontColor('#D6FFFFFF')
-                  .maxLines(1)
-                  .textOverflow({ overflow: TextOverflow.Ellipsis })
-                  .width('100%')
-                  .textAlign(TextAlign.Start)
-              }
-              Row({ space: 4 }) {
-                Text(this.actionLabel(item.kind))
+                  .fontWeight(600)
+                  .fontColor(Color.White)
+                Column()
+                  .width(1)
+                  .height(10)
+                  .backgroundColor('#61FFFFFF')
+                Text('精选')
                   .fontSize(11)
-                  .fontWeight(700)
-                  .fontColor('#1E201D')
-                SymbolGlyph($r('sys.symbol.arrow_up_right'))
-                  .fontSize(14)
-                  .fontColor(['#1E201D'])
+                  .fontColor(Color.White)
               }
               .alignItems(VerticalAlign.Center)
-              .padding({ left: 12, right: 12, top: 6, bottom: 6 })
-              .borderRadius(10)
-              .backgroundColor(Color.White)
+              .padding({ top: 6, bottom: 6 })
+              .margin(18)
+              Column({ space: 6 }) {
+                Text(item.title)
+                  .fontSize(24)
+                  .fontWeight(800)
+                  .fontColor(Color.White)
+                  .maxLines(2)
+                  .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  .textAlign(TextAlign.Start)
+                  .width('100%')
+                if (this.authorEpLabel(item).length > 0) {
+                  Text(this.authorEpLabel(item))
+                    .fontSize(11)
+                    .fontColor('#D6FFFFFF')
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
+                    .width('100%')
+                    .textAlign(TextAlign.Start)
+                }
+                Row({ space: 4 }) {
+                  Text(this.actionLabel(item.kind))
+                    .fontSize(11)
+                    .fontWeight(700)
+                    .fontColor('#1E201D')
+                  SymbolGlyph($r('sys.symbol.arrow_up_right'))
+                    .fontSize(14)
+                    .fontColor(['#1E201D'])
+                }
+                .alignItems(VerticalAlign.Center)
+                .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+                .borderRadius(10)
+                .backgroundColor(Color.White)
+              }
+              .width('100%')
+              .alignItems(HorizontalAlign.Start)
+              .padding(18)
+              .position({ x: 0, y: '100%' })
+              .markAnchor({ x: 0, y: '100%' })
+              FqSheenSweep({
+                fxActive: index === this.activeIndex,
+                fxDurationMs: 3000,
+                fxDelayMs: 800,
+                sweepOpacity: 0.32,
+              })
             }
             .width('100%')
-            .alignItems(HorizontalAlign.Start)
-            .padding(18)
-            .position({ x: 0, y: '100%' })
-            .markAnchor({ x: 0, y: '100%' })
+            .height(228)
           }
-          .width('100%')
-          .height(228)
-          .borderRadius(20)
-          .clip(true)
-          .onClick(() => this.onOpen(item))
         }, (item: FqMediaItem): string => `${item.kind}:${item.id}`)
       }
       .width('100%')

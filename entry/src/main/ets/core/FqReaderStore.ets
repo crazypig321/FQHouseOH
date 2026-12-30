@@ -79,6 +79,8 @@ export class FqReaderSettings {
   readerBrightness: number = -1;
   /** 阅读页/漫画页环境光自动亮度开关。 */
   readerAutoBrightness: boolean = false;
+  /** 阅读页/漫画页跟随系统亮度开关（开启时滑块与自动亮度不可调，窗口亮度跟随系统）。 */
+  readerFollowSystemBrightness: boolean = false;
   /** 小说阅读页阅读模式（-1 未设置按主题推导 / 0 跟随软件设置 / 1 深色 / 2 浅色）。 */
   readerAppearanceMode: number = -1;
   /** 漫画阅读页阅读模式（-1 未设置默认深色 / 0 跟随软件设置 / 1 深色 / 2 浅色）。 */
@@ -446,6 +448,10 @@ export class FqReaderStore {
     if (typeof readerAutoBrightness === 'boolean') {
       FqReaderStore.settings.readerAutoBrightness = readerAutoBrightness;
     }
+    const readerFollowSystemBrightness: Object | undefined = rec['readerFollowSystemBrightness'];
+    if (typeof readerFollowSystemBrightness === 'boolean') {
+      FqReaderStore.settings.readerFollowSystemBrightness = readerFollowSystemBrightness;
+    }
     const readerAppearanceMode: Object | undefined = rec['readerAppearanceMode'];
     if (typeof readerAppearanceMode === 'number') {
       FqReaderStore.settings.readerAppearanceMode =
@@ -786,11 +792,12 @@ export class FqReaderStore {
     FqReaderStore.persistSettings();
   }
 
-  /** 阅读页/漫画页亮度与自动亮度保存（percent<0 表示跟随当前屏幕实际亮度）。 */
-  public static saveReaderBrightness(percent: number, auto: boolean): void {
+  /** 阅读页/漫画页亮度与自动亮度保存（percent<0 表示跟随当前屏幕实际亮度；followSystem=true 时跟随系统亮度）。 */
+  public static saveReaderBrightness(percent: number, auto: boolean, followSystem: boolean = false): void {
     const clamped: number = percent < 0 ? -1 : Math.min(100, Math.max(0, Math.round(percent)));
     FqReaderStore.settings.readerBrightness = clamped;
-    FqReaderStore.settings.readerAutoBrightness = auto;
+    FqReaderStore.settings.readerAutoBrightness = auto && !followSystem;
+    FqReaderStore.settings.readerFollowSystemBrightness = followSystem;
     FqReaderStore.persistSettings();
   }
 
@@ -1558,6 +1565,7 @@ export class FqReaderStore {
     rec['comicScreenOrientation'] = FqReaderStore.settings.comicScreenOrientation;
     rec['readerBrightness'] = FqReaderStore.settings.readerBrightness;
     rec['readerAutoBrightness'] = FqReaderStore.settings.readerAutoBrightness;
+    rec['readerFollowSystemBrightness'] = FqReaderStore.settings.readerFollowSystemBrightness;
     rec['readerAppearanceMode'] = FqReaderStore.settings.readerAppearanceMode;
     rec['comicAppearanceMode'] = FqReaderStore.settings.comicAppearanceMode;
     rec['dialogueHighlightColor'] = FqReaderStore.settings.dialogueHighlightColor;

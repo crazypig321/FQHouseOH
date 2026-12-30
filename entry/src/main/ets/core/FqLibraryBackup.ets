@@ -616,6 +616,8 @@ export class FqBackupAppSettings {
   readonly readerBrightness: number;
   /** 阅读页/漫画页环境光自动亮度开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly readerAutoBrightness: boolean | null;
+  /** 阅读页/漫画页跟随系统亮度开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerFollowSystemBrightness: boolean | null;
   /** 小说阅读页阅读模式（-1 未设置 / 0 跟随软件设置 / 1 深色 / 2 浅色；旧备份缺省 -1）。 */
   readonly readerAppearanceMode: number;
   /** 漫画阅读页阅读模式（-1 未设置 / 0 跟随软件设置 / 1 深色 / 2 浅色；旧备份缺省 -1）。 */
@@ -697,7 +699,8 @@ export class FqBackupAppSettings {
     comicAppearanceMode: number = -1,
     readerAutoPageTurn: boolean | null = null,
     readerAutoPageTurnSeconds: number = -1,
-    tabBarFollowScroll: boolean | null = null) {
+    tabBarFollowScroll: boolean | null = null,
+    readerFollowSystemBrightness: boolean | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -736,6 +739,7 @@ export class FqBackupAppSettings {
     this.readerComicScreenOrientation = readerComicScreenOrientation;
     this.readerBrightness = readerBrightness;
     this.readerAutoBrightness = readerAutoBrightness;
+    this.readerFollowSystemBrightness = readerFollowSystemBrightness;
     this.readerAppearanceMode = readerAppearanceMode;
     this.comicAppearanceMode = comicAppearanceMode;
     this.readerAutoPageTurn = readerAutoPageTurn;
@@ -1078,7 +1082,8 @@ export class FqLibraryBackup {
       readerSettings.comicAppearanceMode,
       readerSettings.autoPageTurn,
       readerSettings.autoPageTurnSeconds,
-      FqAppSettingsStore.isTabBarFollowScrollEnabled());
+      FqAppSettingsStore.isTabBarFollowScrollEnabled(),
+      readerSettings.readerFollowSystemBrightness);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1324,6 +1329,9 @@ export class FqLibraryBackup {
       settings['readerBrightness'] = data.settings.readerBrightness;
       if (data.settings.readerAutoBrightness !== null) {
         settings['readerAutoBrightness'] = data.settings.readerAutoBrightness;
+      }
+      if (data.settings.readerFollowSystemBrightness !== null) {
+        settings['readerFollowSystemBrightness'] = data.settings.readerFollowSystemBrightness;
       }
       if (data.settings.readerAppearanceMode >= 0) {
         settings['readerAppearanceMode'] = data.settings.readerAppearanceMode;
@@ -2103,6 +2111,9 @@ export class FqLibraryBackup {
         : fqBackupCheckRange(settingsRec, 'readerBrightness', -1, 100);
       const readerAutoBrightness: boolean | null = settingsRec['readerAutoBrightness'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'readerAutoBrightness');
+      const readerFollowSystemBrightness: boolean | null =
+        settingsRec['readerFollowSystemBrightness'] === undefined ? null
+          : fqBackupCheckBool(settingsRec, 'readerFollowSystemBrightness');
       const readerAppearanceMode: number = settingsRec['readerAppearanceMode'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerAppearanceMode', 0, 2);
       const comicAppearanceMode: number = settingsRec['comicAppearanceMode'] === undefined ? -1
@@ -2275,7 +2286,8 @@ export class FqLibraryBackup {
         comicAppearanceMode,
         readerAutoPageTurn,
         readerAutoPageTurnSeconds,
-        tabBarFollowScroll);
+        tabBarFollowScroll,
+        readerFollowSystemBrightness);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2717,10 +2729,13 @@ export class FqLibraryBackup {
       if (settings.readerComicScreenOrientation >= 0) {
         FqReaderStore.saveComicScreenOrientation(settings.readerComicScreenOrientation);
       }
-      // 阅读页/漫画页亮度与自动亮度（旧备份无此字段跳过，不重置本机已有设置）
-      if (settings.readerAutoBrightness !== null || settings.readerBrightness >= 0) {
-        FqReaderStore.saveReaderBrightness(settings.readerBrightness,
-          settings.readerAutoBrightness ?? FqReaderStore.getSettings().readerAutoBrightness);
+      // 阅读页/漫画页亮度 / 自动亮度 / 跟随系统亮度（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerFollowSystemBrightness !== null || settings.readerAutoBrightness !== null
+        || settings.readerBrightness >= 0) {
+        const curBrightnessSettings: FqReaderSettings = FqReaderStore.getSettings();
+        const followSystem: boolean = settings.readerFollowSystemBrightness ?? curBrightnessSettings.readerFollowSystemBrightness;
+        const autoBright: boolean = settings.readerAutoBrightness ?? curBrightnessSettings.readerAutoBrightness;
+        FqReaderStore.saveReaderBrightness(settings.readerBrightness, autoBright && !followSystem, followSystem);
       }
       // 小说/漫画阅读模式（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.readerAppearanceMode >= 0) {

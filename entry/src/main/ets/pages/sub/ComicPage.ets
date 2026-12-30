@@ -142,6 +142,8 @@ export struct ComicPage {
   @Local brightnessPercent: number = 100;
   /** 环境光自动亮度开关（激活时图标主题色，订阅环境光实时调亮度）。 */
   @Local autoBrightness: boolean = false;
+  /** 跟随系统亮度开关（激活时亮度滑块与自动亮度不可调，窗口亮度跟随系统）。 */
+  @Local followSystemBrightness: boolean = false;
   private brightnessApplied: boolean = false;
   private ambientListening: boolean = false;
   private ambientSmoothPercent: number = -1;
@@ -160,6 +162,9 @@ export struct ComicPage {
   }
   /** 左侧亮度滑块：即时写窗口亮度（仅本页生效，离页/被压栈恢复系统）；手动拖动即退出自动亮度。 */
   private onBrightnessSliderChange(value: number): void {
+    if (this.followSystemBrightness) {
+      return;
+    }
     const next: number = Math.min(100, Math.max(0, Math.round(value)));
     if (this.autoBrightness) {
       this.autoBrightness = false;
@@ -172,16 +177,22 @@ export struct ComicPage {
   }
   /** 滑块松手/点击落点：持久化亮度设置。 */
   private onBrightnessSliderCommit(value: number): void {
+    if (this.followSystemBrightness) {
+      return;
+    }
     const next: number = Math.min(100, Math.max(0, Math.round(value)));
-    FqReaderStore.saveReaderBrightness(next, this.autoBrightness);
+    FqReaderStore.saveReaderBrightness(next, this.autoBrightness, false);
   }
   /** 环境光自动亮度球：开关切换（激活主题色图标并订阅环境光实时调亮度）。 */
   private onToggleAutoBrightness(): void {
+    if (this.followSystemBrightness) {
+      return;
+    }
     if (this.autoBrightness) {
       this.autoBrightness = false;
       this.stopAmbientLight();
       this.ambientSmoothPercent = -1;
-      FqReaderStore.saveReaderBrightness(this.brightnessPercent, false);
+      FqReaderStore.saveReaderBrightness(this.brightnessPercent, false, false);
       return;
     }
     if (!this.startAmbientLight()) {
@@ -191,7 +202,33 @@ export struct ComicPage {
     this.autoBrightness = true;
     this.ambientSmoothPercent = -1;
     this.brightnessApplied = true;
-    FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+    FqReaderStore.saveReaderBrightness(this.brightnessPercent, true, false);
+  }
+  /** 跟随系统亮度球：开启后撤销窗口亮度覆写并停自动亮度（滑块/自动亮度不可调）；再点关闭回到手动亮度。 */
+  private onToggleFollowSystemBrightness(): void {
+    if (this.followSystemBrightness) {
+      this.followSystemBrightness = false;
+      this.brightnessPercent = fqCurrentScreenBrightnessPercent();
+      this.brightnessApplied = true;
+      this.applyWindowBrightness();
+      FqReaderStore.saveReaderBrightness(this.brightnessPercent, false, false);
+      return;
+    }
+    this.followSystemBrightness = true;
+    this.autoBrightness = false;
+    this.stopAmbientLight();
+    this.ambientSmoothPercent = -1;
+    this.restoreWindowBrightness();
+    this.brightnessApplied = false;
+    this.brightnessPercent = fqCurrentScreenBrightnessPercent();
+    FqReaderStore.saveReaderBrightness(-1, false, true);
+  }
+  /** 跟随系统亮度开启期间点击/拖动亮度控件的气泡提示。 */
+  private onFollowSystemBlocked(): void {
+    if (!this.followSystemBrightness) {
+      return;
+    }
+    promptAction.showToast({ message: '当前跟随系统亮度，请先关闭后再调节' });
   }
   private startAmbientLight(): boolean {
     if (this.ambientListening) {
@@ -220,7 +257,7 @@ export struct ComicPage {
     this.ambientListening = false;
   }
   private onAmbientLightData(intensity: number): void {
-    if (!this.autoBrightness || !this.pageShown) {
+    if (!this.autoBrightness || this.followSystemBrightness || !this.pageShown) {
       return;
     }
     const target: number = fqAmbientLuxToBrightnessPercent(intensity);
@@ -393,11 +430,13 @@ export struct ComicPage {
     FqReadStatsStore.init(getContext(this));
     const readerSettings = FqReaderStore.getSettings();
     this.comicFlipIndex = readerSettings.comicFlipIndex;
-    // 侧边亮度/自动亮度：持久化值优先；未自定义（-1）时滑块对齐当前屏幕实际亮度
+    // 侧边亮度/自动亮度/跟随系统：持久化值优先；未自定义（-1）时滑块对齐当前屏幕实际亮度
+    this.followSystemBrightness = readerSettings.readerFollowSystemBrightness;
     this.brightnessPercent = readerSettings.readerBrightness >= 0
       ? readerSettings.readerBrightness : fqCurrentScreenBrightnessPercent();
-    this.autoBrightness = readerSettings.readerAutoBrightness;
-    this.brightnessApplied = readerSettings.readerBrightness >= 0 || this.autoBrightness;
+    this.autoBrightness = readerSettings.readerAutoBrightness && !this.followSystemBrightness;
+    this.brightnessApplied = !this.followSystemBrightness
+      && (readerSettings.readerBrightness >= 0 || this.autoBrightness);
     // 屏幕方向设置（0 跟随系统 / 1 竖屏 / 2 横屏）：进页应用，离页还原
     this.applyScreenOrientation(readerSettings.comicScreenOrientation);
     this.updateZones();
@@ -418,7 +457,7 @@ export struct ComicPage {
     this.disposed = true;
     this.stopAmbientLight();
     if (this.autoBrightness) {
-      FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+      FqReaderStore.saveReaderBrightness(this.brightnessPercent, true, false);
     }
     this.restoreWindowBrightness();
     // 离页还原系统方向（避免竖屏/横屏设置泄漏到其他页面）
@@ -627,7 +666,7 @@ export struct ComicPage {
         // 被压栈隐藏期间不把本页亮度泄漏给覆盖页
         this.stopAmbientLight();
         if (this.autoBrightness) {
-          FqReaderStore.saveReaderBrightness(this.brightnessPercent, true);
+          FqReaderStore.saveReaderBrightness(this.brightnessPercent, true, false);
         }
         this.restoreWindowBrightness();
         // 被压栈期间不定时隐藏状态栏，交由覆盖页管理；返回时 onShown 重挂
@@ -795,6 +834,7 @@ export struct ComicPage {
             visible: this.menuVisible && !this.sheetVisible && !appState.settingsDialogVisible,
             showModePanel: false,
             autoBrightness: this.autoBrightness,
+            followSystemBrightness: this.followSystemBrightness,
             onBrightnessChange: (value: number): void => {
               this.onBrightnessSliderChange(value);
             },
@@ -803,6 +843,12 @@ export struct ComicPage {
             },
             onAutoBrightnessToggle: (): void => {
               this.onToggleAutoBrightness();
+            },
+            onFollowSystemToggle: (): void => {
+              this.onToggleFollowSystemBrightness();
+            },
+            onFollowSystemBlocked: (): void => {
+              this.onFollowSystemBlocked();
             },
           })
         }

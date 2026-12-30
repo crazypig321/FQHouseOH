@@ -217,6 +217,9 @@ class ShelfDataSource implements IDataSource {
 export struct ShelfPage {
   /** 0=书架 1=浏览历史 */
   @Local currentTab: number = 0;
+  /** 滑块位置专用状态：与 currentTab 解耦，切 tab 后延迟到 HDS 重建 bottomBuilder 完成再更新，
+   *  让新滑块节点先以旧位置挂载，再由 .animation 补间到新位置（否则节点被重建时直接落终点无动画）。 */
+  @Local sliderTab: number = 0;
   @Local showSearchBox: boolean = false;
   @Local searchInput: string = '';
   @Local searchKeyword: string = '';
@@ -2489,6 +2492,13 @@ export struct ShelfPage {
     this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
       this.currentTab = index;
     });
+    // 有分组时 titleExtraHeight 随 tab 变化 → HDS 重建 bottomBuilder（滑块节点重建），
+    // 等重建完成后再改滑块位置，由 .animation 做补间；无重建时同样正常补间。
+    setTimeout((): void => {
+      if (this.sliderTab !== this.currentTab) {
+        this.sliderTab = this.currentTab;
+      }
+    }, 32);
     this.rebuildRows();
     this.scroller.scrollEdge(Edge.Top);
   }
@@ -2790,7 +2800,8 @@ export struct ShelfPage {
             .width('50%')
             .height(26)
             .borderRadius(13)
-            .layoutGravity( this.currentTab === 1 ? LocalizedAlignment.END : LocalizedAlignment.START )
+            .offset({ x: this.sliderTab === 1 ? 81 : 0 })
+            .animation({ duration: 250, curve: Curve.EaseInOut })
             .padding({ right: 2, left: 2 })
             .attributeModifier(rowImmersiveModifier)
 
