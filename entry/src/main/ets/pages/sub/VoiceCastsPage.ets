@@ -809,11 +809,11 @@ export struct VoiceCastsPage {
           .fontSize(20)
           .fontColor([appState.accentColor])
         Column({ space: 3 }) {
-          Text('DeepSeek 网页反代')
+          Text('AI 网页反代')
             .fontSize(13.5)
             .fontWeight(FontWeight.Medium)
             .fontColor($r('sys.color.font_primary'))
-          Text('登录 DeepSeek 网页，提供本地 OpenAI 兼容接口')
+          Text('登录 DeepSeek / 智谱清言网页，提供本地 OpenAI 兼容接口')
             .fontSize(11.5)
             .fontColor($r('sys.color.font_secondary'))
             .maxLines(1)

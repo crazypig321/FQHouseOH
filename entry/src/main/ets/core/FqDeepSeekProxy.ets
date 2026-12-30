@@ -15,6 +15,13 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 import { webview } from '@kit.ArkWeb';
 import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from './FqJson';
 
+/** 人机验证浮层状态：隐藏宿主监听该状态切换为可见/可交互。 */
+@ObservedV2
+export class FqDeepSeekCaptchaState {
+  @Trace visible: boolean = false;
+}
+export const fqDeepSeekCaptchaState: FqDeepSeekCaptchaState = new FqDeepSeekCaptchaState();
+
 const TAG: string = 'FqDeepSeekProxy';
 /** DeepSeek 对话首页（登录/对话入口）。 */
 export const FQ_DEEPSEEK_SITE: string = 'https://chat.deepseek.com/';
@@ -22,8 +29,15 @@ export const FQ_DEEPSEEK_SITE: string = 'https://chat.deepseek.com/';
 export const FQ_DEEPSEEK_COMPOSER: string =
   'https://chat.deepseek.com/?q=FishReader&mode=default&thinking=0&search=0&autosend=0';
 export const FQ_DEEPSEEK_MODEL: string = 'deepseek-chat';
+/** 反代提供方：DeepSeek / 智谱（chat.z.ai）。 */
+export const FQ_PROXY_PROVIDER_DEEPSEEK: string = 'deepseek';
+export const FQ_PROXY_PROVIDER_ZHIPU: string = 'zhipu';
+export const FQ_ZHIPU_SITE: string = 'https://chatglm.cn/';
+export const FQ_ZHIPU_MODEL: string = 'glm-5.3-flash';
 /** 单次网页对话等待上限（ms）。 */
 const FQ_DEEPSEEK_ASK_TIMEOUT_MS: number = 30000;
+/** 触发人机验证后放宽的等待上限（ms），留给用户完成验证与页面自动重试。 */
+const FQ_DEEPSEEK_CAPTCHA_TIMEOUT_MS: number = 180000;
 /** 请求体大小上限（字节）与 prompt 字符上限。 */
 const FQ_DEEPSEEK_BODY_MAX_BYTES: number = 512 * 1024;
 const FQ_DEEPSEEK_PROMPT_MAX_CHARS: number = 16000;
@@ -81,6 +95,7 @@ export class FqDeepSeekProxy {
   private connections: Set<socket.TCPSocketConnection> = new Set<socket.TCPSocketConnection>();
   private connStates: Map<number, FqConnState> = new Map<number, FqConnState>();
   private running: boolean = false;
+  private provider: string = FQ_PROXY_PROVIDER_DEEPSEEK;
   private port: number = 0;
   private password: string = '';
   private working: boolean = false;
@@ -113,6 +128,42 @@ export class FqDeepSeekProxy {
 
   public isRunning(): boolean {
     return this.running;
+  }
+
+  public getProvider(): string {
+    return this.provider;
+  }
+
+  /** 清除站点缓存后重置隐藏网页到空白页，避免旧页面内存态残留。 */
+  public resetWebsite(): void {
+    this.setNotice('');
+    const controller: webview.WebviewController | null = this.controller;
+    if (controller === null) {
+      return;
+    }
+    try {
+      controller.loadUrl('about:blank');
+    } catch (error) {
+      // 控制器未就绪时忽略
+    }
+  }
+
+  public setProvider(provider: string): void {
+    if (provider !== FQ_PROXY_PROVIDER_DEEPSEEK && provider !== FQ_PROXY_PROVIDER_ZHIPU) {
+      return;
+    }
+    if (this.running || this.working) {
+      return;
+    }
+    this.provider = provider;
+  }
+
+  private providerLabel(): string {
+    return this.provider === FQ_PROXY_PROVIDER_ZHIPU ? '智谱' : 'DeepSeek';
+  }
+
+  public modelOf(): string {
+    return this.provider === FQ_PROXY_PROVIDER_ZHIPU ? FQ_ZHIPU_MODEL : FQ_DEEPSEEK_MODEL;
   }
 
   public isWorking(): boolean {
@@ -187,30 +238,41 @@ export class FqDeepSeekProxy {
       return;
     }
     controller.runJavaScript(
-      '(function(){var e=document.getElementById("__fqds_result");return e?e.textContent:"";})()'
+      '(function(){var e=document.getElementById("__fqds_result");' +
+        'var c=document.documentElement&&document.documentElement.getAttribute("data-fqds-challenge")==="1";' +
+        'return JSON.stringify({r:e?e.textContent:"",c:c});})()'
     ).then((raw: string): void => {
       if (this.pendingResolve === null) {
         return;
       }
-      let text: string = raw === null || raw === undefined ? '' : raw.trim();
+      let stateText: string = raw === null || raw === undefined ? '' : raw.trim();
       // runJavaScript 返回的是 JSON 编码后的结果（字符串带引号且转义），先解码一层。
-      if (text.length > 0 && text.startsWith('"')) {
+      if (stateText.length > 0 && stateText.startsWith('"')) {
         try {
-          const decoded: Object | null = JSON.parse(text);
+          const decoded: Object | null = JSON.parse(stateText);
           if (typeof decoded === 'string') {
-            text = decoded.trim();
+            stateText = decoded.trim();
           }
         } catch (error) {
           // 非 JSON 字符串结果，按原文继续
         }
       }
+      const state: Record<string, Object> | null = stateText.length > 0 ? fqParseObject(stateText) : null;
+      if (state === null) {
+        this.schedulePoll(controller, 200);
+        return;
+      }
+      if (state['c'] === true) {
+        this.showCaptcha();
+      }
+      const text: string = fqStr(state, 'r').trim();
       if (text.length > 0) {
         const rec: Record<string, Object> | null = fqParseObject(text);
         if (rec !== null) {
           if (rec['error'] !== undefined) {
             const code: string = fqStr(rec, 'error');
             hilog.info(0x0001, TAG, `web result error: ${code}`);
-            this.failPending(FqDeepSeekProxy.errorOf(code.length > 0 ? code : 'reply'));
+            this.failPending(this.errorOf(code.length > 0 ? code : 'reply'));
             return;
           }
           this.completePending(fqStr(rec, 'text'));
@@ -236,7 +298,7 @@ export class FqDeepSeekProxy {
     }
     const reply: string = text.trim();
     if (reply.length === 0) {
-      this.failPending(new FqProxyError(502, 'reply', FqDeepSeekProxy.messageOf('reply')));
+      this.failPending(new FqProxyError(502, 'reply', this.messageOf('reply')));
       return;
     }
     this.clearPending();
@@ -246,7 +308,31 @@ export class FqDeepSeekProxy {
   public notifyWebError(message: string): void {
     if (this.pendingReject !== null) {
       this.failPending(new FqProxyError(502, 'browser',
-        message.length > 0 ? `网页加载失败：${message}` : FqDeepSeekProxy.messageOf('browser')));
+        message.length > 0 ? `网页加载失败：${message}` : this.messageOf('browser')));
+    }
+  }
+
+  private showCaptcha(): void {
+    if (fqDeepSeekCaptchaState.visible) {
+      return;
+    }
+    fqDeepSeekCaptchaState.visible = true;
+    if (this.pendingTimer >= 0) {
+      clearTimeout(this.pendingTimer);
+      this.pendingTimer = setTimeout((): void => {
+        this.failPending(this.errorOf('timeout'));
+      }, FQ_DEEPSEEK_CAPTCHA_TIMEOUT_MS);
+    }
+    hilog.info(0x0001, TAG, 'challenge required, showing captcha overlay');
+    this.setNotice('DeepSeek 要求完成人机验证，请在弹窗中完成验证，完成后会自动继续。');
+  }
+
+  /** 取消人机验证：隐藏浮层并让当前请求失败。 */
+  public cancelCaptcha(): void {
+    if (this.pendingReject !== null) {
+      this.failPending(this.errorOf('captcha'));
+    } else {
+      fqDeepSeekCaptchaState.visible = false;
     }
   }
 
@@ -260,6 +346,7 @@ export class FqDeepSeekProxy {
   }
 
   private clearPending(): void {
+    fqDeepSeekCaptchaState.visible = false;
     if (this.pendingTimer >= 0) {
       clearTimeout(this.pendingTimer);
       this.pendingTimer = -1;
@@ -275,15 +362,16 @@ export class FqDeepSeekProxy {
     this.notify();
   }
 
-  private static messageOf(code: string): string {
+  private messageOf(code: string): string {
+    const label: string = this.providerLabel();
     if (code === 'login') {
-      return '对话窗口跳转到登录页。请先点「登录 DeepSeek」完成登录。';
+      return `对话窗口跳转到登录页。请先点「登录 ${label}」完成登录。`;
     }
     if (code === 'unauthorized') {
-      return 'DeepSeek 返回 401，登录已失效。请重新登录。';
+      return `${label} 返回 401，登录已失效。请重新登录。`;
     }
     if (code === 'forbidden') {
-      return 'DeepSeek 返回 403，网页请求被拒绝。请在官网检查是否需要额外验证。';
+      return `${label} 返回 403，网页请求被拒绝。请在官网检查是否需要额外验证。`;
     }
     if (code === 'input') {
       return '未找到可用的输入框。请检查登录状态和网站是否可访问。';
@@ -301,19 +389,22 @@ export class FqDeepSeekProxy {
       return 'DeepSeek 请求过于频繁，请稍后重试。';
     }
     if (code === 'upstream') {
-      return 'DeepSeek 请求失败，请检查网络或账号状态。';
+      return `${label} 请求失败，请检查网络或账号状态。`;
     }
     if (code === 'mode') {
       return '上游返回的思考或搜索状态异常，已丢弃回复。';
     }
     if (code === 'reply') {
-      return '未能读取完整的 DeepSeek 正文，请检查网页状态。';
+      return `未能读取完整的 ${label} 正文，请检查网页状态。`;
+    }
+    if (code === 'captcha') {
+      return `${label} 需要完成人机验证，请重试并在弹窗中完成验证。`;
     }
     if (code === 'busy') {
       return '另一个请求正在处理，请稍后重试。';
     }
     if (code === 'timeout') {
-      return '等待 DeepSeek 超时，请缩短请求后重试。';
+      return `等待 ${label} 超时，请缩短请求后重试。`;
     }
     if (code === 'closed') {
       return '服务已停止。';
@@ -321,52 +412,54 @@ export class FqDeepSeekProxy {
     if (code === 'browser') {
       return '网页加载失败或已取消，请检查网络。';
     }
-    return '未能读取完整的 DeepSeek 正文，请检查网页状态。';
+    return `未能读取完整的 ${label} 正文，请检查网页状态。`;
   }
 
-  private static errorOf(code: string): FqProxyError {
+  private errorOf(code: string): FqProxyError {
     if (code === 'rate' || code === 'busy') {
-      return new FqProxyError(429, code, FqDeepSeekProxy.messageOf(code));
+      return new FqProxyError(429, code, this.messageOf(code));
     }
     if (code === 'timeout') {
-      return new FqProxyError(504, code, FqDeepSeekProxy.messageOf(code));
+      return new FqProxyError(504, code, this.messageOf(code));
     }
     if (code === 'unauthorized') {
-      return new FqProxyError(401, code, FqDeepSeekProxy.messageOf(code));
+      return new FqProxyError(401, code, this.messageOf(code));
     }
     if (code === 'forbidden') {
-      return new FqProxyError(403, code, FqDeepSeekProxy.messageOf(code));
+      return new FqProxyError(403, code, this.messageOf(code));
     }
     if (code === 'closed') {
-      return new FqProxyError(503, code, FqDeepSeekProxy.messageOf(code));
+      return new FqProxyError(503, code, this.messageOf(code));
     }
-    return new FqProxyError(502, code, FqDeepSeekProxy.messageOf(code));
+    return new FqProxyError(502, code, this.messageOf(code));
   }
 
   /** 发起一次 DeepSeek 网页对话（串行，复用隐藏 Web 组件的登录态）。 */
   public async ask(prompt: string): Promise<string> {
     if (this.working) {
-      throw new FqProxyError(429, 'busy', FqDeepSeekProxy.messageOf('busy'));
+      throw new FqProxyError(429, 'busy', this.messageOf('busy'));
     }
     const controller: webview.WebviewController | null = this.controller;
     if (controller === null) {
-      throw new FqProxyError(502, 'browser', FqDeepSeekProxy.messageOf('browser'));
+      throw new FqProxyError(502, 'browser', this.messageOf('browser'));
     }
+    fqDeepSeekCaptchaState.visible = false;
     this.working = true;
     this.pendingPrompt = prompt;
     this.pollFailLogged = false;
-    hilog.info(0x0001, TAG, `ask start, length=${prompt.length}`);
+    hilog.info(0x0001, TAG, `ask start, provider=${this.provider}, length=${prompt.length}`);
     this.notify();
+    const targetUrl: string = this.provider === FQ_PROXY_PROVIDER_ZHIPU ? FQ_ZHIPU_SITE : FQ_DEEPSEEK_COMPOSER;
     return new Promise<string>((resolve: (text: string) => void, reject: (error: FqProxyError) => void): void => {
       this.pendingResolve = resolve;
       this.pendingReject = reject;
       this.pendingTimer = setTimeout((): void => {
-        this.failPending(FqDeepSeekProxy.errorOf('timeout'));
+        this.failPending(this.errorOf('timeout'));
       }, FQ_DEEPSEEK_ASK_TIMEOUT_MS);
       try {
-        controller.loadUrl(FQ_DEEPSEEK_COMPOSER);
+        controller.loadUrl(targetUrl);
       } catch (error) {
-        this.failPending(new FqProxyError(502, 'browser', FqDeepSeekProxy.messageOf('browser')));
+        this.failPending(new FqProxyError(502, 'browser', this.messageOf('browser')));
       }
     });
   }
@@ -414,7 +507,7 @@ export class FqDeepSeekProxy {
     this.port = 0;
     this.password = '';
     if (this.pendingReject !== null) {
-      this.failPending(new FqProxyError(503, 'closed', FqDeepSeekProxy.messageOf('closed')));
+      this.failPending(new FqProxyError(503, 'closed', this.messageOf('closed')));
     }
     const server: socket.TCPSocketServer | null = this.server;
     this.server = null;
@@ -622,7 +715,7 @@ export class FqDeepSeekProxy {
   private async handleRequest(request: FqHttpRequest): Promise<FqHttpReply> {
     try {
       if (!this.running) {
-        throw new FqProxyError(503, 'closed', FqDeepSeekProxy.messageOf('closed'));
+        throw new FqProxyError(503, 'closed', this.messageOf('closed'));
       }
       const auth: string = request.headers.get('authorization') ?? '';
       if (this.password.length === 0 || !/^Bearer /i.test(auth) || auth.substring(7) !== this.password) {
@@ -640,17 +733,17 @@ export class FqDeepSeekProxy {
         throw new FqProxyError(400, 'invalid_json', '请求体应为 JSON。');
       }
       const stream: boolean = parsed['stream'] === true;
-      const prompt: string = FqDeepSeekProxy.toPrompt(parsed);
+      const prompt: string = this.toPrompt(parsed);
       if (!this.running) {
-        throw new FqProxyError(503, 'closed', FqDeepSeekProxy.messageOf('closed'));
+        throw new FqProxyError(503, 'closed', this.messageOf('closed'));
       }
       const startedAt: number = Date.now();
       const text: string = await this.ask(prompt);
       this.setNotice(`最近一次请求成功，用时 ${((Date.now() - startedAt) / 1000).toFixed(1)} 秒。`);
-      return FqDeepSeekProxy.completionReply(text, stream);
+      return this.completionReply(text, stream);
     } catch (error) {
       const proxyError: FqProxyError = error instanceof FqProxyError ? error
-        : new FqProxyError(502, 'upstream', FqDeepSeekProxy.messageOf('upstream'));
+        : new FqProxyError(502, 'upstream', this.messageOf('upstream'));
       if (this.running && proxyError.status >= 500) {
         this.setNotice(proxyError.message);
       }
@@ -660,7 +753,7 @@ export class FqDeepSeekProxy {
 
   private modelsReply(): FqHttpReply {
     const model: Record<string, Object> = {};
-    model['id'] = FQ_DEEPSEEK_MODEL;
+    model['id'] = this.modelOf();
     model['object'] = 'model';
     model['created'] = 0;
     model['owned_by'] = 'deepseek';
@@ -671,9 +764,10 @@ export class FqDeepSeekProxy {
     return new FqHttpReply(200, JSON.stringify(root));
   }
 
-  private static completionReply(text: string, stream: boolean): FqHttpReply {
-    const id: string = `chatcmpl-fish-${Date.now()}`;
+  private completionReply(text: string, stream: boolean): FqHttpReply {
+    const id: string = `chatcmpl-fq-${Date.now()}`;
     const created: number = Math.floor(Date.now() / 1000);
+    const model: string = this.modelOf();
     if (!stream) {
       const message: Record<string, Object> = {};
       message['role'] = 'assistant';
@@ -687,7 +781,7 @@ export class FqDeepSeekProxy {
       root['id'] = id;
       root['object'] = 'chat.completion';
       root['created'] = created;
-      root['model'] = FQ_DEEPSEEK_MODEL;
+      root['model'] = model;
       root['choices'] = choices;
       return new FqHttpReply(200, JSON.stringify(root));
     }
@@ -696,14 +790,14 @@ export class FqDeepSeekProxy {
     const contentDelta: Record<string, Object> = {};
     contentDelta['content'] = text;
     const chunks: string[] = [];
-    chunks.push(FqDeepSeekProxy.streamChunk(id, created, firstDelta, null));
-    chunks.push(FqDeepSeekProxy.streamChunk(id, created, contentDelta, null));
-    chunks.push(FqDeepSeekProxy.streamChunk(id, created, FqDeepSeekProxy.emptyDelta(), 'stop'));
+    chunks.push(FqDeepSeekProxy.streamChunk(id, created, model, firstDelta, null));
+    chunks.push(FqDeepSeekProxy.streamChunk(id, created, model, contentDelta, null));
+    chunks.push(FqDeepSeekProxy.streamChunk(id, created, model, FqDeepSeekProxy.emptyDelta(), 'stop'));
     chunks.push('data: [DONE]\n\n');
     return new FqHttpReply(200, chunks.join(''), 'text/event-stream; charset=utf-8');
   }
 
-  private static streamChunk(id: string, created: number, delta: Record<string, Object>,
+  private static streamChunk(id: string, created: number, model: string, delta: Record<string, Object>,
     finishReason: string | null): string {
     const choice: Record<string, Object | null> = {};
     choice['index'] = 0;
@@ -714,7 +808,7 @@ export class FqDeepSeekProxy {
     chunk['id'] = id;
     chunk['object'] = 'chat.completion.chunk';
     chunk['created'] = created;
-    chunk['model'] = FQ_DEEPSEEK_MODEL;
+    chunk['model'] = model;
     chunk['choices'] = choices;
     return `data: ${JSON.stringify(chunk)}\n\n`;
   }
@@ -725,9 +819,9 @@ export class FqDeepSeekProxy {
   }
 
   /** 将 OpenAI messages 合并为单段文本 prompt，并校验模型/参数边界。 */
-  private static toPrompt(rec: Record<string, Object>): string {
-    if (fqStr(rec, 'model') !== FQ_DEEPSEEK_MODEL) {
-      throw new FqProxyError(404, 'model_not_found', '仅支持 deepseek-chat。');
+  private toPrompt(rec: Record<string, Object>): string {
+    if (fqStr(rec, 'model') !== this.modelOf()) {
+      throw new FqProxyError(404, 'model_not_found', `仅支持 ${this.modelOf()}。`);
     }
     const streamRaw: Object | undefined = rec['stream'];
     if (streamRaw !== undefined && typeof streamRaw !== 'boolean') {

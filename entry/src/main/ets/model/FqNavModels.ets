@@ -427,7 +427,8 @@ export function fqPushBookOrDetail(id: string, kind: string, title: string, cove
  * 标题 + 右上角单个自定义图标菜单（听视频页语速菜单等）。
  */
 export function FqTitleBarMenuOptions(mainTitle: ResourceStr, menuIcon: Resource,
-  menuLabel: string, menuAction: () => void, subTitle?: ResourceStr): TitleBarContentOptions {
+  menuLabel: string, menuAction: () => void, subTitle?: ResourceStr,
+  bottomBuilder?: BottomBuilderParams): TitleBarContentOptions {
   const title: HdsNavigationTitle = {
     mainTitle: mainTitle,
   };
@@ -445,6 +446,9 @@ export function FqTitleBarMenuOptions(mainTitle: ResourceStr, menuIcon: Resource
     title: title,
     menu: { value: fqWrapHdsMenuActions(menus) },
   };
+  if (bottomBuilder !== undefined) {
+    content.bottomBuilder = bottomBuilder;
+  }
   return content;
 }
 

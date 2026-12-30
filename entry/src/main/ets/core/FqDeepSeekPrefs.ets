@@ -13,7 +13,7 @@ import { BusinessError } from '@kit.BasicServicesKit';
 const FQ_DEEPSEEK_STORE_NAME: string = 'fq_deepseek_proxy';
 const FQ_DEEPSEEK_KEY_PORT: string = 'port';
 const FQ_DEEPSEEK_KEY_PASSWORD: string = 'password';
-export const FQ_DEEPSEEK_DEFAULT_PORT: number = 8765;
+export const FQ_DEEPSEEK_DEFAULT_PORT: number = 6656;
 export const FQ_DEEPSEEK_PORT_MIN: number = 1;
 export const FQ_DEEPSEEK_PORT_MAX: number = 65535;
 export const FQ_DEEPSEEK_PASSWORD_MAX: number = 64;
@@ -38,7 +38,18 @@ export class FqDeepSeekPrefs {
     try {
       const rawPort: preferences.ValueType = pref.getSync(FQ_DEEPSEEK_KEY_PORT, FQ_DEEPSEEK_DEFAULT_PORT);
       if (typeof rawPort === 'number' && Number.isFinite(rawPort)) {
-        const port: number = Math.trunc(rawPort);
+        let port: number = Math.trunc(rawPort);
+        if (port === 8765) {
+          // 旧默认端口 8765 迁移到新默认 6656
+          port = FQ_DEEPSEEK_DEFAULT_PORT;
+          try {
+            pref.putSync(FQ_DEEPSEEK_KEY_PORT, port);
+            pref.flush().catch((_error: BusinessError): void => {
+            });
+          } catch (error) {
+            // 迁移写入失败仍使用新默认值
+          }
+        }
         if (port >= FQ_DEEPSEEK_PORT_MIN && port <= FQ_DEEPSEEK_PORT_MAX) {
           FqDeepSeekPrefs.port = port;
         }
