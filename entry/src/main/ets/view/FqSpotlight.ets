@@ -9,7 +9,7 @@ import { FqBackend } from '../core/FqBackend';
 import { FqMediaItem, fqKindLabel } from '../model/FqModels';
 import { appState } from '../entryability/AppState';
 import { FqColorUtils } from '../utils/FqColorUtils';
-import { FqAuraBackdrop, FqPressCard, FqPulseDot, FqSheenSweep } from './FqMotionFX';
+import { FqPressCard, FqPulseDot, FqSheenSweep } from './FqMotionFX';
 
 const FQ_SPOTLIGHT_ACTIONS: Record<string, string> = {
   'video': '开始追剧',
@@ -181,13 +181,15 @@ export struct FqSpotlight {
           FqPressCard({
             fxCornerRadius: 20,
             pressScaleValue: 0.97,
+            fxGlow: false,
             onTap: (): void => {
               this.onOpen(item);
             },
           }) {
             Stack({ alignContent: Alignment.TopStart }) {
               FqSpotlightCover({ url: FqBackend.get().resourceUrl(item.cover) })
-              FqAuraBackdrop({ fxActive: index === this.activeIndex, fxIntensity: 0.2, fxDurationMs: 10000 })
+              // 光晕背景试用效果已移除（保留组件备查）
+              // FqAuraBackdrop({ fxActive: index === this.activeIndex, fxIntensity: 0.2, fxDurationMs: 10000 })
               Column()
                 .width('100%')
                 .height('100%')
