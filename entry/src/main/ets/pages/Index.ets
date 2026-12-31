@@ -602,12 +602,13 @@ struct Index {
       contentBuilder: (): void => {
         this.DialogContentBuilder(DialogManager.dialogChangeKey)
       },
-      contentAreaPadding: { top: 20, bottom: 20, left: 24, right: 24 },
+      contentAreaPadding: { top: 20, bottom: 10, left: 24, right: 24 },
     }),
     alignment: DialogAlignment.Bottom,
     // 工具栏顶 = 窗口底 - (悬浮底边距28 + 栏高56)；弹窗 Bottom 基准为导航避让区底（比窗口底高 bottomRect）。
-    // 窗口化时 bottomRect=0，动态计算保证弹窗始终贴工具栏上沿（手机全屏时 -84+bottomRect 仍为 -68）。
-    offset: { dx: 0, dy: - appState.bottomRect - 84 },
+    // 原 dy=-bottomRect-84 离工具栏偏远：dy 收 12vp + 内容底边距 20→10，弹窗底边贴近工具栏上沿留约 4~8vp 呼吸感；
+    // 窗口化时 bottomRect=0，动态计算保证始终贴近工具栏上沿。
+    offset: { dx: 0, dy: - appState.bottomRect - 72 },
     autoCancel: true,
     // 「阅读设置」/「漫画设置」不触发前景模糊（阅读内容保持原样，规则见 AGENTS.md）
     onWillDisappear: (): void => {

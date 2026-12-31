@@ -583,6 +583,8 @@ export struct ReaderPage {
     FqReaderStore.init(getContext(this));
     FqLocalBookStore.init(getContext(this));
     FqReadStatsStore.init(getContext(this));
+    // 初始避让高度（@Monitor 只在变化时触发，需在此先取一次，否则眉脚区基准少 bottomRect）
+    this.readingBottomRect = appState.bottomRect;
     const settings = FqReaderStore.getSettings();
     this.fontSize = settings.fontSize;
     this.lineHeight = settings.lineHeight;
@@ -1756,7 +1758,6 @@ export struct ReaderPage {
       }
       .width('100%')
       .height(this.cachedMetrics.headerZoneVp)
-      .padding({ bottom: 10 })
       .justifyContent(FlexAlign.End)
       .translate({ y: this.effHeaderOffsetVp() })
 
@@ -1845,7 +1846,6 @@ export struct ReaderPage {
       }
       .width('100%')
       .height(this.cachedMetrics.footerZoneVp)
-      .padding({ top: 10 })
       .justifyContent(FlexAlign.Start)
       .translate({ y: this.effFooterOffsetVp() })
     }

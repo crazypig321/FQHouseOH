@@ -780,8 +780,18 @@ export struct ReaderSettingsDialogContent {
       }
     }
     .width('100%')
+    .constraintSize({ maxHeight: this.contentMaxHeightVp() })
     .scrollBar(BarState.Off)
     .edgeEffect(EdgeEffect.Spring)
+  }
+
+  /** 弹窗内容最大高度（vp，约屏高 58%）：超出部分内部滚动，避免内容增高后撑出屏幕。 */
+  private contentMaxHeightVp(): number {
+    const win: number = appState.windowHeightVp;
+    const fallback: number = Number.isFinite(win) && win > 0
+      ? win : this.getUIContext().px2vp(appState.screenHeight);
+    const base: number = Number.isFinite(fallback) && fallback > 0 ? fallback : 800;
+    return Math.round(base * 0.58);
   }
 
   /** 主题行选项键（ForEach 稳定键：自定义主题键含名称/双模式图路径与背景色，改名/换图/换色即重建该项）。 */

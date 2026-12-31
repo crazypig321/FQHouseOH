@@ -141,6 +141,10 @@ export class FqReaderSettings {
   dialogueUnderlineStyle: number = 0;
   /** 自定义对话高亮色板（取色器新增色，新色在前；阅读设置「高亮对话」行共用）。 */
   customDialogueColors: FqCustomColor[] = [];
+  /** 自定义段评色板（与对话高亮色板独立；段评设置弹窗共用）。 */
+  customParagraphColors: FqCustomColor[] = [];
+  /** 自定义主题背景色板（跨主题共用；主题编辑弹窗背景色行共用）。 */
+  customBgColors: FqCustomColor[] = [];
   /** 自定义字色板（取色器新增字色，新色在前；阅读主题编辑弹窗字色列表共用）。 */
   customFontColors: FqCustomColor[] = [];
   /** 自定义阅读字体列表（Download/包名/fonts/ 下的字体文件；fontIndex=3 生效）。 */
@@ -725,6 +729,80 @@ export class FqReaderStore {
           // 列表损坏按空处理
         }
       }
+      // 自定义段评色板（JSON 数组，逐条规范化，坏值/重复跳过）
+      const customParagraphColorsRaw: Object | undefined = rec['customParagraphColors'];
+      if (typeof customParagraphColorsRaw === 'string' && customParagraphColorsRaw.length > 0) {
+        try {
+          const parsedParagraphColors: Object | null = JSON.parse(customParagraphColorsRaw);
+          const paragraphColorArray: Object[] | null = fqAsArray(parsedParagraphColors);
+          if (paragraphColorArray !== null) {
+            const paragraphColors: FqCustomColor[] = [];
+            for (const item of paragraphColorArray) {
+              let rawColor: string = '';
+              let rawName: string = '';
+              if (typeof item === 'string') {
+                rawColor = item;
+              } else {
+                const itemRec: Record<string, Object> | null = fqAsRecord(item);
+                if (itemRec === null) {
+                  continue;
+                }
+                rawColor = fqStr(itemRec, 'color');
+                rawName = fqStr(itemRec, 'name');
+              }
+              const normalized: string = fqNormalizeDialogueColor(rawColor);
+              if (normalized.length === 0
+                || FqReaderStore.indexOfCustomColor(paragraphColors, normalized) >= 0) {
+                continue;
+              }
+              paragraphColors.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(rawName)));
+              if (paragraphColors.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+                break;
+              }
+            }
+            FqReaderStore.settings.customParagraphColors = paragraphColors;
+          }
+        } catch (error) {
+          // 列表损坏按空处理
+        }
+      }
+      // 自定义主题背景色板（JSON 数组，逐条规范化，坏值/重复跳过）
+      const customBgColorsRaw: Object | undefined = rec['customBgColors'];
+      if (typeof customBgColorsRaw === 'string' && customBgColorsRaw.length > 0) {
+        try {
+          const parsedBgColors: Object | null = JSON.parse(customBgColorsRaw);
+          const bgColorArray: Object[] | null = fqAsArray(parsedBgColors);
+          if (bgColorArray !== null) {
+            const bgColors: FqCustomColor[] = [];
+            for (const item of bgColorArray) {
+              let rawColor: string = '';
+              let rawName: string = '';
+              if (typeof item === 'string') {
+                rawColor = item;
+              } else {
+                const itemRec: Record<string, Object> | null = fqAsRecord(item);
+                if (itemRec === null) {
+                  continue;
+                }
+                rawColor = fqStr(itemRec, 'color');
+                rawName = fqStr(itemRec, 'name');
+              }
+              const normalized: string = fqNormalizeThemeFontColor(rawColor);
+              if (normalized.length === 0
+                || FqReaderStore.indexOfCustomColor(bgColors, normalized) >= 0) {
+                continue;
+              }
+              bgColors.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(rawName)));
+              if (bgColors.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+                break;
+              }
+            }
+            FqReaderStore.settings.customBgColors = bgColors;
+          }
+        } catch (error) {
+          // 列表损坏按空处理
+        }
+      }
       // fontIndex=3（自定义字体）但列表为空或 id 未命中时回退系统字体
       if (FqReaderStore.settings.fontIndex === 3
         && FqReaderStore.fontById(FqReaderStore.settings.customFontId) === null) {
@@ -930,6 +1008,200 @@ export class FqReaderStore {
       }
     }
     FqReaderStore.settings.customDialogueColors = next;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 取自定义段评色板。 */
+  public static getCustomParagraphColors(): FqCustomColor[] {
+    return FqReaderStore.settings.customParagraphColors;
+  }
+
+  /** 新增自定义段评色：规范化去重后追加到末尾（已存在则更新名称并移到末尾），落盘。 */
+  public static addCustomParagraphColor(color: string, name: string = ''): void {
+    const normalized: string = fqNormalizeDialogueColor(color);
+    if (normalized.length === 0) {
+      return;
+    }
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [];
+    for (const item of FqReaderStore.settings.customParagraphColors) {
+      if (item.color !== normalized) {
+        next.push(item);
+      }
+    }
+    next.push(new FqCustomColor(normalized, cleanName));
+    while (next.length > FQ_CUSTOM_COLOR_MAX_COUNT) {
+      next.shift();
+    }
+    FqReaderStore.settings.customParagraphColors = next;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 编辑自定义段评色（按旧 hex 定位，原地更新色值与名称；hex 变更即替换键），落盘。 */
+  public static updateCustomParagraphColor(color: string, newColor: string, name: string): boolean {
+    const oldNormalized: string = fqNormalizeDialogueColor(color);
+    const newNormalized: string = fqNormalizeDialogueColor(newColor);
+    if (oldNormalized.length === 0 || newNormalized.length === 0) {
+      return false;
+    }
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [];
+    let found: boolean = false;
+    for (const item of FqReaderStore.settings.customParagraphColors) {
+      if (item.color === oldNormalized) {
+        if (!found) {
+          next.push(new FqCustomColor(newNormalized, cleanName));
+          found = true;
+        }
+        continue;
+      }
+      if (item.color === newNormalized) {
+        continue;
+      }
+      next.push(item);
+    }
+    if (!found) {
+      return false;
+    }
+    FqReaderStore.settings.customParagraphColors = next;
+    FqReaderStore.persistSettings();
+    return true;
+  }
+
+  /** 删除自定义段评色（按 hex，色板移除，落盘）；不在色板返回 false。 */
+  public static removeCustomParagraphColor(color: string): boolean {
+    const normalized: string = fqNormalizeDialogueColor(color);
+    if (normalized.length === 0) {
+      return false;
+    }
+    const next: FqCustomColor[] = [];
+    let found: boolean = false;
+    for (const item of FqReaderStore.settings.customParagraphColors) {
+      if (item.color === normalized) {
+        found = true;
+      } else {
+        next.push(item);
+      }
+    }
+    if (!found) {
+      return false;
+    }
+    FqReaderStore.settings.customParagraphColors = next;
+    FqReaderStore.persistSettings();
+    return true;
+  }
+
+  /** 恢复自定义段评色板（备份恢复整表替换：逐条规范化去重，坏值跳过）。 */
+  public static restoreCustomParagraphColors(colors: FqCustomColor[]): void {
+    const next: FqCustomColor[] = [];
+    for (const color of colors) {
+      const normalized: string = fqNormalizeDialogueColor(color.color);
+      if (normalized.length === 0 || FqReaderStore.indexOfCustomColor(next, normalized) >= 0) {
+        continue;
+      }
+      next.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(color.name)));
+      if (next.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+        break;
+      }
+    }
+    FqReaderStore.settings.customParagraphColors = next;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 取自定义主题背景色板。 */
+  public static getCustomBgColors(): FqCustomColor[] {
+    return FqReaderStore.settings.customBgColors;
+  }
+
+  /** 新增自定义背景色：规范化去重后追加到末尾（已存在则更新名称并移到末尾），落盘。 */
+  public static addCustomBgColor(color: string, name: string = ''): void {
+    const normalized: string = fqNormalizeThemeFontColor(color);
+    if (normalized.length === 0) {
+      return;
+    }
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [];
+    for (const item of FqReaderStore.settings.customBgColors) {
+      if (item.color !== normalized) {
+        next.push(item);
+      }
+    }
+    next.push(new FqCustomColor(normalized, cleanName));
+    while (next.length > FQ_CUSTOM_COLOR_MAX_COUNT) {
+      next.shift();
+    }
+    FqReaderStore.settings.customBgColors = next;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 编辑自定义背景色（按旧 hex 定位，原地更新色值与名称；hex 变更即替换键），落盘。 */
+  public static updateCustomBgColor(color: string, newColor: string, name: string): boolean {
+    const oldNormalized: string = fqNormalizeThemeFontColor(color);
+    const newNormalized: string = fqNormalizeThemeFontColor(newColor);
+    if (oldNormalized.length === 0 || newNormalized.length === 0) {
+      return false;
+    }
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [];
+    let found: boolean = false;
+    for (const item of FqReaderStore.settings.customBgColors) {
+      if (item.color === oldNormalized) {
+        if (!found) {
+          next.push(new FqCustomColor(newNormalized, cleanName));
+          found = true;
+        }
+        continue;
+      }
+      if (item.color === newNormalized) {
+        continue;
+      }
+      next.push(item);
+    }
+    if (!found) {
+      return false;
+    }
+    FqReaderStore.settings.customBgColors = next;
+    FqReaderStore.persistSettings();
+    return true;
+  }
+
+  /** 删除自定义背景色（按 hex，色板移除，落盘）；不在色板返回 false。 */
+  public static removeCustomBgColor(color: string): boolean {
+    const normalized: string = fqNormalizeThemeFontColor(color);
+    if (normalized.length === 0) {
+      return false;
+    }
+    const next: FqCustomColor[] = [];
+    let found: boolean = false;
+    for (const item of FqReaderStore.settings.customBgColors) {
+      if (item.color === normalized) {
+        found = true;
+      } else {
+        next.push(item);
+      }
+    }
+    if (!found) {
+      return false;
+    }
+    FqReaderStore.settings.customBgColors = next;
+    FqReaderStore.persistSettings();
+    return true;
+  }
+
+  /** 恢复自定义背景色板（备份恢复整表替换：逐条规范化去重，坏值跳过）。 */
+  public static restoreCustomBgColors(colors: FqCustomColor[]): void {
+    const next: FqCustomColor[] = [];
+    for (const color of colors) {
+      const normalized: string = fqNormalizeThemeFontColor(color.color);
+      if (normalized.length === 0 || FqReaderStore.indexOfCustomColor(next, normalized) >= 0) {
+        continue;
+      }
+      next.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(color.name)));
+      if (next.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+        break;
+      }
+    }
+    FqReaderStore.settings.customBgColors = next;
     FqReaderStore.persistSettings();
   }
 
@@ -1847,6 +2119,8 @@ export class FqReaderStore {
     rec['dialogueFontColorOn'] = FqReaderStore.settings.dialogueFontColorOn;
     rec['dialogueUnderlineStyle'] = FqReaderStore.settings.dialogueUnderlineStyle;
     rec['customDialogueColors'] = JSON.stringify(FqReaderStore.settings.customDialogueColors);
+    rec['customParagraphColors'] = JSON.stringify(FqReaderStore.settings.customParagraphColors);
+    rec['customBgColors'] = JSON.stringify(FqReaderStore.settings.customBgColors);
     const themes: Record<string, Object>[] = [];
     for (const item of FqReaderStore.settings.customThemes) {
       const themeRec: Record<string, Object> = {};

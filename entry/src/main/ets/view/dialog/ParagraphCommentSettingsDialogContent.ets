@@ -28,7 +28,7 @@ export struct ParagraphCommentSettingsDialogContent {
   @Event commentColorChange: (color: string) => void = (_color: string): void => {};
   @Event commentStyleChange: (style: number) => void = (_style: number): void => {};
 
-  /** 自定义段评色板（复用高亮对话自定义色板，弹窗打开时读入）。 */
+  /** 自定义段评色板（独立于对话高亮色板，弹窗打开时读入）。 */
   @Local customColors: FqCustomColor[] = [];
   /** 弹窗内本地状态：点击即更新，保证选中态与下方样式预览颜色实时联动（不依赖父级 @Param 回传时序）。 */
   @Local localEnabled: boolean = true;
@@ -39,7 +39,7 @@ export struct ParagraphCommentSettingsDialogContent {
     this.localEnabled = this.commentEnabled;
     this.localColor = this.commentColor;
     this.localStyle = this.commentStyle;
-    this.customColors = FqReaderStore.getCustomDialogueColors();
+    this.customColors = FqReaderStore.getCustomParagraphColors();
   }
 
   /** 当前颜色文案（跟随字色 / 预设色名 / 自定义）。 */
@@ -86,8 +86,8 @@ export struct ParagraphCommentSettingsDialogContent {
   /** 取色确认：与预设同色不进色板；新色入板并选中。 */
   private addPickedCommentColor(hex: string, name: string): void {
     if (FQ_PARAGRAPH_COMMENT_COLORS.indexOf(hex) < 0) {
-      FqReaderStore.addCustomDialogueColor(hex, name);
-      this.customColors = FqReaderStore.getCustomDialogueColors();
+      FqReaderStore.addCustomParagraphColor(hex, name);
+      this.customColors = FqReaderStore.getCustomParagraphColors();
     }
     this.localColor = hex;
     this.commentColorChange(hex);
@@ -116,8 +116,8 @@ export struct ParagraphCommentSettingsDialogContent {
   private editCommentColor(item: FqCustomColor): void {
     DialogManager.ShowCustomColorPicker(item.color,
       (result: FqCustomColorResult): void => {
-        const updated: boolean = FqReaderStore.updateCustomDialogueColor(item.color, result.hex, result.name);
-        this.customColors = FqReaderStore.getCustomDialogueColors();
+        const updated: boolean = FqReaderStore.updateCustomParagraphColor(item.color, result.hex, result.name);
+        this.customColors = FqReaderStore.getCustomParagraphColors();
         if (updated && this.colorSelected(item.color) && result.hex !== item.color) {
           this.localColor = result.hex;
           this.commentColorChange(result.hex);
@@ -128,8 +128,8 @@ export struct ParagraphCommentSettingsDialogContent {
   /** 长按自定义色卡菜单「删除」：确认后从色板移除；移除的是当前色则回到跟随字色。 */
   private confirmRemoveCommentColor(color: string): void {
     DialogManager.ShowConfirm('移除自定义颜色', '从色卡中移除该颜色', '移除', (): void => {
-      FqReaderStore.removeCustomDialogueColor(color);
-      this.customColors = FqReaderStore.getCustomDialogueColors();
+      FqReaderStore.removeCustomParagraphColor(color);
+      this.customColors = FqReaderStore.getCustomParagraphColors();
       if (this.colorSelected(color)) {
         this.localColor = '';
         this.commentColorChange('');

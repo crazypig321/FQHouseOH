@@ -779,6 +779,10 @@ export class FqBackupAppSettings {
   readonly readerDialogueHighlightColor: string | null;
   /** 自定义对话高亮色板（旧备份缺省为 null，恢复时跳过不重置本机）。 */
   readonly readerCustomDialogueColors: FqCustomColor[] | null;
+  /** 自定义段评色板（旧备份缺省为 null，恢复时跳过不重置本机）。 */
+  readonly readerCustomParagraphColors: FqCustomColor[] | null;
+  /** 自定义主题背景色板（旧备份缺省为 null，恢复时跳过不重置本机）。 */
+  readonly readerCustomBgColors: FqCustomColor[] | null;
   /** 自定义字色板（旧备份缺省为 null，恢复时跳过不重置本机）。 */
   readonly readerCustomFontColors: FqCustomColor[] | null;
   /** 我的、设置页面显示样式（旧备份缺省 -1，恢复时跳过不重置本机）。 */
@@ -857,7 +861,9 @@ export class FqBackupAppSettings {
     readerCustomFontColors: FqCustomColor[] | null = null,
     readerHeaderOffsetVp: number | null = null,
     readerFooterOffsetVp: number | null = null,
-    readerSideAvoidVp: number | null = null) {
+    readerSideAvoidVp: number | null = null,
+    readerCustomParagraphColors: FqCustomColor[] | null = null,
+    readerCustomBgColors: FqCustomColor[] | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -878,6 +884,8 @@ export class FqBackupAppSettings {
     this.readerCustomThemeId = readerCustomThemeId;
     this.readerDialogueHighlightColor = readerDialogueHighlightColor;
     this.readerCustomDialogueColors = readerCustomDialogueColors;
+    this.readerCustomParagraphColors = readerCustomParagraphColors;
+    this.readerCustomBgColors = readerCustomBgColors;
     this.readerCustomFontColors = readerCustomFontColors;
     this.mineSettingsStyle = mineSettingsStyle;
     this.dramaPageEnabled = dramaPageEnabled;
@@ -1257,7 +1265,9 @@ export class FqLibraryBackup {
       readerSettings.customFontColors,
       readerSettings.headerOffsetVp,
       readerSettings.footerOffsetVp,
-      readerSettings.sideAvoidVp);
+      readerSettings.sideAvoidVp,
+      readerSettings.customParagraphColors,
+      readerSettings.customBgColors);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1609,6 +1619,28 @@ export class FqLibraryBackup {
           dialogueColorRecs.push(rec);
         }
         settings['readerCustomDialogueColors'] = dialogueColorRecs;
+      }
+      // 自定义段评色板（[{color,name}]；旧备份无此字段跳过）
+      if (data.settings.readerCustomParagraphColors !== null) {
+        const paragraphColorRecs: Object[] = [];
+        for (const item of data.settings.readerCustomParagraphColors) {
+          const rec: Record<string, Object> = {};
+          rec['color'] = item.color;
+          rec['name'] = item.name;
+          paragraphColorRecs.push(rec);
+        }
+        settings['readerCustomParagraphColors'] = paragraphColorRecs;
+      }
+      // 自定义主题背景色板（[{color,name}]；旧备份无此字段跳过）
+      if (data.settings.readerCustomBgColors !== null) {
+        const bgColorRecs: Object[] = [];
+        for (const item of data.settings.readerCustomBgColors) {
+          const rec: Record<string, Object> = {};
+          rec['color'] = item.color;
+          rec['name'] = item.name;
+          bgColorRecs.push(rec);
+        }
+        settings['readerCustomBgColors'] = bgColorRecs;
       }
       // 自定义字色板（[{color,name}]；旧备份无此字段跳过）
       if (data.settings.readerCustomFontColors !== null) {
@@ -2303,6 +2335,19 @@ export class FqLibraryBackup {
         readerCustomDialogueColors = fqBackupParseCustomColors(dialogueColorsRaw,
           'readerCustomDialogueColors', true);
       }
+      // 自定义段评色板（旧备份无此字段：null，恢复时跳过；兼容 string[] 与 [{color,name}]）
+      let readerCustomParagraphColors: FqCustomColor[] | null = null;
+      const paragraphColorsRaw: Object | undefined = settingsRec['readerCustomParagraphColors'];
+      if (paragraphColorsRaw !== undefined) {
+        readerCustomParagraphColors = fqBackupParseCustomColors(paragraphColorsRaw,
+          'readerCustomParagraphColors', true);
+      }
+      // 自定义主题背景色板（旧备份无此字段：null，恢复时跳过；兼容 string[] 与 [{color,name}]）
+      let readerCustomBgColors: FqCustomColor[] | null = null;
+      const bgColorsRaw: Object | undefined = settingsRec['readerCustomBgColors'];
+      if (bgColorsRaw !== undefined) {
+        readerCustomBgColors = fqBackupParseCustomColors(bgColorsRaw, 'readerCustomBgColors', false);
+      }
       // 自定义字色板（旧备份无此字段：null，恢复时跳过；兼容 string[] 与 [{color,name}]）
       let readerCustomFontColors: FqCustomColor[] | null = null;
       const fontColorsRaw: Object | undefined = settingsRec['readerCustomFontColors'];
@@ -2580,7 +2625,9 @@ export class FqLibraryBackup {
         readerCustomFontColors,
         readerHeaderOffsetVp,
         readerFooterOffsetVp,
-        readerSideAvoidVp);
+        readerSideAvoidVp,
+        readerCustomParagraphColors,
+        readerCustomBgColors);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2988,6 +3035,14 @@ export class FqLibraryBackup {
       // 自定义对话高亮色板（旧备份无此字段跳过，不重置本机已有色板）
       if (settings.readerCustomDialogueColors !== null) {
         FqReaderStore.restoreCustomDialogueColors(settings.readerCustomDialogueColors);
+      }
+      // 自定义段评色板（旧备份无此字段跳过，不重置本机已有色板）
+      if (settings.readerCustomParagraphColors !== null) {
+        FqReaderStore.restoreCustomParagraphColors(settings.readerCustomParagraphColors);
+      }
+      // 自定义主题背景色板（旧备份无此字段跳过，不重置本机已有色板）
+      if (settings.readerCustomBgColors !== null) {
+        FqReaderStore.restoreCustomBgColors(settings.readerCustomBgColors);
       }
       // 自定义字色板（旧备份无此字段跳过，不重置本机已有色板）
       if (settings.readerCustomFontColors !== null) {

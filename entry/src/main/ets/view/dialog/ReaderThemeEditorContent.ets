@@ -44,6 +44,8 @@ import { ReaderThemePreview } from './ReaderThemePreview';
 const FQ_EDITOR_FONT_COLORS: string[] = ['#1F2329', '#5B4636', '#33506B', '#3D5A4C', '#E8E6E1'];
 const FQ_EDITOR_FONT_COLOR_LABELS: string[] = ['墨黑', '深棕', '黛蓝', '墨绿', '米白'];
 const FQ_EDITOR_TITLE_WIDTH: Length = 36
+/** 全屏预览一镜到底共享元素 id（卡片与全屏层绑定同一 id）。 */
+const FQ_PREVIEW_GEOMETRY_ID: string = 'fq_theme_preview_fullscreen';
 /** 「高亮对话形式」菜单锚点 id（FqMenu 在该 chip 下方打开）。 */
 const FQ_EDITOR_DIALOGUE_FORMS_ANCHOR_ID: string = 'fq_editor_dialogue_forms_anchor';
 /** 预览字体就绪探针（同阅读页 FONT_READY_PROBE：弯引号/省略/半角/全角混排，
@@ -151,6 +153,10 @@ export struct ReaderThemeEditorContent {
   @Local darkDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
   /** 自定义对话高亮色板（与设置弹窗共用一份持久化色板）。 */
   @Local customDialogueColors: FqCustomColor[] = [];
+  /** 自定义主题背景色板（跨主题共用持久化色板）。 */
+  @Local customBgColors: FqCustomColor[] = [];
+  /** 全屏预览一镜到底共享元素 id（动画结束后置空防误触发）。 */
+  @Local previewGeometryId: string = '';
   /** 当前模式「高亮对话颜色」行可见（已自定义且形式未全关；切换包动画防卡片瞬缩裁掉转场）。 */
   @Local dialogueColorRowVisible: boolean = false;
   /** 自定义字色板（新色在前；打开时并入当前主题双模式旧自定义色保证可见）。 */
@@ -233,6 +239,7 @@ export struct ReaderThemeEditorContent {
     this.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
     this.separateMode = !this.lightDarkEqual();
     this.customDialogueColors = FqReaderStore.getCustomDialogueColors();
+    this.customBgColors = FqReaderStore.getCustomBgColors();
     this.dialogueColorRowVisible = this.curDialogueColorRowOn();
     this.customColors = FqReaderStore.getCustomFontColors();
     this.customColors = this.mergeLegacyColor(this.customColors, this.editorLightFontColor);
@@ -347,11 +354,12 @@ export struct ReaderThemeEditorContent {
         .height(170)
         .borderRadius(12)
         .clip(true)
+        .geometryTransition(this.previewGeometryId, { follow: true })
         .onClick((): void => {
           this.openPreview();
         })
         .bindContentCover(this.previewVisible, this.fullPreviewCover(), {
-          modalTransition: ModalTransition.NONE,
+          transition: TransitionEffect.IDENTITY,
           onWillDismiss: (action: DismissContentCoverAction): void => {
             if (!this.previewVisible) {
               action.dismiss();
@@ -453,11 +461,8 @@ export struct ReaderThemeEditorContent {
           }
           .alignItems(HorizontalAlign.Center)
           .onClick((): void => {
-            DialogManager.ShowCustomColorPicker(
-              this.curBgColor().length > 0 ? this.curBgColor() : '#F5F0E6',
-              (result: FqCustomColorResult): void => {
-                this.applyPickedBgColor(result.hex);
-              });
+            this.openBgColorPicker(
+              this.curBgColor().length > 0 ? this.curBgColor() : '#F5F0E6', this.bgColorNameOf(this.curBgColor()));
           })
           Column({ space: 3 }) {
             Column()
@@ -496,16 +501,59 @@ export struct ReaderThemeEditorContent {
             }
             .alignItems(HorizontalAlign.Center)
             .onClick((): void => {
-              DialogManager.ShowCustomColorPicker(
-                this.curBgColor(),
-                (result: FqCustomColorResult): void => {
-                  this.applyPickedBgColor(result.hex);
-                });
+              this.openBgColorPicker(this.curBgColor(), this.bgColorNameOf(this.curBgColor()));
             })
           }
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
+      }
+
+      if (this.customBgColors.length > 0) {
+        ListItem() {
+          Row({ space: 12 }) {
+            List({ space: 8 }) {
+              ForEach(this.customBgColors, (item: FqCustomColor) => {
+                ListItem() {
+                  Column({ space: 3 }) {
+                    Column()
+                      .width(24)
+                      .height(24)
+                      .borderRadius(12)
+                      .backgroundColor(item.color)
+                      .border({
+                        width: this.bgColorSelected(item.color) ? 2 : 1,
+                        color: this.bgColorSelected(item.color) ? appState.accentColor : themeUtils.terTextColor,
+                      })
+                    Text(item.name.length > 0 ? item.name : '自定义')
+                      .fontSize(9)
+                      .fontColor(themeUtils.textColor)
+                      .opacity(this.bgColorSelected(item.color) ? 1 : 0.6)
+                      .maxLines(1)
+                      .textOverflow({ overflow: TextOverflow.Ellipsis })
+                  }
+                  .alignItems(HorizontalAlign.Center)
+                  .id(this.bgColorAnchorId(item.color))
+                  .onClick((): void => {
+                    this.applyCurBgColor(item.color);
+                  })
+                  .gesture(LongPressGesture()
+                    .onAction((): void => {
+                      this.openBgColorMenu(item);
+                    }))
+                }
+              }, (item: FqCustomColor): string => `cb_${item.color}_${item.name}`)
+            }
+            .listDirection(Axis.Horizontal)
+            .layoutWeight(1)
+            .height(44)
+            .scrollBar(BarState.Off)
+            .edgeEffect(EdgeEffect.Spring)
+            .alignListItem(ListItemAlign.Center)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+        }
       }
 
       ListItem() {
@@ -1208,45 +1256,67 @@ export struct ReaderThemeEditorContent {
     return `${rounded > 0 ? '+' : ''}${rounded}vp`;
   }
 
-  /** 打开全屏整页预览。 */
+  /** 打开全屏整页预览（共享元素一镜到底 300ms）。 */
   private openPreview(): void {
-    this.previewVisible = true;
+    if (this.previewVisible) {
+      return;
+    }
+    this.previewGeometryId = FQ_PREVIEW_GEOMETRY_ID;
+    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction, onFinish: (): void => {
+      this.previewGeometryId = '';
+    } }, (): void => {
+      this.previewVisible = true;
+    });
   }
 
-  /** 关闭全屏整页预览。 */
+  /** 关闭全屏整页预览（共享元素一镜到底 300ms；返回键经 onWillDismiss 同走此处）。 */
   private closePreview(): void {
-    this.previewVisible = false;
+    if (!this.previewVisible) {
+      return;
+    }
+    this.previewGeometryId = FQ_PREVIEW_GEOMETRY_ID;
+    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction, onFinish: (): void => {
+      this.previewGeometryId = '';
+    } }, (): void => {
+      this.previewVisible = false;
+    });
   }
 
   /** 全屏整页预览内容（bindContentCover builder，无参按引用读取状态）。 */
   @Builder
   private fullPreviewCover() {
-    ReaderThemePreview({
-      fullScreen: true,
-      previewMode: this.editorMode,
-      bgColor: this.previewBgColor(),
-      bgImage: this.previewBgSource(),
-      fontColor: this.previewFontColor(),
-      fontSize: this.previewFontSize(),
-      lineHeight: this.previewLineHeight(),
-      fontFamily: this.previewFontFamily,
-      dialogueOn: this.previewDialogueOn(),
-      dialogueBgOn: this.previewDialogue().bgOn,
-      dialogueUnderlineOn: this.previewDialogue().underlineOn,
-      dialogueFontColorOn: this.previewDialogue().fontColorOn,
-      dialogueUnderlineStyle: this.previewDialogue().underlineStyle,
-      dialogueColor: this.previewDialogue().color,
-      headerOffsetVp: this.previewHeaderOffsetVp(),
-      footerOffsetVp: this.previewFooterOffsetVp(),
-      sideAvoidVp: this.previewSideAvoidVp(),
-      paramsLabel: this.previewParamsLabel(),
-      onModeChange: (mode: number): void => {
-        this.switchEditorMode(mode);
-      },
-      onExit: (): void => {
-        this.closePreview();
-      },
-    })
+    Column() {
+      ReaderThemePreview({
+        fullScreen: true,
+        previewMode: this.editorMode,
+        bgColor: this.previewBgColor(),
+        bgImage: this.previewBgSource(),
+        fontColor: this.previewFontColor(),
+        fontSize: this.previewFontSize(),
+        lineHeight: this.previewLineHeight(),
+        fontFamily: this.previewFontFamily,
+        dialogueOn: this.previewDialogueOn(),
+        dialogueBgOn: this.previewDialogue().bgOn,
+        dialogueUnderlineOn: this.previewDialogue().underlineOn,
+        dialogueFontColorOn: this.previewDialogue().fontColorOn,
+        dialogueUnderlineStyle: this.previewDialogue().underlineStyle,
+        dialogueColor: this.previewDialogue().color,
+        headerOffsetVp: this.previewHeaderOffsetVp(),
+        footerOffsetVp: this.previewFooterOffsetVp(),
+        sideAvoidVp: this.previewSideAvoidVp(),
+        paramsLabel: this.previewParamsLabel(),
+        onModeChange: (mode: number): void => {
+          this.switchEditorMode(mode);
+        },
+        onExit: (): void => {
+          this.closePreview();
+        },
+      })
+    }
+    .width('100%')
+    .height('100%')
+    .geometryTransition(this.previewGeometryId)
+    .transition(TransitionEffect.OPACITY.animation({ duration: 300 }))
   }
 
   /** 预览行高（fp）：字号 × 行距取一位小数（同阅读页 lineHeightFp）。 */
@@ -1495,6 +1565,100 @@ export struct ReaderThemeEditorContent {
     for (const mode of this.editModes()) {
       this.applyBgColorTo(mode, color);
     }
+  }
+
+  /** 色板中同名背景色（大小写不敏感比较）。 */
+  private bgColorSelected(color: string): boolean {
+    const cur: string = this.curBgColor();
+    return cur.length > 0 && color.length > 0 && cur.toUpperCase() === color.toUpperCase();
+  }
+
+  /** 背景色在色板中的名称（未收录返回空串）。 */
+  private bgColorNameOf(color: string): string {
+    const upper: string = color.toUpperCase();
+    for (const item of this.customBgColors) {
+      if (item.color.toUpperCase() === upper) {
+        return item.name;
+      }
+    }
+    return '';
+  }
+
+  /** 背景色板条目菜单锚点 id。 */
+  private bgColorAnchorId(color: string): string {
+    return `rte_bg_color_${color}`;
+  }
+
+  /** 打开背景色取色器（名称模式开启）：确认后入背景色板并应用到当前模式背景色。 */
+  private openBgColorPicker(initial: string, initialName: string): void {
+    DialogManager.ShowCustomColorPicker(initial,
+      (result: FqCustomColorResult): void => {
+        this.confirmPickedBgColor(result.hex, result.name);
+      }, true, initialName);
+  }
+
+  /** 取色确认：规范化后入背景色板（已存在且有新名时更新名称）并应用为当前模式背景色。 */
+  private confirmPickedBgColor(hex: string, name: string): void {
+    const normalized: string = fqNormalizeThemeFontColor(hex);
+    if (normalized.length === 0) {
+      return;
+    }
+    let exists: boolean = false;
+    const upper: string = normalized.toUpperCase();
+    for (const item of this.customBgColors) {
+      if (item.color.toUpperCase() === upper) {
+        exists = true;
+        break;
+      }
+    }
+    // 已有同色且未填名称时保留原名；否则入板（同色更新名称）
+    if (!exists || name.length > 0) {
+      FqReaderStore.addCustomBgColor(normalized, name);
+      this.customBgColors = FqReaderStore.getCustomBgColors();
+    }
+    this.applyPickedBgColor(normalized);
+  }
+
+  /** 长按自定义背景色卡：FqMenu 菜单（编辑 / 删除）。 */
+  private openBgColorMenu(item: FqCustomColor): void {
+    const items: FqMenuItem[] = [];
+    const editItem: FqMenuItem = new FqMenuItem();
+    editItem.label = '编辑';
+    editItem.onAction = (): void => {
+      this.editBgColor(item);
+    };
+    items.push(editItem);
+    const deleteItem: FqMenuItem = new FqMenuItem();
+    deleteItem.label = '删除';
+    deleteItem.icon = $r('sys.symbol.trash');
+    deleteItem.onAction = (): void => {
+      this.confirmRemoveBgColor(item.color);
+    };
+    items.push(deleteItem);
+    FqMenu.open(this.getUIContext(), this.bgColorAnchorId(item.color), items);
+  }
+
+  /** 编辑自定义背景色：预填色值与名称重开取色器，确认原地更新（hex 变更即替换键）。 */
+  private editBgColor(item: FqCustomColor): void {
+    DialogManager.ShowCustomColorPicker(item.color,
+      (result: FqCustomColorResult): void => {
+        const updated: boolean = FqReaderStore.updateCustomBgColor(item.color, result.hex, result.name);
+        this.customBgColors = FqReaderStore.getCustomBgColors();
+        if (updated && result.hex !== item.color && this.bgColorSelected(item.color)) {
+          this.applyPickedBgColor(result.hex);
+        }
+      }, true, item.name);
+  }
+
+  /** 长按自定义背景色卡菜单「删除」：确认后从色板移除；移除的是当前背景色则恢复透明。 */
+  private confirmRemoveBgColor(color: string): void {
+    DialogManager.ShowConfirm('移除自定义颜色', '从色卡中移除该颜色', '移除', (): void => {
+      FqReaderStore.removeCustomBgColor(color);
+      this.customBgColors = FqReaderStore.getCustomBgColors();
+      if (this.bgColorSelected(color)) {
+        this.applyCurBgColor('');
+      }
+    });
   }
 
   /** 当前模式字色。 */
