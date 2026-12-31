@@ -42,9 +42,9 @@ export class FqReaderSettingsBus {
   @Trace customFontId: string = '';
   /** 系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
   @Trace systemFontFamily: string = '';
-  /** 眉页上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  /** 眉页上下偏移（vp，-20~20，默认 0；正值向下）。 */
   @Trace headerOffsetVp: number = 0;
-  /** 眉脚上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  /** 眉脚上下偏移（vp，-20~20，默认 0；正值向下）。 */
   @Trace footerOffsetVp: number = 0;
   /** 正文左右避让距离（vp，0~60，默认 0）。 */
   @Trace sideAvoidVp: number = 0;

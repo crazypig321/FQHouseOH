@@ -815,9 +815,9 @@ export class FqBackupAppSettings {
   readonly addShelfPickGroup: boolean | null;
   /** 开启书源发现页签（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）。 */
   readonly legadoExploreTabEnabled: boolean | null;
-  /** 眉页上下偏移（vp，-60~60；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  /** 眉页上下偏移（vp，-20~20；旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly readerHeaderOffsetVp: number | null;
-  /** 眉脚上下偏移（vp，-60~60；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  /** 眉脚上下偏移（vp，-20~20；旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly readerFooterOffsetVp: number | null;
   /** 正文左右避让距离（vp，0~60；旧备份缺省 null，恢复时跳过不重置本机）。 */
   readonly readerSideAvoidVp: number | null;

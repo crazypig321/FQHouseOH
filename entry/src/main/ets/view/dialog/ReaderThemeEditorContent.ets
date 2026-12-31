@@ -747,21 +747,6 @@ export struct ReaderThemeEditorContent {
           Text('眉页位置')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
-          Text('正值向下靠近正文')
-            .fontSize(11)
-            .fontColor(themeUtils.terTextColor)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text('跟随全局')
-            .fontSize(12)
-            .fontColor(!this.curHeaderOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
-            .backgroundColor(!this.curHeaderOffsetOn() ? appState.accentColor : 'transparent')
-            .borderRadius(13)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .onClick((): void => {
-              this.applyCurHeaderOffset(0, false);
-            })
           Text(this.curHeaderOffsetOn() ? this.offsetLabel(this.curHeaderOffset())
             : `跟随全局(${this.offsetLabel(this.globalHeaderOffsetVp())})`)
             .fontSize(11)
@@ -772,6 +757,22 @@ export struct ReaderThemeEditorContent {
             .onClick((): void => {
               this.editHeaderOffset();
             })
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curHeaderOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curHeaderOffsetOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurHeaderOffset(0, false);
+            })
+          Text('正值向下靠近正文')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .maxLines(1)
+            .textAlign(TextAlign.End)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -782,21 +783,6 @@ export struct ReaderThemeEditorContent {
           Text('眉脚位置')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
-          Text('正值向下靠近底部')
-            .fontSize(11)
-            .fontColor(themeUtils.terTextColor)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text('跟随全局')
-            .fontSize(12)
-            .fontColor(!this.curFooterOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
-            .backgroundColor(!this.curFooterOffsetOn() ? appState.accentColor : 'transparent')
-            .borderRadius(13)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .onClick((): void => {
-              this.applyCurFooterOffset(0, false);
-            })
           Text(this.curFooterOffsetOn() ? this.offsetLabel(this.curFooterOffset())
             : `跟随全局(${this.offsetLabel(this.globalFooterOffsetVp())})`)
             .fontSize(11)
@@ -807,6 +793,22 @@ export struct ReaderThemeEditorContent {
             .onClick((): void => {
               this.editFooterOffset();
             })
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curFooterOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curFooterOffsetOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurFooterOffset(0, false);
+            })
+          Text('正值向下靠近底部')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .maxLines(1)
+            .textAlign(TextAlign.End)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -817,21 +819,6 @@ export struct ReaderThemeEditorContent {
           Text('左右避让')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
-          Text('正文左右额外留白')
-            .fontSize(11)
-            .fontColor(themeUtils.terTextColor)
-            .maxLines(1)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-            .layoutWeight(1)
-          Text('跟随全局')
-            .fontSize(12)
-            .fontColor(!this.curSideAvoidOn() ? '#FFFFFF' : themeUtils.textColor)
-            .backgroundColor(!this.curSideAvoidOn() ? appState.accentColor : 'transparent')
-            .borderRadius(13)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .onClick((): void => {
-              this.applyCurSideAvoid(0, false);
-            })
           Text(this.curSideAvoidOn() ? `${this.curSideAvoid()}vp`
             : `跟随全局(${this.globalSideAvoidVp()}vp)`)
             .fontSize(11)
@@ -842,6 +829,22 @@ export struct ReaderThemeEditorContent {
             .onClick((): void => {
               this.editSideAvoid();
             })
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curSideAvoidOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curSideAvoidOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurSideAvoid(0, false);
+            })
+          Text('正文左右额外留白')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .maxLines(1)
+            .textAlign(TextAlign.End)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -1219,18 +1222,18 @@ export struct ReaderThemeEditorContent {
     return `${rounded > 0 ? '+' : ''}${rounded}vp`;
   }
 
-  /** 点击眉页位置值：输入精确数值（-60~60，超出钳制），确认后写入当前模式覆盖。 */
+  /** 点击眉页位置值：输入精确数值（-20~20，超出钳制），确认后写入当前模式覆盖。 */
   private editHeaderOffset(): void {
     DialogManager.InputNumberField('眉页位置', `${Math.round(this.previewHeaderOffsetVp())}`,
-      '输入 -60~60 的数字', '范围 -60~60，正值向下靠近正文', -60, 60, (value: number): void => {
+      '输入 -20~20 的数字', '范围 -20~20，正值向下靠近正文', -20, 20, (value: number): void => {
         this.applyCurHeaderOffset(value, true);
       });
   }
 
-  /** 点击眉脚位置值：输入精确数值（-60~60，超出钳制），确认后写入当前模式覆盖。 */
+  /** 点击眉脚位置值：输入精确数值（-20~20，超出钳制），确认后写入当前模式覆盖。 */
   private editFooterOffset(): void {
     DialogManager.InputNumberField('眉脚位置', `${Math.round(this.previewFooterOffsetVp())}`,
-      '输入 -60~60 的数字', '范围 -60~60，正值向下靠近底部', -60, 60, (value: number): void => {
+      '输入 -20~20 的数字', '范围 -20~20，正值向下靠近底部', -20, 20, (value: number): void => {
         this.applyCurFooterOffset(value, true);
       });
   }

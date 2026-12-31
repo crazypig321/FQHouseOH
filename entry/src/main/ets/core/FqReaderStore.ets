@@ -26,8 +26,8 @@ export const FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS: number = 15;
 const FQ_THEME_BG_MAX_EDGE: number = 1440;
 const FQ_THEME_BG_JPEG_QUALITY: number = 85;
 /** 眉页/眉脚上下偏移（vp）范围与默认值（正值向下）。 */
-export const FQ_PAGE_ZONE_OFFSET_MIN_VP: number = -60;
-export const FQ_PAGE_ZONE_OFFSET_MAX_VP: number = 60;
+export const FQ_PAGE_ZONE_OFFSET_MIN_VP: number = -20;
+export const FQ_PAGE_ZONE_OFFSET_MAX_VP: number = 20;
 /** 正文左右避让距离（vp）范围与默认值（叠加在基础边距上）。 */
 export const FQ_PAGE_SIDE_AVOID_MIN_VP: number = 0;
 export const FQ_PAGE_SIDE_AVOID_MAX_VP: number = 60;
@@ -153,9 +153,9 @@ export class FqReaderSettings {
   customFontId: string = '';
   /** 系统字体族名（fontIndex=4 时生效；font.getUIFontConfig 列出的 family，空 = 未选择）。 */
   systemFontFamily: string = '';
-  /** 眉页上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  /** 眉页上下偏移（vp，-20~20，默认 0；正值向下）。 */
   headerOffsetVp: number = 0;
-  /** 眉脚上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  /** 眉脚上下偏移（vp，-20~20，默认 0；正值向下）。 */
   footerOffsetVp: number = 0;
   /** 正文左右避让距离（vp，0~60，默认 0；叠加在基础左右边距上）。 */
   sideAvoidVp: number = 0;

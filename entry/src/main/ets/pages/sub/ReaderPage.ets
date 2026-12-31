@@ -404,9 +404,9 @@ export struct ReaderPage {
   @Local customFontId: string = '';
   /** 系统字体族名（fontIndex=4 时生效；系统已装载直接引用，无需拷贝注册）。 */
   @Local systemFontFamily: string = '';
-  /** 眉页上下偏移（vp，-60~60，默认 0；正值向下；自定义主题可覆盖）。 */
+  /** 眉页上下偏移（vp，-20~20，默认 0；正值向下；自定义主题可覆盖）。 */
   @Local headerOffsetVp: number = 0;
-  /** 眉脚上下偏移（vp，-60~60，默认 0；正值向下；自定义主题可覆盖）。 */
+  /** 眉脚上下偏移（vp，-20~20，默认 0；正值向下；自定义主题可覆盖）。 */
   @Local footerOffsetVp: number = 0;
   /** 正文左右避让距离（vp，0~60，默认 0；叠加在基础边距上；自定义主题可覆盖）。 */
   @Local sideAvoidVp: number = 0;

@@ -108,9 +108,9 @@ export struct ReaderSettingsDialogContent {
   @Param customFontId: string = '';
   /** 系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
   @Param systemFontFamily: string = '';
-  /** 眉页上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  /** 眉页上下偏移（vp，-20~20，默认 0；正值向下）。 */
   @Param headerOffsetVp: number = 0;
-  /** 眉脚上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  /** 眉脚上下偏移（vp，-20~20，默认 0；正值向下）。 */
   @Param footerOffsetVp: number = 0;
   /** 正文左右避让距离（vp，0~60，默认 0）。 */
   @Param sideAvoidVp: number = 0;
@@ -184,18 +184,18 @@ export struct ReaderSettingsDialogContent {
     return `${rounded > 0 ? '+' : ''}${rounded}vp`;
   }
 
-  /** 点击眉页位置值：输入精确数值（-60~60，超出钳制）。 */
+  /** 点击眉页位置值：输入精确数值（-20~20，超出钳制）。 */
   private editHeaderOffset(): void {
-    DialogManager.InputNumberField('眉页位置', `${Math.round(this.headerOffsetVp)}`, '输入 -60~60 的数字',
-      '范围 -60~60，正值向下靠近正文', -60, 60, (value: number): void => {
+    DialogManager.InputNumberField('眉页位置', `${Math.round(this.headerOffsetVp)}`, '输入 -20~20 的数字',
+      '范围 -20~20，正值向下靠近正文', -20, 20, (value: number): void => {
         this.pageLayoutChange(value, this.footerOffsetVp, this.sideAvoidVp);
       });
   }
 
-  /** 点击眉脚位置值：输入精确数值（-60~60，超出钳制）。 */
+  /** 点击眉脚位置值：输入精确数值（-20~20，超出钳制）。 */
   private editFooterOffset(): void {
-    DialogManager.InputNumberField('眉脚位置', `${Math.round(this.footerOffsetVp)}`, '输入 -60~60 的数字',
-      '范围 -60~60，正值向下靠近底部', -60, 60, (value: number): void => {
+    DialogManager.InputNumberField('眉脚位置', `${Math.round(this.footerOffsetVp)}`, '输入 -20~20 的数字',
+      '范围 -20~20，正值向下靠近底部', -20, 20, (value: number): void => {
         this.pageLayoutChange(this.headerOffsetVp, value, this.sideAvoidVp);
       });
   }
