@@ -13,7 +13,9 @@ export class NavPathUtils {
   }
 
   static pop(): void {
-    appState.pageInfos.pop(false);
+    // 第二参为 animated：此前固定 false 导致所有页出栈无转场动画（进入有、退出无）；
+    // 恢复默认动画，与 push 出入场对称。
+    appState.pageInfos.pop(true);
   }
 
   /** 替换栈顶进新页（覆盖当前页：返回不回旧页，避免旧页残留状态/进度与新页不一致；

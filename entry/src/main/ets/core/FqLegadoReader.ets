@@ -16,34 +16,77 @@ import { FqLegadoChapter, FqLegadoToc, fqLegadoChaptersToReaderChapters,
   fqLegadoParseAudioUrl, fqLegadoParseImageEntries,
   fqLegadoParseVideoUrl, FqLegadoMediaEntry } from '../model/FqLegadoModels';
 import { fqNormalizeChapterText } from './FqParser';
-import { fqLegadoShelf } from './FqLegadoShelf';
+import { fqLegadoShelf, fqLegadoShelfId } from './FqLegadoShelf';
 import { fqLegadoSources } from './FqLegadoSources';
 import { fqParseObject, fqStr } from './FqJson';
 import { FqLog } from './FqLogStore';
+
+/** 书源上下文进程内记忆（按 legado:{hash} 书架 id 分键，四类上下文各存最近一次构建的实例）：
+ *  页面注入的上下文实例随页面销毁，退出阅读页/详情页后从播控球等无注入入口进入时无法重建——
+ *  书未上架时 fromShelfId 查不到书架记录返回 null，即使重建成功章节原始 JSON 也为空
+ *  （loadText/loadAudioSource 报「上下文缺失」）。构造函数自动登记实例，
+ *  fromShelfId 兜底先查记忆，命中即拿到带章节上下文的完整实例。 */
+class FqLegadoCtxMemos {
+  reader: FqLegadoReaderContext | null = null;
+  comic: FqLegadoComicContext | null = null;
+  audio: FqLegadoAudioContext | null = null;
+  video: FqLegadoVideoContext | null = null;
+}
+
+const fqLegadoCtxMemo: Map<string, FqLegadoCtxMemos> = new Map<string, FqLegadoCtxMemos>();
+
+/** 由 sourceJson(bookSourceUrl) + bookJson(bookUrl) 推导 legado:{hash} 书架 id（解析失败返回 ''）。 */
+function fqCtxShelfIdOf(sourceJson: string, bookJson: string): string {
+  const source = fqParseObject(sourceJson);
+  const book = fqParseObject(bookJson);
+  if (source === null || book === null) {
+    return '';
+  }
+  return fqLegadoShelfId(fqStr(source, 'bookSourceUrl'), fqStr(book, 'bookUrl'));
+}
+
+/** 构造时登记上下文实例（json 解析失败/空 id 静默跳过，不影响主流程）。 */
+function fqCtxMemoPut(sourceJson: string, bookJson: string,
+  put: (memos: FqLegadoCtxMemos) => void): void {
+  const shelfId = fqCtxShelfIdOf(sourceJson, bookJson);
+  if (shelfId.length === 0) {
+    return;
+  }
+  let memos = fqLegadoCtxMemo.get(shelfId);
+  if (memos === undefined) {
+    memos = new FqLegadoCtxMemos();
+    fqLegadoCtxMemo.set(shelfId, memos);
+  }
+  put(memos);
+}
 
 export class FqLegadoReaderContext {
   private readonly sourceJson: string;
   private readonly bookJson: string;
   /** 章节地址 → 章节原始 JSON（正文请求上下文）。 */
   private readonly chapterJsons: Map<string, string> = new Map<string, string>();
+  /** 是否已自拉过完整目录（loadText 缺章重试防重复拉取）。 */
+  private tocFetched: boolean = false;
 
   constructor(sourceJson: string, bookJson: string) {
     this.sourceJson = sourceJson;
     this.bookJson = bookJson;
+    fqCtxMemoPut(sourceJson, bookJson, (m: FqLegadoCtxMemos): void => {
+      m.reader = this;
+    });
   }
 
   /** 按 legado:{hash} 书架 id 重建（详情页书架入口、阅读页未注入上下文的入口）；
-   *  收藏记录或来源书源缺失返回 null（调用方显式报错）。 */
+   *  收藏记录或来源书源缺失时回退进程内记忆，仍无返回 null（调用方显式报错）。 */
   static fromShelfId(shelfId: string): FqLegadoReaderContext | null {
     const record = fqLegadoShelf().byId(shelfId);
-    if (record === null) {
-      return null;
+    if (record !== null) {
+      const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+      if (entry !== null) {
+        return new FqLegadoReaderContext(entry.sourceJson, record.bookJson);
+      }
     }
-    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
-    if (entry === null) {
-      return null;
-    }
-    return new FqLegadoReaderContext(entry.sourceJson, record.bookJson);
+    return fqLegadoCtxMemo.get(shelfId)?.reader ?? null;
   }
 
   /** 目录章节预登记（详情页已拉目录时随行注入，阅读页免重拉）。 */
@@ -57,6 +100,7 @@ export class FqLegadoReaderContext {
   async loadChapters(): Promise<FqChapter[]> {
     const toc: FqLegadoToc = await FqBackend.get().legadoToc(this.sourceJson, this.bookJson);
     this.setChapters(toc.chapters);
+    this.tocFetched = true;
     return fqLegadoChaptersToReaderChapters(toc.chapters);
   }
 
@@ -65,7 +109,12 @@ export class FqLegadoReaderContext {
    *  部分书源 content 规则返回原始 HTML：与七猫/书旗同链归一化
    *  （剥隐藏块/标签/实体解码 + 章名占首行），章节缓存/TTS 落的即净文本。 */
   async loadText(chapter: FqChapter): Promise<string> {
-    const chapterJson: string | undefined = this.chapterJsons.get(chapter.itemId);
+    let chapterJson: string | undefined = this.chapterJsons.get(chapter.itemId);
+    if (chapterJson === undefined && !this.tocFetched) {
+      // 重建/记忆外的上下文缺章节原始 JSON：拉一次完整目录登记后重试（仍缺才是真不在目录）
+      await this.loadChapters();
+      chapterJson = this.chapterJsons.get(chapter.itemId);
+    }
     if (chapterJson === undefined) {
       throw new Error('章节正文上下文缺失，请重新进入本书');
     }
@@ -92,19 +141,21 @@ export class FqLegadoComicContext {
   constructor(sourceJson: string, bookJson: string) {
     this.sourceJson = sourceJson;
     this.bookJson = bookJson;
+    fqCtxMemoPut(sourceJson, bookJson, (m: FqLegadoCtxMemos): void => {
+      m.comic = this;
+    });
   }
 
   /** 按 legado:{hash} 书架 id 重建（漫画页未注入上下文的入口）。 */
   static fromShelfId(shelfId: string): FqLegadoComicContext | null {
     const record = fqLegadoShelf().byId(shelfId);
-    if (record === null) {
-      return null;
+    if (record !== null) {
+      const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+      if (entry !== null) {
+        return new FqLegadoComicContext(entry.sourceJson, record.bookJson);
+      }
     }
-    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
-    if (entry === null) {
-      return null;
-    }
-    return new FqLegadoComicContext(entry.sourceJson, record.bookJson);
+    return fqLegadoCtxMemo.get(shelfId)?.comic ?? null;
   }
 
   /** 目录章节预登记（详情页已拉目录时随行注入，漫画页免重拉）。 */
@@ -193,19 +244,21 @@ export class FqLegadoAudioContext {
   constructor(sourceJson: string, bookJson: string) {
     this.sourceJson = sourceJson;
     this.bookJson = bookJson;
+    fqCtxMemoPut(sourceJson, bookJson, (m: FqLegadoCtxMemos): void => {
+      m.audio = this;
+    });
   }
 
   /** 按 legado:{hash} 书架 id 重建（听书页未注入上下文的入口）。 */
   static fromShelfId(shelfId: string): FqLegadoAudioContext | null {
     const record = fqLegadoShelf().byId(shelfId);
-    if (record === null) {
-      return null;
+    if (record !== null) {
+      const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+      if (entry !== null) {
+        return new FqLegadoAudioContext(entry.sourceJson, record.bookJson);
+      }
     }
-    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
-    if (entry === null) {
-      return null;
-    }
-    return new FqLegadoAudioContext(entry.sourceJson, record.bookJson);
+    return fqLegadoCtxMemo.get(shelfId)?.audio ?? null;
   }
 
   /** 目录章节预登记（详情页已拉目录时随行注入，听书页免重拉）。 */
@@ -251,19 +304,21 @@ export class FqLegadoVideoContext {
   constructor(sourceJson: string, bookJson: string) {
     this.sourceJson = sourceJson;
     this.bookJson = bookJson;
+    fqCtxMemoPut(sourceJson, bookJson, (m: FqLegadoCtxMemos): void => {
+      m.video = this;
+    });
   }
 
   /** 按 legado:{hash} 书架 id 重建（播放页未注入上下文的入口）。 */
   static fromShelfId(shelfId: string): FqLegadoVideoContext | null {
     const record = fqLegadoShelf().byId(shelfId);
-    if (record === null) {
-      return null;
+    if (record !== null) {
+      const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
+      if (entry !== null) {
+        return new FqLegadoVideoContext(entry.sourceJson, record.bookJson);
+      }
     }
-    const entry = fqLegadoSources().bySourceUrl(record.sourceUrl);
-    if (entry === null) {
-      return null;
-    }
-    return new FqLegadoVideoContext(entry.sourceJson, record.bookJson);
+    return fqLegadoCtxMemo.get(shelfId)?.video ?? null;
   }
 
   /** 目录章节预登记（详情页已拉目录时随行注入，播放页免重拉）。 */
