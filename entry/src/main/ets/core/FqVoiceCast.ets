@@ -727,6 +727,15 @@ interface FqSpeakerMatchInfo {
 
 /** 心想类动词：段首代词 + 这些动词不是说话，回落名字锚点。 */
 const THINK_VERBS: string = '心想|暗想|心道|暗道|寻思|思忖|暗忖|琢磨|盘算|回忆|想起|心念|忆起';
+/** 说话人主语判定规则（在线/端侧识别与角色抽取 prompt 共用；表述与远程 AI 识别规则指南一致）。 */
+export const FQ_SPEAKER_SUBJECT_RULES: string =
+  '说话人判定（说话人=说话动词的主语，不是离引号最近的名字）：'
+  + '1) 引号后动作/神态描写的主语才是说话人（如“王夫人指着林安骂道”说话人是王夫人）；'
+  + '2) 「A对/向/朝/冲B道」A是说话人、B是听者；'
+  + '3) 「B被A…道」施动者A是说话人；'
+  + '4) 「他说道/她问道/又道」无名词主语时沿用上一个说话人（按性别线索对号）；'
+  + '5) 引号前后既无主语也无说话动词、无法归属时判旁白。';
+
 /** 复数主语标记（他们/众人等 → 拦截归属；末项泛化「X们」，如「弟子们齐声应道」）。 */
 const PLURAL_MARKERS: string =
   '他们|她们|它们|两人|众人|大伙|大家|几人|齐声|异口同声|七嘴八舌|咱们|你们|一群'
@@ -1211,6 +1220,8 @@ export class FqVoiceAnnotator {
     + '一笑|微笑|告辞|'
     + '笑着说|哭着说|低语|轻语|呢喃|嘟哝|开口|接口|插嘴|嘀咕|嘟囔|喃喃|自语|道|说|问)';
 
+  /** 宾语/听者前导介词：名字紧跟在它们后面时不是说话人（对/向/朝/冲/跟/与/和/给/把 + 人）。 */
+  private static readonly OBJECT_PREV_CHARS: string = '对向朝冲跟与和给把';
   /** 预编译正则（泛称/动词词表大，逐段重编译开销可观；一次编译全章复用）。 */
   private static readonly THINK_GUARD_RE: RegExp =
     new RegExp('^[^。！？\\n]{0,8}(?:' + THINK_VERBS + ')');
@@ -1877,34 +1888,68 @@ export class FqVoiceAnnotator {
             }
             const sp: FqVoiceSpeakerResult =
               FqVoiceAnnotator.segmentSpeaker(trimmed, cast, trackers);
-            if (sp.speaker !== '' || sp.hint !== '') {
+            let effSpeaker: string = sp.speaker;
+            let effHint: string = sp.hint;
+            const speechVerb: boolean = FqVoiceAnnotator.VERBS_TEST_RE.test(trimmed);
+            if (speechVerb && effSpeaker !== PLURAL && effSpeaker.length === 0) {
+              // 无名词主语的说话动词片段（他说道/她问道/又道）：沿用上一个说话人（按性别线索对号）
+              const prevForSubject: FqVoiceGroup | null =
+                FqVoiceAnnotator.prevGroupBefore(groups, pieceStart);
+              const prevSpk: string = prevForSubject !== null ? prevForSubject.speaker : '';
+              const c0: string = trimmed.charAt(0);
+              const pronounGender: string = (c0 === '他' && trimmed.charAt(1) !== '们') ? 'male'
+                : ((c0 === '她' && trimmed.charAt(1) !== '们') ? 'female' : '');
+              if (pronounGender.length > 0) {
+                let inherited: string = '';
+                if (prevSpk.length > 0) {
+                  const prevRole: FqVoiceRole | null = cast.findRole(prevSpk);
+                  if (prevRole !== null && prevRole.gender === pronounGender) {
+                    inherited = prevSpk;
+                  }
+                }
+                if (inherited.length === 0) {
+                  inherited = trackers.get(pronounGender) ?? '';
+                }
+                if (inherited.length > 0) {
+                  effSpeaker = inherited;
+                  effHint = '';
+                } else {
+                  effHint = pronounGender;
+                }
+              } else if (prevSpk.length > 0 && (trimmed.length <= 12
+                || /^(?:又|再|便|接着|随即|继续|随后|这才|然后|于是)/.test(trimmed))) {
+                effSpeaker = prevSpk;
+                effHint = '';
+              }
+            }
+            if (effSpeaker !== '' || effHint !== '') {
               const endsLead: boolean = /[：,，:]$/.test(trimmed);
               const target: FqVoiceGroup | null = endsLead
                 ? FqVoiceAnnotator.nextGroupAfter(groups, pieceEnd)
                 : FqVoiceAnnotator.prevGroupBefore(groups, pieceStart);
               if (target !== null) {
-                if (sp.speaker === PLURAL) {
+                if (effSpeaker === PLURAL) {
                   target.blocked = true;
-                } else if (sp.speaker !== '') {
+                } else if (effSpeaker !== '') {
                   if (target.speaker === '' && !target.blocked) {
-                    target.speaker = sp.speaker;
+                    target.speaker = effSpeaker;
                   }
                 } else if (target.speaker === '' && !target.blocked && target.genderHint === '') {
-                  target.genderHint = sp.hint;
+                  target.genderHint = effHint;
                 }
               }
               // 段中夹述（同段「“……”林枫皱眉，说：“……”」）：冒号/逗号收尾的
               // 引导段带说话动词时，前一引号组（同段内）同归该角色（只补空组，
               // 不改已归属；跨段前组不认，防「“对白”\n林枫说道：“对白”」误归属）
-              if (endsLead && FqVoiceAnnotator.VERBS_TEST_RE.test(trimmed)) {
+              if (endsLead && speechVerb) {
                 const prev: FqVoiceGroup | null =
                   FqVoiceAnnotator.prevGroupBefore(groups, pieceStart);
                 if (prev !== null && prev.speaker === '' && !prev.blocked
                   && prev.end > para.start) {
-                  if (sp.speaker !== '' && sp.speaker !== PLURAL) {
-                    prev.speaker = sp.speaker;
-                  } else if (sp.speaker === '' && sp.hint !== '' && prev.genderHint === '') {
-                    prev.genderHint = sp.hint;
+                  if (effSpeaker !== '' && effSpeaker !== PLURAL) {
+                    prev.speaker = effSpeaker;
+                  } else if (effSpeaker === '' && effHint !== '' && prev.genderHint === '') {
+                    prev.genderHint = effHint;
                   }
                 }
               }
@@ -2069,11 +2114,18 @@ export class FqVoiceAnnotator {
     const verbIdx: number = FqVoiceAnnotator.firstValidMatch(paragraph,
       escaped + FqVoiceAnnotator.SPEAK_GAP + '(' + FqVoiceAnnotator.SPEAK_VERBS + ')',
       name.length);
+    // 「A对/向/朝/冲B道」：A 是说话人（对/向/朝/冲后的 B 是听者，firstValidMatch 跳过后置宾语）
+    const prepIdx: number = FqVoiceAnnotator.firstValidMatch(paragraph,
+      escaped + '(?:对|向|朝|冲)[^\\n。！？；，、："“”「」『』]{1,12}('
+      + FqVoiceAnnotator.SPEAK_VERBS + ')', name.length);
     const voiceMatch: RegExpMatchArray | null =
       paragraph.match(new RegExp(escaped + '的声音'));
     const referMatch: RegExpMatchArray | null =
       paragraph.match(new RegExp('(说话|开口|回答|应答|接话|搭话)的是' + escaped));
     let rank0Index: number = verbIdx;
+    if (prepIdx >= 0 && (rank0Index < 0 || prepIdx < rank0Index)) {
+      rank0Index = prepIdx;
+    }
     const rank0Matches: (RegExpMatchArray | null)[] = [voiceMatch, referMatch];
     for (const match of rank0Matches) {
       const index: number = match === null || match.index === undefined ? -1 : match.index;
@@ -2110,6 +2162,17 @@ export class FqVoiceAnnotator {
       if (idx >= 0 && paragraph.charAt(idx + aliasLen) !== '的') {
         const groups: string[] = m.slice(1);
         const verb: string = groups.length > 0 ? groups[0] : '';
+        const verbStart: number = idx + m[0].length - verb.length;
+        const gap: string = paragraph.substring(idx + aliasLen, verbStart);
+        const beforeChar: string = idx > 0 ? paragraph.charAt(idx - 1) : '';
+        // 介词宾语（A对B道 的 B）、被字句受事（B被A骂道 的 B）、动作宾语（指着林安骂道）：不是说话人
+        if ((beforeChar.length > 0
+          && (FqVoiceAnnotator.OBJECT_PREV_CHARS.indexOf(beforeChar) >= 0
+            || beforeChar === '着'))
+          || gap.indexOf('被') >= 0) {
+          m = re.exec(paragraph);
+          continue;
+        }
         if (verb.length !== 1) {
           return idx;
         }
@@ -2192,9 +2255,11 @@ export class FqVoiceAiAnalyzer {
     const ageGuide: string = '年龄段枚举：child（孩童/小孩/儿童）、young（少女/青年/少年/姑娘）、'
       + 'middle（中年/大叔/大婶）、elder（老者/老人/老翁/老妇），无法判断省略；'
       + '标签 t 为数组，给 1~3 个简短特点词（如 沉稳/甜美/威严/活泼/磁性/播音腔），无法判断省略；';
+    const speakerRule: string = FQ_SPEAKER_SUBJECT_RULES;
     const systemPrompt: string = withEmotion
       ? '你是小说朗读的说话人识别器。用户给出候选角色名与编号段落列表，'
         + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
+        + speakerRule
         + '同时对白段判断说话情绪：neutral（平静）、angry（愤怒）、sad（悲伤）、happy（高兴）、'
         + 'surprised（惊讶）、fear（恐惧）、whisper（低语）；仅情绪明显强烈时才填对应情绪，'
         + '平淡/不确定填 neutral；' + ageGuide
@@ -2203,6 +2268,7 @@ export class FqVoiceAiAnalyzer {
         + '不要输出 JSON 以外的任何内容。'
       : '你是小说朗读的说话人识别器。用户给出候选角色名与编号段落列表，'
         + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
+        + FQ_SPEAKER_SUBJECT_RULES
         + ageGuide
         + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名","a":"年龄段","t":["特点"]}]}，'
         + 'i 为段落编号，s 为候选角色名之一或"旁白"，a 为年龄段，t 为特点标签，'
@@ -2779,6 +2845,9 @@ export class FqVoiceLlmAttributor {
     return `根据小说上下文判断对白列表中每条引号内容的说话人。已知主要角色：${roleNames.join('、')}。`
       + '规则：拟声音效（如"砰砰砰！""啪嗒。"）、短信提示音、屏幕/工牌/日期文字、电梯语音、'
       + '原文引用的词语，说话人是"旁白"；短信内容按发短信的人；结合动作描写、称呼、对话轮替判断；'
+      + '说话人取说话动词的主语，不是离引号最近的名字：A对/向/朝/冲B道中A说话、B是听者；'
+      + 'B被A骂道取施动者A；引号后动作描写的主语才是说话人；无名词主语的“他说道/又道”沿用上一说话人；'
+      + '无法归属判旁白；'
       + '不在已知角色中的人物按正文称呼原样输出名字，并判断其性别、年龄段与特点。'
       + (extraPrompt.length > 0 ? `\n${extraPrompt}` : '')
       + outputRule

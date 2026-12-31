@@ -1193,6 +1193,7 @@ function fqBuildRolePrompt(stats: FqBookRoleStat[], rulePrompt: string = ''): st
   parts.push('规则：');
   parts.push('- 只输出有对白角色；旁白、叙述者、拟声词（如“砰！”）、泛称（他/她/我/你/众人/老师等）不要；');
   parts.push('- aliases 只放证据中出现过的真实称呼，不要泛称（师兄/长老/大人/前辈/道友等），不要单字；');
+  parts.push('- 说话人取说话动词的主语，不是离引号最近的名字：A对/向/朝/冲B道中A说话、B是听者；B被A骂道取施动者A；引号后动作描写的主语才是说话人；无名词主语的“他说道/又道”沿用上一说话人；无法归属判旁白；');
   parts.push('- gender 依据证据中的他/她、称谓判断：male / female / unknown（不确定填 unknown）；');
   parts.push('- age 依据证据中的年龄/身份线索映射：老者/老人/老汉/老翁/老妇→elder，'
     + '中年/大叔/大婶/妇人→middle，少女/青年/少年/姑娘/小伙子→young，孩童/小孩/儿童→child，'
