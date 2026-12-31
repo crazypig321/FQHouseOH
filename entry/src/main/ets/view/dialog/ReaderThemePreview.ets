@@ -46,18 +46,20 @@ export struct ReaderThemePreview {
   /** 全屏退出按钮。 */
   @Event onExit: () => void = (): void => {};
 
-  /** 眉页区高（vp）：全屏对齐阅读页避让计算，卡片取紧凑值。 */
+  /** 眉页区高（vp）：全屏对齐阅读页避让计算（偏移并入区高），卡片取紧凑值。 */
   private headerZoneVp(): number {
     if (this.fullScreen) {
-      return Math.max(appState.maxTopRect, 32) + 22;
+      const base: number = Math.max(appState.maxTopRect, 32) + 22;
+      return Math.max(appState.maxTopRect, base + this.headerOffsetVp);
     }
     return 46;
   }
 
-  /** 眉脚区高（vp）：全屏对齐阅读页避让计算，卡片取紧凑值。 */
+  /** 眉脚区高（vp）：全屏对齐阅读页避让计算（偏移并入区高），卡片取紧凑值。 */
   private footerZoneVp(): number {
     if (this.fullScreen) {
-      return appState.bottomRect + 40;
+      const base: number = appState.bottomRect + 15 - this.footerOffsetVp;
+      return Math.min(appState.bottomRect + 75, Math.max(8, base));
     }
     return 38;
   }
@@ -277,7 +279,6 @@ export struct ReaderThemePreview {
         .width('100%')
         .height(this.headerZoneVp())
         .justifyContent(FlexAlign.End)
-        .translate({ y: this.headerOffsetVp })
 
         Column() {
           this.bodyView()
@@ -292,7 +293,6 @@ export struct ReaderThemePreview {
         .width('100%')
         .height(this.footerZoneVp())
         .justifyContent(FlexAlign.Start)
-        .translate({ y: this.footerOffsetVp })
       }
       .width('100%')
       .height('100%')

@@ -1188,8 +1188,6 @@ export struct ReaderPage {
             turnController: this.flipTurn,
             headerZoneVp: this.cachedMetrics.headerZoneVp,
             footerZoneVp: this.cachedMetrics.footerZoneVp,
-            headerOffsetVp: this.effHeaderOffsetVp(),
-            footerOffsetVp: this.effFooterOffsetVp(),
             pageBgColor: this.pageBg(),
             bgImage: this.customBgPathOf().length > 0 ? `file://${this.customBgPathOf()}` : '',
             pageRenderer: (slot: number): void => {
@@ -1759,7 +1757,6 @@ export struct ReaderPage {
       .width('100%')
       .height(this.cachedMetrics.headerZoneVp)
       .justifyContent(FlexAlign.End)
-      .translate({ y: this.effHeaderOffsetVp() })
 
       Stack({ alignContent: Alignment.TopStart }) {
         List({ scroller: this.verticalScroller }) {
@@ -1847,7 +1844,6 @@ export struct ReaderPage {
       .width('100%')
       .height(this.cachedMetrics.footerZoneVp)
       .justifyContent(FlexAlign.Start)
-      .translate({ y: this.effFooterOffsetVp() })
     }
     .width('100%')
     .height('100%')
@@ -2236,10 +2232,14 @@ export struct ReaderPage {
     metrics.pageWidthPx = screenW;
     metrics.pageHeightPx = screenH;
     const sideVp: number = 20 + this.effSideAvoidVp();
-    // 眉页/眉脚移入翻页容器槽位三区：眉页区 = 状态栏避让 + 22，眉脚区 = 手势条避让 + 40；
+    // 眉页/眉脚移入翻页容器槽位三区：偏移并入区高（不用 translate），正文区随位置自适应：
+    // 眉页区 = 状态栏避让 + 22 + 眉页偏移（正值向下 → 区变高、正文顶部收缩，下限 maxTopRect）；
+    // 眉脚区 = 手势条避让 + 15 - 眉脚偏移（正值向下 → 区变矮、正文变长，范围 8 ~ bottomRect+75）；
     // 正文上下内边距收紧为 10/10，正文紧贴眉页与眉脚。
-    const headerZoneVp: number = Math.max(appState.maxTopRect, 32) + 22;
-    const footerZoneVp: number = this.readingBottomRect + 40;
+    const headerBaseVp: number = Math.max(appState.maxTopRect, 32) + 22;
+    const headerZoneVp: number = Math.max(appState.maxTopRect, headerBaseVp + this.effHeaderOffsetVp());
+    const footerBaseVp: number = this.readingBottomRect + 15 - this.effFooterOffsetVp();
+    const footerZoneVp: number = Math.min(this.readingBottomRect + 75, Math.max(8, footerBaseVp));
     const contentTopVp: number = 10;
     const contentBottomVp: number = 10;
     metrics.sidePaddingVp = sideVp;
@@ -4913,7 +4913,7 @@ export struct ReaderPage {
   /** 主题切换统一收口：先记生效排版参数基线 → 应用变更 → 字体档/自定义字体变化重备字体、参数变化保位重排。 */
   private async applyThemeSelection(mutate: () => void): Promise<void> {
     const beforeFontKey: string = `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}`;
-    const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}`;
+    const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}_${this.effHeaderOffsetVp()}_${this.effFooterOffsetVp()}`;
     mutate();
     const fontChanged: boolean =
       `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}` !== beforeFontKey;
@@ -4921,7 +4921,7 @@ export struct ReaderPage {
       await this.prepareReaderFont();
     }
     this.applySettingChange(fontChanged
-      || `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}` !== beforeMetricsKey);
+      || `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}_${this.effHeaderOffsetVp()}_${this.effFooterOffsetVp()}` !== beforeMetricsKey);
     fqReaderSettingsBus.themeIndex = this.themeIndex;
     fqReaderSettingsBus.customThemeId = this.customThemeId;
     FqReaderStore.saveReaderAppearanceMode(this.readerColorMode);
@@ -4944,7 +4944,7 @@ export struct ReaderPage {
     const beforeFontColor: string = this.effFontColor();
     const beforeFontKey: string =
       `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}`;
-    const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}`;
+    const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}_${this.effHeaderOffsetVp()}_${this.effFooterOffsetVp()}`;
     const prevThemeIndex: number = this.themeIndex;
     this.customThemes = settings.customThemes;
     this.customThemeId = settings.customThemeId;
@@ -4970,7 +4970,7 @@ export struct ReaderPage {
       await this.prepareReaderFont();
     }
     this.applySettingChange(fontChanged
-      || `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}` !== beforeMetricsKey
+      || `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}_${this.effHeaderOffsetVp()}_${this.effFooterOffsetVp()}` !== beforeMetricsKey
       || this.customBgPathOf() !== beforeBg
       || this.pageBg() !== beforeBgColor
       || this.effFontColor() !== beforeFontColor);
@@ -5088,7 +5088,7 @@ export struct ReaderPage {
     }
     const active: boolean = this.themeIndex === 4 && this.customThemeId === draft.id;
     const beforeFontKey: string = `${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}`;
-    const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}`;
+    const beforeMetricsKey: string = `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}_${this.effHeaderOffsetVp()}_${this.effFooterOffsetVp()}`;
     let replacedLight: string = '';
     let replacedDark: string = '';
     for (const item of this.customThemes) {
@@ -5127,7 +5127,7 @@ export struct ReaderPage {
       await this.prepareReaderFont();
     }
     this.applySettingChange(fontChanged
-      || `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}` !== beforeMetricsKey);
+      || `${this.effFontSize()}_${this.effLineHeight()}_${this.effSideAvoidVp()}_${this.effHeaderOffsetVp()}_${this.effFooterOffsetVp()}` !== beforeMetricsKey);
   }
 
   /** 删除自定义主题：确认弹窗 → 删条目与背景图 → 删除的是当前主题时回退跟随系统并保位重排。 */
@@ -5180,11 +5180,10 @@ export struct ReaderPage {
     sideAvoidVp: number): void {
     FqReaderStore.savePageLayoutOffsets(headerOffsetVp, footerOffsetVp, sideAvoidVp);
     const saved = FqReaderStore.getSettings();
-    const sideChanged: boolean = saved.sideAvoidVp !== this.sideAvoidVp;
     this.headerOffsetVp = saved.headerOffsetVp;
     this.footerOffsetVp = saved.footerOffsetVp;
     this.sideAvoidVp = saved.sideAvoidVp;
-    if (sideChanged) {
+    if (this.curLayout !== null) {
       this.relayoutKeepPosition();
     } else {
       this.cachedMetrics = this.buildMetrics();

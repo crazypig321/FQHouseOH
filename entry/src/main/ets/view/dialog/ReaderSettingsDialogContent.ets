@@ -184,6 +184,30 @@ export struct ReaderSettingsDialogContent {
     return `${rounded > 0 ? '+' : ''}${rounded}vp`;
   }
 
+  /** 点击眉页位置值：输入精确数值（-60~60，超出钳制）。 */
+  private editHeaderOffset(): void {
+    DialogManager.InputNumberField('眉页位置', `${Math.round(this.headerOffsetVp)}`, '输入 -60~60 的数字',
+      '范围 -60~60，正值向下靠近正文', -60, 60, (value: number): void => {
+        this.pageLayoutChange(value, this.footerOffsetVp, this.sideAvoidVp);
+      });
+  }
+
+  /** 点击眉脚位置值：输入精确数值（-60~60，超出钳制）。 */
+  private editFooterOffset(): void {
+    DialogManager.InputNumberField('眉脚位置', `${Math.round(this.footerOffsetVp)}`, '输入 -60~60 的数字',
+      '范围 -60~60，正值向下靠近底部', -60, 60, (value: number): void => {
+        this.pageLayoutChange(this.headerOffsetVp, value, this.sideAvoidVp);
+      });
+  }
+
+  /** 点击左右避让值：输入精确数值（0~60，超出钳制）。 */
+  private editSideAvoid(): void {
+    DialogManager.InputNumberField('左右避让', `${Math.round(this.sideAvoidVp)}`, '输入 0~60 的数字',
+      '范围 0~60，正文左右额外留白', 0, 60, (value: number): void => {
+        this.pageLayoutChange(this.headerOffsetVp, this.footerOffsetVp, value);
+      });
+  }
+
   /** 双页行说明文案（按当前选中模式，简短说明生效条件）。 */
   private columnModeHint(): string {
     if (this.columnMode === 0) {
@@ -292,107 +316,75 @@ export struct ReaderSettingsDialogContent {
       }
 
       ListItem() {
-        Column({ space: 4 }) {
-          Row() {
-            Text('眉页位置')
-              .fontSize(14)
-              .fontColor(themeUtils.textColor)
-            Text('正值向下靠近正文')
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-              .margin({ left: 8 })
-            Blank()
-            Text(this.offsetLabel(this.headerOffsetVp))
-              .fontSize(12)
-              .fontColor(themeUtils.terTextColor)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Slider({
-            value: this.headerOffsetVp,
-            min: -60,
-            max: 60,
-            step: 1,
-          })
-            .width('100%')
-            .selectedColor(appState.accentColor)
-            .trackColor($r('sys.color.comp_divider'))
-            .blockColor(appState.accentColor)
-            .onChange((value: number): void => {
-              this.pageLayoutChange(Math.round(value), this.footerOffsetVp, this.sideAvoidVp);
-            })
+        Row() {
+          Text('眉页位置')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('正值向下靠近正文')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .margin({ left: 8 })
+          Blank()
+          Text(this.offsetLabel(this.headerOffsetVp))
+            .fontSize(12)
+            .fontColor(themeUtils.textColor)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(13)
+            .backgroundColor($r('app.color.reader_chip_bg'))
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .onClick((): void => {
+          this.editHeaderOffset();
+        })
       }
 
       ListItem() {
-        Column({ space: 4 }) {
-          Row() {
-            Text('眉脚位置')
-              .fontSize(14)
-              .fontColor(themeUtils.textColor)
-            Text('正值向下靠近底部')
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-              .margin({ left: 8 })
-            Blank()
-            Text(this.offsetLabel(this.footerOffsetVp))
-              .fontSize(12)
-              .fontColor(themeUtils.terTextColor)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Slider({
-            value: this.footerOffsetVp,
-            min: -60,
-            max: 60,
-            step: 1,
-          })
-            .width('100%')
-            .selectedColor(appState.accentColor)
-            .trackColor($r('sys.color.comp_divider'))
-            .blockColor(appState.accentColor)
-            .onChange((value: number): void => {
-              this.pageLayoutChange(this.headerOffsetVp, Math.round(value), this.sideAvoidVp);
-            })
+        Row() {
+          Text('眉脚位置')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('正值向下靠近底部')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .margin({ left: 8 })
+          Blank()
+          Text(this.offsetLabel(this.footerOffsetVp))
+            .fontSize(12)
+            .fontColor(themeUtils.textColor)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(13)
+            .backgroundColor($r('app.color.reader_chip_bg'))
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .onClick((): void => {
+          this.editFooterOffset();
+        })
       }
 
       ListItem() {
-        Column({ space: 4 }) {
-          Row() {
-            Text('左右避让')
-              .fontSize(14)
-              .fontColor(themeUtils.textColor)
-            Text('正文左右额外留白')
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-              .margin({ left: 8 })
-            Blank()
-            Text(`${Math.round(this.sideAvoidVp)}vp`)
-              .fontSize(12)
-              .fontColor(themeUtils.terTextColor)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Slider({
-            value: this.sideAvoidVp,
-            min: 0,
-            max: 60,
-            step: 1,
-          })
-            .width('100%')
-            .selectedColor(appState.accentColor)
-            .trackColor($r('sys.color.comp_divider'))
-            .blockColor(appState.accentColor)
-            .onChange((value: number, mode: SliderChangeMode): void => {
-              if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
-                this.pageLayoutChange(this.headerOffsetVp, this.footerOffsetVp, Math.round(value));
-              }
-            })
+        Row() {
+          Text('左右避让')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('正文左右额外留白')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .margin({ left: 8 })
+          Blank()
+          Text(`${Math.round(this.sideAvoidVp)}vp`)
+            .fontSize(12)
+            .fontColor(themeUtils.textColor)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(13)
+            .backgroundColor($r('app.color.reader_chip_bg'))
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
+        .onClick((): void => {
+          this.editSideAvoid();
+        })
       }
 
       ListItem() {

@@ -155,8 +155,6 @@ export struct ReaderThemeEditorContent {
   @Local customDialogueColors: FqCustomColor[] = [];
   /** 自定义主题背景色板（跨主题共用持久化色板）。 */
   @Local customBgColors: FqCustomColor[] = [];
-  /** 全屏预览一镜到底共享元素 id（动画结束后置空防误触发）。 */
-  @Local previewGeometryId: string = '';
   /** 当前模式「高亮对话颜色」行可见（已自定义且形式未全关；切换包动画防卡片瞬缩裁掉转场）。 */
   @Local dialogueColorRowVisible: boolean = false;
   /** 自定义字色板（新色在前；打开时并入当前主题双模式旧自定义色保证可见）。 */
@@ -354,12 +352,13 @@ export struct ReaderThemeEditorContent {
         .height(170)
         .borderRadius(12)
         .clip(true)
-        .geometryTransition(this.previewGeometryId, { follow: true })
+        .geometryTransition(FQ_PREVIEW_GEOMETRY_ID, { follow: true })
+        .transition(TransitionEffect.opacity(0.99))
         .onClick((): void => {
           this.openPreview();
         })
         .bindContentCover(this.previewVisible, this.fullPreviewCover(), {
-          transition: TransitionEffect.IDENTITY,
+          modalTransition: ModalTransition.NONE,
           onWillDismiss: (action: DismissContentCoverAction): void => {
             if (!this.previewVisible) {
               action.dismiss();
@@ -744,144 +743,108 @@ export struct ReaderThemeEditorContent {
       }
 
       ListItem() {
-        Column({ space: 2 }) {
-          Row({ space: 8 }) {
-            Text('眉页位置')
-              .fontSize(14)
-              .fontColor(themeUtils.textColor)
-            Text('正值向下靠近正文')
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-            Blank()
-            Text(this.curHeaderOffsetOn() ? this.offsetLabel(this.curHeaderOffset())
-              : `跟随全局(${this.offsetLabel(this.globalHeaderOffsetVp())})`)
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Row({ space: 8 }) {
-            Text('跟随全局')
-              .fontSize(12)
-              .fontColor(!this.curHeaderOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
-              .backgroundColor(!this.curHeaderOffsetOn() ? appState.accentColor : 'transparent')
-              .borderRadius(13)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .onClick((): void => {
-                this.applyCurHeaderOffset(0, false);
-              })
-            Slider({
-              value: this.previewHeaderOffsetVp(),
-              min: -60,
-              max: 60,
-              step: 1,
+        Row({ space: 8 }) {
+          Text('眉页位置')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('正值向下靠近正文')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curHeaderOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curHeaderOffsetOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurHeaderOffset(0, false);
             })
-              .layoutWeight(1)
-              .selectedColor(appState.accentColor)
-              .trackColor($r('sys.color.comp_divider'))
-              .blockColor(appState.accentColor)
-              .onChange((value: number): void => {
-                this.applyCurHeaderOffset(Math.round(value), true);
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
+          Text(this.curHeaderOffsetOn() ? this.offsetLabel(this.curHeaderOffset())
+            : `跟随全局(${this.offsetLabel(this.globalHeaderOffsetVp())})`)
+            .fontSize(11)
+            .fontColor(themeUtils.textColor)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(13)
+            .backgroundColor($r('app.color.reader_chip_bg'))
+            .onClick((): void => {
+              this.editHeaderOffset();
+            })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
 
       ListItem() {
-        Column({ space: 2 }) {
-          Row({ space: 8 }) {
-            Text('眉脚位置')
-              .fontSize(14)
-              .fontColor(themeUtils.textColor)
-            Text('正值向下靠近底部')
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-            Blank()
-            Text(this.curFooterOffsetOn() ? this.offsetLabel(this.curFooterOffset())
-              : `跟随全局(${this.offsetLabel(this.globalFooterOffsetVp())})`)
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Row({ space: 8 }) {
-            Text('跟随全局')
-              .fontSize(12)
-              .fontColor(!this.curFooterOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
-              .backgroundColor(!this.curFooterOffsetOn() ? appState.accentColor : 'transparent')
-              .borderRadius(13)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .onClick((): void => {
-                this.applyCurFooterOffset(0, false);
-              })
-            Slider({
-              value: this.previewFooterOffsetVp(),
-              min: -60,
-              max: 60,
-              step: 1,
+        Row({ space: 8 }) {
+          Text('眉脚位置')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('正值向下靠近底部')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curFooterOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curFooterOffsetOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurFooterOffset(0, false);
             })
-              .layoutWeight(1)
-              .selectedColor(appState.accentColor)
-              .trackColor($r('sys.color.comp_divider'))
-              .blockColor(appState.accentColor)
-              .onChange((value: number): void => {
-                this.applyCurFooterOffset(Math.round(value), true);
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
+          Text(this.curFooterOffsetOn() ? this.offsetLabel(this.curFooterOffset())
+            : `跟随全局(${this.offsetLabel(this.globalFooterOffsetVp())})`)
+            .fontSize(11)
+            .fontColor(themeUtils.textColor)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(13)
+            .backgroundColor($r('app.color.reader_chip_bg'))
+            .onClick((): void => {
+              this.editFooterOffset();
+            })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
 
       ListItem() {
-        Column({ space: 2 }) {
-          Row({ space: 8 }) {
-            Text('左右避让')
-              .fontSize(14)
-              .fontColor(themeUtils.textColor)
-            Text('正文左右额外留白')
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-            Blank()
-            Text(this.curSideAvoidOn() ? `${this.curSideAvoid()}vp`
-              : `跟随全局(${this.globalSideAvoidVp()}vp)`)
-              .fontSize(11)
-              .fontColor(themeUtils.terTextColor)
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
-          Row({ space: 8 }) {
-            Text('跟随全局')
-              .fontSize(12)
-              .fontColor(!this.curSideAvoidOn() ? '#FFFFFF' : themeUtils.textColor)
-              .backgroundColor(!this.curSideAvoidOn() ? appState.accentColor : 'transparent')
-              .borderRadius(13)
-              .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-              .onClick((): void => {
-                this.applyCurSideAvoid(0, false);
-              })
-            Slider({
-              value: this.previewSideAvoidVp(),
-              min: 0,
-              max: 60,
-              step: 1,
+        Row({ space: 8 }) {
+          Text('左右避让')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('正文左右额外留白')
+            .fontSize(11)
+            .fontColor(themeUtils.terTextColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curSideAvoidOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curSideAvoidOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurSideAvoid(0, false);
             })
-              .layoutWeight(1)
-              .selectedColor(appState.accentColor)
-              .trackColor($r('sys.color.comp_divider'))
-              .blockColor(appState.accentColor)
-              .onChange((value: number): void => {
-                this.applyCurSideAvoid(Math.round(value), true);
-              })
-          }
-          .width('100%')
-          .alignItems(VerticalAlign.Center)
+          Text(this.curSideAvoidOn() ? `${this.curSideAvoid()}vp`
+            : `跟随全局(${this.globalSideAvoidVp()}vp)`)
+            .fontSize(11)
+            .fontColor(themeUtils.textColor)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .borderRadius(13)
+            .backgroundColor($r('app.color.reader_chip_bg'))
+            .onClick((): void => {
+              this.editSideAvoid();
+            })
         }
         .width('100%')
+        .alignItems(VerticalAlign.Center)
       }
 
       ListItem() {
@@ -1256,15 +1219,36 @@ export struct ReaderThemeEditorContent {
     return `${rounded > 0 ? '+' : ''}${rounded}vp`;
   }
 
-  /** 打开全屏整页预览（共享元素一镜到底 300ms）。 */
+  /** 点击眉页位置值：输入精确数值（-60~60，超出钳制），确认后写入当前模式覆盖。 */
+  private editHeaderOffset(): void {
+    DialogManager.InputNumberField('眉页位置', `${Math.round(this.previewHeaderOffsetVp())}`,
+      '输入 -60~60 的数字', '范围 -60~60，正值向下靠近正文', -60, 60, (value: number): void => {
+        this.applyCurHeaderOffset(value, true);
+      });
+  }
+
+  /** 点击眉脚位置值：输入精确数值（-60~60，超出钳制），确认后写入当前模式覆盖。 */
+  private editFooterOffset(): void {
+    DialogManager.InputNumberField('眉脚位置', `${Math.round(this.previewFooterOffsetVp())}`,
+      '输入 -60~60 的数字', '范围 -60~60，正值向下靠近底部', -60, 60, (value: number): void => {
+        this.applyCurFooterOffset(value, true);
+      });
+  }
+
+  /** 点击左右避让值：输入精确数值（0~60，超出钳制），确认后写入当前模式覆盖。 */
+  private editSideAvoid(): void {
+    DialogManager.InputNumberField('左右避让', `${Math.round(this.previewSideAvoidVp())}`,
+      '输入 0~60 的数字', '范围 0~60，正文左右额外留白', 0, 60, (value: number): void => {
+        this.applyCurSideAvoid(value, true);
+      });
+  }
+
+  /** 打开全屏整页预览（共享元素一镜到底 300ms；id 常驻不清理，避免关闭转场配对中断）。 */
   private openPreview(): void {
     if (this.previewVisible) {
       return;
     }
-    this.previewGeometryId = FQ_PREVIEW_GEOMETRY_ID;
-    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction, onFinish: (): void => {
-      this.previewGeometryId = '';
-    } }, (): void => {
+    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction }, (): void => {
       this.previewVisible = true;
     });
   }
@@ -1274,10 +1258,7 @@ export struct ReaderThemeEditorContent {
     if (!this.previewVisible) {
       return;
     }
-    this.previewGeometryId = FQ_PREVIEW_GEOMETRY_ID;
-    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction, onFinish: (): void => {
-      this.previewGeometryId = '';
-    } }, (): void => {
+    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction }, (): void => {
       this.previewVisible = false;
     });
   }
@@ -1315,8 +1296,8 @@ export struct ReaderThemeEditorContent {
     }
     .width('100%')
     .height('100%')
-    .geometryTransition(this.previewGeometryId)
-    .transition(TransitionEffect.OPACITY.animation({ duration: 300 }))
+    .geometryTransition(FQ_PREVIEW_GEOMETRY_ID)
+    .transition(TransitionEffect.opacity(0.99))
   }
 
   /** 预览行高（fp）：字号 × 行距取一位小数（同阅读页 lineHeightFp）。 */

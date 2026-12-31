@@ -273,6 +273,12 @@ export class DialogManager {
   public static textInputConfirmLabel: string = '保存';
   /** 通用文本输入确认回调（回传 trim 后输入；取消/关闭不触发）。 */
   private static textInputConfirm: ((value: string) => void) | null = null;
+  /** 通用文本输入是否按数值输入校验（范围 min~max 整数，超出钳制）。 */
+  private static textInputNumberOn: boolean = false;
+  private static textInputNumberMin: number = 0;
+  private static textInputNumberMax: number = 0;
+  /** 数值输入确认回调（回传钳制后整数；取消/关闭不触发）。 */
+  private static textInputNumberConfirm: ((value: number) => void) | null = null;
 
   // ===== 通用多行文本输入弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
   /** 通用多行文本输入弹窗标题。 */
@@ -614,6 +620,27 @@ export class DialogManager {
     DialogManager.textInputHint = hint;
     DialogManager.textInputConfirmLabel = confirmLabel;
     DialogManager.textInputConfirm = onConfirm;
+    DialogManager.textInputNumberOn = false;
+    DialogManager.textInputNumberConfirm = null;
+    DialogManager.OpenDialog('文本输入');
+  }
+
+  /** 数值输入弹窗（复用「文本输入」弹窗样式）：title 标题、initial 预填、placeholder 占位、
+   *  hint 说明小字（空串不显示）、min/max 允许范围（整数，超出自动钳制并提示）、
+   *  onConfirm 确认后回传钳制后整数（空/非数字不提交）。 */
+  public static InputNumberField(title: string, initial: string, placeholder: string,
+    hint: string, min: number, max: number, onConfirm: (value: number) => void,
+    confirmLabel: string = '确定'): void {
+    DialogManager.textInputTitle = title;
+    DialogManager.textInputValue = initial;
+    DialogManager.textInputPlaceholder = placeholder;
+    DialogManager.textInputHint = hint;
+    DialogManager.textInputConfirmLabel = confirmLabel;
+    DialogManager.textInputConfirm = null;
+    DialogManager.textInputNumberOn = true;
+    DialogManager.textInputNumberMin = min;
+    DialogManager.textInputNumberMax = max;
+    DialogManager.textInputNumberConfirm = onConfirm;
     DialogManager.OpenDialog('文本输入');
   }
 
@@ -1160,6 +1187,25 @@ export class DialogManager {
     }
     if (key === '文本输入') {
       const value: string = DialogManager.textInputValue.trim();
+      if (DialogManager.textInputNumberOn) {
+        if (!/^[+-]?\d+$/.test(value)) {
+          DialogManager.Toast(`请输入 ${DialogManager.textInputNumberMin}~${DialogManager.textInputNumberMax} 的数字`);
+          return;
+        }
+        let parsed: number = parseInt(value, 10);
+        if (parsed < DialogManager.textInputNumberMin) {
+          parsed = DialogManager.textInputNumberMin;
+          DialogManager.Toast(`已调整为最小值 ${parsed}`);
+        } else if (parsed > DialogManager.textInputNumberMax) {
+          parsed = DialogManager.textInputNumberMax;
+          DialogManager.Toast(`已调整为最大值 ${parsed}`);
+        }
+        const numCb: ((value: number) => void) | null = DialogManager.textInputNumberConfirm;
+        if (numCb !== null) {
+          numCb(parsed);
+        }
+        return;
+      }
       const cb: ((value: string) => void) | null = DialogManager.textInputConfirm;
       if (cb !== null) {
         cb(value);
@@ -1304,6 +1350,10 @@ export class DialogManager {
       DialogManager.textInputHint = '';
       DialogManager.textInputConfirmLabel = '保存';
       DialogManager.textInputConfirm = null;
+      DialogManager.textInputNumberOn = false;
+      DialogManager.textInputNumberMin = 0;
+      DialogManager.textInputNumberMax = 0;
+      DialogManager.textInputNumberConfirm = null;
     }
     // 通用多行文本输入弹窗参数一次性，关闭后清理
     if (key === '多行文本输入') {
