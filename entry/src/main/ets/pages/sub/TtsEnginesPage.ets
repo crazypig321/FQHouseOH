@@ -19,13 +19,16 @@ import { NavPathUtils } from '../../utils/NavPathUtils';
 import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession, FqAudioSession } from '../../core/FqAudioSession';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
-  FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId, FqTtsStyleOption } from '../../core/FqHttpTts';
+  FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId, FqTtsStyleOption,
+  fqTtsVoiceGenderLabel, fqTtsVoiceAgeLabel, fqTtsVoiceProfileSummary,
+  fqTtsVoiceTagsClamp, FQ_TTS_VOICE_TAG_MAX_COUNT } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { CommonBlur } from '../../view/CommonCom';
+import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
 import { appState } from '../../entryability/AppState';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 
@@ -35,6 +38,12 @@ const FQ_ENGINES_TOP_INSET: number = 56;
 const FQ_ENGINES_ROW_DIVIDER_INSET: number = 60;
 /** 导入菜单锚点（标题栏右上角按钮，菜单位置跟随按钮）。 */
 const TTS_IMPORT_TITLE_ANCHOR_ID: string = 'tts_import_title_anchor';
+/** 音色参数编辑器性别选项（'' = 未标注）。 */
+const VOICE_GENDER_OPTIONS: string[] = ['', 'male', 'female'];
+/** 音色参数编辑器年龄段选项（'' = 未标注）。 */
+const VOICE_AGE_OPTIONS: string[] = ['', 'child', 'young', 'middle', 'elder'];
+/** 音色特点常用标签（chips 多选，也可自由输入添加）。 */
+const COMMON_VOICE_TAGS: string[] = ['沉稳', '甜美', '威严', '活泼', '磁性', '播音腔', '温柔', '清亮'];
 
 /** 一次性试听播放器：合成 PCM → 临时 AudioRenderer 播完即释放（不经 fqAudioSession）。 */
 export class FqTtsPreviewPlayer {
@@ -133,6 +142,18 @@ export struct TtsEnginesPage {
   @Local selectedEngineIds: string[] = [];
   /** 分角色朗读入口副标题（当前方案名 / 未开启；从方案管理页返回时随版本刷新）。 */
   @Local activeCastLabel: string = '按说话人切换朗读音色 · 未开启';
+  /** 音色参数编辑 sheet 可见性。 */
+  @Local voiceSheetVisible: boolean = false;
+  /** 正在编辑音色参数的引擎 id（'' 无）。 */
+  private voiceSheetEngineId: string = '';
+  /** 编辑中：性别快照。 */
+  @Local editVoiceGender: string = '';
+  /** 编辑中：年龄段快照。 */
+  @Local editVoiceAge: string = '';
+  /** 编辑中：特点标签快照。 */
+  @Local editVoiceTags: string[] = [];
+  /** 编辑中：自定义标签输入框。 */
+  @Local tagInput: string = '';
   private previewPlayer: FqTtsPreviewPlayer = new FqTtsPreviewPlayer();
 
   aboutToAppear(): void {
@@ -215,6 +236,10 @@ export struct TtsEnginesPage {
         .contentStartOffset(appState.topRect + FQ_ENGINES_TOP_INSET)
         // 底部避让统一走 contentEndOffset（含原 padding 底部留白 40），沉浸模式底部无内容色块
         .contentEndOffset(appState.bottomRect + 24 + (this.batchMode ? 130 : 0))
+        .bindSheet(this.voiceSheetVisible, this.VoiceProfileSheetBuilder(),
+          FqSheetOptions((): void => {
+            this.closeVoiceProfileSheet();
+          }, 640))
 
         // 导入菜单锚点（对齐标题栏 + 按钮：+ 在批量按钮左侧，右缘偏移一个菜单位 48 + 16）
         Row() {
@@ -343,7 +368,8 @@ export struct TtsEnginesPage {
         }
         this.EngineRow(engine)
       }, (engine: FqHttpTtsEngine) =>
-        `engine_${engine.id}_${engine.enabled}_${engine.tokenValue.length > 0 ? 1 : 0}_${engine.styleValue}`)
+        `engine_${engine.id}_${engine.enabled}_${engine.tokenValue.length > 0 ? 1 : 0}`
+        + `_${engine.styleValue}_${engine.voiceGender}_${engine.voiceAge}_${engine.voiceTags.join(',')}`)
       if (this.engines.length === 0) {
         Column({ space: 6 }) {
           SymbolGlyph($r('sys.symbol.waveform'))
@@ -582,8 +608,8 @@ export struct TtsEnginesPage {
       this.NoteText('httpTTS 引擎需联网使用：将正文分段发送到引擎地址，返回 mp3/wav 音频在线朗读。引擎 JSON 兼容 legado httpTTS 格式（name、url 必填），支持 method、body、contentType、headers、format（mp3/wav）、maxChars 扩展字段，可粘贴、本地文件或网络导入。')
       this.NoteText('内置 Edge 朗读：后端直连微软 Edge 语音，含晓晓等六个中文音色与 Ava/Emma/Brian/Andrew 四个多语言音色（中英混读），无需自建服务，联网可用；删除后可在导入菜单「恢复内置 Edge 引擎」找回。')
       this.NoteText('朗读文本占位符：{{speakText}} 为正文文本（URL 中自动转义），{{speedRate}} 为语速（如 1.25），{{speedPercent}} 为语速百分比（如 125）。')
-      this.NoteText('长按引擎可试听、启停或删除，并可设置音色性别（男声/女声）；声明了密钥（token）或语气（styles）的引擎，长按还可填写密钥、切换语气（如 Azure 晓晓语气插件）。停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
-      this.NoteText('分角色朗读：为旁白与各角色绑定不同朗读引擎，对白与旁白自动切换音色；已启用且设置了音色性别的引擎会自动参与自动分配音色与未指定角色随机音色，并按男/女声自动匹配。支持接入 AI 说话人识别（OpenAI 兼容接口）提升识别准确度，未配置时按角色名规则离线识别。')
+      this.NoteText('长按引擎可试听、启停或删除，并可设置音色参数（性别、年龄段、沉稳/甜美等特点标签）；声明了密钥（token）或语气（styles）的引擎，长按还可填写密钥、切换语气（如 Azure 晓晓语气插件）。停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
+      this.NoteText('分角色朗读：为旁白与各角色绑定不同朗读引擎，对白与旁白自动切换音色；已启用且设置了音色属性的引擎会自动参与自动分配音色与未指定角色随机音色，按性别→年龄段→特点标签逐级匹配。支持接入 AI 说话人识别（OpenAI 兼容接口）提升识别准确度，未配置时按角色名规则离线识别。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -638,17 +664,20 @@ export struct TtsEnginesPage {
     return engineId;
   }
 
-  /** 引擎行副标题（试听中 / 已停用 / 格式与切分信息）。 */
+  /** 引擎行副标题（试听中 / 已停用 / 格式与切分信息 + 音色参数摘要）。 */
   private engineSubtitle(engine: FqHttpTtsEngine): string {
     if (this.previewingId === engine.id) {
       return '正在试听…';
     }
+    const profileText: string = fqTtsVoiceProfileSummary(engine.voiceGender, engine.voiceAge,
+      engine.voiceTags);
+    const profileSuffix: string = profileText.length > 0 ? ` · ${profileText}` : '';
     if (fqTtsIsBuiltinEdgeId(engine.id)) {
-      const edgeBase: string = `Edge 直连 · ${engine.maxChars} 字/段`;
+      const edgeBase: string = `Edge 直连 · ${engine.maxChars} 字/段${profileSuffix}`;
       return engine.enabled ? edgeBase : `${edgeBase}（已停用）`;
     }
     const method: string = engine.method === 'POST' ? 'POST' : 'GET';
-    let base: string = `${method} · ${engine.maxChars} 字/段 · ${engine.format === 'auto' ? '自动识别' : engine.format.toUpperCase()}`;
+    let base: string = `${method} · ${engine.maxChars} 字/段 · ${engine.format === 'auto' ? '自动识别' : engine.format.toUpperCase()}${profileSuffix}`;
     if (engine.styles.length > 0) {
       const current: FqTtsStyleOption | undefined =
         engine.styles.find((style: FqTtsStyleOption): boolean => style.value === engine.styleValue);
@@ -715,6 +744,13 @@ export struct TtsEnginesPage {
       }
       items.push(styleItem);
     }
+    const profileItem: FqMenuItem = new FqMenuItem();
+    profileItem.label = '音色参数';
+    profileItem.icon = $r('sys.symbol.waveform');
+    profileItem.onAction = (): void => {
+      this.openVoiceProfileSheet(engine);
+    };
+    items.push(profileItem);
     items.push(this.buildGenderMenuItem(engine));
     const toggleItem: FqMenuItem = new FqMenuItem();
     toggleItem.label = engine.enabled ? '停用' : '启用';
@@ -865,6 +901,256 @@ export struct TtsEnginesPage {
         duration: 1200,
       });
     }
+  }
+
+  /** 打开音色参数编辑 sheet（性别/年龄段/特点标签）。 */
+  private openVoiceProfileSheet(engine: FqHttpTtsEngine): void {
+    this.voiceSheetEngineId = engine.id;
+    this.editVoiceGender = engine.voiceGender;
+    this.editVoiceAge = engine.voiceAge;
+    this.editVoiceTags = engine.voiceTags.slice();
+    this.tagInput = '';
+    this.voiceSheetVisible = true;
+  }
+
+  private closeVoiceProfileSheet(): void {
+    this.voiceSheetVisible = false;
+    this.voiceSheetEngineId = '';
+    this.tagInput = '';
+  }
+
+  private voiceSheetEngine(): FqHttpTtsEngine | null {
+    if (this.voiceSheetEngineId.length === 0) {
+      return null;
+    }
+    return FqTtsEngineStore.byId(this.voiceSheetEngineId);
+  }
+
+  /** 切换特点标签选中态（已选移除，未选添加；超上限提示）。 */
+  private toggleVoiceTag(tag: string): void {
+    if (this.editVoiceTags.indexOf(tag) >= 0) {
+      this.editVoiceTags = this.editVoiceTags.filter((item: string): boolean => item !== tag);
+      return;
+    }
+    if (this.editVoiceTags.length >= FQ_TTS_VOICE_TAG_MAX_COUNT) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: `最多 ${FQ_TTS_VOICE_TAG_MAX_COUNT} 个标签`, duration: 1200 });
+      return;
+    }
+    this.editVoiceTags = fqTtsVoiceTagsClamp(this.editVoiceTags.concat([tag]));
+  }
+
+  /** 自由输入添加特点标签。 */
+  private addCustomVoiceTag(): void {
+    const raw: string = this.tagInput.trim();
+    if (raw.length === 0) {
+      return;
+    }
+    if (this.editVoiceTags.indexOf(raw) >= 0) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '标签已存在', duration: 1000 });
+      return;
+    }
+    if (this.editVoiceTags.length >= FQ_TTS_VOICE_TAG_MAX_COUNT) {
+      this.getUIContext().getPromptAction()
+        .showToast({ message: `最多 ${FQ_TTS_VOICE_TAG_MAX_COUNT} 个标签`, duration: 1200 });
+      return;
+    }
+    const clamped: string[] = fqTtsVoiceTagsClamp([raw]);
+    if (clamped.length === 0) {
+      return;
+    }
+    this.editVoiceTags = fqTtsVoiceTagsClamp(this.editVoiceTags.concat(clamped));
+    this.tagInput = '';
+  }
+
+  /** 当前已选但不在常用标签里的自定义标签（用于展示可移除 chip）。 */
+  private customVoiceTags(): string[] {
+    return this.editVoiceTags.filter((tag: string): boolean => COMMON_VOICE_TAGS.indexOf(tag) < 0);
+  }
+
+  /** 保存音色参数到引擎仓库并即时生效。 */
+  private saveVoiceProfile(): void {
+    const engine: FqHttpTtsEngine | null = this.voiceSheetEngine();
+    if (engine === null) {
+      this.closeVoiceProfileSheet();
+      return;
+    }
+    if (FqTtsEngineStore.setVoiceProfile(engine.id, this.editVoiceGender, this.editVoiceAge,
+      this.editVoiceTags)) {
+      fqAudioSession.refreshTtsCast();
+      this.getUIContext().getPromptAction()
+        .showToast({ message: '音色参数已保存', duration: 1200 });
+    }
+    this.closeVoiceProfileSheet();
+  }
+
+  /** 音色参数编辑半模态。 */
+  @Builder
+  private VoiceProfileSheetBuilder() {
+    CommonSheet({
+      sheetTitle: '音色参数',
+      showClose: true,
+      closeClick: (): void => {
+        this.closeVoiceProfileSheet();
+      },
+    }) {
+      this.VoiceProfileSheetContent()
+    }
+  }
+
+  @Builder
+  private VoiceProfileSheetContent() {
+    List({ space: 12 }) {
+      ListItem() {
+        Column({ space: 4 }) {
+          Text(this.voiceSheetEngineName())
+            .fontSize(15)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text(this.profileEditSummary())
+            .fontSize(12)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+      }
+
+      ListItem() {
+        Column({ space: 8 }) {
+          Text('性别')
+            .fontSize(13)
+            .fontColor($r('sys.color.font_secondary'))
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(VOICE_GENDER_OPTIONS, (option: string) => {
+              this.ProfileChip(fqTtsVoiceGenderLabel(option),
+                this.editVoiceGender === option, (): void => {
+                  this.editVoiceGender = option;
+                })
+            }, (option: string) =>
+              `gender_${option}_${this.editVoiceGender === option ? 1 : 0}`)
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+      }
+
+      ListItem() {
+        Column({ space: 8 }) {
+          Text('年龄段')
+            .fontSize(13)
+            .fontColor($r('sys.color.font_secondary'))
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(VOICE_AGE_OPTIONS, (option: string) => {
+              this.ProfileChip(fqTtsVoiceAgeLabel(option),
+                this.editVoiceAge === option, (): void => {
+                  this.editVoiceAge = option;
+                })
+            }, (option: string) =>
+              `age_${option}_${this.editVoiceAge === option ? 1 : 0}`)
+          }
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+      }
+
+      ListItem() {
+        Column({ space: 8 }) {
+          Text('特点标签')
+            .fontSize(13)
+            .fontColor($r('sys.color.font_secondary'))
+          Flex({ wrap: FlexWrap.Wrap }) {
+            ForEach(COMMON_VOICE_TAGS, (tag: string) => {
+              this.ProfileChip(tag, this.editVoiceTags.indexOf(tag) >= 0, (): void => {
+                this.toggleVoiceTag(tag);
+              })
+            }, (tag: string) =>
+              `tag_${tag}_${this.editVoiceTags.indexOf(tag) >= 0 ? 1 : 0}`)
+            ForEach(this.customVoiceTags(), (tag: string) => {
+              this.ProfileChip(`${tag} ×`, true, (): void => {
+                this.toggleVoiceTag(tag);
+              })
+            }, (tag: string) => `custom_${tag}`)
+          }
+          Row({ space: 8 }) {
+            TextInput({ text: this.tagInput, placeholder: '输入自定义标签（如 沧桑）' })
+              .layoutWeight(1)
+              .height(38)
+              .fontSize(13)
+              .maxLength(12)
+              .backgroundColor($r('sys.color.comp_background_tertiary'))
+              .borderRadius(10)
+              .onChange((value: string): void => {
+                this.tagInput = value;
+              })
+            Button('添加')
+              .height(38)
+              .fontSize(13)
+              .borderRadius(10)
+              .backgroundColor(appState.accentColor)
+              .fontColor(Color.White)
+              .onClick((): void => {
+                this.addCustomVoiceTag();
+              })
+          }
+          .width('100%')
+        }
+        .alignItems(HorizontalAlign.Start)
+        .width('100%')
+      }
+
+      ListItem() {
+        Button('保存')
+          .width('100%')
+          .height(42)
+          .fontSize(15)
+          .fontWeight(FontWeight.Medium)
+          .borderRadius(12)
+          .backgroundColor(appState.accentColor)
+          .fontColor(Color.White)
+          .onClick((): void => {
+            this.saveVoiceProfile();
+          })
+      }
+    }
+    .width('100%')
+    .height('100%')
+    .padding({ left: 20, right: 20, top: 4 })
+    .contentEndOffset(appState.bottomRect + 20)
+    .scrollBar(BarState.Off)
+    .edgeEffect(EdgeEffect.Spring)
+  }
+
+  /** 音色参数 chip 选项。 */
+  @Builder
+  private ProfileChip(label: string, selected: boolean, onTap: () => void) {
+    Text(label)
+      .fontSize(13)
+      .fontColor(selected ? appState.accentColor : $r('sys.color.font_primary'))
+      .padding({ left: 12, right: 12, top: 7, bottom: 7 })
+      .margin({ right: 8, bottom: 8 })
+      .borderRadius(14)
+      .backgroundColor(selected
+        ? FqColorUtils.withOpacity(appState.accentColor, 0.14)
+        : $r('sys.color.comp_background_tertiary'))
+      .onClick((): void => {
+        onTap();
+      })
+  }
+
+  /** 编辑中的引擎名（已删除回退提示）。 */
+  private voiceSheetEngineName(): string {
+    const engine: FqHttpTtsEngine | null = this.voiceSheetEngine();
+    return engine !== null ? engine.name : '引擎已删除';
+  }
+
+  /** 编辑态参数摘要（sheet 顶部实时预览）。 */
+  private profileEditSummary(): string {
+    const summary: string = fqTtsVoiceProfileSummary(this.editVoiceGender, this.editVoiceAge,
+      this.editVoiceTags);
+    return summary.length > 0 ? `当前音色：${summary}` : '当前音色未标注属性';
   }
 
   /** 进入/退出批量模式（右上角按钮切换，退出清空勾选）。 */

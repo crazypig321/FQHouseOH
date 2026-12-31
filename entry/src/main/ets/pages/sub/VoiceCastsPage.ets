@@ -18,13 +18,13 @@ import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
 import { fqAudioSession } from '../../core/FqAudioSession';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
 import { FqHttpTts, FqHttpTtsAudio, FqHttpTtsEngine, FqHttpTtsTask,
-  FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
+  FQ_TTS_SYSTEM_ENGINE_ID, fqTtsVoiceAgeLabel } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAiAnalyzer, FqVoicePoolItem,
   FqVoiceRole, FqVoiceAnnotator, FQ_VOICE_CAST_MAX, FQ_VOICE_POOL_MAX, FQ_VOICE_ROLE_MAX,
-  FQ_VOICE_NAME_MAX, fqEffectiveVoicePool, fqVoicePoolGender, fqEngineBoundByRole }
-  from '../../core/FqVoiceCast';
+  FQ_VOICE_NAME_MAX, fqEffectiveVoicePool, fqVoicePoolGender, fqEngineBoundByRole,
+  fqVoiceMatchScore, fqVoiceEngineProfileText } from '../../core/FqVoiceCast';
 import {
   FqVoiceAssignResult,
   fqAssignSummaryText,
@@ -541,6 +541,22 @@ export struct VoiceCastsPage {
               .borderRadius(4)
               .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
           }
+          if (role.age.length > 0) {
+            Text(fqTtsVoiceAgeLabel(role.age))
+              .fontSize(10)
+              .fontColor(appState.accentColor)
+              .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
+              .borderRadius(4)
+              .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
+          }
+          if (role.tags.length > 0) {
+            Text(role.tags.join('/'))
+              .fontSize(9.5)
+              .fontColor($r('sys.color.font_tertiary'))
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+              .constraintSize({ maxWidth: 90 })
+          }
           if (role.manual) {
             Text('手动')
               .fontSize(9.5)
@@ -578,8 +594,8 @@ export struct VoiceCastsPage {
             })
         )
       }, (role: FqVoiceRole) =>
-        `role_${cast.id}_${role.id}_${role.name}_${role.engineId}_${role.gender}`
-        + `_${role.manual ? 1 : 0}`
+        `role_${cast.id}_${role.id}_${role.name}_${role.engineId}_${role.gender}_${role.age}`
+        + `_${role.tags.join(',')}_${role.manual ? 1 : 0}`
         + `_${this.previewingKey === this.rolePreviewKey(cast.id, role.id) ? 1 : 0}`)
 
       Divider()
@@ -927,7 +943,7 @@ export struct VoiceCastsPage {
   private NoteCard() {
     Column({ space: 8 }) {
       this.NoteText('分角色朗读：为方案配置旁白与角色朗读引擎，选中方案后离线朗读按说话人切换音色。引号内的对白由角色音色朗读，引导语与叙述由旁白朗读；角色名需与正文中人名一致（如「林枫」），同一角色的多个称呼可用分号隔开（如「张幼微;幼微」）共用音色，识别「林枫说道」「林枫：」等模式，独立成段的引号对白会联系上下文（前后说话人、对话轮替）自动归属。')
-      this.NoteText('角色性别：长按角色设置性别后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「女子说道」「老者叹道」等性别泛称引导语会为对白就近匹配同性别音色；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
+      this.NoteText('角色性别与年龄段：长按角色设置性别/年龄段后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「女子说道」「老者叹道」等性别泛称引导语会为对白就近匹配音色；AI 识别或角色识别会补充年龄段与特点标签，角色绑定音色与自动分配按「性别 → 年龄段 → 特点标签」匹配推荐；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
       this.NoteText('未指定角色随机音色：未识别到角色的对白从可用音色中随机挑选朗读；已启用且在 TTS 引擎页长按设置过男/女声的引擎会自动参与（无需在音色池勾选），并按「他说/她说」性别提示就近匹配；音色池内仍可手动勾选引擎并覆盖性别标签。AI 识别出说话人时按其性别匹配，未配置角色的同一人物同章内保持同一音色。')
       this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
       this.NoteText('AI 说话人识别（可选）：识别方式选自动时在线优先（未配置接口走端侧）、端侧优先仅本机识别不上传正文、在线优先仅调云端接口、关闭则只用规则匹配。端侧识别在本机运行 Qwen3-4B 识别模型，不联网、不上传正文，需先下载约 2.3GB 模型（进入端侧识别页下载）；在线识别配置 OpenAI 兼容接口后逐段识别对白说话人，联网调用大模型，识别更准。未配置或识别失败自动回退规则匹配；接口地址填到 /v1 层级，如 https://api.example.com/v1。填本机/局域网模型服务（如电脑上的 LM Studio、Ollama，形如 http://ip:端口/v1）时无需密钥，模型列表自动获取直接选择。「情绪朗读（实验）」开启后说话人识别会同批判定对白情绪，仅对声明了情绪风格（styles，可在引擎「语气」里配置）的在线引擎生效，系统朗读与未声明风格的引擎按默认语气朗读。')
@@ -1008,7 +1024,7 @@ export struct VoiceCastsPage {
     const roleParts: string[] = [];
     for (const role of cast.roles) {
       roleParts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`
-        + `.${role.manual ? 1 : 0}`);
+        + `.${role.age}.${role.tags.join(',')}.${role.manual ? 1 : 0}`);
     }
     return `cast_${cast.id}_${cast.name}_${cast.narratorEngineId}_${cast.pool.length}_${roleParts.join('-')}`
       + `_${this.selectedCastId === cast.id ? 1 : 0}_${this.expandedCastId === cast.id ? 1 : 0}`
@@ -1068,7 +1084,7 @@ export struct VoiceCastsPage {
   private async autoAssignVoices(cast: FqVoiceCast): Promise<void> {
     if (!fqHasAssignableVoice(cast)) {
       this.getUIContext().getPromptAction().showToast({
-        message: '请先长按 TTS 引擎设置音色性别（男声/女声），或在「未指定角色随机音色」里添加引擎',
+        message: '请先长按 TTS 引擎设置音色参数（性别/年龄段/特点），或在「未指定角色随机音色」里添加引擎',
         duration: 2000,
       });
       return;
@@ -1893,7 +1909,7 @@ export struct VoiceCastsPage {
     FqMenu.open(this.getUIContext(), `cast_narrator_${cast.id}`, items);
   }
 
-  /** 角色引擎菜单：跟随旁白 + 引擎列表。 */
+  /** 角色绑定音色菜单：按性别→年龄段→特点标签匹配排序/推荐（精确匹配优先，逐级回退）。 */
   private openRoleEngineMenu(cast: FqVoiceCast, role: FqVoiceRole): void {
     const items: FqMenuItem[] = [];
     const followItem: FqMenuItem = new FqMenuItem();
@@ -1910,10 +1926,16 @@ export struct VoiceCastsPage {
       this.saveCast(cast);
     };
     items.push(followItem);
-    for (const engine of FqTtsEngineStore.all()) {
+    const engines: FqHttpTtsEngine[] = FqTtsEngineStore.all().slice();
+    engines.sort((a: FqHttpTtsEngine, b: FqHttpTtsEngine): number =>
+      this.roleEngineSortScore(role, b) - this.roleEngineSortScore(role, a));
+    for (const engine of engines) {
       const item: FqMenuItem = new FqMenuItem();
-      item.label = this.engineSupportsEmotion(engine)
-        ? `${engine.name} · 支持情绪` : engine.name;
+      const profileText: string = fqVoiceEngineProfileText(engine);
+      const recommended: boolean = this.roleEngineRecommended(role, engine);
+      const emotionSuffix: string = this.engineSupportsEmotion(engine) ? ' · 支持情绪' : '';
+      item.label = `${recommended ? '推荐 · ' : ''}${engine.name}`
+        + `${profileText.length > 0 ? ` · ${profileText}` : ''}${emotionSuffix}`;
       item.selected = engine.id === role.engineId;
       if (item.selected) {
         item.endIcon = $r('sys.symbol.checkmark');
@@ -1933,6 +1955,22 @@ export struct VoiceCastsPage {
       items.push(item);
     }
     FqMenu.open(this.getUIContext(), `cast_role_${cast.id}_${role.id}`, items);
+  }
+
+  /** 角色音色菜单排序分（停用引擎排最后；性别 100 / 年龄段 20 / 命中标签 5）。 */
+  private roleEngineSortScore(role: FqVoiceRole, engine: FqHttpTtsEngine): number {
+    if (!engine.enabled) {
+      return -1000;
+    }
+    return fqVoiceMatchScore(role.gender, role.age, role.tags, engine);
+  }
+
+  /** 角色音色菜单推荐标记：性别命中且年龄段命中（角色未填年龄则仅看性别）。 */
+  private roleEngineRecommended(role: FqVoiceRole, engine: FqHttpTtsEngine): boolean {
+    if (!engine.enabled || role.gender.length === 0 || engine.voiceGender !== role.gender) {
+      return false;
+    }
+    return role.age.length === 0 || engine.voiceAge === role.age;
   }
 
   /** 长按角色：试听 / 重命名 / 性别 / 删除菜单。 */
@@ -1956,6 +1994,10 @@ export struct VoiceCastsPage {
     genderItem.label = '性别';
     genderItem.subItems = this.genderMenuItems(cast, role);
     items.push(genderItem);
+    const ageItem: FqMenuItem = new FqMenuItem();
+    ageItem.label = '年龄段';
+    ageItem.subItems = this.ageMenuItems(cast, role);
+    items.push(ageItem);
     const deleteItem: FqMenuItem = new FqMenuItem();
     deleteItem.label = '删除';
     deleteItem.icon = $r('sys.symbol.trash');
@@ -1981,6 +2023,30 @@ export struct VoiceCastsPage {
       const gender: string = options[i];
       item.onAction = (): void => {
         this.setRoleGender(cast, role, gender);
+      };
+      items.push(item);
+    }
+    return items;
+  }
+
+  /** 角色年龄段子菜单（音色匹配用：小孩/年轻/中年/老人）。 */
+  private ageMenuItems(cast: FqVoiceCast, role: FqVoiceRole): FqMenuItem[] {
+    const items: FqMenuItem[] = [];
+    const options: string[] = ['', 'child', 'young', 'middle', 'elder'];
+    for (const option of options) {
+      const item: FqMenuItem = new FqMenuItem();
+      item.label = fqTtsVoiceAgeLabel(option);
+      item.selected = role.age === option;
+      if (item.selected) {
+        item.endIcon = $r('sys.symbol.checkmark');
+      }
+      item.onAction = (): void => {
+        role.age = FqVoiceRole.clampAge(option);
+        this.saveCast(cast);
+        this.getUIContext().getPromptAction().showToast({
+          message: option.length === 0 ? '已清除年龄段' : `年龄段已设为${fqTtsVoiceAgeLabel(option)}`,
+          duration: 1000,
+        });
       };
       items.push(item);
     }

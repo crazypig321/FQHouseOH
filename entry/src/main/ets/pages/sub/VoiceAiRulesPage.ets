@@ -474,12 +474,12 @@ export struct VoiceAiRulesPage {
     if (kind === FQ_VOICE_RULE_KIND_ASSIGN) {
       return '你是FQHouseOH的AI音色分配规则生成助手。请生成一条通用、可直接导入的AI音色分配规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n'
         + 'JSON结构：{"kind":"assign","name":"不超过20字","description":"不超过60字","prompt":"分配规则正文，不超过800字","roles":[],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}\n'
-        + '规则要求：1.必须是适用于任意书籍的通用规则，禁止出现任何具体书名、角色名、别名、人物关系或剧情，roles必须为空数组[]；2.严格使用候选音色列表中的引擎名或id，不要编造音色；3.角色性别与音色性别标签匹配优先，未标性别的音色仅在无同性别可选时使用；4.旁白优先选择名称含“旁白/叙述”的音色；5.同一音色不重复分配给多个角色；6.结合身份、年龄、性格选择气质合适的音色。\n'
-        + 'prompt中明确要求AI只输出严格JSON：{"assign":[{"role":"角色名","voice":"候选音色名或id"}]}。genderVoices仅给出通用的男/女备选音色关键词，不要绑定具体角色。';
+        + '规则要求：1.必须是适用于任意书籍的通用规则，禁止出现任何具体书名、角色名、别名、人物关系或剧情，roles必须为空数组[]；2.严格使用候选音色列表中的引擎名或id，不要编造音色；3.按性别→年龄段→特点标签匹配优先（年龄段枚举 child 小孩/young 年轻/middle 中年/elder 老人），精确性别+年龄段优先，无匹配时逐级回退；4.旁白优先选择名称含“旁白/叙述”的音色；5.同一音色不重复分配给多个角色；6.结合身份、年龄、性格选择气质合适的音色。\n'
+        + 'prompt中明确要求AI：为角色输出年龄段与特点标签并按其匹配音色；只输出严格JSON：{"assign":[{"role":"角色名","voice":"候选音色名或id"}]}。genderVoices仅给出通用的男/女备选音色关键词，不要绑定具体角色。';
     }
     return '你是FQHouseOH的AI识别规则生成助手。请生成一条通用、可直接导入的AI识别规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n'
       + 'JSON结构：{"kind":"recognize","name":"不超过20字","description":"不超过60字","prompt":"识别规则正文，不超过1200字","roles":[],"exclude":["排除词"],"genderVoices":[]}\n'
-      + '规则要求：1.必须是适用于任意书籍的通用规则，禁止出现任何具体书名、角色名、别名、人物关系或剧情，roles必须为空数组[]；2.旁白、心理活动、动作、环境描写、引号外文字一律判为旁白；3.引号内对白按说话动词、动作描写、称呼、对话轮替和上下文判断说话人；4.拟声词、语气词、短信/屏幕/牌匾/日期文字、系统播报等非人物对白一律判为旁白，短信内容按发信人归属；5.角色称呼优先归到方案角色主名或别名，无法确定时判为旁白；6.exclude仅列出通用拟声词与干扰项。';
+      + '规则要求：1.必须是适用于任意书籍的通用规则，禁止出现任何具体书名、角色名、别名、人物关系或剧情，roles必须为空数组[]；2.旁白、心理活动、动作、环境描写、引号外文字一律判为旁白；3.引号内对白按说话动词、动作描写、称呼、对话轮替和上下文判断说话人；4.拟声词、语气词、短信/屏幕/牌匾/日期文字、系统播报等非人物对白一律判为旁白，短信内容按发信人归属；5.角色称呼优先归到方案角色主名或别名，无法确定时判为旁白；6.识别说话人时要求输出角色特点标签并映射年龄段（老者/老人→elder、少女/青年→young、孩童/小孩→child、中年→middle）；7.exclude仅列出通用拟声词与干扰项。';
   }
 
   /** 从AI回复中提取 JSON 文本（兼容 Markdown 代码块与前后说明）。 */
@@ -560,14 +560,15 @@ export struct VoiceAiRulesPage {
         }
         if (guide.trim().length > 0) {
           const schemaHint: string = isAssign
-            ? '{"kind":"assign","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":"音色名或关键词"}],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}'
-            : '{"kind":"recognize","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","voice":""}],"exclude":["排除词"],"genderVoices":[]}';
+            ? '{"kind":"assign","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","age":"child/young/middle/elder/空","tags":["特点"],"voice":"音色名或关键词"}],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}'
+            : '{"kind":"recognize","name":"规则名","description":"说明","prompt":"规则正文","roles":[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","age":"child/young/middle/elder/空","tags":["特点"],"voice":""}],"exclude":["排除词"],"genderVoices":[]}';
           const guideText: string = guide.length > 8000 ? guide.substring(0, 8000) : guide;
           const systemPrompt: string = `你是 FQHouseOH 的${kindLabel}生成助手。请严格遵循用户提供的官方生成指南，`
             + `生成一条可直接导入的${kindLabel}；只输出一个合法 JSON 对象，不要输出解释、Markdown 代码块或任何额外文字。`;
           const userPrompt: string = `官方生成指南：\n${guideText}\n\n`
             + `请生成一条通用、可直接导入的${kindLabel}。要求：kind 必须为 "${isAssign ? 'assign' : 'recognize'}"；`
             + 'name 不超过 20 字；prompt 清晰可执行；字段遵守指南中的结构、数量与长度限制。'
+            + 'prompt 必须要求输出角色特点标签并映射年龄段（老者/老人/老翁→elder、中年/大叔/大婶→middle、少女/青年/少年→young、孩童/小孩/儿童→child），分配时按性别→年龄段→特点标签匹配。'
             + '注意：生成的是适用于任意书籍的通用规则，禁止照搬或参考指南中的示例书名、角色名、别名、人物关系和剧情；'
             + 'roles 必须为空数组 []；prompt 中不得出现任何具体角色名或书名，只描述通用的判定/分配原则；'
             + 'genderVoices 仅可使用通用音色关键词。'

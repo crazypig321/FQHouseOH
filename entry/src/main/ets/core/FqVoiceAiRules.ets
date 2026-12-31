@@ -23,10 +23,15 @@ import {
   FqVoiceLlmAttributor,
   fqEffectiveVoicePool,
   fqVoicePoolGender,
+  fqVoicePoolAge,
+  fqVoicePoolTags,
+  fqVoiceMatchScore,
+  fqVoiceEngineProfileText,
+  fqNormalizeAgeHint,
   fqEngineBoundByRole,
 } from './FqVoiceCast';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
-import { FqHttpTtsEngine } from './FqHttpTts';
+import { FqHttpTtsEngine, fqTtsVoiceGenderLabel, fqTtsVoiceAgeLabel } from './FqHttpTts';
 import { FqVoiceAssignResult, fqAutoAssignRoleEngines } from './FqVoiceAutoAssign';
 
 const FQ_VOICE_RULE_PREF: string = 'fq_voice_ai_rules';
@@ -52,20 +57,33 @@ export class FqVoiceRuleRole {
   gender: string = '';
   /** 偏好的音色引擎 id 或引擎名（分配规则用；空 = 不指定）。 */
   voice: string = '';
+  /** 角色年龄段（child/young/middle/elder，空 = 未指定）。 */
+  age: string = '';
+  /** 角色特点标签（分配匹配用）。 */
+  tags: string[] = [];
 
-  constructor(name: string = '', aliases: string[] = [], gender: string = '', voice: string = '') {
+  constructor(name: string = '', aliases: string[] = [], gender: string = '', voice: string = '',
+    age: string = '', tags: string[] = []) {
     this.name = name;
     this.aliases = aliases;
     this.gender = gender;
     this.voice = voice;
+    this.age = age;
+    this.tags = tags;
   }
 
   toRecord(): Record<string, Object> {
+    const tagRecords: Object[] = [];
+    for (const tag of this.tags) {
+      tagRecords.push(tag);
+    }
     const rec: Record<string, Object> = {};
     rec['name'] = this.name;
     rec['aliases'] = this.aliases;
     rec['gender'] = this.gender;
     rec['voice'] = this.voice;
+    rec['age'] = this.age;
+    rec['tags'] = tagRecords;
     return rec;
   }
 
@@ -92,7 +110,17 @@ export class FqVoiceRuleRole {
     const gender: string = genderRaw === 'male' || genderRaw === '男' ? 'male'
       : (genderRaw === 'female' || genderRaw === '女' ? 'female' : '');
     const voice: string = fqStr(rec, 'voice').trim().substring(0, 80);
-    return new FqVoiceRuleRole(name, aliases, gender, voice);
+    const age: string = fqNormalizeAgeHint(fqStr(rec, 'age'));
+    const tagInput: string[] = [];
+    const rawTags: Object[] | null = fqAsArray(rec['tags']);
+    if (rawTags !== null) {
+      for (const item of rawTags) {
+        if (typeof item === 'string') {
+          tagInput.push(item);
+        }
+      }
+    }
+    return new FqVoiceRuleRole(name, aliases, gender, voice, age, tagInput);
   }
 }
 
@@ -565,7 +593,9 @@ export class FqVoiceRuleStore {
       for (const role of rule.roles) {
         const aliasText: string = role.aliases.length > 0 ? `，别名：${role.aliases.join('、')}` : '';
         const genderText: string = role.gender === 'male' ? '男' : (role.gender === 'female' ? '女' : '未指定');
-        lines.push(`- ${role.name}${aliasText}，性别：${genderText}`);
+        const ageText: string = role.age.length > 0 ? fqTtsVoiceAgeLabel(role.age) : '未指定';
+        const tagsText: string = role.tags.length > 0 ? role.tags.join('、') : '未指定';
+        lines.push(`- ${role.name}${aliasText}，性别：${genderText}，年龄段：${ageText}，特点：${tagsText}`);
       }
     }
     if (rule.exclude.length > 0) {
@@ -595,7 +625,18 @@ export class FqVoiceRuleStore {
       const voiced: string[] = [];
       for (const role of rule.roles) {
         if (role.voice.length > 0) {
-          voiced.push(`- ${role.name} → ${role.voice}`);
+          const attrs: string[] = [];
+          if (role.gender.length > 0) {
+            attrs.push(`性别：${role.gender === 'male' ? '男' : '女'}`);
+          }
+          if (role.age.length > 0) {
+            attrs.push(`年龄段：${fqTtsVoiceAgeLabel(role.age)}`);
+          }
+          if (role.tags.length > 0) {
+            attrs.push(`特点：${role.tags.join('、')}`);
+          }
+          const attrText: string = attrs.length > 0 ? `（${attrs.join('，')}）` : '';
+          voiced.push(`- ${role.name}${attrText} → ${role.voice}`);
         }
       }
       if (voiced.length > 0) {
@@ -759,14 +800,17 @@ export function fqParseVoiceRulesText(text: string): FqVoiceRule[] {
   return out;
 }
 
-/** 预置结构化音色偏好：角色指定 voice 或性别偏好音色在池内可用时优先分配。 */
+/** 预置结构化音色偏好：角色指定 voice 或性别偏好音色在池内可用时优先分配（按性别→年龄→标签匹配）。 */
 function fqApplyStructuredVoicePrefs(cast: FqVoiceCast, rule: FqVoiceRule): FqVoiceAssignResult {
   const result: FqVoiceAssignResult = new FqVoiceAssignResult();
-  const findVoice = (hint: string, genderWanted: string): FqVoicePoolItem | null => {
+  const findVoice = (hint: string, genderWanted: string, ageWanted: string,
+    tagsWanted: string[]): FqVoicePoolItem | null => {
     const key: string = hint.trim().toLowerCase();
     if (key.length === 0) {
       return null;
     }
+    let best: FqVoicePoolItem | null = null;
+    let bestScore: number = -1;
     for (const item of fqEffectiveVoicePool(cast)) {
       if (item.reservedBy.length > 0 || fqEngineBoundByRole(cast, item.engineId)) {
         continue;
@@ -785,9 +829,13 @@ function fqApplyStructuredVoicePrefs(cast: FqVoiceCast, rule: FqVoiceRule): FqVo
       if (genderWanted.length > 0 && gender.length > 0 && gender !== genderWanted) {
         continue;
       }
-      return item;
+      const score: number = fqVoiceMatchScore(genderWanted, ageWanted, tagsWanted, engine);
+      if (best === null || score > bestScore) {
+        best = item;
+        bestScore = score;
+      }
     }
-    return null;
+    return best;
   };
   for (const role of cast.roles) {
     if (role.manual || role.engineId.length > 0) {
@@ -803,10 +851,20 @@ function fqApplyStructuredVoicePrefs(cast: FqVoiceCast, rule: FqVoiceRule): FqVo
           break;
         }
       }
-      if (!hit || ruleRole.voice.length === 0) {
+      if (!hit) {
         continue;
       }
-      const item: FqVoicePoolItem | null = findVoice(ruleRole.voice, role.gender);
+      if (role.age.length === 0 && ruleRole.age.length > 0) {
+        role.age = ruleRole.age;
+      }
+      if (role.tags.length === 0 && ruleRole.tags.length > 0) {
+        role.tags = ruleRole.tags.slice();
+      }
+      if (ruleRole.voice.length === 0) {
+        continue;
+      }
+      const item: FqVoicePoolItem | null = findVoice(ruleRole.voice,
+        role.gender.length > 0 ? role.gender : ruleRole.gender, role.age, role.tags);
       if (item !== null) {
         role.engineId = item.engineId;
         item.reservedBy = role.id;
@@ -822,7 +880,7 @@ function fqApplyStructuredVoicePrefs(cast: FqVoiceCast, rule: FqVoiceRule): FqVo
         continue;
       }
       for (const hint of gv.voices) {
-        const item: FqVoicePoolItem | null = findVoice(hint, gv.gender);
+        const item: FqVoicePoolItem | null = findVoice(hint, gv.gender, role.age, role.tags);
         if (item !== null) {
           role.engineId = item.engineId;
           item.reservedBy = role.id;
@@ -846,7 +904,9 @@ function fqBuildAssignPrompt(cast: FqVoiceCast, rule: FqVoiceRule): string {
       continue;
     }
     const g: string = role.gender === 'male' ? '男' : (role.gender === 'female' ? '女' : '未指定');
-    roleLines.push(`- ${role.name}（性别：${g}）`);
+    const a: string = role.age.length > 0 ? fqTtsVoiceAgeLabel(role.age) : '未指定';
+    const t: string = role.tags.length > 0 ? role.tags.join('、') : '未指定';
+    roleLines.push(`- ${role.name}（性别：${g}，年龄段：${a}，特点：${t}）`);
   }
   const voiceLines: string[] = [];
   for (const item of fqEffectiveVoicePool(cast)) {
@@ -859,7 +919,11 @@ function fqBuildAssignPrompt(cast: FqVoiceCast, rule: FqVoiceRule): string {
     }
     const gender: string = fqVoicePoolGender(item);
     const g: string = gender === 'male' ? '男' : (gender === 'female' ? '女' : '不限');
-    voiceLines.push(`- ${engine.name}（id: ${engine.id}，性别标签：${g}）`);
+    const a: string = fqVoicePoolAge(item).length > 0
+      ? fqTtsVoiceAgeLabel(fqVoicePoolAge(item)) : '不限';
+    const t: string = fqVoicePoolTags(item).join('、');
+    voiceLines.push(`- ${engine.name}（id: ${engine.id}，性别：${g}，年龄段：${a}`
+      + `${t.length > 0 ? `，特点：${t}` : ''}）`);
   }
   let ruleText: string = '【用户自定义音色分配规则（必须遵守）】';
   if (rule.prompt.length > 0) {
@@ -881,6 +945,8 @@ function fqBuildAssignPrompt(cast: FqVoiceCast, rule: FqVoiceRule): string {
     ruleText += `\n角色指定偏好音色：${voicedRoles.join('；')}`;
   }
   return `你是分角色朗读的音色分配器。请根据用户规则为以下角色分配合适的音色引擎。\n`
+    + '分配原则：先按角色性别匹配，再按年龄段匹配（小孩/年轻/中年/老人），再按特点标签契合度排序；'
+    + '精确性别+年龄段优先，无匹配时逐级回退（同性别任意年龄 → 其他音色）。\n'
     + `${ruleText}\n\n待分配角色：\n${roleLines.join('\n')}\n\n可选音色：\n${voiceLines.join('\n')}\n\n`
     + '只输出严格 JSON：{"assign":[{"role":"角色名","voice":"引擎名或id"}]}，'
     + '每个角色最多选一个音色，不要输出 JSON 以外的任何内容。';

@@ -11,7 +11,8 @@
  */
 
 import { FqVoiceCast, FqVoiceRole, FqVoicePoolItem, fqEffectiveVoicePool,
-  fqVoicePoolGender, fqEngineBoundByRole } from './FqVoiceCast';
+  fqVoicePoolGender, fqVoicePoolAge, fqVoicePoolTags, fqVoiceTagHitCount, fqEngineBoundByRole }
+  from './FqVoiceCast';
 import { FqHttpTtsEngine } from './FqHttpTts';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 
@@ -42,13 +43,18 @@ class FqAssignVoice {
   readonly engineId: string;
   readonly name: string;
   readonly gender: string;
+  readonly age: string;
+  readonly tags: string[];
   used: boolean = false;
 
-  constructor(item: FqVoicePoolItem, name: string, gender: string) {
+  constructor(item: FqVoicePoolItem, name: string, gender: string, age: string = '',
+    tags: string[] = []) {
     this.item = item;
     this.engineId = item.engineId;
     this.name = name;
     this.gender = gender;
+    this.age = age;
+    this.tags = tags;
   }
 }
 
@@ -58,7 +64,8 @@ function fqAssignVoiceOf(item: FqVoicePoolItem): FqAssignVoice | null {
   if (engine === null || !engine.enabled) {
     return null;
   }
-  return new FqAssignVoice(item, engine.name, fqVoicePoolGender(item));
+  return new FqAssignVoice(item, engine.name, fqVoicePoolGender(item), fqVoicePoolAge(item),
+    fqVoicePoolTags(item));
 }
 
 /** 清理失效占用：角色已删除或已不绑该引擎时，池条目恢复为可用。 */
@@ -168,18 +175,6 @@ export function fqAutoAssignRoleEngines(cast: FqVoiceCast,
   if (voices.length === 0) {
     return result;
   }
-  const maleVoices: FqAssignVoice[] = [];
-  const femaleVoices: FqAssignVoice[] = [];
-  const untaggedVoices: FqAssignVoice[] = [];
-  for (const voice of voices) {
-    if (voice.gender === 'male') {
-      maleVoices.push(voice);
-    } else if (voice.gender === 'female') {
-      femaleVoices.push(voice);
-    } else {
-      untaggedVoices.push(voice);
-    }
-  }
   // 待分配角色：engineId 空且非手工，按重要度降序（同分按原顺序）
   const pending: FqVoiceRole[] = [];
   for (const role of cast.roles) {
@@ -191,8 +186,7 @@ export function fqAutoAssignRoleEngines(cast: FqVoiceCast,
     (importanceOf === undefined ? 0 : importanceOf(b))
       - (importanceOf === undefined ? 0 : importanceOf(a)));
   for (const role of pending) {
-    const pool: FqAssignVoice[] = fqVoiceCandidatesOf(role, maleVoices, femaleVoices,
-      untaggedVoices);
+    const pool: FqAssignVoice[] = fqVoiceCandidatesOf(role, voices);
     if (pool.length === 0) {
       result.unassigned += 1;
       result.unassignedNames.push(role.name);
@@ -208,7 +202,7 @@ export function fqAutoAssignRoleEngines(cast: FqVoiceCast,
     if (fresh !== null) {
       result.assigned += 1;
     } else {
-      // 同性别音色已全部占用：复用（不跨性别借用，避免男声读女角）
+      // 同属性音色已全部占用：复用（优先同性别/同年龄段，避免男声读女角）
       result.reused += 1;
       result.reusedNames.push(role.name);
     }
@@ -216,19 +210,38 @@ export function fqAutoAssignRoleEngines(cast: FqVoiceCast,
   return result;
 }
 
-/** 角色候选音色：按性别精确匹配，未知性别优先进未标注桶。 */
-function fqVoiceCandidatesOf(role: FqVoiceRole, maleVoices: FqAssignVoice[],
-  femaleVoices: FqAssignVoice[], untaggedVoices: FqAssignVoice[]): FqAssignVoice[] {
-  if (role.gender === 'male') {
-    return maleVoices;
+/**
+ * 角色候选音色分级：精确性别+年龄段 → 同性别任意年龄 → 不分性别（逐级回退）；
+ * 同级内按特点标签命中数降序排列（标签匹配优先推荐）。
+ */
+function fqVoiceCandidatesOf(role: FqVoiceRole, voices: FqAssignVoice[]): FqAssignVoice[] {
+  let pool: FqAssignVoice[] = voices;
+  if (role.gender === 'male' || role.gender === 'female') {
+    const sameGender: FqAssignVoice[] = [];
+    for (const voice of pool) {
+      if (voice.gender === role.gender) {
+        sameGender.push(voice);
+      }
+    }
+    if (sameGender.length > 0) {
+      pool = sameGender;
+    }
   }
-  if (role.gender === 'female') {
-    return femaleVoices;
+  if (role.age.length > 0) {
+    const sameAge: FqAssignVoice[] = [];
+    for (const voice of pool) {
+      if (voice.age === role.age) {
+        sameAge.push(voice);
+      }
+    }
+    if (sameAge.length > 0) {
+      pool = sameAge;
+    }
   }
-  if (untaggedVoices.length > 0) {
-    return untaggedVoices;
-  }
-  return maleVoices.length >= femaleVoices.length ? maleVoices : femaleVoices;
+  const sorted: FqAssignVoice[] = pool.slice();
+  sorted.sort((a: FqAssignVoice, b: FqAssignVoice): number =>
+    fqVoiceTagHitCount(role.tags, b.tags) - fqVoiceTagHitCount(role.tags, a.tags));
+  return sorted;
 }
 
 function fqFirstUnused(voices: FqAssignVoice[]): FqAssignVoice | null {

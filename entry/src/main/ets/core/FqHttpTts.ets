@@ -59,6 +59,81 @@ export function fqTtsVoiceGenderClamp(raw: string): string {
   return value === 'male' || value === 'female' ? value : '';
 }
 
+/** TTS 引擎音色年龄段钳制：'' | 'child' | 'young' | 'middle' | 'elder'。 */
+export function fqTtsVoiceAgeClamp(raw: string): string {
+  const value: string = raw.trim().toLowerCase();
+  return value === 'child' || value === 'young' || value === 'middle' || value === 'elder'
+    ? value : '';
+}
+
+/** 引擎音色特点标签条数上限。 */
+export const FQ_TTS_VOICE_TAG_MAX_COUNT: number = 8;
+/** 引擎音色单条特点标签长度上限。 */
+export const FQ_TTS_VOICE_TAG_MAX_LEN: number = 12;
+
+/** 引擎音色特点标签钳制（去空/去重/截断条数与长度）。 */
+export function fqTtsVoiceTagsClamp(raw: string[]): string[] {
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== 'string') {
+      continue;
+    }
+    const tag: string = item.trim().substring(0, FQ_TTS_VOICE_TAG_MAX_LEN);
+    if (tag.length === 0 || out.indexOf(tag) >= 0) {
+      continue;
+    }
+    if (out.length >= FQ_TTS_VOICE_TAG_MAX_COUNT) {
+      break;
+    }
+    out.push(tag);
+  }
+  return out;
+}
+
+/** 音色性别显示名（编辑器/副标题）：男 / 女 / 未标注。 */
+export function fqTtsVoiceGenderLabel(gender: string): string {
+  if (gender === 'male') {
+    return '男';
+  }
+  if (gender === 'female') {
+    return '女';
+  }
+  return '未标注';
+}
+
+/** 音色年龄段显示名：小孩 / 年轻 / 中年 / 老人 / 未标注。 */
+export function fqTtsVoiceAgeLabel(age: string): string {
+  if (age === 'child') {
+    return '小孩';
+  }
+  if (age === 'young') {
+    return '年轻';
+  }
+  if (age === 'middle') {
+    return '中年';
+  }
+  if (age === 'elder') {
+    return '老人';
+  }
+  return '未标注';
+}
+
+/** 音色参数摘要（如「女 · 年轻 · 甜美」；未标注项省略，全空返回空串）。 */
+export function fqTtsVoiceProfileSummary(gender: string, age: string,
+  tags: string[]): string {
+  const parts: string[] = [];
+  if (gender === 'male' || gender === 'female') {
+    parts.push(gender === 'male' ? '男' : '女');
+  }
+  if (fqTtsVoiceAgeClamp(age).length > 0) {
+    parts.push(fqTtsVoiceAgeLabel(age));
+  }
+  for (const tag of fqTtsVoiceTagsClamp(tags)) {
+    parts.push(tag);
+  }
+  return parts.join(' · ');
+}
+
 /** 引擎声明语气条数上限。 */
 const FQ_TTS_STYLE_MAX_COUNT: number = 20;
 /** 引擎声明语气 value/label 长度上限。 */
@@ -84,35 +159,42 @@ interface FqTtsJsonErrorBody {
   message?: string;
 }
 
-/** 内置 Edge 音色（微软 Edge TTS zh-CN Neural 系）。 */
+/** 内置 Edge 音色（微软 Edge TTS zh-CN Neural 系 + 多语言系）。 */
 export class FqTtsEdgeVoice {
   readonly voice: string;
   readonly name: string;
+  readonly gender: string;
+  readonly age: string;
+  readonly tags: string[];
 
-  constructor(voice: string, name: string) {
+  constructor(voice: string, name: string, gender: string = '', age: string = '',
+    tags: string[] = []) {
     this.voice = voice;
     this.name = name;
+    this.gender = fqTtsVoiceGenderClamp(gender);
+    this.age = fqTtsVoiceAgeClamp(age);
+    this.tags = fqTtsVoiceTagsClamp(tags);
   }
 }
 
 /** 内置 Edge 多语言音色（en-US Multilingual 系，新一代音色，中英混读更自然）。 */
 const FQ_TTS_EDGE_VOICE_AVA: FqTtsEdgeVoice =
-  new FqTtsEdgeVoice('en-US-AvaMultilingualNeural', 'Ava（多语言）');
+  new FqTtsEdgeVoice('en-US-AvaMultilingualNeural', 'Ava（多语言）', 'female', 'young');
 const FQ_TTS_EDGE_VOICE_EMMA: FqTtsEdgeVoice =
-  new FqTtsEdgeVoice('en-US-EmmaMultilingualNeural', 'Emma（多语言）');
+  new FqTtsEdgeVoice('en-US-EmmaMultilingualNeural', 'Emma（多语言）', 'female', 'young');
 const FQ_TTS_EDGE_VOICE_BRIAN: FqTtsEdgeVoice =
-  new FqTtsEdgeVoice('en-US-BrianMultilingualNeural', 'Brian（多语言）');
+  new FqTtsEdgeVoice('en-US-BrianMultilingualNeural', 'Brian（多语言）', 'male', 'middle');
 const FQ_TTS_EDGE_VOICE_ANDREW: FqTtsEdgeVoice =
-  new FqTtsEdgeVoice('en-US-AndrewMultilingualNeural', 'Andrew（多语言）');
+  new FqTtsEdgeVoice('en-US-AndrewMultilingualNeural', 'Andrew（多语言）', 'male', 'middle');
 
-/** 内置 Edge 音色表（晓晓默认启用，其余默认停用）。 */
+/** 内置 Edge 音色表（晓晓默认启用，其余默认停用；带结构化音色元数据）。 */
 export const FQ_TTS_BUILTIN_EDGE_VOICES: FqTtsEdgeVoice[] = [
-  new FqTtsEdgeVoice('zh-CN-XiaoxiaoNeural', '晓晓'),
-  new FqTtsEdgeVoice('zh-CN-XiaoyiNeural', '晓伊'),
-  new FqTtsEdgeVoice('zh-CN-YunjianNeural', '云健'),
-  new FqTtsEdgeVoice('zh-CN-YunxiNeural', '云希'),
-  new FqTtsEdgeVoice('zh-CN-YunxiaNeural', '云夏'),
-  new FqTtsEdgeVoice('zh-CN-YunyangNeural', '云扬'),
+  new FqTtsEdgeVoice('zh-CN-XiaoxiaoNeural', '晓晓', 'female', 'young'),
+  new FqTtsEdgeVoice('zh-CN-XiaoyiNeural', '晓伊', 'female', 'young'),
+  new FqTtsEdgeVoice('zh-CN-YunjianNeural', '云健', 'male', 'middle'),
+  new FqTtsEdgeVoice('zh-CN-YunxiNeural', '云希', 'male', 'young'),
+  new FqTtsEdgeVoice('zh-CN-YunxiaNeural', '云夏', 'female', 'child'),
+  new FqTtsEdgeVoice('zh-CN-YunyangNeural', '云扬', 'male', 'middle', ['播音腔']),
   FQ_TTS_EDGE_VOICE_AVA,
   FQ_TTS_EDGE_VOICE_EMMA,
   FQ_TTS_EDGE_VOICE_BRIAN,
@@ -146,7 +228,8 @@ export function fqTtsBuiltinEdgeEngine(voice: FqTtsEdgeVoice,
   const url: string =
     `${FQ_TTS_BACKEND_SCHEME}/api/v1/tts/edge?voice=${voice.voice}&rate={{speedRate}}&text={{speakText}}`;
   return new FqHttpTtsEngine(id, `Edge ${voice.name}`, url, 'GET', '', '', {},
-    'mp3', FQ_TTS_BUILTIN_EDGE_MAX_CHARS, enabled);
+    'mp3', FQ_TTS_BUILTIN_EDGE_MAX_CHARS, enabled, '', '', '', [], '', voice.gender,
+    voice.age, voice.tags);
 }
 
 /** 引擎声明的语气选项（导入 JSON styles 数组条目）。 */
@@ -192,12 +275,16 @@ export class FqHttpTtsEngine {
   styleValue: string;
   /** 音色性别（'male' | 'female' | ''；分角色朗读自动分配与随机音色按性别匹配用）。 */
   voiceGender: string;
+  /** 音色年龄段（'child' | 'young' | 'middle' | 'elder' | ''；分角色朗读匹配用）。 */
+  voiceAge: string;
+  /** 音色特点标签（自由标签如 沉稳/甜美/威严/播音腔；分角色朗读匹配用）。 */
+  voiceTags: string[];
 
   constructor(id: string, name: string, url: string, method: string, contentType: string,
     body: string, headers: Record<string, string>, format: string, maxChars: number,
     enabled: boolean, tokenHeader: string = '', tokenLabel: string = '',
     tokenValue: string = '', styles: FqTtsStyleOption[] = [], styleValue: string = '',
-    voiceGender: string = '') {
+    voiceGender: string = '', voiceAge: string = '', voiceTags: string[] = []) {
     this.id = id;
     this.name = name;
     this.url = url;
@@ -214,6 +301,8 @@ export class FqHttpTtsEngine {
     this.styles = styles;
     this.styleValue = styleValue;
     this.voiceGender = fqTtsVoiceGenderClamp(voiceGender);
+    this.voiceAge = fqTtsVoiceAgeClamp(voiceAge);
+    this.voiceTags = fqTtsVoiceTagsClamp(voiceTags);
   }
 
   /** 存储序列化（preferences / 备份共用形态）。 */
@@ -225,6 +314,10 @@ export class FqHttpTtsEngine {
         'label': style.label,
       };
       styleRecords.push(styleRecord);
+    }
+    const tagRecords: Object[] = [];
+    for (const tag of this.voiceTags) {
+      tagRecords.push(tag);
     }
     const record: Record<string, Object> = {
       'id': this.id,
@@ -243,6 +336,8 @@ export class FqHttpTtsEngine {
       'styles': styleRecords,
       'styleValue': this.styleValue,
       'voiceGender': this.voiceGender,
+      'voiceAge': this.voiceAge,
+      'voiceTags': tagRecords,
     };
     return record;
   }
@@ -336,8 +431,20 @@ export class FqHttpTtsEngine {
       styleValue = styles.length > 0 ? styles[0].value : '';
     }
     const voiceGender: string = fqTtsVoiceGenderClamp(fqStr(rec, 'voiceGender'));
+    const voiceAge: string = fqTtsVoiceAgeClamp(fqStr(rec, 'voiceAge'));
+    const voiceTagsRaw: Object[] | null = fqAsArray(rec['voiceTags']);
+    const voiceTagsInput: string[] = [];
+    if (voiceTagsRaw !== null) {
+      for (const tagItem of voiceTagsRaw) {
+        if (typeof tagItem === 'string') {
+          voiceTagsInput.push(tagItem);
+        }
+      }
+    }
+    const voiceTags: string[] = fqTtsVoiceTagsClamp(voiceTagsInput);
     return new FqHttpTtsEngine(id, name, url, method, contentType, body, headers, format,
-      maxChars, enabled, tokenHeader, tokenLabel, tokenValue, styles, styleValue, voiceGender);
+      maxChars, enabled, tokenHeader, tokenLabel, tokenValue, styles, styleValue, voiceGender,
+      voiceAge, voiceTags);
   }
 
   /** 引擎稳定 id：url+method+body 哈希（同配置重复导入去重）。 */

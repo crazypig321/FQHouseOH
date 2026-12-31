@@ -25,7 +25,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fqAsArray, fqAsRecord, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
-import { FqHttpTtsEngine } from './FqHttpTts';
+import { FqHttpTtsEngine, fqTtsVoiceGenderClamp, fqTtsVoiceAgeClamp,
+  fqTtsVoiceTagsClamp, fqTtsVoiceGenderLabel, fqTtsVoiceAgeLabel } from './FqHttpTts';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from './FqLlmModel';
 import { createSession, submit, reset, destroySession, FqLlmResult } from 'libfqllm_napi.so';
@@ -140,14 +141,20 @@ export class FqVoiceRole {
   gender: string;
   /** 手工绑定过音色（用户主动切换引擎）：自动分配只填空位，永不覆盖 manual 角色。 */
   manual: boolean;
+  /** 角色年龄段（'child'/'young'/'middle'/'elder'，空 = 未设置；音色匹配用）。 */
+  age: string;
+  /** 角色特点标签（AI 识别/规则输出，音色匹配用）。 */
+  tags: string[];
 
   constructor(id: string, name: string, engineId: string, gender: string = '',
-    manual: boolean = false) {
+    manual: boolean = false, age: string = '', tags: string[] = []) {
     this.id = id;
     this.name = name;
     this.engineId = engineId;
     this.gender = FqVoiceRole.clampGender(gender);
     this.manual = manual;
+    this.age = fqTtsVoiceAgeClamp(age);
+    this.tags = fqTtsVoiceTagsClamp(tags);
   }
 
   /** 性别白名单（male/female），其余一律归为未设置。 */
@@ -156,13 +163,29 @@ export class FqVoiceRole {
     return trimmed === 'male' || trimmed === 'female' ? trimmed : '';
   }
 
+  /** 年龄段白名单（child/young/middle/elder），其余一律归为未设置。 */
+  static clampAge(raw: string): string {
+    return fqTtsVoiceAgeClamp(raw);
+  }
+
+  /** 特点标签钳制。 */
+  static clampTags(raw: string[]): string[] {
+    return fqTtsVoiceTagsClamp(raw);
+  }
+
   toRecord(): Record<string, Object> {
+    const tagRecords: Object[] = [];
+    for (const tag of this.tags) {
+      tagRecords.push(tag);
+    }
     const record: Record<string, Object> = {
       'id': this.id,
       'name': this.name,
       'engineId': this.engineId,
       'gender': this.gender,
       'manual': this.manual,
+      'age': this.age,
+      'tags': tagRecords,
     };
     return record;
   }
@@ -173,9 +196,18 @@ export class FqVoiceRole {
     if (id.length === 0 || name.length === 0) {
       return null;
     }
+    const tagsInput: string[] = [];
+    const tagsRaw: Object[] | null = fqAsArray(rec['tags']);
+    if (tagsRaw !== null) {
+      for (const tagItem of tagsRaw) {
+        if (typeof tagItem === 'string') {
+          tagsInput.push(tagItem);
+        }
+      }
+    }
     return new FqVoiceRole(id, name.substring(0, FQ_VOICE_NAME_MAX),
       fqStr(rec, 'engineId').substring(0, FQ_VOICE_ID_MAX), fqStr(rec, 'gender'),
-      rec['manual'] === true);
+      rec['manual'] === true, fqStr(rec, 'age'), tagsInput);
   }
 }
 
@@ -326,7 +358,11 @@ export function fqEffectiveVoicePool(cast: FqVoiceCast): FqVoicePoolItem[] {
     seen.add(item.engineId);
   }
   for (const engine of FqTtsEngineStore.all()) {
-    if (!engine.enabled || engine.voiceGender.length === 0 || seen.has(engine.id)) {
+    if (!engine.enabled || seen.has(engine.id)) {
+      continue;
+    }
+    if (engine.voiceGender.length === 0 && engine.voiceAge.length === 0
+      && engine.voiceTags.length === 0) {
       continue;
     }
     out.push(new FqVoicePoolItem(engine.id, engine.voiceGender, ''));
@@ -342,6 +378,120 @@ export function fqVoicePoolGender(item: FqVoicePoolItem): string {
   }
   const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
   return engine !== null ? engine.voiceGender : '';
+}
+
+/** 池条目有效年龄段（取自引擎配置）。 */
+export function fqVoicePoolAge(item: FqVoicePoolItem): string {
+  const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
+  return engine !== null ? engine.voiceAge : '';
+}
+
+/** 池条目有效特点标签（取自引擎配置）。 */
+export function fqVoicePoolTags(item: FqVoicePoolItem): string[] {
+  const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
+  return engine !== null ? engine.voiceTags : [];
+}
+
+/** 特点标签命中数（role tags ∩ engine tags，忽略大小写）。 */
+export function fqVoiceTagHitCount(roleTags: string[], voiceTags: string[]): number {
+  let hits: number = 0;
+  for (const tag of fqTtsVoiceTagsClamp(roleTags)) {
+    const key: string = tag.toLowerCase();
+    for (const voiceTag of voiceTags) {
+      if (voiceTag.toLowerCase() === key) {
+        hits += 1;
+        break;
+      }
+    }
+  }
+  return hits;
+}
+
+/** 音色与角色属性匹配分：性别 100 / 年龄段 20 / 每个命中标签 5（用于推荐排序）。 */
+export function fqVoiceMatchScore(roleGender: string, roleAge: string, roleTags: string[],
+  engine: FqHttpTtsEngine): number {
+  let score: number = 0;
+  if (roleGender.length > 0 && engine.voiceGender === roleGender) {
+    score += 100;
+  }
+  if (roleAge.length > 0 && engine.voiceAge === roleAge) {
+    score += 20;
+  }
+  score += fqVoiceTagHitCount(roleTags, engine.voiceTags) * 5;
+  return score;
+}
+
+/** AI 年龄段文本归一（老者→elder、少女/青年→young、孩童→child、中年→middle）。 */
+export function fqNormalizeAgeHint(raw: string): string {
+  const t: string = raw.trim().toLowerCase();
+  if (t.length === 0) {
+    return '';
+  }
+  if (t.indexOf('child') >= 0 || t.indexOf('童') >= 0 || t.indexOf('孩') >= 0) {
+    return 'child';
+  }
+  if (t.indexOf('elder') >= 0 || t.indexOf('老') >= 0 || t.indexOf('翁') >= 0
+    || t.indexOf('叟') >= 0 || t.indexOf('妪') >= 0 || t.indexOf('媪') >= 0) {
+    return 'elder';
+  }
+  if (t.indexOf('middle') >= 0 || t.indexOf('中年') >= 0 || t.indexOf('壮') >= 0
+    || t.indexOf('妇人') >= 0 || t.indexOf('大叔') >= 0) {
+    return 'middle';
+  }
+  if (t.indexOf('young') >= 0 || t.indexOf('少') >= 0 || t.indexOf('青') >= 0
+    || t.indexOf('姑娘') >= 0 || t.indexOf('小伙') >= 0) {
+    return 'young';
+  }
+  return fqTtsVoiceAgeClamp(t);
+}
+
+/** 随机池/同名池候选音色：性别优先 → 年龄段优先 → 特点标签命中降序（逐级回退）。 */
+export function fqVoicePoolCandidates(pool: FqVoicePoolItem[], gender: string, age: string,
+  tags: string[]): FqVoicePoolItem[] {
+  let tier: FqVoicePoolItem[] = pool;
+  if (gender === 'male' || gender === 'female') {
+    const matched: FqVoicePoolItem[] = [];
+    for (const item of tier) {
+      if (fqVoicePoolGender(item) === gender) {
+        matched.push(item);
+      }
+    }
+    if (matched.length > 0) {
+      tier = matched;
+    }
+  }
+  if (age.length > 0) {
+    const aged: FqVoicePoolItem[] = [];
+    for (const item of tier) {
+      if (fqVoicePoolAge(item) === age) {
+        aged.push(item);
+      }
+    }
+    if (aged.length > 0) {
+      tier = aged;
+    }
+  }
+  const sorted: FqVoicePoolItem[] = tier.slice();
+  sorted.sort((a: FqVoicePoolItem, b: FqVoicePoolItem): number =>
+    fqVoiceTagHitCount(tags, fqVoicePoolTags(b)) - fqVoiceTagHitCount(tags, fqVoicePoolTags(a)));
+  return sorted;
+}
+
+/** 音色参数标签文案（如「女 · 年轻 · 甜美」；全空返回空串）。 */
+export function fqVoiceEngineProfileText(engine: FqHttpTtsEngine): string {
+  const parts: string[] = [];
+  const genderLabel: string = fqTtsVoiceGenderLabel(engine.voiceGender);
+  if (genderLabel !== '未标注') {
+    parts.push(genderLabel);
+  }
+  const ageLabel: string = fqTtsVoiceAgeLabel(engine.voiceAge);
+  if (ageLabel !== '未标注') {
+    parts.push(ageLabel);
+  }
+  for (const tag of engine.voiceTags) {
+    parts.push(tag);
+  }
+  return parts.join(' · ');
 }
 
 /** 引擎是否已被方案某个角色绑定（绑定后不再参与未指定角色随机音色）。 */
@@ -499,6 +649,10 @@ class FqVoiceGroup {
   llmName: string = '';
   /** 情绪（P3）：neutral/angry/sad/happy/surprised/fear/whisper（空 = 未判/中立）。 */
   emotion: string = '';
+  /** AI 识别出的年龄段提示（child/young/middle/elder，空 = 未判；随机池匹配用）。 */
+  ageHint: string = '';
+  /** AI 识别出的特点标签提示（随机池匹配用）。 */
+  tagsHint: string[] = [];
 
   /** 随机池准入：所在段以本章对白引号开头、或同段引导语（冒号/逗号收尾 +
    *  说话动词）标记；非对白段强调性引号（如 他要的“东西”）不进池恒旁白。 */
@@ -1347,18 +1501,8 @@ export class FqVoiceAnnotator {
       if (!group.poolEligible && group.genderHint === '') {
         continue;
       }
-      let candidates: FqVoicePoolItem[] = pool;
-      if (group.genderHint === 'male' || group.genderHint === 'female') {
-        const matched: FqVoicePoolItem[] = [];
-        for (const item of pool) {
-          if (fqVoicePoolGender(item) === group.genderHint) {
-            matched.push(item);
-          }
-        }
-        if (matched.length > 0) {
-          candidates = matched;
-        }
-      }
+      let candidates: FqVoicePoolItem[] = fqVoicePoolCandidates(pool, group.genderHint,
+        group.ageHint, group.tagsHint);
       if (lastEngineId.length > 0 && candidates.length > 1) {
         const fresh: FqVoicePoolItem[] = [];
         for (const item of candidates) {
@@ -1382,10 +1526,12 @@ export class FqVoiceAnnotator {
   public static castSignature(cast: FqVoiceCast): string {
     const parts: string[] = [cast.id, cast.narratorEngineId];
     for (const role of cast.roles) {
-      parts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`);
+      parts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}.${role.age}`
+        + `.${role.tags.join(',')}`);
     }
     for (const item of fqEffectiveVoicePool(cast)) {
-      parts.push(`pool.${item.engineId}.${fqVoicePoolGender(item)}.${item.reservedBy}`);
+      parts.push(`pool.${item.engineId}.${fqVoicePoolGender(item)}.${fqVoicePoolAge(item)}`
+        + `.${fqVoicePoolTags(item).join(',')}.${item.reservedBy}`);
     }
     return parts.join('|');
   }
@@ -1441,6 +1587,17 @@ export class FqVoiceAnnotator {
         paraRoleIds[paragraphIndex] = roleId;
         if (roleId.length > 0 && lines[k].emotion.length > 0 && lines[k].emotion !== 'neutral') {
           paraEmotions[paragraphIndex] = lines[k].emotion;
+        }
+        if (roleId.length > 0) {
+          const matchedRole: FqVoiceRole | null = cast.findRole(roleId);
+          if (matchedRole !== null) {
+            if (matchedRole.age.length === 0 && lines[k].age.length > 0) {
+              matchedRole.age = lines[k].age;
+            }
+            if (matchedRole.tags.length === 0 && lines[k].tags.length > 0) {
+              matchedRole.tags = lines[k].tags.slice();
+            }
+          }
         }
       }
       cursor = batchEnd;
@@ -1998,14 +2155,18 @@ export class FqVoiceAnnotator {
   }
 }
 
-/** 在线识别单段结果（说话人 + 情绪 P3）。 */
+/** 在线识别单段结果（说话人 + 情绪 P3 + 年龄段/特点标签）。 */
 export class FqAiSpeakerLine {
   name: string;
   emotion: string;
+  age: string;
+  tags: string[];
 
-  constructor(name: string, emotion: string = '') {
+  constructor(name: string, emotion: string = '', age: string = '', tags: string[] = []) {
     this.name = name;
     this.emotion = emotion;
+    this.age = fqTtsVoiceAgeClamp(age);
+    this.tags = fqTtsVoiceTagsClamp(tags);
   }
 }
 
@@ -2028,18 +2189,24 @@ export class FqVoiceAiAnalyzer {
       const content: string = paragraphs[i].replace(/\n/g, ' ');
       lines.push(`${i}: ${content}`);
     }
+    const ageGuide: string = '年龄段枚举：child（孩童/小孩/儿童）、young（少女/青年/少年/姑娘）、'
+      + 'middle（中年/大叔/大婶）、elder（老者/老人/老翁/老妇），无法判断省略；'
+      + '标签 t 为数组，给 1~3 个简短特点词（如 沉稳/甜美/威严/活泼/磁性/播音腔），无法判断省略；';
     const systemPrompt: string = withEmotion
       ? '你是小说朗读的说话人识别器。用户给出候选角色名与编号段落列表，'
         + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
         + '同时对白段判断说话情绪：neutral（平静）、angry（愤怒）、sad（悲伤）、happy（高兴）、'
         + 'surprised（惊讶）、fear（恐惧）、whisper（低语）；仅情绪明显强烈时才填对应情绪，'
-        + '平淡/不确定填 neutral；'
-        + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名","e":"情绪"}]}，'
-        + 'i 为段落编号，s 为候选角色名之一或"旁白"，e 为情绪枚举，不要输出 JSON 以外的任何内容。'
+        + '平淡/不确定填 neutral；' + ageGuide
+        + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名","e":"情绪","a":"年龄段","t":["特点"]}]}，'
+        + 'i 为段落编号，s 为候选角色名之一或"旁白"，e 为情绪枚举，a 为年龄段，t 为特点标签，'
+        + '不要输出 JSON 以外的任何内容。'
       : '你是小说朗读的说话人识别器。用户给出候选角色名与编号段落列表，'
         + '判断每个段落的主要说话人：对白段判定说话角色，旁白/叙述/描写/心理活动段一律为"旁白"。'
-        + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名"}]}，'
-        + 'i 为段落编号，s 为候选角色名之一或"旁白"，不要输出 JSON 以外的任何内容。';
+        + ageGuide
+        + '只输出严格 JSON：{"lines":[{"i":0,"s":"角色名","a":"年龄段","t":["特点"]}]}，'
+        + 'i 为段落编号，s 为候选角色名之一或"旁白"，a 为年龄段，t 为特点标签，'
+        + '不要输出 JSON 以外的任何内容。';
     const ruleBlock: string = extraPrompt.length > 0 ? `\n\n${extraPrompt}` : '';
     const userPrompt: string =
       `候选角色：${roleNames.join('、')}\n\n段落：\n${lines.join('\n')}`;
@@ -2204,6 +2371,27 @@ export class FqVoiceAiAnalyzer {
     }
   }
 
+  /** 解析标签字段（支持字符串数组或逗号/顿号分隔字符串），钳制条数与长度。 */
+  private static recordTags(raw: Object | undefined): string[] {
+    const values: string[] = [];
+    if (raw === undefined) {
+      return values;
+    }
+    const arr: Object[] | null = fqAsArray(raw);
+    if (arr !== null) {
+      for (const item of arr) {
+        if (typeof item === 'string') {
+          values.push(item);
+        }
+      }
+    } else if (typeof raw === 'string') {
+      for (const part of raw.split(/[，,、\s]+/)) {
+        values.push(part);
+      }
+    }
+    return fqTtsVoiceTagsClamp(values);
+  }
+
   /** 解析严格 JSON 回复 → 角色名数组（越界/未识别/非法一律 '旁白'）。 */
   private static parseSpeakerLines(content: string, total: number,
     roleNames: string[]): FqAiSpeakerLine[] {
@@ -2244,9 +2432,12 @@ export class FqVoiceAiAnalyzer {
         continue;
       }
       if (name === '旁白' || name === 'narrator' || roleNames.indexOf(name) >= 0) {
-        const emotion: string = name === '旁白' || name === 'narrator'
-          ? '' : fqNormalizeEmotion(fqStr(lineRec, 'e'));
-        result[indexRaw] = new FqAiSpeakerLine(name === 'narrator' ? '旁白' : name, emotion);
+        const isNarrator: boolean = name === '旁白' || name === 'narrator';
+        const emotion: string = isNarrator ? '' : fqNormalizeEmotion(fqStr(lineRec, 'e'));
+        const age: string = isNarrator ? '' : fqNormalizeAgeHint(fqStr(lineRec, 'a'));
+        const tags: string[] = isNarrator ? [] : FqVoiceAiAnalyzer.recordTags(lineRec['t']);
+        result[indexRaw] = new FqAiSpeakerLine(name === 'narrator' ? '旁白' : name, emotion,
+          age, tags);
       }
     }
     return result;
@@ -2464,18 +2655,8 @@ export class FqVoiceLlmAttributor {
       }
       let roleId: string = assigned.get(group.llmName) ?? '';
       if (roleId.length === 0) {
-        let candidates: FqVoicePoolItem[] = pool;
-        if (group.genderHint === 'male' || group.genderHint === 'female') {
-          const matched: FqVoicePoolItem[] = [];
-          for (const item of pool) {
-            if (fqVoicePoolGender(item) === group.genderHint) {
-              matched.push(item);
-            }
-          }
-          if (matched.length > 0) {
-            candidates = matched;
-          }
-        }
+        let candidates: FqVoicePoolItem[] = fqVoicePoolCandidates(pool, group.genderHint,
+          group.ageHint, group.tagsHint);
         if (candidates.length > 1) {
           const fresh: FqVoicePoolItem[] = [];
           for (const item of candidates) {
@@ -2580,21 +2761,25 @@ export class FqVoiceLlmAttributor {
         ? quote.substring(0, FQ_VOICE_LLM_QUOTE_CHARS) : quote;
       quoteParts.push(`${i + 1}. ${clipped}`);
     }
+    const ageRule: string = 'age为说话人年龄段（child 孩童/小孩/儿童、young 少女/青年/少年/姑娘、'
+      + 'middle 中年/大叔/大婶、elder 老者/老人/老翁/老妇），无法判断省略；'
+      + 'tags为说话人特点标签数组（如 沉稳/甜美/威严/活泼/磁性/播音腔，1~3个），无法判断省略；';
     const outputRule: string = emotionEnabled
       ? '输出要求：只输出一个JSON数组，不要输出任何其他文字，'
-        + '格式[{"id":1,"speaker":"名字或旁白","gender":"男或女","emotion":"情绪"}]，'
-        + 'id与对白列表编号一致，gender为该说话人的性别（男或女），'
+        + '格式[{"id":1,"speaker":"名字或旁白","gender":"男或女","age":"年龄段","tags":["特点"],"emotion":"情绪"}]，'
+        + 'id与对白列表编号一致，gender为该说话人的性别（男或女），' + ageRule
         + 'emotion为这句对白的情绪：neutral（平静）、angry（愤怒）、sad（悲伤）、happy（高兴）、'
         + 'surprised（惊讶）、fear（恐惧）、whisper（低语）；'
         + '仅当情绪明显强烈时才填 emotion，平淡/不确定可省略或填 neutral；'
-        + '旁白或无法判断时省略 gender 与 emotion 字段。'
+        + '旁白或无法判断时省略 gender、age、tags 与 emotion 字段。'
       : '输出要求：只输出一个JSON数组，不要输出任何其他文字，'
-        + '格式[{"id":1,"speaker":"名字或旁白","gender":"男或女"}]，id与对白列表编号一致，'
-        + 'gender为该说话人的性别（男或女），旁白或无法判断时省略gender字段。';
+        + '格式[{"id":1,"speaker":"名字或旁白","gender":"男或女","age":"年龄段","tags":["特点"]}]，'
+        + 'id与对白列表编号一致，gender为该说话人的性别（男或女），' + ageRule
+        + '旁白或无法判断时省略gender、age、tags字段。';
     return `根据小说上下文判断对白列表中每条引号内容的说话人。已知主要角色：${roleNames.join('、')}。`
       + '规则：拟声音效（如"砰砰砰！""啪嗒。"）、短信提示音、屏幕/工牌/日期文字、电梯语音、'
       + '原文引用的词语，说话人是"旁白"；短信内容按发短信的人；结合动作描写、称呼、对话轮替判断；'
-      + '不在已知角色中的人物按正文称呼原样输出名字，并判断其性别。'
+      + '不在已知角色中的人物按正文称呼原样输出名字，并判断其性别、年龄段与特点。'
       + (extraPrompt.length > 0 ? `\n${extraPrompt}` : '')
       + outputRule
       + `小说片段：${windowText} 对白列表：${quoteParts.join(' ')}`;
@@ -2641,15 +2826,26 @@ export class FqVoiceLlmAttributor {
       const roleId: string = FqVoiceLlmAttributor.resolveRoleId(speaker, cast);
       const emotion: string = emotionEnabled
         ? fqNormalizeEmotion(fqStr(rec, 'emotion')) : '';
+      const age: string = fqNormalizeAgeHint(fqStr(rec, 'age'));
+      const tags: string[] = FqVoiceLlmAttributor.recordTags(rec['tags']);
       if (roleId.length > 0) {
         group.speaker = roleId;
         if (emotion.length > 0 && emotion !== 'neutral') {
           group.emotion = emotion;
         }
+        const matchedRole: FqVoiceRole | null = cast.findRole(roleId);
+        if (matchedRole !== null) {
+          if (matchedRole.age.length === 0 && age.length > 0) {
+            matchedRole.age = age;
+          }
+          if (matchedRole.tags.length === 0 && tags.length > 0) {
+            matchedRole.tags = tags.slice();
+          }
+        }
         applied += 1;
         continue;
       }
-      // 未命中方案角色：记录称呼与性别（随机池同名一致、按性别匹配音色）
+      // 未命中方案角色：记录称呼/性别/年龄段/特点（随机池同名一致、按属性匹配音色）
       group.llmName = speaker;
       if (emotion.length > 0 && emotion !== 'neutral') {
         group.emotion = emotion;
@@ -2658,9 +2854,36 @@ export class FqVoiceLlmAttributor {
       if (gender.length > 0) {
         group.genderHint = gender;
       }
+      if (age.length > 0) {
+        group.ageHint = age;
+      }
+      if (tags.length > 0) {
+        group.tagsHint = tags;
+      }
       applied += 1;
     }
     return applied;
+  }
+
+  /** 解析标签字段（支持字符串数组或逗号/顿号分隔字符串），钳制条数与长度。 */
+  private static recordTags(raw: Object | undefined): string[] {
+    const values: string[] = [];
+    if (raw === undefined) {
+      return values;
+    }
+    const arr: Object[] | null = fqAsArray(raw);
+    if (arr !== null) {
+      for (const item of arr) {
+        if (typeof item === 'string') {
+          values.push(item);
+        }
+      }
+    } else if (typeof raw === 'string') {
+      for (const part of raw.split(/[，,、\s]+/)) {
+        values.push(part);
+      }
+    }
+    return fqTtsVoiceTagsClamp(values);
   }
 
   /** LLM 输出性别字段 → male/female（男/male/m → male，女/female/f → female）。 */

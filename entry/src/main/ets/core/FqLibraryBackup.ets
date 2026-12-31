@@ -163,6 +163,10 @@ const FQ_BACKUP_TTS_TOKEN_VALUE_MAX: number = 512;
 const FQ_BACKUP_TTS_STYLE_MAX_COUNT: number = 20;
 /** 备份内 TTS 引擎语气 value/label 长度上限。 */
 const FQ_BACKUP_TTS_STYLE_TEXT_MAX: number = 64;
+/** 备份内 TTS 引擎音色特点标签条数上限（与 FqHttpTts 钳制一致）。 */
+const FQ_BACKUP_TTS_TAG_MAX_COUNT: number = 8;
+/** 备份内 TTS 引擎单条音色特点标签长度上限。 */
+const FQ_BACKUP_TTS_TAG_MAX_LEN: number = 12;
 
 /**
  * 备份内 TTS 引擎条目校验（范围/类型与 FqHttpTtsEngine.fromRecord 钳制一致）。
@@ -201,10 +205,26 @@ function fqBackupParseTtsEngine(rec: Record<string, Object>): FqHttpTtsEngine | 
     || fqStr(rec, 'styleValue').length > FQ_BACKUP_TTS_STYLE_TEXT_MAX) {
     return null;
   }
-  // 音色性别白名单（与 FqHttpTtsEngine.fromRecord 钳制一致；旧备份缺省为空）
+  // 音色性别/年龄段白名单 + 特点标签范围（与 FqHttpTtsEngine.fromRecord 钳制一致；旧备份缺省跳过）
   const voiceGender: string = fqStr(rec, 'voiceGender').trim().toLowerCase();
   if (voiceGender.length > 0 && voiceGender !== 'male' && voiceGender !== 'female') {
     return null;
+  }
+  const voiceAge: string = fqStr(rec, 'voiceAge').trim().toLowerCase();
+  if (voiceAge.length > 0 && voiceAge !== 'child' && voiceAge !== 'young'
+    && voiceAge !== 'middle' && voiceAge !== 'elder') {
+    return null;
+  }
+  if (rec['voiceTags'] !== undefined) {
+    const voiceTagsRaw: Object[] | null = fqAsArray(rec['voiceTags']);
+    if (voiceTagsRaw === null || voiceTagsRaw.length > FQ_BACKUP_TTS_TAG_MAX_COUNT) {
+      return null;
+    }
+    for (const tagItem of voiceTagsRaw) {
+      if (typeof tagItem !== 'string' || tagItem.length > FQ_BACKUP_TTS_TAG_MAX_LEN) {
+        return null;
+      }
+    }
   }
   const tokenRec: Record<string, Object> | null = fqAsRecord(rec['token']);
   if (tokenRec !== null
@@ -255,6 +275,23 @@ function fqBackupParseVoiceCast(rec: Record<string, Object>): FqVoiceCast | null
         || fqStr(roleRec, 'name').length > FQ_VOICE_NAME_MAX
         || fqStr(roleRec, 'engineId').length > FQ_VOICE_ID_MAX) {
         return null;
+      }
+      // 角色年龄段/特点标签白名单校验（旧备份缺省跳过）
+      const roleAge: string = fqStr(roleRec, 'age').trim().toLowerCase();
+      if (roleAge.length > 0 && roleAge !== 'child' && roleAge !== 'young'
+        && roleAge !== 'middle' && roleAge !== 'elder') {
+        return null;
+      }
+      if (roleRec['tags'] !== undefined) {
+        const roleTagsRaw: Object[] | null = fqAsArray(roleRec['tags']);
+        if (roleTagsRaw === null || roleTagsRaw.length > FQ_BACKUP_TTS_TAG_MAX_COUNT) {
+          return null;
+        }
+        for (const tagItem of roleTagsRaw) {
+          if (typeof tagItem !== 'string' || tagItem.length > FQ_BACKUP_TTS_TAG_MAX_LEN) {
+            return null;
+          }
+        }
       }
     }
   }

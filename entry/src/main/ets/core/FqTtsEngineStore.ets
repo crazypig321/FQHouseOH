@@ -15,7 +15,8 @@ import { fqAsArray, fqAsRecord } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 import { FqHttpTtsEngine, FQ_TTS_BUILTIN_EDGE_VOICES,
   FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES, fqTtsBuiltinEdgeEngine,
-  fqTtsBuiltinEdgeId, fqTtsVoiceGenderClamp, FqTtsStyleOption } from './FqHttpTts';
+  fqTtsBuiltinEdgeId, fqTtsVoiceGenderClamp, fqTtsVoiceAgeClamp, fqTtsVoiceTagsClamp,
+  FqTtsStyleOption } from './FqHttpTts';
 
 const FQ_TTS_ENGINE_STORE_NAME: string = 'fq_tts_engines';
 const FQ_TTS_ENGINE_KEY_DOC: string = 'doc_v1';
@@ -44,6 +45,35 @@ export class FqTtsEngineStore {
     FqTtsEngineStore.loadDoc();
     FqTtsEngineStore.seedBuiltinEdgeOnce();
     FqTtsEngineStore.seedBuiltinEdgeMultilingualOnce();
+    FqTtsEngineStore.syncBuiltinEdgeMetadata();
+  }
+
+  /** 内置 Edge 引擎补全音色元数据（老安装已播种但缺 age/tags 等：仅补空字段，不覆盖用户自定义）。 */
+  private static syncBuiltinEdgeMetadata(): void {
+    let changed: boolean = false;
+    for (const voice of FQ_TTS_BUILTIN_EDGE_VOICES) {
+      const id: string = fqTtsBuiltinEdgeId(voice);
+      for (let index: number = 0; index < FqTtsEngineStore.engines.length; index++) {
+        const engine: FqHttpTtsEngine = FqTtsEngineStore.engines[index];
+        if (engine.id !== id) {
+          continue;
+        }
+        const gender: string = engine.voiceGender.length > 0 ? engine.voiceGender : voice.gender;
+        const age: string = engine.voiceAge.length > 0 ? engine.voiceAge : voice.age;
+        const tags: string[] = engine.voiceTags.length > 0 ? engine.voiceTags : voice.tags;
+        if (gender === engine.voiceGender && age === engine.voiceAge
+          && tags.length === engine.voiceTags.length) {
+          break;
+        }
+        FqTtsEngineStore.engines[index] =
+          FqTtsEngineStore.cloneWithVoiceProfile(engine, gender, age, tags);
+        changed = true;
+        break;
+      }
+    }
+    if (changed) {
+      FqTtsEngineStore.persist();
+    }
   }
 
   private static loadDoc(): void {
@@ -309,7 +339,31 @@ export class FqTtsEngineStore {
         if (engine.voiceGender === gender) {
           return true;
         }
-        FqTtsEngineStore.engines[index] = FqTtsEngineStore.cloneWithVoiceGender(engine, gender);
+        FqTtsEngineStore.engines[index] = FqTtsEngineStore.cloneWithVoiceProfile(engine, gender,
+          engine.voiceAge, engine.voiceTags);
+        FqTtsEngineStore.persist();
+        fqStoreBus.ttsEngineVersion++;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** 设置引擎音色参数（性别 + 年龄段 + 特点标签；编辑 sheet 保存用）。 */
+  public static setVoiceProfile(id: string, voiceGender: string, voiceAge: string,
+    voiceTags: string[]): boolean {
+    const gender: string = fqTtsVoiceGenderClamp(voiceGender);
+    const age: string = fqTtsVoiceAgeClamp(voiceAge);
+    const tags: string[] = fqTtsVoiceTagsClamp(voiceTags);
+    for (let index: number = 0; index < FqTtsEngineStore.engines.length; index++) {
+      const engine: FqHttpTtsEngine = FqTtsEngineStore.engines[index];
+      if (engine.id === id) {
+        if (engine.voiceGender === gender && engine.voiceAge === age
+          && engine.voiceTags.join('|') === tags.join('|')) {
+          return true;
+        }
+        FqTtsEngineStore.engines[index] =
+          FqTtsEngineStore.cloneWithVoiceProfile(engine, gender, age, tags);
         FqTtsEngineStore.persist();
         fqStoreBus.ttsEngineVersion++;
         return true;
@@ -322,28 +376,29 @@ export class FqTtsEngineStore {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
       engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars, enabled,
       engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles, engine.styleValue,
-      engine.voiceGender);
+      engine.voiceGender, engine.voiceAge, engine.voiceTags);
   }
 
   private static cloneWithTokenValue(engine: FqHttpTtsEngine, tokenValue: string): FqHttpTtsEngine {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
       engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
       engine.enabled, engine.tokenHeader, engine.tokenLabel, tokenValue, engine.styles,
-      engine.styleValue, engine.voiceGender);
+      engine.styleValue, engine.voiceGender, engine.voiceAge, engine.voiceTags);
   }
 
   private static cloneWithStyleValue(engine: FqHttpTtsEngine, styleValue: string): FqHttpTtsEngine {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
       engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
       engine.enabled, engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles,
-      styleValue, engine.voiceGender);
+      styleValue, engine.voiceGender, engine.voiceAge, engine.voiceTags);
   }
 
-  private static cloneWithVoiceGender(engine: FqHttpTtsEngine, voiceGender: string): FqHttpTtsEngine {
+  private static cloneWithVoiceProfile(engine: FqHttpTtsEngine, voiceGender: string,
+    voiceAge: string, voiceTags: string[]): FqHttpTtsEngine {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
       engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
       engine.enabled, engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles,
-      engine.styleValue, voiceGender);
+      engine.styleValue, voiceGender, voiceAge, voiceTags);
   }
 
   private static persist(): void {

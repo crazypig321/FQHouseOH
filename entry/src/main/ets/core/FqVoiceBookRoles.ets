@@ -26,7 +26,9 @@ import {
   FqVoiceRole,
   FQ_VOICE_NAME_MAX,
   FQ_VOICE_ROLE_MAX,
+  fqNormalizeAgeHint,
 } from './FqVoiceCast';
+import { fqTtsVoiceAgeClamp, fqTtsVoiceTagsClamp } from './FqHttpTts';
 import { FqVoiceRuleStore, fqAssignVoiceEnginesWithRule } from './FqVoiceAiRules';
 import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
@@ -146,9 +148,14 @@ export class FqBookRoleCandidate {
   /** 首次出现章下标。 */
   chapterIndex: number = 0;
   confidence: number = 0;
+  /** 角色年龄段（child/young/middle/elder，空 = 未识别）。 */
+  age: string = '';
+  /** 角色特点标签（识别输出，用于音色匹配）。 */
+  tags: string[] = [];
 
   constructor(name: string, aliases: string[], gender: string, importance: number,
-    quote: string, chapterIndex: number, confidence: number) {
+    quote: string, chapterIndex: number, confidence: number, age: string = '',
+    tags: string[] = []) {
     this.name = name;
     this.aliases = aliases;
     this.gender = gender;
@@ -156,9 +163,15 @@ export class FqBookRoleCandidate {
     this.quote = quote;
     this.chapterIndex = chapterIndex;
     this.confidence = confidence;
+    this.age = fqTtsVoiceAgeClamp(age);
+    this.tags = fqTtsVoiceTagsClamp(tags);
   }
 
   toRecord(): Record<string, Object> {
+    const tagRecords: Object[] = [];
+    for (const tag of this.tags) {
+      tagRecords.push(tag);
+    }
     const rec: Record<string, Object> = {};
     rec['name'] = this.name;
     rec['aliases'] = this.aliases;
@@ -167,6 +180,8 @@ export class FqBookRoleCandidate {
     rec['quote'] = this.quote;
     rec['chapterIndex'] = this.chapterIndex;
     rec['confidence'] = this.confidence;
+    rec['age'] = this.age;
+    rec['tags'] = tagRecords;
     return rec;
   }
 
@@ -187,12 +202,22 @@ export class FqBookRoleCandidate {
     const genderRaw: string = fqStr(rec, 'gender');
     const importance: number = Number(rec['importance']);
     const confidence: number = Number(rec['confidence']);
+    const tagInput: string[] = [];
+    const rawTags: Object[] | null = fqAsArray(rec['tags']);
+    if (rawTags !== null) {
+      for (const item of rawTags) {
+        if (typeof item === 'string') {
+          tagInput.push(item);
+        }
+      }
+    }
     return new FqBookRoleCandidate(name, aliases,
       genderRaw === 'male' || genderRaw === 'female' ? genderRaw : 'unknown',
       Number.isFinite(importance) ? Math.max(0, Math.trunc(importance)) : 0,
       fqStr(rec, 'quote'), Number.isFinite(Number(rec['chapterIndex']))
         ? Math.trunc(Number(rec['chapterIndex'])) : 0,
-      Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : 0.5);
+      Number.isFinite(confidence) ? Math.min(1, Math.max(0, confidence)) : 0.5,
+      fqStr(rec, 'age'), tagInput);
   }
 }
 
@@ -536,7 +561,7 @@ export function fqForkCastForBook(source: FqVoiceCast, bookTitle: string): FqVoi
     const newRoleId: string = FqVoiceCastStore.newId('role');
     idMap.set(role.id, newRoleId);
     cast.roles.push(new FqVoiceRole(newRoleId, role.name, role.engineId, role.gender,
-      role.manual));
+      role.manual, role.age, role.tags));
   }
   for (const item of source.pool) {
     const mapped: string | undefined = item.reservedBy.length > 0
@@ -636,6 +661,12 @@ export function fqApplyBookRolesToCast(profile: FqBookRoleProfile,
       if (candidate.gender !== 'unknown' && target.gender !== candidate.gender) {
         target.gender = candidate.gender;
       }
+      if (candidate.age.length > 0) {
+        target.age = candidate.age;
+      }
+      if (candidate.tags.length > 0) {
+        target.tags = candidate.tags.slice();
+      }
       result.merged += 1;
       continue;
     }
@@ -645,7 +676,8 @@ export function fqApplyBookRolesToCast(profile: FqBookRoleProfile,
     }
     cast.roles.push(new FqVoiceRole(FqVoiceCastStore.newId('role'),
       names.join(';').substring(0, FQ_VOICE_NAME_MAX), '',
-      candidate.gender === 'unknown' ? '' : candidate.gender));
+      candidate.gender === 'unknown' ? '' : candidate.gender, false, candidate.age,
+      candidate.tags));
     result.added += 1;
   }
   if (result.added > 0 || result.merged > 0) {
@@ -925,11 +957,13 @@ class FqAiAttempt {
 }
 
 
-/** 角色中间草稿（模型名集合 + 性别票）。 */
+/** 角色中间草稿（模型名集合 + 性别票 + 年龄段/特点）。 */
 class FqRoleDraft {
   names: string[] = [];
   male: number = 0;
   female: number = 0;
+  age: string = '';
+  tags: string[] = [];
 }
 
 /** 模型输出的一条角色记录 → 草稿（名字/别名必须原文命中，防幻觉）。 */
@@ -970,6 +1004,21 @@ function fqDraftFromRecord(rec: Record<string, Object>, corpusText: string,
   } else if (gender === 'female') {
     draft.female += 2;
   }
+  draft.age = fqNormalizeAgeHint(fqStr(rec, 'age'));
+  const rawTags: Object[] | null = fqAsArray(rec['tags']);
+  const tagInput: string[] = [];
+  if (rawTags !== null) {
+    for (const item of rawTags) {
+      if (typeof item === 'string') {
+        tagInput.push(item);
+      }
+    }
+  } else if (rec['tags'] !== undefined && typeof rec['tags'] === 'string') {
+    for (const part of fqStr(rec, 'tags').split(/[，,、\s]+/)) {
+      tagInput.push(part);
+    }
+  }
+  draft.tags = fqTtsVoiceTagsClamp(tagInput);
   return draft;
 }
 
@@ -1024,6 +1073,12 @@ function fqMergeDrafts(list: FqRoleDraft[]): FqRoleDraft[] {
     }
     target.male += incoming.male;
     target.female += incoming.female;
+    if (target.age.length === 0 && incoming.age.length > 0) {
+      target.age = incoming.age;
+    }
+    if (target.tags.length === 0 && incoming.tags.length > 0) {
+      target.tags = incoming.tags.slice();
+    }
   }
   return merged;
 }
@@ -1077,7 +1132,8 @@ function fqFinalizeRoles(records: Record<string, Object>[], stats: FqBookRoleSta
     const importance: number = count > 0 ? count : 1;
     const confidence: number = count >= 5 ? 0.9 : (count >= 2 ? 0.75 : 0.5);
     roles.push(new FqBookRoleCandidate(canonical, aliases, gender, importance,
-      best !== null ? best.quote : '', best !== null ? best.chapterIndex : 0, confidence));
+      best !== null ? best.quote : '', best !== null ? best.chapterIndex : 0, confidence,
+      draft.age, draft.tags));
   }
   roles.sort((a: FqBookRoleCandidate, b: FqBookRoleCandidate): number =>
     b.importance - a.importance);
@@ -1121,7 +1177,9 @@ function fqKeepManualEdits(fresh: FqBookRoleCandidate[],
     }
     result.push(new FqBookRoleCandidate(manual.name, manual.aliases.slice(), manual.gender,
       role.importance, role.quote.length > 0 ? role.quote : manual.quote, role.chapterIndex,
-      Math.max(role.confidence, manual.confidence)));
+      Math.max(role.confidence, manual.confidence),
+      manual.age.length > 0 ? manual.age : role.age,
+      manual.tags.length > 0 ? manual.tags : role.tags));
   }
   return result;
 }
@@ -1136,13 +1194,17 @@ function fqBuildRolePrompt(stats: FqBookRoleStat[], rulePrompt: string = ''): st
   parts.push('- 只输出有对白角色；旁白、叙述者、拟声词（如“砰！”）、泛称（他/她/我/你/众人/老师等）不要；');
   parts.push('- aliases 只放证据中出现过的真实称呼，不要泛称（师兄/长老/大人/前辈/道友等），不要单字；');
   parts.push('- gender 依据证据中的他/她、称谓判断：male / female / unknown（不确定填 unknown）；');
+  parts.push('- age 依据证据中的年龄/身份线索映射：老者/老人/老汉/老翁/老妇→elder，'
+    + '中年/大叔/大婶/妇人→middle，少女/青年/少年/姑娘/小伙子→young，孩童/小孩/儿童→child，'
+    + '不确定省略或填 unknown；');
+  parts.push('- tags 为 1~3 个简短角色特点词（如 沉稳/甜美/威严/活泼/磁性/播音腔），不确定给空数组[]；');
   parts.push('- 最多 11 个角色，按对白多少排序（候选表已按次数排好，可参考）；');
   parts.push('- 只输出 JSON，不要解释、不要 markdown 代码块：');
-  parts.push('{"roles":[{"name":"","aliases":[],"gender":"male|female|unknown"}]}');
-  parts.push('示例1（都市）：{"roles":[{"name":"林安","aliases":["安哥"],"gender":"male"},'
-    + '{"name":"唐婉","aliases":[],"gender":"female"}]}');
-  parts.push('示例2（修仙）：{"roles":[{"name":"韩立","aliases":["韩道友","韩兄"],"gender":"male"},'
-    + '{"name":"南宫婉","aliases":["南宫仙子"],"gender":"female"}]}');
+  parts.push('{"roles":[{"name":"","aliases":[],"gender":"male|female|unknown","age":"child|young|middle|elder|unknown","tags":[]}]}');
+  parts.push('示例1（都市）：{"roles":[{"name":"林安","aliases":["安哥"],"gender":"male","age":"young","tags":["爽朗"]},'
+    + '{"name":"唐婉","aliases":[],"gender":"female","age":"young","tags":["温柔"]}]}');
+  parts.push('示例2（修仙）：{"roles":[{"name":"韩立","aliases":["韩道友","韩兄"],"gender":"male","age":"young","tags":["沉稳"]},'
+    + '{"name":"南宫婉","aliases":["南宫仙子"],"gender":"female","age":"young","tags":["清冷"]}]}');
   parts.push('若无法判断输出 {"roles":[]}。');
   if (rulePrompt.length > 0) {
     parts.push('');
