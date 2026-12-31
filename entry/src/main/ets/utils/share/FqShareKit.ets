@@ -43,7 +43,11 @@ import { fqLegadoSources } from '../../core/FqLegadoSources';
 import { FqReplaceRule, FqReplaceRules } from '../../core/FqReplaceRules';
 import { FqBackend } from '../../core/FqBackend';
 import { fqAudioSession } from '../../core/FqAudioSession';
-import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
+import { FqCustomReaderFont, FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
+import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
+import { FqVoiceRule, FqVoiceRuleStore, fqParseVoiceRulesText } from '../../core/FqVoiceAiRules';
+import { FqHttpTts, FqHttpTtsEngine } from '../../core/FqHttpTts';
+import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { fqReaderSettingsBus } from '../../core/FqReaderSettingsBus';
 import { fqStoreBus } from '../../core/FqStoreBus';
 import { FQ_THEME_FILE_MAGIC, FQ_THEME_FILE_SUFFIX, FqThemeImportResult,
@@ -74,6 +78,10 @@ import {
   ROUTE_PLAYER,
   ROUTE_LISTEN_VIDEO,
   ROUTE_COMIC,
+  ROUTE_VOICE_AI_RULES,
+  ROUTE_TTS_ENGINES,
+  ROUTE_VOICE_CASTS,
+  ROUTE_READER_THEMES,
 } from '../../model/FqNavModels';
 import { NavPathUtils } from '../NavPathUtils';
 
@@ -100,6 +108,8 @@ const FQ_SHARE_SCENE_SHELF: string = 'shelf';
 const FQ_SHARE_SCENE_LEGADO: string = 'legadoSources';
 /** 场景：正文替换规则（链接载荷 rr=规则记录数组，目标端打开即导入并跳转规则页）。 */
 const FQ_SHARE_SCENE_REPLACE_RULES: string = 'replaceRules';
+/** 场景：网页资源库一键导入（链接载荷 type + url + fallbackUrl，目标端下载后调用对应导入器）。 */
+const FQ_SHARE_SCENE_IMPORT: string = 'import';
 /** 分享进度短键：章下标（阅读/漫画/听书目录序，0 起）。 */
 const FQ_SHARE_KEY_CHAPTER: string = 'ci';
 /** 分享进度短键：段定位（阅读 p段:字符 / 漫画 img:N；缺省章首）。 */
@@ -526,6 +536,10 @@ export class FqShareKit {
     }
     if (scene === FQ_VOICECAST_SHARE_SCENE) {
       FqShareKit.applyVoiceCastPayload(rec);
+      return;
+    }
+    if (scene === FQ_SHARE_SCENE_IMPORT) {
+      FqShareKit.applyImportResource(rec);
       return;
     }
     FqShareKit.applyContent(rec, scene);
@@ -1534,6 +1548,237 @@ export class FqShareKit {
       message = '方案导入失败：方案已在列表或数量已达上限';
     }
     FqShareKit.toast(message);
+  }
+
+  /** 网页资源库一键导入：通过 URL 下载资源（优先 url，失败尝试 fallbackUrl）后调用对应导入器。 */
+  private static applyImportResource(rec: Record<string, Object>): void {
+    const context: common.UIAbilityContext | null = appState.abilityContext;
+    if (context === null) {
+      FqShareKit.toast('导入失败：应用上下文未就绪');
+      return;
+    }
+    const type: string = fqStr(rec, 'type').trim();
+    const url: string = fqStr(rec, 'url').trim();
+    const fallbackUrl: string = fqStr(rec, 'fallbackUrl').trim();
+    const fileNameHint: string = fqStr(rec, 'file').trim();
+    if (type.length === 0 || (url.length === 0 && fallbackUrl.length === 0)) {
+      FqShareKit.toast('导入链接无效');
+      return;
+    }
+    if (!FqShareKit.isSupportedImportType(type)) {
+      FqShareKit.toast(`暂不支持一键导入类型：${type}`);
+      return;
+    }
+    FqShareKit.toast('正在下载资源…');
+    FqShareKit.downloadAndImportResource(context, type, url, fallbackUrl, fileNameHint)
+      .catch((error: BusinessError): void => {
+        FqShareKit.toast(error.message.length > 0 ? error.message : '资源导入失败');
+      });
+  }
+
+  /** 支持一键导入的资源类型。 */
+  private static isSupportedImportType(type: string): boolean {
+    return type === 'book-source' || type === 'replace-rule' || type === 'voice-cast'
+      || type === 'theme' || type === 'ai-rule' || type === 'tts-engine' || type === 'font';
+  }
+
+  /** 依次尝试候选地址下载并导入资源。 */
+  private static async downloadAndImportResource(context: common.UIAbilityContext,
+    type: string, url: string, fallbackUrl: string, fileNameHint: string): Promise<void> {
+    const urls: string[] = [];
+    if (url.length > 0) {
+      urls.push(url);
+    }
+    if (fallbackUrl.length > 0 && fallbackUrl !== url) {
+      urls.push(fallbackUrl);
+    }
+    let lastError: string = '资源下载失败';
+    for (const target of urls) {
+      try {
+        if (type === 'font') {
+          const bytes: ArrayBuffer = await FqShareKit.httpGetBytes(target);
+          await FqShareKit.importFontBytes(context, bytes, fileNameHint, target);
+        } else {
+          const text: string = await FqShareKit.httpGetText(target);
+          FqShareKit.importJsonResource(context, type, text);
+        }
+        return;
+      } catch (error) {
+        lastError = error instanceof Error && error.message.length > 0
+          ? error.message : '资源下载失败';
+        hilog.warn(DOMAIN, 'FqShare', 'import url failed: %{public}s (%{public}s)', target, lastError);
+      }
+    }
+    throw new Error(lastError);
+  }
+
+  /** 下载文本资源（JSON / .fqtheme）。 */
+  private static async httpGetText(target: string): Promise<string> {
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await client.request(target, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.STRING,
+        connectTimeout: 15000,
+        readTimeout: 30000,
+        header: { 'User-Agent': 'FQHouseOH' },
+      });
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        throw new Error(`资源下载失败：HTTP ${resp.responseCode}`);
+      }
+      if (typeof resp.result !== 'string') {
+        throw new Error('资源响应格式错误');
+      }
+      return resp.result as string;
+    } finally {
+      client.destroy();
+    }
+  }
+
+  /** 下载字体二进制资源。 */
+  private static async httpGetBytes(target: string): Promise<ArrayBuffer> {
+    const client: http.HttpRequest = http.createHttp();
+    try {
+      const resp: http.HttpResponse = await client.request(target, {
+        method: http.RequestMethod.GET,
+        expectDataType: http.HttpDataType.ARRAY_BUFFER,
+        connectTimeout: 15000,
+        readTimeout: 60000,
+        header: { 'User-Agent': 'FQHouseOH' },
+      });
+      if (resp.responseCode < 200 || resp.responseCode >= 300) {
+        throw new Error(`字体下载失败：HTTP ${resp.responseCode}`);
+      }
+      if (!(resp.result instanceof ArrayBuffer)) {
+        throw new Error('字体响应格式错误');
+      }
+      return resp.result;
+    } finally {
+      client.destroy();
+    }
+  }
+
+  /** 按资源类型调用应用内导入器并跳转对应管理页。 */
+  private static importJsonResource(context: common.UIAbilityContext, type: string, text: string): void {
+    if (type === 'book-source') {
+      FqShareKit.applyLegadoSourcesText(text);
+      return;
+    }
+    if (type === 'theme') {
+      FqShareKit.importThemeText(text);
+      NavPathUtils.push(ROUTE_READER_THEMES);
+      return;
+    }
+    if (type === 'replace-rule') {
+      FqShareKit.applyReplaceRulesText(text);
+      return;
+    }
+    if (type === 'voice-cast') {
+      const rec: Record<string, Object> | null = fqParseObject(text);
+      if (rec === null) {
+        throw new Error('分角色朗读方案格式错误');
+      }
+      const result: FqVoiceCastImportResult = importVoiceCastPayload(context, rec);
+      let message: string = result.castCount > 0
+        ? `已导入 ${result.castCount} 个朗读方案` : '方案已存在或数量已达上限';
+      if (result.castCount > 0 && result.engineCount > 0) {
+        message += `，新增 ${result.engineCount} 个朗读引擎`;
+      }
+      FqShareKit.toast(message);
+      NavPathUtils.push(ROUTE_VOICE_CASTS);
+      return;
+    }
+    if (type === 'ai-rule') {
+      const rules: FqVoiceRule[] = fqParseVoiceRulesText(text);
+      if (rules.length === 0) {
+        throw new Error('未识别到有效的 AI 规则');
+      }
+      let added: number = 0;
+      for (const rule of rules) {
+        if (FqVoiceRuleStore.put(rule) !== null) {
+          added++;
+        }
+      }
+      FqShareKit.toast(added > 0 ? `已导入 ${added} 条 AI 规则` : '规则已存在或数量已达上限');
+      NavPathUtils.push(ROUTE_VOICE_AI_RULES);
+      return;
+    }
+    if (type === 'tts-engine') {
+      const engines: FqHttpTtsEngine[] = FqHttpTts.parseEnginesJson(text);
+      let added: number = 0;
+      for (const engine of engines) {
+        if (FqTtsEngineStore.put(engine)) {
+          added++;
+        }
+      }
+      FqShareKit.toast(added > 0 ? `已导入 ${added} 个朗读引擎` : '引擎已存在或数量已达上限');
+      NavPathUtils.push(ROUTE_TTS_ENGINES);
+      return;
+    }
+    throw new Error('不支持的资源类型');
+  }
+
+  /** 正文替换规则文本导入（数组 JSON → 校验 → 按 id 合并）。 */
+  private static applyReplaceRulesText(text: string): void {
+    const parsed: Object | null = JSON.parse(text) as Object;
+    const list: Object[] | null = fqAsArray(parsed);
+    if (list === null || list.length === 0) {
+      throw new Error('正文替换规则格式错误');
+    }
+    const rules: FqReplaceRule[] = [];
+    for (const item of list) {
+      const itemRec: Record<string, Object> | null = fqAsRecord(item);
+      if (itemRec === null) {
+        continue;
+      }
+      const rule: FqReplaceRule | null = FqReplaceRule.fromRecord(itemRec);
+      if (rule !== null) {
+        rules.push(rule);
+      }
+    }
+    if (rules.length === 0) {
+      throw new Error('未识别到有效的正文替换规则');
+    }
+    const added: number = FqReplaceRules.merge(rules);
+    FqShareKit.toast(added > 0 ? `已导入 ${added} 条正文替换规则` : '规则已存在或数量已达上限');
+    NavPathUtils.push(ROUTE_REPLACE_RULES);
+  }
+
+  /** 字体二进制保存到 Download/包名/fonts/ 并新增自定义字体条目。 */
+  private static async importFontBytes(context: common.UIAbilityContext, bytes: ArrayBuffer,
+    fileNameHint: string, url: string): Promise<void> {
+    let fileName: string = fileNameHint.replace(/[\\/:*?"<>|]/g, ' ').trim();
+    if (fileName.length === 0) {
+      const idx: number = url.lastIndexOf('/');
+      const tail: string = idx >= 0 ? url.substring(idx + 1) : url;
+      fileName = tail.split('?')[0].replace(/[\\/:*?"<>|]/g, ' ').trim();
+    }
+    if (!/\.(ttf|otf|ttc)$/i.test(fileName)) {
+      throw new Error('字体文件名无效');
+    }
+    const dir: string = await fqEnsureDownloadSubdir(context, 'fonts');
+    const dst: string = `${dir}/${fileName}`;
+    try {
+      if (fileIo.accessSync(dst)) {
+        fileIo.unlinkSync(dst);
+      }
+    } catch (error) {
+      // 文件不存在可忽略
+    }
+    const file: fileIo.File = fileIo.openSync(dst,
+      fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.CREATE | fileIo.OpenMode.TRUNC);
+    try {
+      fileIo.writeSync(file.fd, bytes);
+    } finally {
+      fileIo.closeSync(file);
+    }
+    const name: string = fileName.replace(/\.(ttf|otf|ttc)$/i, '');
+    const entry: FqCustomReaderFont | null = FqReaderStore.addCustomFont(name, fileName);
+    if (entry === null) {
+      throw new Error('字体导入失败');
+    }
+    fqReaderSettingsBus.customFonts = FqReaderStore.getSettings().customFonts.slice();
+    FqShareKit.toast(`已导入字体：${name}，可在阅读字体设置中选择`);
   }
 
   /** 静态上下文 Toast（经主窗口 UIContext 弹出）。 */
