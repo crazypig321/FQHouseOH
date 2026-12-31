@@ -268,6 +268,8 @@ export struct ReaderThemePreview {
           .objectFit(ImageFit.Cover)
           .width('100%')
           .height('100%')
+          // 按窗口尺寸降采样解码：大图不按原分辨率解码，消除全屏预览展开首帧的解码卡顿
+          .sourceSize({ width: appState.windowWidthVp, height: appState.windowHeightVp })
           .draggable(false)
       }
       Column() {

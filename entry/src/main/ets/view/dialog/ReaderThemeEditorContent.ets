@@ -747,6 +747,15 @@ export struct ReaderThemeEditorContent {
           Text('眉页位置')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curHeaderOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curHeaderOffsetOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurHeaderOffset(0, false);
+            })
           Text(this.curHeaderOffsetOn() ? this.offsetLabel(this.curHeaderOffset())
             : `跟随全局(${this.offsetLabel(this.globalHeaderOffsetVp())})`)
             .fontSize(11)
@@ -756,15 +765,6 @@ export struct ReaderThemeEditorContent {
             .backgroundColor($r('app.color.reader_chip_bg'))
             .onClick((): void => {
               this.editHeaderOffset();
-            })
-          Text('跟随全局')
-            .fontSize(12)
-            .fontColor(!this.curHeaderOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
-            .backgroundColor(!this.curHeaderOffsetOn() ? appState.accentColor : 'transparent')
-            .borderRadius(13)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .onClick((): void => {
-              this.applyCurHeaderOffset(0, false);
             })
           Text('正值向下靠近正文')
             .fontSize(11)
@@ -783,6 +783,15 @@ export struct ReaderThemeEditorContent {
           Text('眉脚位置')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curFooterOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curFooterOffsetOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurFooterOffset(0, false);
+            })
           Text(this.curFooterOffsetOn() ? this.offsetLabel(this.curFooterOffset())
             : `跟随全局(${this.offsetLabel(this.globalFooterOffsetVp())})`)
             .fontSize(11)
@@ -792,15 +801,6 @@ export struct ReaderThemeEditorContent {
             .backgroundColor($r('app.color.reader_chip_bg'))
             .onClick((): void => {
               this.editFooterOffset();
-            })
-          Text('跟随全局')
-            .fontSize(12)
-            .fontColor(!this.curFooterOffsetOn() ? '#FFFFFF' : themeUtils.textColor)
-            .backgroundColor(!this.curFooterOffsetOn() ? appState.accentColor : 'transparent')
-            .borderRadius(13)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .onClick((): void => {
-              this.applyCurFooterOffset(0, false);
             })
           Text('正值向下靠近底部')
             .fontSize(11)
@@ -819,6 +819,15 @@ export struct ReaderThemeEditorContent {
           Text('左右避让')
             .fontSize(14)
             .fontColor(themeUtils.textColor)
+          Text('跟随全局')
+            .fontSize(12)
+            .fontColor(!this.curSideAvoidOn() ? '#FFFFFF' : themeUtils.textColor)
+            .backgroundColor(!this.curSideAvoidOn() ? appState.accentColor : 'transparent')
+            .borderRadius(13)
+            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
+            .onClick((): void => {
+              this.applyCurSideAvoid(0, false);
+            })
           Text(this.curSideAvoidOn() ? `${this.curSideAvoid()}vp`
             : `跟随全局(${this.globalSideAvoidVp()}vp)`)
             .fontSize(11)
@@ -828,15 +837,6 @@ export struct ReaderThemeEditorContent {
             .backgroundColor($r('app.color.reader_chip_bg'))
             .onClick((): void => {
               this.editSideAvoid();
-            })
-          Text('跟随全局')
-            .fontSize(12)
-            .fontColor(!this.curSideAvoidOn() ? '#FFFFFF' : themeUtils.textColor)
-            .backgroundColor(!this.curSideAvoidOn() ? appState.accentColor : 'transparent')
-            .borderRadius(13)
-            .padding({ left: 10, right: 10, top: 5, bottom: 5 })
-            .onClick((): void => {
-              this.applyCurSideAvoid(0, false);
             })
           Text('正文左右额外留白')
             .fontSize(11)
