@@ -550,6 +550,10 @@ export class FqBackupPlaybackSettings {
   readonly ttsEngineId: string | null;
   /** 分角色朗读方案 id（'' = 关闭分角色朗读；null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly ttsCastId: string | null;
+  /** 视频手势操作说明已展示（null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  readonly videoGestureGuideShown: boolean | null;
+  /** 全屏手势操作说明已展示（null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  readonly videoFullscreenGestureGuideShown: boolean | null;
 
   constructor(danmakuAlphaPercent: number, danmakuSpeedTier: number, danmakuLineCount: number,
     danmakuLineSpaceTier: number, danmakuSizeTier: number, danmakuBgTransparent: boolean,
@@ -559,7 +563,8 @@ export class FqBackupPlaybackSettings {
     videoDanmakuOn: boolean | null = null, videoPlaybackRate: number | null = null,
     videoFillScreen: boolean | null = null, videoCrossSeasonNext: boolean | null = null,
     ttsEngineId: string | null = null, ttsCastId: string | null = null,
-    listenControlStyle: string | null = null) {
+    listenControlStyle: string | null = null, videoGestureGuideShown: boolean | null = null,
+    videoFullscreenGestureGuideShown: boolean | null = null) {
     this.danmakuAlphaPercent = danmakuAlphaPercent;
     this.danmakuSpeedTier = danmakuSpeedTier;
     this.danmakuLineCount = danmakuLineCount;
@@ -582,6 +587,8 @@ export class FqBackupPlaybackSettings {
     this.listenControlStyle = listenControlStyle;
     this.ttsEngineId = ttsEngineId;
     this.ttsCastId = ttsCastId;
+    this.videoGestureGuideShown = videoGestureGuideShown;
+    this.videoFullscreenGestureGuideShown = videoFullscreenGestureGuideShown;
   }
 }
 
@@ -1036,7 +1043,9 @@ export class FqLibraryBackup {
       FqAppSettingsStore.isVideoCrossSeasonNext(),
       FqAppSettingsStore.getTtsEngineId(),
       FqAppSettingsStore.getTtsCastId(),
-      FqAppSettingsStore.getListenControlStyle());
+      FqAppSettingsStore.getListenControlStyle(),
+      FqAppSettingsStore.isVideoGestureGuideShown(),
+      FqAppSettingsStore.isVideoFullscreenGestureGuideShown());
     const settings: FqBackupAppSettings = new FqBackupAppSettings(
       FqAppSettingsStore.getThemeMode(),
       FqAppSettingsStore.getThemeColor(),
@@ -1491,6 +1500,15 @@ export class FqLibraryBackup {
         // 听书播控样式（旧备份无此字段跳过）
         if (data.settings.playback.listenControlStyle !== null) {
           playback['listenControlStyle'] = data.settings.playback.listenControlStyle;
+        }
+        // 视频手势操作说明已展示（旧备份无此字段跳过）
+        if (data.settings.playback.videoGestureGuideShown !== null) {
+          playback['videoGestureGuideShown'] = data.settings.playback.videoGestureGuideShown;
+        }
+        // 全屏手势操作说明已展示（旧备份无此字段跳过）
+        if (data.settings.playback.videoFullscreenGestureGuideShown !== null) {
+          playback['videoFullscreenGestureGuideShown'] =
+            data.settings.playback.videoFullscreenGestureGuideShown;
         }
         settings['playback'] = playback;
       }
@@ -2209,6 +2227,12 @@ export class FqLibraryBackup {
           }
           pbListenControlStyle = pbListenStyle;
         }
+        // 视频手势操作说明已展示（旧备份无此字段为 null，恢复时跳过不重置本机）
+        const pbGestureGuide: boolean | null = pbRec['videoGestureGuideShown'] === undefined ? null
+          : fqBackupCheckBool(pbRec, 'videoGestureGuideShown');
+        // 全屏手势操作说明已展示（旧备份无此字段为 null，恢复时跳过不重置本机）
+        const pbFullGestureGuide: boolean | null = pbRec['videoFullscreenGestureGuideShown'] === undefined
+          ? null : fqBackupCheckBool(pbRec, 'videoFullscreenGestureGuideShown');
         playback = new FqBackupPlaybackSettings(pbAlpha, pbSpeed, pbLines, pbSpace, pbSize,
           fqBackupCheckBool(pbRec, 'danmakuBgTransparent'),
           fqBackupCheckBool(pbRec, 'videoHwdec'),
@@ -2226,7 +2250,9 @@ export class FqLibraryBackup {
           pbCrossSeason,
           pbTtsEngineId,
           pbTtsCastId,
-          pbListenControlStyle);
+          pbListenControlStyle,
+          pbGestureGuide,
+          pbFullGestureGuide);
       }
       // 旧备份（v1/v2）主题档位迁移：2=夜间→3，3=自定义→4；v3 备份已是新档位。
       let readerThemeIndex: number =
@@ -2647,6 +2673,14 @@ export class FqLibraryBackup {
         // 听书播控样式（旧备份无此字段为 null，跳过不重置本机已有设置）
         if (playback.listenControlStyle !== null) {
           FqAppSettingsStore.setListenControlStyle(playback.listenControlStyle);
+        }
+        // 视频手势操作说明已展示（旧备份无此字段为 null，跳过不重置本机已有设置）
+        if (playback.videoGestureGuideShown !== null) {
+          FqAppSettingsStore.setVideoGestureGuideShown(playback.videoGestureGuideShown);
+        }
+        // 全屏手势操作说明已展示（旧备份无此字段为 null，跳过不重置本机已有设置）
+        if (playback.videoFullscreenGestureGuideShown !== null) {
+          FqAppSettingsStore.setVideoFullscreenGestureGuideShown(playback.videoFullscreenGestureGuideShown);
         }
         playbackApplied = true;
       }

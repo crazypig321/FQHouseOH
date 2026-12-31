@@ -59,6 +59,9 @@
  *   0.5-3.0 与倍速滑杆范围一致，播放页/听剧页共用一份）。
  * - videoFillScreen：画面铺满（默认关 = 原始比例留黑边；开 = 全屏画面矩形 cover 撑满裁溢出，
  *   无黑边不变形；全屏底部「铺满」菜单切换）。
+ * - videoGestureGuideShown：非全屏手势操作说明已展示（false = 首次看视频自动弹一次）。
+ * - videoFullscreenGestureGuideShown：全屏手势操作说明已展示（false = 首次进全屏自动弹一次）。
+ *   播放设置「操作说明」按当前播放状态进入对应页，可再次呼出。
  * - addShelfPickGroup：加入书架时可选分组（默认关）：开 = 各「加入书架」入口先弹分组选择
  *   弹窗（不分组 + 全部分组单选），确认后加入书架并归入选中分组；关 = 直接加入书架（未分组）。
  * - listenControlStyle：听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部胶囊；
@@ -115,6 +118,8 @@ const FQ_SETTINGS_KEY_VIDEO_DANMAKU_ON: string = 'videoDanmakuOn';
 const FQ_SETTINGS_KEY_VIDEO_PLAYBACK_RATE: string = 'videoPlaybackRate';
 const FQ_SETTINGS_KEY_VIDEO_FILL_SCREEN: string = 'videoFillScreen';
 const FQ_SETTINGS_KEY_VIDEO_CROSS_SEASON: string = 'videoCrossSeasonNext';
+const FQ_SETTINGS_KEY_VIDEO_GESTURE_GUIDE: string = 'videoGestureGuideShown';
+const FQ_SETTINGS_KEY_VIDEO_FULL_GESTURE_GUIDE: string = 'videoFullscreenGestureGuideShown';
 const FQ_SETTINGS_KEY_PERSONAL_RECOMMEND: string = 'personalRecommend';
 const FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT: string = 'personalRecommendAccount';
 const FQ_SETTINGS_KEY_ADD_SHELF_PICK_GROUP: string = 'addShelfPickGroup';
@@ -276,6 +281,10 @@ export class FqAppSettingsStore {
   private static videoFillScreen: boolean = false;
   /** 跨季续播（开 = 本季最后一集播完自动接播同系列下一季；关 = 末集播完即停）。 */
   private static videoCrossSeasonNext: boolean = false;
+  /** 非全屏手势操作说明已展示（false = 首次看视频自动弹一次；播放设置「操作说明」可再呼出）。 */
+  private static videoGestureGuideShown: boolean = false;
+  /** 全屏手势操作说明已展示（false = 首次进入全屏自动弹一次）。 */
+  private static videoFullscreenGestureGuideShown: boolean = false;
   /** 按账号个性化推荐开关（开 = 使用本机已登录红果/番茄 Cookie 请求推荐流）。 */
   private static personalRecommend: boolean = false;
   /** 账号个性化推荐账号选择（'auto' 番茄优先 / 'fanqie' / 'hongguo'；白名单外回退 'auto'）。 */
@@ -497,6 +506,16 @@ export class FqAppSettingsStore {
       const rawCrossSeason: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_VIDEO_CROSS_SEASON, false);
       if (typeof rawCrossSeason === 'boolean') {
         FqAppSettingsStore.videoCrossSeasonNext = rawCrossSeason;
+      }
+      const rawGestureGuide: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_VIDEO_GESTURE_GUIDE, false);
+      if (typeof rawGestureGuide === 'boolean') {
+        FqAppSettingsStore.videoGestureGuideShown = rawGestureGuide;
+      }
+      const rawFullGestureGuide: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_VIDEO_FULL_GESTURE_GUIDE, false);
+      if (typeof rawFullGestureGuide === 'boolean') {
+        FqAppSettingsStore.videoFullscreenGestureGuideShown = rawFullGestureGuide;
       }
       const rawPersonalRec: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_PERSONAL_RECOMMEND, false);
       if (typeof rawPersonalRec === 'boolean') {
@@ -1333,6 +1352,50 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_VIDEO_CROSS_SEASON, enabled);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 视频手势操作说明是否已展示（false = 首次看视频自动弹一次）。 */
+  public static isVideoGestureGuideShown(): boolean {
+    return FqAppSettingsStore.videoGestureGuideShown;
+  }
+
+  /** 标记视频手势操作说明已展示（首次弹出后写入，之后不再自动弹）。 */
+  public static setVideoGestureGuideShown(shown: boolean): void {
+    FqAppSettingsStore.videoGestureGuideShown = shown;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_VIDEO_GESTURE_GUIDE, shown);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 全屏手势操作说明是否已展示（false = 首次进入全屏自动弹一次）。 */
+  public static isVideoFullscreenGestureGuideShown(): boolean {
+    return FqAppSettingsStore.videoFullscreenGestureGuideShown;
+  }
+
+  /** 标记全屏手势操作说明已展示（首次全屏弹出后写入，之后不再自动弹）。 */
+  public static setVideoFullscreenGestureGuideShown(shown: boolean): void {
+    FqAppSettingsStore.videoFullscreenGestureGuideShown = shown;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_VIDEO_FULL_GESTURE_GUIDE, shown);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

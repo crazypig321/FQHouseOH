@@ -24,6 +24,7 @@ export class FqChangelogEntry {
 /** 全部版本更新日志（新版本在前）。 */
 const FQ_CHANGELOGS: FqChangelogEntry[] = [
   new FqChangelogEntry('1.4.8', '2026-12-31', [
+    '视频播放页首次观看自动弹出手势说明（非全屏、全屏分别首次提示，按当前状态只显示对应的一页），播放设置新增「操作说明」可再次查看',
     '分角色朗读页在线识别接口地址填本机或局域网时仍显示密钥行，可正常填写密钥',
   ]),
   new FqChangelogEntry('1.4.7', '2026-12-29', [

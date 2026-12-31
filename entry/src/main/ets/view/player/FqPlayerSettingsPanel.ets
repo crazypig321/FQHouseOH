@@ -217,7 +217,8 @@ export struct FqPlayerSettingsPanel {
       new FqSettingItem('cache', '离线缓存', $r('sys.symbol.download')),
       new FqSettingItem('listen', '听视频', $r('sys.symbol.waveform_tv')),
       new FqSettingItem('danmaku', '弹幕开关', $r('sys.symbol.ellipsis_bubble')),
-      new FqSettingItem('danmakuSettings', '弹幕设置', $r('sys.symbol.textformat'))
+      new FqSettingItem('danmakuSettings', '弹幕设置', $r('sys.symbol.textformat')),
+      new FqSettingItem('gestureGuide', '操作说明', $r('sys.symbol.hand_raised_hexagon'))
     ];
     return items;
   }

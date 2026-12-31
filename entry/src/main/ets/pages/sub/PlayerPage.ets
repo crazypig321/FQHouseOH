@@ -98,6 +98,7 @@ import { FqStoryPanel } from '../../view/FqStoryPanel';
 import { FqPlayerSidebar } from '../../view/player/FqPlayerSidebar';
 import { FqPlayerSettingsSheet } from '../../view/player/FqPlayerSettingsSheet';
 import { FqPlayerSettingsPanel } from '../../view/player/FqPlayerSettingsPanel';
+import { FqPlayerGestureGuide } from '../../view/player/FqPlayerGestureGuide';
 import { FqDanmakuSettingsPanel } from '../../view/player/FqDanmakuSettingsPanel';
 import { fqPushBookOrDetail, PlayerNavParams, ListenVideoNavParams, ROUTE_LISTEN_VIDEO, ROUTE_CACHED_DRAMAS, DetailNavParams, ROUTE_DETAIL } from '../../model/FqNavModels';
 import { FqBookCommentPage, FqChapter, FqChapterDataSource, FqCommentReplyPage, FqDanmaku, FqDanmakuPage, FqEpisodeCommentPage, FqEpisodeSource, FqEpisodeVariant, FqHongguoChapters, FqHongguoMap, FqSeriesRelateBook, FqRelatedSeries, fqKindToTab, FqCacheTaskView } from '../../model/FqModels';
@@ -369,6 +370,10 @@ export struct PlayerPage {
   @Local danmakuBgTransparent: boolean = false;
   /** 播放设置二级页（'' 主设置 / 'danmaku' 弹幕设置；sheet 与横屏侧边栏共用）。 */
   @Local settingsPage: string = '';
+  /** 视频手势操作说明浮层（首次看视频自动弹一次；播放设置「操作说明」可再呼出）。 */
+  @Local gestureGuideVisible: boolean = false;
+  /** 手势说明浮层打开页（0 非全屏 / 1 全屏；按当前播放状态自动识别）。 */
+  @Local gestureGuidePage: number = 0;
   /** 关联原著（剧有原著才显示横幅；装饰性数据，失败静默）。 */
   @Local originalBook: FqSeriesRelateBook | null = null;
   /** 已看集 itemId 集合（FqWatchedStore；标记后重赋值驱动选集面板刷新）。 */
@@ -718,6 +723,7 @@ export struct PlayerPage {
     this.player.stream.position.listen((pos: number): void => {
       if (pos > 0 && !this.loading) {
         this.hasDisplayed = true;
+        this.maybeShowFirstGestureGuide();
       }
     });
     // 画面比例锁存：新集 video-params 到达前沿用上一集有效 dw/dh，
@@ -949,6 +955,11 @@ export struct PlayerPage {
         this.onNavPipHidden();
       },
       backPressed: (): boolean => {
+        // 手势说明浮层打开时返回先关浮层
+        if (this.gestureGuideVisible) {
+          this.closeGestureGuide();
+          return true;
+        }
         // 全屏沉浸态先退全屏（官方返回语义），再返回上一页；
         // 防误触锁开启时吞掉返回手势：禁止手势退出全屏，只唤出锁按钮
         if (this.fullScreen) {
@@ -1113,7 +1124,7 @@ export struct PlayerPage {
         .bindSheet(this.settingsVisible, this.SettingsSheetBuilder(),
           FqSheetOptions((): void => {
             this.closeSettings();
-          }, this.settingsPage === 'danmaku' ? 380 : 330, false))
+          }, 380, false))
 
         // 中央播放/暂停按钮（非全屏渲染：点击才出现：暂停时常驻、播放 3s 后隐藏）
         if (this.errorMsg.length === 0 && !this.loading && !this.firstPlayCoverPending() &&
@@ -1223,6 +1234,17 @@ export struct PlayerPage {
           .backgroundColor(FQ_FS_SIDE_BG)
           .transition(TransitionEffect.translate({ x: FQ_FS_SIDE_PANEL_W })
             .animation({ duration: 200, curve: Curve.Friction }))
+        }
+
+        // 手势操作说明浮层（首次看视频自动弹一次 / 播放设置「操作说明」手动呼出）；
+        // 必须放在本 Stack 内覆盖：放在 Row 里会作为第三列抢占宽度导致视频画面偏移
+        if (this.gestureGuideVisible) {
+          FqPlayerGestureGuide({
+            startPage: this.gestureGuidePage,
+            close: (): void => {
+              this.closeGestureGuide();
+            },
+          })
         }
       }
       .layoutWeight(1)
@@ -2518,7 +2540,7 @@ export struct PlayerPage {
 
   /** 设置行点击：听视频进听剧模式页；离线缓存呼出缓存选集半模态；
    * 分享拉起系统分享面板（直达链接）；流转拉起接续设备选择面板；
-   * 弹幕设置进二级设置页（倍速/弹幕行右侧控件自理）。 */
+   * 弹幕设置进二级设置页；操作说明重新弹出手势引导（倍速/弹幕行右侧控件自理）。 */
   private onSettingRowClick(key: string): void {
     // 书源视频：缓存/下载同番茄体系（自动缓存 + 手动下载），听剧/分享/流转不适用
     if (this.legadoCtx !== null && (key === 'listen' || key === 'share' || key === 'continue')) {
@@ -2538,6 +2560,61 @@ export struct PlayerPage {
       FqContinueKit.startInAppContinuation();
     } else if (key === 'danmakuSettings') {
       this.settingsPage = 'danmaku';
+    } else if (key === 'gestureGuide') {
+      if (this.sidePanel.length > 0) {
+        this.closeSidePanel();
+      } else {
+        this.closeSettings();
+      }
+      this.showGestureGuide(this.fullScreen ? 1 : 0);
+    }
+  }
+
+  /** 首次看视频自动弹手势说明（非全屏/全屏各自首次触发，按当前状态显示对应页）。 */
+  private maybeShowFirstGestureGuide(): void {
+    if (this.gestureGuideVisible) {
+      return;
+    }
+    if (this.fullScreen) {
+      if (!FqAppSettingsStore.isVideoFullscreenGestureGuideShown()) {
+        FqAppSettingsStore.setVideoFullscreenGestureGuideShown(true);
+        this.showGestureGuide(1);
+      }
+      return;
+    }
+    if (FqAppSettingsStore.isVideoGestureGuideShown()) {
+      return;
+    }
+    FqAppSettingsStore.setVideoGestureGuideShown(true);
+    this.showGestureGuide(0);
+  }
+
+  /** 标记全屏手势说明已展示（首次进入全屏时触发一次）。 */
+  private maybeShowFirstFullscreenGestureGuide(): void {
+    if (FqAppSettingsStore.isVideoFullscreenGestureGuideShown()) {
+      return;
+    }
+    FqAppSettingsStore.setVideoFullscreenGestureGuideShown(true);
+    this.showGestureGuide(1);
+  }
+
+  /** 弹出手势操作说明浮层（page：0 非全屏 / 1 全屏；全屏暂停控件自动隐藏）。 */
+  private showGestureGuide(page: number): void {
+    this.gestureGuidePage = page === 1 ? 1 : 0;
+    this.gestureGuideVisible = true;
+    if (this.fullScreen) {
+      this.cancelFsHide();
+    }
+  }
+
+  /** 关闭手势操作说明浮层（全屏恢复控件自动隐藏计时）。 */
+  private closeGestureGuide(): void {
+    if (!this.gestureGuideVisible) {
+      return;
+    }
+    this.gestureGuideVisible = false;
+    if (this.fullScreen) {
+      this.resumeFsAutoHide();
     }
   }
 
@@ -4554,6 +4631,10 @@ export struct PlayerPage {
     this.fsControlsVisible = true;
     this.scheduleFsHide();
     this.applyImmersive(true);
+    // 首次进入全屏自动弹全屏手势说明（已弹过/当前正显示引导则不重复）
+    if (!this.gestureGuideVisible) {
+      this.maybeShowFirstFullscreenGestureGuide();
+    }
   }
 
   /** 退出全屏沉浸：恢复方向与系统栏；离开横屏解除防误触锁（官方 _releaseLock）。
