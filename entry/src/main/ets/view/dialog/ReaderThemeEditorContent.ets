@@ -147,8 +147,23 @@ export struct ReaderThemeEditorContent {
   @Local editorDarkFooterOffsetOn: boolean = false;
   @Local editorDarkSideAvoid: number = 0;
   @Local editorDarkSideAvoidOn: boolean = false;
-  /** 全屏整页预览显示态（bindContentCover 驱动）。 */
+  /** 全屏整页预览模态挂载态（bindContentCover 驱动）。先瞬时挂载空透明模态（第一帧），
+   *  下一帧再动画展开内部预览层——把「模态创建 + 首帧构建」开销与动画首帧拆开。 */
   @Local previewVisible: boolean = false;
+  /** 全屏预览动画显示态（模态内预览层显隐，animateTo 驱动 geometryTransition 一镜到底）。 */
+  @Local previewShown: boolean = false;
+  /** 全屏预览内部内容显隐：转场期间只渲染背景层（共享元素每帧只动纯色/图片矩形），
+   *  300ms 转场完成后内容淡入，消除展开/收起时的顿感。 */
+  @Local previewInnerReady: boolean = false;
+  /** 内容淡入定时器 id（关闭时清除，防止转场中断后误触发）。 */
+  private previewRevealTimerId: number = -1;
+  /** 两帧打开法：模态挂载后下一帧再起动画的定时器 id。 */
+  private previewOpenTimerId: number = -1;
+  /** 关闭动画结束后卸载模态的定时器 id。 */
+  private previewCloseTimerId: number = -1;
+  /** 背景图存在性同步检测缓存（避免 build 路径每次重复 fs stat）。 */
+  private bgPathCacheKey: string = '';
+  private bgPathCacheVal: string = '';
   /** 编辑中深色模式对话高亮配置（override=false 跟随全局）。 */
   @Local darkDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
   /** 自定义对话高亮色板（与设置弹窗共用一份持久化色板）。 */
@@ -367,7 +382,10 @@ export struct ReaderThemeEditorContent {
             this.closePreview();
           },
           onDisappear: (): void => {
+            this.clearPreviewTimers();
             this.previewVisible = false;
+            this.previewShown = false;
+            this.previewInnerReady = false;
           },
         })
       }
@@ -1113,7 +1131,13 @@ export struct ReaderThemeEditorContent {
   /** 预览背景图路径（当前模式；文件不存在视为未设置，回退纯色）。 */
   private previewBgPath(): string {
     const path: string = this.curBg();
-    return path.length > 0 && fqEditorFileExists(path) ? path : '';
+    if (path === this.bgPathCacheKey) {
+      return this.bgPathCacheVal;
+    }
+    const val: string = path.length > 0 && fqEditorFileExists(path) ? path : '';
+    this.bgPathCacheKey = path;
+    this.bgPathCacheVal = val;
+    return val;
   }
 
   /** 预览背景图资源地址（未设置返回空串 = 不绘制背景图）。 */
@@ -1246,61 +1270,136 @@ export struct ReaderThemeEditorContent {
       });
   }
 
-  /** 打开全屏整页预览（共享元素一镜到底 300ms；id 常驻不清理，避免关闭转场配对中断）。 */
-  private openPreview(): void {
-    if (this.previewVisible) {
-      return;
+  /** 清理全屏预览相关定时器（打开/淡入/卸载）。 */
+  private clearPreviewTimers(): void {
+    if (this.previewRevealTimerId >= 0) {
+      clearTimeout(this.previewRevealTimerId);
+      this.previewRevealTimerId = -1;
     }
-    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction }, (): void => {
-      this.previewVisible = true;
-    });
+    if (this.previewOpenTimerId >= 0) {
+      clearTimeout(this.previewOpenTimerId);
+      this.previewOpenTimerId = -1;
+    }
+    if (this.previewCloseTimerId >= 0) {
+      clearTimeout(this.previewCloseTimerId);
+      this.previewCloseTimerId = -1;
+    }
   }
 
-  /** 关闭全屏整页预览（共享元素一镜到底 300ms；返回键经 onWillDismiss 同走此处）。 */
+  /** 起展开动画：模态已在上一帧挂载完成，此帧只跑共享元素一镜到底（无模态创建开销）。
+   *  转场期间只渲染背景层，260ms 后内容淡入。 */
+  private animatePreviewOpen(): void {
+    this.previewOpenTimerId = -1;
+    this.getUIContext().animateTo({ duration: 260, curve: Curve.FastOutSlowIn }, (): void => {
+      this.previewShown = true;
+    });
+    this.previewRevealTimerId = setTimeout((): void => {
+      this.previewRevealTimerId = -1;
+      this.getUIContext().animateTo({ duration: 220, curve: Curve.EaseOut }, (): void => {
+        this.previewInnerReady = true;
+      });
+    }, 220);
+  }
+
+  /** 打开全屏整页预览（两帧法：第一帧瞬时挂载透明模态并预热背景图解码，下一帧再起
+   *  geometryTransition 一镜到底 260ms——把模态创建+首帧构建与动画首帧拆开）。
+   *  id 常驻不清理，避免关闭转场配对中断。 */
+  private openPreview(): void {
+    if (this.previewShown) {
+      return;
+    }
+    this.clearPreviewTimers();
+    if (this.previewVisible) {
+      // 关闭动画收尾窗口内再次点击：模态仍在，直接重新展开
+      this.previewInnerReady = false;
+      this.animatePreviewOpen();
+      return;
+    }
+    this.previewInnerReady = false;
+    this.previewShown = false;
+    this.previewVisible = true;
+    this.previewOpenTimerId = setTimeout((): void => {
+      this.animatePreviewOpen();
+    }, 16);
+  }
+
+  /** 关闭全屏整页预览（共享元素一镜到底 260ms；返回键经 onWillDismiss 同走此处）。
+   *  收起前先淡出内容层，收起动画每帧只动背景矩形；动画结束后再卸载模态。 */
   private closePreview(): void {
     if (!this.previewVisible) {
       return;
     }
-    this.getUIContext().animateTo({ duration: 300, curve: Curve.Friction }, (): void => {
+    this.clearPreviewTimers();
+    if (!this.previewShown) {
+      // 尚未起展开动画（挂载窗口/展开定时等待中）：直接卸载模态
+      this.previewInnerReady = false;
       this.previewVisible = false;
+      return;
+    }
+    this.getUIContext().animateTo({ duration: 260, curve: Curve.FastOutSlowIn }, (): void => {
+      this.previewInnerReady = false;
+      this.previewShown = false;
     });
+    this.previewCloseTimerId = setTimeout((): void => {
+      this.previewCloseTimerId = -1;
+      this.previewVisible = false;
+    }, 280);
   }
 
-  /** 全屏整页预览内容（bindContentCover builder，无参按引用读取状态）。 */
+  /** 全屏整页预览内容（bindContentCover builder，无参按引用读取状态）。
+   *  挂载帧（previewShown=false）只渲染透明空根 + 离屏预热背景图解码；
+   *  下一帧 previewShown 置真才挂载共享元素预览层并随 animateTo 一镜到底。 */
   @Builder
   private fullPreviewCover() {
-    Column() {
-      ReaderThemePreview({
-        fullScreen: true,
-        previewMode: this.editorMode,
-        bgColor: this.previewBgColor(),
-        bgImage: this.previewBgSource(),
-        fontColor: this.previewFontColor(),
-        fontSize: this.previewFontSize(),
-        lineHeight: this.previewLineHeight(),
-        fontFamily: this.previewFontFamily,
-        dialogueOn: this.previewDialogueOn(),
-        dialogueBgOn: this.previewDialogue().bgOn,
-        dialogueUnderlineOn: this.previewDialogue().underlineOn,
-        dialogueFontColorOn: this.previewDialogue().fontColorOn,
-        dialogueUnderlineStyle: this.previewDialogue().underlineStyle,
-        dialogueColor: this.previewDialogue().color,
-        headerOffsetVp: this.previewHeaderOffsetVp(),
-        footerOffsetVp: this.previewFooterOffsetVp(),
-        sideAvoidVp: this.previewSideAvoidVp(),
-        paramsLabel: this.previewParamsLabel(),
-        onModeChange: (mode: number): void => {
-          this.switchEditorMode(mode);
-        },
-        onExit: (): void => {
-          this.closePreview();
-        },
-      })
+    Stack() {
+      if (this.previewVisible && !this.previewShown && this.previewBgSource().length > 0) {
+        Image(this.previewBgSource())
+          .objectFit(ImageFit.Cover)
+          .width('100%')
+          .height('100%')
+          .sourceSize({ width: appState.windowWidthVp, height: appState.windowHeightVp })
+          .opacity(0)
+          .hitTestBehavior(HitTestMode.None)
+          .draggable(false)
+      }
+      if (this.previewShown) {
+        Column() {
+          ReaderThemePreview({
+            fullScreen: true,
+            previewMode: this.editorMode,
+            bgColor: this.previewBgColor(),
+            bgImage: this.previewBgSource(),
+            fontColor: this.previewFontColor(),
+            fontSize: this.previewFontSize(),
+            lineHeight: this.previewLineHeight(),
+            fontFamily: this.previewFontFamily,
+            dialogueOn: this.previewDialogueOn(),
+            dialogueBgOn: this.previewDialogue().bgOn,
+            dialogueUnderlineOn: this.previewDialogue().underlineOn,
+            dialogueFontColorOn: this.previewDialogue().fontColorOn,
+            dialogueUnderlineStyle: this.previewDialogue().underlineStyle,
+            dialogueColor: this.previewDialogue().color,
+            headerOffsetVp: this.previewHeaderOffsetVp(),
+            footerOffsetVp: this.previewFooterOffsetVp(),
+            sideAvoidVp: this.previewSideAvoidVp(),
+            paramsLabel: this.previewParamsLabel(),
+            innerVisible: this.previewInnerReady,
+            onModeChange: (mode: number): void => {
+              this.switchEditorMode(mode);
+            },
+            onExit: (): void => {
+              this.closePreview();
+            },
+          })
+        }
+        .width('100%')
+        .height('100%')
+        .geometryTransition(FQ_PREVIEW_GEOMETRY_ID)
+        .transition(TransitionEffect.opacity(0.99))
+      }
     }
     .width('100%')
     .height('100%')
-    .geometryTransition(FQ_PREVIEW_GEOMETRY_ID)
-    .transition(TransitionEffect.opacity(0.99))
   }
 
   /** 预览行高（fp）：字号 × 行距取一位小数（同阅读页 lineHeightFp）。 */

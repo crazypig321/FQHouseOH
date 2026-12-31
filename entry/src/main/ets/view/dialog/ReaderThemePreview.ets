@@ -41,6 +41,9 @@ export struct ReaderThemePreview {
   @Param sideAvoidVp: number = 0;
   /** 生效参数说明文案（字号/行距/字体最终值）。 */
   @Param paramsLabel: string = '';
+  /** 内部内容显隐（编辑弹窗在 300ms 转场完成后才置 true：转场期间只渲染背景层，
+   *  共享元素动画每帧只动一个纯色/图片矩形，消除内容重排带来的顿感）。 */
+  @Param innerVisible: boolean = true;
   /** 全屏模式切换（0 浅色 / 1 深色）。 */
   @Event onModeChange: (mode: number) => void = (_mode: number): void => {};
   /** 全屏退出按钮。 */
@@ -272,34 +275,41 @@ export struct ReaderThemePreview {
           .sourceSize({ width: appState.windowWidthVp, height: appState.windowHeightVp })
           .draggable(false)
       }
-      Column() {
+      if (this.innerVisible) {
         Column() {
-          this.headerView()
-        }
-        .width('100%')
-        .height(this.headerZoneVp())
-        .justifyContent(FlexAlign.End)
-        .translate({ y: this.headerOffsetVp })
+          if (this.fullScreen) {
+            Column() {
+              this.headerView()
+            }
+            .width('100%')
+            .height(this.headerZoneVp())
+            .justifyContent(FlexAlign.End)
+            .translate({ y: this.headerOffsetVp })
+          }
 
-        Column() {
-          this.bodyView()
-        }
-        .width('100%')
-        .layoutWeight(1)
-        .justifyContent(FlexAlign.Start)
+          Column() {
+            this.bodyView()
+          }
+          .width('100%')
+          .layoutWeight(1)
+          .justifyContent(FlexAlign.Start)
 
-        Column() {
-          this.footerView()
+          if (this.fullScreen) {
+            Column() {
+              this.footerView()
+            }
+            .width('100%')
+            .height(this.footerZoneVp())
+            .justifyContent(FlexAlign.Start)
+            .translate({ y: this.footerOffsetVp })
+          }
         }
         .width('100%')
-        .height(this.footerZoneVp())
-        .justifyContent(FlexAlign.Start)
-        .translate({ y: this.footerOffsetVp })
+        .height('100%')
+        .transition(TransitionEffect.opacity(220))
       }
-      .width('100%')
-      .height('100%')
 
-      if (this.fullScreen) {
+      if (this.fullScreen && this.innerVisible) {
         this.overlayTop()
       }
     }
