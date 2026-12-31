@@ -1891,14 +1891,15 @@ export class FqVoiceAnnotator {
             let effSpeaker: string = sp.speaker;
             let effHint: string = sp.hint;
             const speechVerb: boolean = FqVoiceAnnotator.VERBS_TEST_RE.test(trimmed);
-            if (speechVerb && effSpeaker !== PLURAL && effSpeaker.length === 0) {
+            const c0: string = trimmed.charAt(0);
+            const pronounGender: string = (c0 === '他' && trimmed.charAt(1) !== '们') ? 'male'
+              : ((c0 === '她' && trimmed.charAt(1) !== '们') ? 'female' : '');
+            if (speechVerb && effSpeaker !== PLURAL
+              && (pronounGender.length > 0 || effSpeaker.length === 0)) {
               // 无名词主语的说话动词片段（他说道/她问道/又道）：沿用上一个说话人（按性别线索对号）
               const prevForSubject: FqVoiceGroup | null =
                 FqVoiceAnnotator.prevGroupBefore(groups, pieceStart);
               const prevSpk: string = prevForSubject !== null ? prevForSubject.speaker : '';
-              const c0: string = trimmed.charAt(0);
-              const pronounGender: string = (c0 === '他' && trimmed.charAt(1) !== '们') ? 'male'
-                : ((c0 === '她' && trimmed.charAt(1) !== '们') ? 'female' : '');
               if (pronounGender.length > 0) {
                 let inherited: string = '';
                 if (prevSpk.length > 0) {
@@ -2845,9 +2846,7 @@ export class FqVoiceLlmAttributor {
     return `根据小说上下文判断对白列表中每条引号内容的说话人。已知主要角色：${roleNames.join('、')}。`
       + '规则：拟声音效（如"砰砰砰！""啪嗒。"）、短信提示音、屏幕/工牌/日期文字、电梯语音、'
       + '原文引用的词语，说话人是"旁白"；短信内容按发短信的人；结合动作描写、称呼、对话轮替判断；'
-      + '说话人取说话动词的主语，不是离引号最近的名字：A对/向/朝/冲B道中A说话、B是听者；'
-      + 'B被A骂道取施动者A；引号后动作描写的主语才是说话人；无名词主语的“他说道/又道”沿用上一说话人；'
-      + '无法归属判旁白；'
+      + FQ_SPEAKER_SUBJECT_RULES
       + '不在已知角色中的人物按正文称呼原样输出名字，并判断其性别、年龄段与特点。'
       + (extraPrompt.length > 0 ? `\n${extraPrompt}` : '')
       + outputRule
