@@ -5,13 +5,15 @@
  */
 import { appState } from '../../entryability/AppState';
 import {
+  FqCustomColor,
   FqReaderStore,
   FQ_PARAGRAPH_COMMENT_COLORS,
   FQ_PARAGRAPH_COMMENT_COLOR_LABELS,
   FQ_PARAGRAPH_COMMENT_STYLE_LABELS,
 } from '../../core/FqReaderStore';
 import { themeUtils } from '../../utils/ThemeUtils';
-import { DialogManager } from '../../utils/DialogUtils';
+import { DialogManager, FqCustomColorResult } from '../../utils/DialogUtils';
+import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { fqBubbleIcon, fqParagraphCommentColorFilter } from '../../utils/FqBubbleIcon';
 
 @ComponentV2
@@ -27,7 +29,7 @@ export struct ParagraphCommentSettingsDialogContent {
   @Event commentStyleChange: (style: number) => void = (_style: number): void => {};
 
   /** 自定义段评色板（复用高亮对话自定义色板，弹窗打开时读入）。 */
-  @Local customColors: string[] = [];
+  @Local customColors: FqCustomColor[] = [];
   /** 弹窗内本地状态：点击即更新，保证选中态与下方样式预览颜色实时联动（不依赖父级 @Param 回传时序）。 */
   @Local localEnabled: boolean = true;
   @Local localColor: string = '';
@@ -67,26 +69,63 @@ export struct ParagraphCommentSettingsDialogContent {
     return this.localColor.length > 0 && this.localColor.toUpperCase() === color.toUpperCase();
   }
 
-  /** 打开自定义选色器（初始值为当前色，无当前色给预设首色），确认入板并选中。 */
+  /** 自定义色板条目菜单锚点 id（按颜色区分）。 */
+  private customColorAnchorId(color: string): string {
+    return `pcs_custom_color_${color}`;
+  }
+
+  /** 打开自定义选色器（初始值为当前色，无当前色给预设首色），名称模式开启，确认入板并选中。 */
   private openCommentColorPicker(): void {
     DialogManager.ShowCustomColorPicker(
       this.localColor.length > 0 ? this.localColor : FQ_PARAGRAPH_COMMENT_COLORS[0],
-      (hex: string): void => {
-        this.addPickedCommentColor(hex);
-      });
+      (result: FqCustomColorResult): void => {
+        this.addPickedCommentColor(result.hex, result.name);
+      }, true);
   }
 
   /** 取色确认：与预设同色不进色板；新色入板并选中。 */
-  private addPickedCommentColor(hex: string): void {
+  private addPickedCommentColor(hex: string, name: string): void {
     if (FQ_PARAGRAPH_COMMENT_COLORS.indexOf(hex) < 0) {
-      FqReaderStore.addCustomDialogueColor(hex);
+      FqReaderStore.addCustomDialogueColor(hex, name);
       this.customColors = FqReaderStore.getCustomDialogueColors();
     }
     this.localColor = hex;
     this.commentColorChange(hex);
   }
 
-  /** 长按自定义色卡：确认后从色板移除；移除的是当前色则回到跟随字色。 */
+  /** 长按自定义色卡：FqMenu 菜单（编辑 / 删除）。 */
+  private openCustomColorMenu(item: FqCustomColor): void {
+    const items: FqMenuItem[] = [];
+    const editItem: FqMenuItem = new FqMenuItem();
+    editItem.label = '编辑';
+    editItem.onAction = (): void => {
+      this.editCommentColor(item);
+    };
+    items.push(editItem);
+    const deleteItem: FqMenuItem = new FqMenuItem();
+    deleteItem.label = '删除';
+    deleteItem.icon = $r('sys.symbol.trash');
+    deleteItem.onAction = (): void => {
+      this.confirmRemoveCommentColor(item.color);
+    };
+    items.push(deleteItem);
+    FqMenu.open(this.getUIContext(), this.customColorAnchorId(item.color), items);
+  }
+
+  /** 编辑自定义色：以当前色与名称重开取色器，确认原地更新（hex 变更即替换键）。 */
+  private editCommentColor(item: FqCustomColor): void {
+    DialogManager.ShowCustomColorPicker(item.color,
+      (result: FqCustomColorResult): void => {
+        const updated: boolean = FqReaderStore.updateCustomDialogueColor(item.color, result.hex, result.name);
+        this.customColors = FqReaderStore.getCustomDialogueColors();
+        if (updated && this.colorSelected(item.color) && result.hex !== item.color) {
+          this.localColor = result.hex;
+          this.commentColorChange(result.hex);
+        }
+      }, true, item.name);
+  }
+
+  /** 长按自定义色卡菜单「删除」：确认后从色板移除；移除的是当前色则回到跟随字色。 */
   private confirmRemoveCommentColor(color: string): void {
     DialogManager.ShowConfirm('移除自定义颜色', '从色卡中移除该颜色', '移除', (): void => {
       FqReaderStore.removeCustomDialogueColor(color);
@@ -222,34 +261,37 @@ export struct ParagraphCommentSettingsDialogContent {
                 })
               }
             }, (value: string): string => `pcolor_${value}`)
-            ForEach(this.customColors, (value: string) => {
+            ForEach(this.customColors, (item: FqCustomColor) => {
               ListItem() {
                 Column({ space: 3 }) {
                   Column()
                     .width(24)
                     .height(24)
                     .borderRadius(12)
-                    .backgroundColor(value)
+                    .backgroundColor(item.color)
                     .border({
-                      width: this.colorSelected(value) ? 2 : 1,
-                      color: this.colorSelected(value) ? appState.accentColor : themeUtils.terTextColor,
+                      width: this.colorSelected(item.color) ? 2 : 1,
+                      color: this.colorSelected(item.color) ? appState.accentColor : themeUtils.terTextColor,
                     })
-                  Text('自定义')
+                  Text(item.name.length > 0 ? item.name : '自定义')
                     .fontSize(9)
                     .fontColor(themeUtils.textColor)
-                    .opacity(this.colorSelected(value) ? 1 : 0.6)
+                    .opacity(this.colorSelected(item.color) ? 1 : 0.6)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 .alignItems(HorizontalAlign.Center)
+                .id(this.customColorAnchorId(item.color))
                 .onClick((): void => {
-                  this.localColor = value;
-                  this.commentColorChange(value);
+                  this.localColor = item.color;
+                  this.commentColorChange(item.color);
                 })
                 .gesture(LongPressGesture()
                   .onAction((): void => {
-                    this.confirmRemoveCommentColor(value);
+                    this.openCustomColorMenu(item);
                   }))
               }
-            }, (value: string): string => `pcc_${value}`)
+            }, (item: FqCustomColor): string => `pcc_${item.color}_${item.name}`)
           }
           .listDirection(Axis.Horizontal)
           .layoutWeight(1)

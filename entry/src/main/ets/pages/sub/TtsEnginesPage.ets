@@ -420,17 +420,6 @@ export struct TtsEnginesPage {
             .maxLines(1)
             .textOverflow({ overflow: TextOverflow.Ellipsis })
             .layoutWeight(1)
-          if (engine.voiceGender.length > 0) {
-            Text(this.genderName(engine.voiceGender))
-              .fontSize(10)
-              .fontWeight(FontWeight.Medium)
-              .fontColor(engine.enabled ? appState.accentColor : $r('sys.color.font_tertiary'))
-              .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
-              .borderRadius(4)
-              .backgroundColor(engine.enabled
-                ? FqColorUtils.withOpacity(appState.accentColor, 0.12)
-                : $r('sys.color.comp_background_tertiary'))
-          }
         }
         .width('100%')
         .alignItems(VerticalAlign.Center)
@@ -855,17 +844,6 @@ export struct TtsEnginesPage {
         duration: 1200,
       });
     }
-  }
-
-  /** 音色性别显示名（副标题后缀 / toast）。 */
-  private genderName(gender: string): string {
-    if (gender === 'male') {
-      return '男声';
-    }
-    if (gender === 'female') {
-      return '女声';
-    }
-    return '';
   }
 
   /** 长按菜单「音色性别」级联菜单：男声 / 女声 / 未设置。 */

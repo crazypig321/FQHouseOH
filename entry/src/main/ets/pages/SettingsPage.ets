@@ -40,7 +40,7 @@ import { FqReaderStore } from '../core/FqReaderStore';
 import { FQ_THEME_COLOR_OPTIONS, fqThemeColorOf, fqThemeColorNameOf } from '../core/FqThemeColors';
 import { FqDataCleaner } from '../core/FqDataCleaner';
 import { FqUpdateChecker } from '../core/FqUpdateChecker';
-import { DialogManager } from '../utils/DialogUtils';
+import { DialogManager, FqCustomColorResult } from '../utils/DialogUtils';
 import { FqSmartReach } from '../utils/FqSmartReach';
 import { FqColorUtils } from '../utils/FqColorUtils';
 import { MENU_CONFIG, fqVisibleTabIndexes, SETTINGS_TAB_INDEX, fqIsMainTabActive } from '../model/FqTabsModels';
@@ -497,8 +497,8 @@ export struct SettingsPage {
   /** 打开自定义颜色取色器（公共弹窗：底部确认/取消，确认后应用所选颜色）。 */
   private openCustomColorPicker(): void {
     DialogManager.ShowCustomColorPicker(FqAppSettingsStore.getThemeCustomColor(),
-      (hex: string): void => {
-        FqAppSettingsStore.setThemeCustomColor(hex);
+      (result: FqCustomColorResult): void => {
+        FqAppSettingsStore.setThemeCustomColor(result.hex);
         FqAppSettingsStore.setThemeColor('custom');
       });
   }

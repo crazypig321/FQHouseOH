@@ -14,8 +14,11 @@ import { FqShelfGroup, FqShelfGroupStore } from './FqShelfGroupStore';
 import { FqBrowseItem, FqBrowseStore } from './FqBrowseStore';
 import { FqListenRecord, FqAudioHistory } from './FqAudioHistory';
 import { FqWatchedMergeOutcome, FqWatchedProgress, FqWatchedStore, FqWatchHistoryRecord } from './FqWatchedStore';
-import { FqReaderProgress, FqReaderSettings, FqReaderStore, FqThemeDialogueConfig,
-fqDecodeReadRanges, fqEncodeReadRanges, fqNormalizeThemeFontColor, fqNormalizeDialogueColor } from './FqReaderStore';
+import { FqCustomColor, FqReaderProgress, FqReaderSettings, FqReaderStore, FqThemeDialogueConfig,
+fqDecodeReadRanges, fqEncodeReadRanges, fqNormalizeThemeFontColor, fqNormalizeDialogueColor,
+FQ_CUSTOM_COLOR_MAX_COUNT, FQ_CUSTOM_COLOR_NAME_MAX,
+FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP,
+FQ_PAGE_SIDE_AVOID_MIN_VP, FQ_PAGE_SIDE_AVOID_MAX_VP } from './FqReaderStore';
 import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_DANMAKU_ALPHA_MIN_PERCENT, FQ_DANMAKU_ALPHA_MAX_PERCENT,
   FQ_VIDEO_QUALITY_PREF_WHITELIST, FQ_PERSONAL_REC_ACCOUNT_WHITELIST,
@@ -145,6 +148,63 @@ function fqBackupCheckList(raw: Object | undefined): Object[] {
     throw new Error('备份列表无效或超过 10000 条');
   }
   return arr;
+}
+
+/** 自定义颜色色板段校验（[{color,name}] 新格式与旧 string[] 格式兼容；
+ *  hex 格式规范化、name ≤ 8 字、条数上限与 FqReaderStore 一致，非法即拒绝）。 */
+function fqBackupParseCustomColors(raw: Object, field: string, dialogue: boolean): FqCustomColor[] {
+  const list: Object[] | null = fqAsArray(raw);
+  if (list === null || list.length > FQ_CUSTOM_COLOR_MAX_COUNT) {
+    throw new Error(`备份字段 ${field} 无效`);
+  }
+  const result: FqCustomColor[] = [];
+  for (const item of list) {
+    let rawColor: string = '';
+    let rawName: string = '';
+    if (typeof item === 'string') {
+      rawColor = item;
+    } else {
+      const rec: Record<string, Object> | null = fqAsRecord(item);
+      if (rec === null) {
+        throw new Error(`备份字段 ${field} 无效`);
+      }
+      const colorRaw: Object | undefined = rec['color'];
+      if (typeof colorRaw !== 'string') {
+        throw new Error(`备份字段 ${field} 无效`);
+      }
+      rawColor = colorRaw;
+      const nameRaw: Object | undefined = rec['name'];
+      if (nameRaw !== undefined) {
+        if (typeof nameRaw !== 'string') {
+          throw new Error(`备份字段 ${field} 无效`);
+        }
+        rawName = nameRaw.trim();
+        if (rawName.length > FQ_CUSTOM_COLOR_NAME_MAX) {
+          throw new Error(`备份字段 ${field} 无效`);
+        }
+      }
+    }
+    if (rawColor.length === 0) {
+      continue;
+    }
+    const normalized: string = dialogue
+      ? fqNormalizeDialogueColor(rawColor) : fqNormalizeThemeFontColor(rawColor);
+    if (normalized.length === 0) {
+      throw new Error(`备份字段 ${field} 无效`);
+    }
+    let duplicated: boolean = false;
+    for (const existing of result) {
+      if (existing.color === normalized) {
+        duplicated = true;
+        break;
+      }
+    }
+    if (duplicated) {
+      continue;
+    }
+    result.push(new FqCustomColor(normalized, rawName));
+  }
+  return result;
 }
 
 /** 备份内 TTS 引擎条数上限（与 FqTtsEngineStore 引擎上限一致）。 */
@@ -514,6 +574,19 @@ export class FqBackupCustomTheme {
   readonly lightSystemFontFamily: string;
   /** 深色模式系统字体族名（darkFontIndex=4 时生效，空 = 未设置）。 */
   readonly darkSystemFontFamily: string;
+  /** 浅色模式眉页偏移覆盖（On=false 跟随全局）。 */
+  readonly lightHeaderOffset: number;
+  readonly lightHeaderOffsetOn: boolean;
+  readonly lightFooterOffset: number;
+  readonly lightFooterOffsetOn: boolean;
+  readonly lightSideAvoid: number;
+  readonly lightSideAvoidOn: boolean;
+  readonly darkHeaderOffset: number;
+  readonly darkHeaderOffsetOn: boolean;
+  readonly darkFooterOffset: number;
+  readonly darkFooterOffsetOn: boolean;
+  readonly darkSideAvoid: number;
+  readonly darkSideAvoidOn: boolean;
 
   constructor(id: string, name: string,
     lightBgFile: string, lightFontColor: string, lightFontSize: number,
@@ -525,7 +598,13 @@ export class FqBackupCustomTheme {
     lightCustomFontId: string = '', darkCustomFontId: string = '',
     lightDialogue: FqBackupThemeDialogue = new FqBackupThemeDialogue(),
     darkDialogue: FqBackupThemeDialogue = new FqBackupThemeDialogue(),
-    lightSystemFontFamily: string = '', darkSystemFontFamily: string = '') {
+    lightSystemFontFamily: string = '', darkSystemFontFamily: string = '',
+    lightHeaderOffset: number = 0, lightHeaderOffsetOn: boolean = false,
+    lightFooterOffset: number = 0, lightFooterOffsetOn: boolean = false,
+    lightSideAvoid: number = 0, lightSideAvoidOn: boolean = false,
+    darkHeaderOffset: number = 0, darkHeaderOffsetOn: boolean = false,
+    darkFooterOffset: number = 0, darkFooterOffsetOn: boolean = false,
+    darkSideAvoid: number = 0, darkSideAvoidOn: boolean = false) {
     this.id = id;
     this.name = name;
     this.lightBgFile = lightBgFile;
@@ -548,6 +627,18 @@ export class FqBackupCustomTheme {
     this.darkDialogue = darkDialogue;
     this.lightSystemFontFamily = lightSystemFontFamily;
     this.darkSystemFontFamily = darkSystemFontFamily;
+    this.lightHeaderOffset = lightHeaderOffset;
+    this.lightHeaderOffsetOn = lightHeaderOffsetOn;
+    this.lightFooterOffset = lightFooterOffset;
+    this.lightFooterOffsetOn = lightFooterOffsetOn;
+    this.lightSideAvoid = lightSideAvoid;
+    this.lightSideAvoidOn = lightSideAvoidOn;
+    this.darkHeaderOffset = darkHeaderOffset;
+    this.darkHeaderOffsetOn = darkHeaderOffsetOn;
+    this.darkFooterOffset = darkFooterOffset;
+    this.darkFooterOffsetOn = darkFooterOffsetOn;
+    this.darkSideAvoid = darkSideAvoid;
+    this.darkSideAvoidOn = darkSideAvoidOn;
   }
 }
 
@@ -687,7 +778,9 @@ export class FqBackupAppSettings {
   /** 对话高亮色（旧备份缺省为 null，恢复时跳过不重置本机）。 */
   readonly readerDialogueHighlightColor: string | null;
   /** 自定义对话高亮色板（旧备份缺省为 null，恢复时跳过不重置本机）。 */
-  readonly readerCustomDialogueColors: string[] | null;
+  readonly readerCustomDialogueColors: FqCustomColor[] | null;
+  /** 自定义字色板（旧备份缺省为 null，恢复时跳过不重置本机）。 */
+  readonly readerCustomFontColors: FqCustomColor[] | null;
   /** 我的、设置页面显示样式（旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly mineSettingsStyle: number;
   /** 启用短剧页开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
@@ -718,6 +811,12 @@ export class FqBackupAppSettings {
   readonly addShelfPickGroup: boolean | null;
   /** 开启书源发现页签（旧备份无此字段为 null，恢复时跳过不重置本机已有设置）。 */
   readonly legadoExploreTabEnabled: boolean | null;
+  /** 眉页上下偏移（vp，-60~60；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerHeaderOffsetVp: number | null;
+  /** 眉脚上下偏移（vp，-60~60；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerFooterOffsetVp: number | null;
+  /** 正文左右避让距离（vp，0~60；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerSideAvoidVp: number | null;
 
   constructor(themeMode: number, themeColor: string, themeCustomColor: string,
     backgroundAudio: boolean, readerFontSize: number, readerLineHeight: number,
@@ -729,7 +828,7 @@ export class FqBackupAppSettings {
     startupTabIndexV2: number = -1,
     homeStyle: number = -1,
     readerDialogueHighlightColor: string | null = null,
-    readerCustomDialogueColors: string[] | null = null,
+    readerCustomDialogueColors: FqCustomColor[] | null = null,
     mineSettingsStyle: number = -1,
     dramaPageEnabled: boolean | null = null,
     readerColumnMode: number = -1,
@@ -754,7 +853,11 @@ export class FqBackupAppSettings {
     readerAutoPageTurn: boolean | null = null,
     readerAutoPageTurnSeconds: number = -1,
     tabBarFollowScroll: boolean | null = null,
-    readerFollowSystemBrightness: boolean | null = null) {
+    readerFollowSystemBrightness: boolean | null = null,
+    readerCustomFontColors: FqCustomColor[] | null = null,
+    readerHeaderOffsetVp: number | null = null,
+    readerFooterOffsetVp: number | null = null,
+    readerSideAvoidVp: number | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -775,6 +878,7 @@ export class FqBackupAppSettings {
     this.readerCustomThemeId = readerCustomThemeId;
     this.readerDialogueHighlightColor = readerDialogueHighlightColor;
     this.readerCustomDialogueColors = readerCustomDialogueColors;
+    this.readerCustomFontColors = readerCustomFontColors;
     this.mineSettingsStyle = mineSettingsStyle;
     this.dramaPageEnabled = dramaPageEnabled;
     this.tabBarFollowScroll = tabBarFollowScroll;
@@ -799,6 +903,9 @@ export class FqBackupAppSettings {
     this.readerAutoPageTurn = readerAutoPageTurn;
     this.readerAutoPageTurnSeconds = readerAutoPageTurnSeconds;
     this.playback = playback;
+    this.readerHeaderOffsetVp = readerHeaderOffsetVp;
+    this.readerFooterOffsetVp = readerFooterOffsetVp;
+    this.readerSideAvoidVp = readerSideAvoidVp;
   }
 }
 
@@ -1066,7 +1173,13 @@ export class FqLibraryBackup {
         theme.lightCustomFontId, theme.darkCustomFontId,
         fqBackupDialogueFromConfig(theme.lightDialogue),
         fqBackupDialogueFromConfig(theme.darkDialogue),
-        theme.lightSystemFontFamily, theme.darkSystemFontFamily));
+        theme.lightSystemFontFamily, theme.darkSystemFontFamily,
+        theme.lightHeaderOffset, theme.lightHeaderOffsetOn,
+        theme.lightFooterOffset, theme.lightFooterOffsetOn,
+        theme.lightSideAvoid, theme.lightSideAvoidOn,
+        theme.darkHeaderOffset, theme.darkHeaderOffsetOn,
+        theme.darkFooterOffset, theme.darkFooterOffsetOn,
+        theme.darkSideAvoid, theme.darkSideAvoidOn));
     }
     const playback: FqBackupPlaybackSettings = new FqBackupPlaybackSettings(
       FqAppSettingsStore.getDanmakuAlphaPercent(),
@@ -1140,7 +1253,11 @@ export class FqLibraryBackup {
       readerSettings.autoPageTurn,
       readerSettings.autoPageTurnSeconds,
       FqAppSettingsStore.isTabBarFollowScrollEnabled(),
-      readerSettings.readerFollowSystemBrightness);
+      readerSettings.readerFollowSystemBrightness,
+      readerSettings.customFontColors,
+      readerSettings.headerOffsetVp,
+      readerSettings.footerOffsetVp,
+      readerSettings.sideAvoidVp);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1377,6 +1494,15 @@ export class FqLibraryBackup {
       settings['readerComicFlipIndex'] = data.settings.readerComicFlipIndex;
       settings['readerFontIndex'] = data.settings.readerFontIndex;
       settings['readerShowParagraphComment'] = data.settings.readerShowParagraphComment;
+      if (data.settings.readerHeaderOffsetVp !== null) {
+        settings['readerHeaderOffsetVp'] = data.settings.readerHeaderOffsetVp;
+      }
+      if (data.settings.readerFooterOffsetVp !== null) {
+        settings['readerFooterOffsetVp'] = data.settings.readerFooterOffsetVp;
+      }
+      if (data.settings.readerSideAvoidVp !== null) {
+        settings['readerSideAvoidVp'] = data.settings.readerSideAvoidVp;
+      }
       settings['readerParagraphCommentColor'] = data.settings.readerParagraphCommentColor ?? '';
       if (data.settings.readerParagraphCommentStyle >= 0) {
         settings['readerParagraphCommentStyle'] = data.settings.readerParagraphCommentStyle;
@@ -1414,12 +1540,24 @@ export class FqLibraryBackup {
         themeRec['lightFontSize'] = theme.lightFontSize;
         themeRec['lightFontIndex'] = theme.lightFontIndex;
         themeRec['lightLineHeight'] = theme.lightLineHeight;
+        themeRec['lightHeaderOffsetOn'] = theme.lightHeaderOffsetOn;
+        themeRec['lightHeaderOffset'] = theme.lightHeaderOffset;
+        themeRec['lightFooterOffsetOn'] = theme.lightFooterOffsetOn;
+        themeRec['lightFooterOffset'] = theme.lightFooterOffset;
+        themeRec['lightSideAvoidOn'] = theme.lightSideAvoidOn;
+        themeRec['lightSideAvoid'] = theme.lightSideAvoid;
         themeRec['darkBgFile'] = theme.darkBgFile;
         themeRec['darkBgColor'] = theme.darkBgColor;
         themeRec['darkFontColor'] = theme.darkFontColor;
         themeRec['darkFontSize'] = theme.darkFontSize;
         themeRec['darkFontIndex'] = theme.darkFontIndex;
         themeRec['darkLineHeight'] = theme.darkLineHeight;
+        themeRec['darkHeaderOffsetOn'] = theme.darkHeaderOffsetOn;
+        themeRec['darkHeaderOffset'] = theme.darkHeaderOffset;
+        themeRec['darkFooterOffsetOn'] = theme.darkFooterOffsetOn;
+        themeRec['darkFooterOffset'] = theme.darkFooterOffset;
+        themeRec['darkSideAvoidOn'] = theme.darkSideAvoidOn;
+        themeRec['darkSideAvoid'] = theme.darkSideAvoid;
         themeRec['lightCustomFontId'] = theme.lightCustomFontId;
         themeRec['darkCustomFontId'] = theme.darkCustomFontId;
         const lightDialogueRec: Record<string, Object> = {};
@@ -1461,9 +1599,27 @@ export class FqLibraryBackup {
       }
       // 对话高亮色（空串 = 关闭；旧备份无此字段）
       settings['readerDialogueHighlightColor'] = data.settings.readerDialogueHighlightColor ?? '';
-      // 自定义对话高亮色板（旧备份无此字段跳过）
+      // 自定义对话高亮色板（[{color,name}] 新格式；旧备份无此字段跳过）
       if (data.settings.readerCustomDialogueColors !== null) {
-        settings['readerCustomDialogueColors'] = data.settings.readerCustomDialogueColors;
+        const dialogueColorRecs: Object[] = [];
+        for (const item of data.settings.readerCustomDialogueColors) {
+          const rec: Record<string, Object> = {};
+          rec['color'] = item.color;
+          rec['name'] = item.name;
+          dialogueColorRecs.push(rec);
+        }
+        settings['readerCustomDialogueColors'] = dialogueColorRecs;
+      }
+      // 自定义字色板（[{color,name}]；旧备份无此字段跳过）
+      if (data.settings.readerCustomFontColors !== null) {
+        const fontColorRecs: Object[] = [];
+        for (const item of data.settings.readerCustomFontColors) {
+          const rec: Record<string, Object> = {};
+          rec['color'] = item.color;
+          rec['name'] = item.name;
+          fontColorRecs.push(rec);
+        }
+        settings['readerCustomFontColors'] = fontColorRecs;
       }
       // 对话高亮形式三开关（旧备份无此字段跳过）
       if (data.settings.readerDialogueBgOn !== null) {
@@ -2047,6 +2203,43 @@ export class FqLibraryBackup {
               throw new Error('备份字段 darkLineHeight 无效');
             }
           }
+          // 眉页/眉脚偏移与左右避让（旧备份缺省跟随全局；有覆盖才校验范围）
+          let lightHeaderOffsetOn: boolean = themeRec['lightHeaderOffsetOn'] === true;
+          let lightHeaderOffset: number = 0;
+          if (lightHeaderOffsetOn) {
+            lightHeaderOffset = fqBackupCheckRange(themeRec, 'lightHeaderOffset',
+              FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+          }
+          let lightFooterOffsetOn: boolean = themeRec['lightFooterOffsetOn'] === true;
+          let lightFooterOffset: number = 0;
+          if (lightFooterOffsetOn) {
+            lightFooterOffset = fqBackupCheckRange(themeRec, 'lightFooterOffset',
+              FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+          }
+          let lightSideAvoidOn: boolean = themeRec['lightSideAvoidOn'] === true;
+          let lightSideAvoid: number = 0;
+          if (lightSideAvoidOn) {
+            lightSideAvoid = fqBackupCheckRange(themeRec, 'lightSideAvoid',
+              FQ_PAGE_SIDE_AVOID_MIN_VP, FQ_PAGE_SIDE_AVOID_MAX_VP);
+          }
+          let darkHeaderOffsetOn: boolean = themeRec['darkHeaderOffsetOn'] === true;
+          let darkHeaderOffset: number = 0;
+          if (darkHeaderOffsetOn) {
+            darkHeaderOffset = fqBackupCheckRange(themeRec, 'darkHeaderOffset',
+              FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+          }
+          let darkFooterOffsetOn: boolean = themeRec['darkFooterOffsetOn'] === true;
+          let darkFooterOffset: number = 0;
+          if (darkFooterOffsetOn) {
+            darkFooterOffset = fqBackupCheckRange(themeRec, 'darkFooterOffset',
+              FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+          }
+          let darkSideAvoidOn: boolean = themeRec['darkSideAvoidOn'] === true;
+          let darkSideAvoid: number = 0;
+          if (darkSideAvoidOn) {
+            darkSideAvoid = fqBackupCheckRange(themeRec, 'darkSideAvoid',
+              FQ_PAGE_SIDE_AVOID_MIN_VP, FQ_PAGE_SIDE_AVOID_MAX_VP);
+          }
           if (lightBgFile.length > 0 && (lightBgFile.length > 128 || lightBgFile.indexOf('/') >= 0
             || lightBgFile.indexOf('\\') >= 0)) {
             throw new Error('备份字段 lightBgFile 无效');
@@ -2081,7 +2274,13 @@ export class FqLibraryBackup {
             darkBgFile, darkFontColor, darkFontSize, darkFontIndex, darkLineHeight,
             lightBgData, darkBgData, lightBgColor, darkBgColor,
             lightCustomFontId, darkCustomFontId, lightDialogue, darkDialogue,
-            lightSystemFontFamily, darkSystemFontFamily));
+            lightSystemFontFamily, darkSystemFontFamily,
+            lightHeaderOffset, lightHeaderOffsetOn,
+            lightFooterOffset, lightFooterOffsetOn,
+            lightSideAvoid, lightSideAvoidOn,
+            darkHeaderOffset, darkHeaderOffsetOn,
+            darkFooterOffset, darkFooterOffsetOn,
+            darkSideAvoid, darkSideAvoidOn));
         }
       }
       const customThemeId: string = fqStr(settingsRec, 'readerCustomThemeId');
@@ -2097,23 +2296,18 @@ export class FqLibraryBackup {
         }
         readerDialogueHighlightColor = dialogueColorRaw;
       }
-      // 自定义对话高亮色板（旧备份无此字段：null，恢复时跳过；逐条校验规范化去重）
-      let readerCustomDialogueColors: string[] | null = null;
+      // 自定义对话高亮色板（旧备份无此字段：null，恢复时跳过；兼容旧 string[] 与 [{color,name}]）
+      let readerCustomDialogueColors: FqCustomColor[] | null = null;
       const dialogueColorsRaw: Object | undefined = settingsRec['readerCustomDialogueColors'];
       if (dialogueColorsRaw !== undefined) {
-        const dialogueColorsArray: Object[] | null = fqAsArray(dialogueColorsRaw);
-        if (dialogueColorsArray === null) {
-          throw new Error('备份字段 readerCustomDialogueColors 无效');
-        }
-        readerCustomDialogueColors = [];
-        for (const item of dialogueColorsArray) {
-          if (typeof item !== 'string' || (item.length > 0 && fqNormalizeDialogueColor(item).length === 0)) {
-            throw new Error('备份字段 readerCustomDialogueColors 无效');
-          }
-          if (item.length > 0 && readerCustomDialogueColors.indexOf(item) < 0) {
-            readerCustomDialogueColors.push(item);
-          }
-        }
+        readerCustomDialogueColors = fqBackupParseCustomColors(dialogueColorsRaw,
+          'readerCustomDialogueColors', true);
+      }
+      // 自定义字色板（旧备份无此字段：null，恢复时跳过；兼容 string[] 与 [{color,name}]）
+      let readerCustomFontColors: FqCustomColor[] | null = null;
+      const fontColorsRaw: Object | undefined = settingsRec['readerCustomFontColors'];
+      if (fontColorsRaw !== undefined) {
+        readerCustomFontColors = fqBackupParseCustomColors(fontColorsRaw, 'readerCustomFontColors', false);
       }
       // 我的、设置页面显示样式（旧备份无此字段：-1，恢复时跳过不重置本机）
       const mineSettingsStyle: number = settingsRec['mineSettingsStyle'] === undefined ? -1
@@ -2193,6 +2387,16 @@ export class FqLibraryBackup {
         : fqBackupCheckBool(settingsRec, 'readerAutoPageTurn');
       const readerAutoPageTurnSeconds: number = settingsRec['readerAutoPageTurnSeconds'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerAutoPageTurnSeconds', 5, 60);
+      // 眉页/眉脚偏移与左右避让（旧备份缺省 null，恢复时跳过不重置本机；范围与 store 钳制一致）
+      const readerHeaderOffsetVp: number | null = settingsRec['readerHeaderOffsetVp'] === undefined ? null
+        : fqBackupCheckRange(settingsRec, 'readerHeaderOffsetVp',
+          FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+      const readerFooterOffsetVp: number | null = settingsRec['readerFooterOffsetVp'] === undefined ? null
+        : fqBackupCheckRange(settingsRec, 'readerFooterOffsetVp',
+          FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+      const readerSideAvoidVp: number | null = settingsRec['readerSideAvoidVp'] === undefined ? null
+        : fqBackupCheckRange(settingsRec, 'readerSideAvoidVp',
+          FQ_PAGE_SIDE_AVOID_MIN_VP, FQ_PAGE_SIDE_AVOID_MAX_VP);
       // 加入书架时可选分组（旧备份无此字段：null，恢复时跳过不重置本机已有设置）
       const addShelfPickGroup: boolean | null = settingsRec['addShelfPickGroup'] === undefined ? null
         : fqBackupCheckBool(settingsRec, 'addShelfPickGroup');
@@ -2372,7 +2576,11 @@ export class FqLibraryBackup {
         readerAutoPageTurn,
         readerAutoPageTurnSeconds,
         tabBarFollowScroll,
-        readerFollowSystemBrightness);
+        readerFollowSystemBrightness,
+        readerCustomFontColors,
+        readerHeaderOffsetVp,
+        readerFooterOffsetVp,
+        readerSideAvoidVp);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -2781,6 +2989,10 @@ export class FqLibraryBackup {
       if (settings.readerCustomDialogueColors !== null) {
         FqReaderStore.restoreCustomDialogueColors(settings.readerCustomDialogueColors);
       }
+      // 自定义字色板（旧备份无此字段跳过，不重置本机已有色板）
+      if (settings.readerCustomFontColors !== null) {
+        FqReaderStore.restoreCustomFontColors(settings.readerCustomFontColors);
+      }
       // 对话高亮形式三开关（旧备份无此字段跳过；任一开关存在即一组恢复，缺项用本机当前值兜底）
       if (settings.readerDialogueBgOn !== null || settings.readerDialogueUnderlineOn !== null
         || settings.readerDialogueFontColorOn !== null) {
@@ -2848,6 +3060,15 @@ export class FqLibraryBackup {
           settings.readerAutoPageTurnSeconds >= 0
             ? settings.readerAutoPageTurnSeconds : curReader.autoPageTurnSeconds);
       }
+      // 眉页/眉脚偏移与左右避让（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerHeaderOffsetVp !== null || settings.readerFooterOffsetVp !== null
+        || settings.readerSideAvoidVp !== null) {
+        const curOffsets: FqReaderSettings = FqReaderStore.getSettings();
+        FqReaderStore.savePageLayoutOffsets(
+          settings.readerHeaderOffsetVp ?? curOffsets.headerOffsetVp,
+          settings.readerFooterOffsetVp ?? curOffsets.footerOffsetVp,
+          settings.readerSideAvoidVp ?? curOffsets.sideAvoidVp);
+      }
       // 加入书架时可选分组（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.addShelfPickGroup !== null) {
         FqAppSettingsStore.setAddShelfPickGroupEnabled(settings.addShelfPickGroup);
@@ -2882,7 +3103,13 @@ export class FqLibraryBackup {
           theme.lightCustomFontId, theme.darkCustomFontId,
           fqBackupDialogueToConfig(theme.lightDialogue),
           fqBackupDialogueToConfig(theme.darkDialogue),
-          theme.lightSystemFontFamily, theme.darkSystemFontFamily);
+          theme.lightSystemFontFamily, theme.darkSystemFontFamily,
+          theme.lightHeaderOffset, theme.lightHeaderOffsetOn,
+          theme.lightFooterOffset, theme.lightFooterOffsetOn,
+          theme.lightSideAvoid, theme.lightSideAvoidOn,
+          theme.darkHeaderOffset, theme.darkHeaderOffsetOn,
+          theme.darkFooterOffset, theme.darkFooterOffsetOn,
+          theme.darkSideAvoid, theme.darkSideAvoidOn);
       }
       if (settings.readerCustomThemeId.length > 0
         && FqReaderStore.hasCustomTheme(settings.readerCustomThemeId)) {

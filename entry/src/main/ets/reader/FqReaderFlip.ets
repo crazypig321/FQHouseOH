@@ -41,6 +41,9 @@ export struct FqReaderFlip {
   /** 眉页 / 眉脚区高（vp，槽位三区布局）。 */
   @Param headerZoneVp: number = 20
   @Param footerZoneVp: number = 20;
+  /** 眉页 / 眉脚上下偏移（vp，正值向下；槽位三区渲染处 translate 应用）。 */
+  @Param headerOffsetVp: number = 0;
+  @Param footerOffsetVp: number = 0;
   /** 页底色（槽位三区背景，与仿真截图底色一致）。 */
   @Param pageBgColor: string = '#F6F4EF';
   /** 页背景图（file:// URI，空 = 纯色）：自定义背景主题时槽位自绘图片垫底
@@ -707,6 +710,7 @@ export struct FqReaderFlip {
         .width('100%')
         .height(this.headerZoneVp)
         .justifyContent(FlexAlign.End)
+        .translate({ y: this.headerOffsetVp })
 
         Column() {
           this.pageRenderer(slot)
@@ -720,6 +724,7 @@ export struct FqReaderFlip {
         .width('100%')
         .height(this.footerZoneVp)
         .justifyContent(FlexAlign.Start)
+        .translate({ y: this.footerOffsetVp })
       }
       .width('100%')
       .height('100%')

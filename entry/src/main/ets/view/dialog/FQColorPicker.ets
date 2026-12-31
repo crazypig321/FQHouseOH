@@ -51,8 +51,11 @@ export struct FQColorPicker {
   @Local sText: string = '0';
   @Local vText: string = '0';
   @Local hexText: string = '#000000';
+  /** 颜色名称输入框当前值（仅名称模式下展示）。 */
+  @Local colorName: string = '';
 
   aboutToAppear(): void {
+    this.colorName = DialogManager.customColorName;
     this.syncFromColor(DialogManager.customColorInitial);
   }
 
@@ -270,6 +273,32 @@ export struct FQColorPicker {
 
   build() {
     List({ space: 12 }) {
+      if (DialogManager.customColorWithName) {
+        ListItem() {
+          Row({ space: SpaceV }) {
+            Text('名称')
+              .fontSize(10)
+              .fontColor($r('sys.color.font_tertiary'))
+              .fontWeight(FontWeight.Medium)
+            TextInput({ text: this.colorName, placeholder: '颜色名称（可选）' })
+              .maxLength(8)
+              .fontSize(13)
+              .fontColor($r('sys.color.font_primary'))
+              .height(34)
+              .padding({ left: 10, right: 10 })
+              .borderRadius(8)
+              .backgroundColor($r('sys.color.comp_background_secondary'))
+              .layoutWeight(1)
+              .onChange((value: string): void => {
+                const trimmed: string = value.substring(0, 8);
+                this.colorName = trimmed;
+                DialogManager.customColorName = trimmed;
+              })
+          }
+          .width('100%')
+        }
+      }
+
       ListItem(){
         HSBColorPicker({
           color: this.pickerColor,

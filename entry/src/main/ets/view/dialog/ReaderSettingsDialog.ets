@@ -34,6 +34,9 @@ export struct ReaderSettingsDialog {
       customFonts: fqReaderSettingsBus.customFonts,
       customFontId: fqReaderSettingsBus.customFontId,
       systemFontFamily: fqReaderSettingsBus.systemFontFamily,
+      headerOffsetVp: fqReaderSettingsBus.headerOffsetVp,
+      footerOffsetVp: fqReaderSettingsBus.footerOffsetVp,
+      sideAvoidVp: fqReaderSettingsBus.sideAvoidVp,
       followThemeBg: fqEffectiveReaderTheme(fqReaderSettingsBus.themeIndex, appState.isDark).background,
       followThemeFont: fqEffectiveReaderTheme(fqReaderSettingsBus.themeIndex, appState.isDark).fontColor,
       fontSizeChange: (delta: number): void => {
@@ -94,6 +97,12 @@ export struct ReaderSettingsDialog {
         const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
         if (handler !== null) {
           handler.changeDialogueUnderlineStyle(style);
+        }
+      },
+      pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number, sideAvoidVp: number): void => {
+        const handler: FqReaderSettingsHandler | null = fqReaderSettingsBus.handler;
+        if (handler !== null) {
+          handler.changePageLayoutOffsets(headerOffsetVp, footerOffsetVp, sideAvoidVp);
         }
       },
       volumeKeyPagingChange: (on: boolean): void => {

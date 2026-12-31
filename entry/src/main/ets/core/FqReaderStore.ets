@@ -25,6 +25,46 @@ export const FQ_AUTO_PAGE_TURN_DEFAULT_SECONDS: number = 15;
 /** 自定义主题背景图压缩参数（导入即压缩，控制沙箱与备份内嵌体积）。 */
 const FQ_THEME_BG_MAX_EDGE: number = 1440;
 const FQ_THEME_BG_JPEG_QUALITY: number = 85;
+/** 眉页/眉脚上下偏移（vp）范围与默认值（正值向下）。 */
+export const FQ_PAGE_ZONE_OFFSET_MIN_VP: number = -60;
+export const FQ_PAGE_ZONE_OFFSET_MAX_VP: number = 60;
+/** 正文左右避让距离（vp）范围与默认值（叠加在基础边距上）。 */
+export const FQ_PAGE_SIDE_AVOID_MIN_VP: number = 0;
+export const FQ_PAGE_SIDE_AVOID_MAX_VP: number = 60;
+
+/** 眉页/眉脚偏移钳制（非法值回退 0；取整）。 */
+export function fqClampPageZoneOffset(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(FQ_PAGE_ZONE_OFFSET_MAX_VP,
+    Math.max(FQ_PAGE_ZONE_OFFSET_MIN_VP, Math.round(value)));
+}
+
+/** 左右避让距离钳制（非法值回退 0；取整）。 */
+export function fqClampPageSideAvoid(value: number): number {
+  if (!Number.isFinite(value)) {
+    return 0;
+  }
+  return Math.min(FQ_PAGE_SIDE_AVOID_MAX_VP,
+    Math.max(FQ_PAGE_SIDE_AVOID_MIN_VP, Math.round(value)));
+}
+
+/** 自定义颜色名称最大长度（字）。 */
+export const FQ_CUSTOM_COLOR_NAME_MAX: number = 8;
+/** 自定义颜色色板条数上限（对话高亮色板与字色板共用）。 */
+export const FQ_CUSTOM_COLOR_MAX_COUNT: number = 50;
+
+/** 自定义颜色条目（hex 为唯一键，name 空 = 未命名）。 */
+export class FqCustomColor {
+  color: string = '';
+  name: string = '';
+
+  constructor(color: string = '', name: string = '') {
+    this.color = color;
+    this.name = name;
+  }
+}
 
 /** 单书阅读进度。 */
 export class FqReaderProgress {
@@ -100,15 +140,21 @@ export class FqReaderSettings {
   /** 下划线线型（0 实线 / 1 双线 / 2 点线 / 3 虚线 / 4 波浪线，对应 TextDecorationStyle）。 */
   dialogueUnderlineStyle: number = 0;
   /** 自定义对话高亮色板（取色器新增色，新色在前；阅读设置「高亮对话」行共用）。 */
-  customDialogueColors: string[] = [];
+  customDialogueColors: FqCustomColor[] = [];
   /** 自定义字色板（取色器新增字色，新色在前；阅读主题编辑弹窗字色列表共用）。 */
-  customFontColors: string[] = [];
+  customFontColors: FqCustomColor[] = [];
   /** 自定义阅读字体列表（Download/包名/fonts/ 下的字体文件；fontIndex=3 生效）。 */
   customFonts: FqCustomReaderFont[] = [];
   /** 当前选中的自定义字体 id（fontIndex=3 时生效；空 = 无选中）。 */
   customFontId: string = '';
   /** 系统字体族名（fontIndex=4 时生效；font.getUIFontConfig 列出的 family，空 = 未选择）。 */
   systemFontFamily: string = '';
+  /** 眉页上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  headerOffsetVp: number = 0;
+  /** 眉脚上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  footerOffsetVp: number = 0;
+  /** 正文左右避让距离（vp，0~60，默认 0；叠加在基础左右边距上）。 */
+  sideAvoidVp: number = 0;
 }
 
 /** 自定义阅读字体：条目（name 展示名 + fileName 文件名），文件本体存 Download/包名/fonts/。 */
@@ -165,6 +211,15 @@ export class FqCustomReaderTheme {
   lightSystemFontFamily: string = '';
   /** 浅色模式行距（0 = 跟随全局）。 */
   lightLineHeight: number = 0;
+  /** 浅色模式眉页上下偏移（lightHeaderOffsetOn=false 跟随全局）。 */
+  lightHeaderOffset: number = 0;
+  lightHeaderOffsetOn: boolean = false;
+  /** 浅色模式眉脚上下偏移（lightFooterOffsetOn=false 跟随全局）。 */
+  lightFooterOffset: number = 0;
+  lightFooterOffsetOn: boolean = false;
+  /** 浅色模式左右避让距离（lightSideAvoidOn=false 跟随全局）。 */
+  lightSideAvoid: number = 0;
+  lightSideAvoidOn: boolean = false;
   /** 浅色模式对话高亮配置（override=false 跟随全局）。 */
   lightDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
   /** 深色模式背景图沙箱绝对路径（空 = 未设置深色模式背景图）。 */
@@ -183,6 +238,15 @@ export class FqCustomReaderTheme {
   darkSystemFontFamily: string = '';
   /** 深色模式行距（0 = 跟随全局）。 */
   darkLineHeight: number = 0;
+  /** 深色模式眉页上下偏移（darkHeaderOffsetOn=false 跟随全局）。 */
+  darkHeaderOffset: number = 0;
+  darkHeaderOffsetOn: boolean = false;
+  /** 深色模式眉脚上下偏移（darkFooterOffsetOn=false 跟随全局）。 */
+  darkFooterOffset: number = 0;
+  darkFooterOffsetOn: boolean = false;
+  /** 深色模式左右避让距离（darkSideAvoidOn=false 跟随全局）。 */
+  darkSideAvoid: number = 0;
+  darkSideAvoidOn: boolean = false;
   /** 深色模式对话高亮配置（override=false 跟随全局）。 */
   darkDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
 }
@@ -229,6 +293,11 @@ export function fqNormalizeDialogueColor(value: string): string {
     return text;
   }
   return '';
+}
+
+/** 自定义颜色名称规范化：裁空白并限制最大长度（8 字）。 */
+export function fqNormalizeCustomColorName(name: string): string {
+  return name.trim().substring(0, FQ_CUSTOM_COLOR_NAME_MAX);
 }
 
 /** 对话高亮底色半透明化：底色形式渲染用（#RRGGBB 补 4D ≈ 30% alpha；#AARRGGBB alpha > 50% 底色过浓
@@ -509,16 +578,28 @@ export class FqReaderStore {
           const parsedColors: Object | null = JSON.parse(customFontColorsRaw);
           const colorArray: Object[] | null = fqAsArray(parsedColors);
           if (colorArray !== null) {
-            const colors: string[] = [];
+            const colors: FqCustomColor[] = [];
             for (const item of colorArray) {
-              if (typeof item !== 'string') {
+              let rawColor: string = '';
+              let rawName: string = '';
+              if (typeof item === 'string') {
+                rawColor = item;
+              } else {
+                const itemRec: Record<string, Object> | null = fqAsRecord(item);
+                if (itemRec === null) {
+                  continue;
+                }
+                rawColor = fqStr(itemRec, 'color');
+                rawName = fqStr(itemRec, 'name');
+              }
+              const normalized: string = fqNormalizeThemeFontColor(rawColor);
+              if (normalized.length === 0 || FqReaderStore.indexOfCustomColor(colors, normalized) >= 0) {
                 continue;
               }
-              const normalized: string = fqNormalizeThemeFontColor(item);
-              if (normalized.length === 0 || colors.indexOf(normalized) >= 0) {
-                continue;
+              colors.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(rawName)));
+              if (colors.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+                break;
               }
-              colors.push(normalized);
             }
             FqReaderStore.settings.customFontColors = colors;
           }
@@ -557,6 +638,19 @@ export class FqReaderStore {
       const systemFontFamily: Object | undefined = rec['systemFontFamily'];
       if (typeof systemFontFamily === 'string') {
         FqReaderStore.settings.systemFontFamily = systemFontFamily.trim().substring(0, 64);
+      }
+      // 眉页/眉脚偏移与左右避让（旧配置缺省 0）
+      const headerOffsetVp: Object | undefined = rec['headerOffsetVp'];
+      if (typeof headerOffsetVp === 'number') {
+        FqReaderStore.settings.headerOffsetVp = fqClampPageZoneOffset(headerOffsetVp);
+      }
+      const footerOffsetVp: Object | undefined = rec['footerOffsetVp'];
+      if (typeof footerOffsetVp === 'number') {
+        FqReaderStore.settings.footerOffsetVp = fqClampPageZoneOffset(footerOffsetVp);
+      }
+      const sideAvoidVp: Object | undefined = rec['sideAvoidVp'];
+      if (typeof sideAvoidVp === 'number') {
+        FqReaderStore.settings.sideAvoidVp = fqClampPageSideAvoid(sideAvoidVp);
       }
       // 对话高亮色（旧配置无此字段保持默认关闭；非法值回退关闭）
       const dialogueHighlightColor: Object | undefined = rec['dialogueHighlightColor'];
@@ -601,16 +695,29 @@ export class FqReaderStore {
           const parsedDialogueColors: Object | null = JSON.parse(customDialogueColorsRaw);
           const dialogueColorArray: Object[] | null = fqAsArray(parsedDialogueColors);
           if (dialogueColorArray !== null) {
-            const dialogueColors: string[] = [];
+            const dialogueColors: FqCustomColor[] = [];
             for (const item of dialogueColorArray) {
-              if (typeof item !== 'string') {
+              let rawColor: string = '';
+              let rawName: string = '';
+              if (typeof item === 'string') {
+                rawColor = item;
+              } else {
+                const itemRec: Record<string, Object> | null = fqAsRecord(item);
+                if (itemRec === null) {
+                  continue;
+                }
+                rawColor = fqStr(itemRec, 'color');
+                rawName = fqStr(itemRec, 'name');
+              }
+              const normalized: string = fqNormalizeDialogueColor(rawColor);
+              if (normalized.length === 0
+                || FqReaderStore.indexOfCustomColor(dialogueColors, normalized) >= 0) {
                 continue;
               }
-              const normalized: string = fqNormalizeDialogueColor(item);
-              if (normalized.length === 0 || dialogueColors.indexOf(normalized) >= 0) {
-                continue;
+              dialogueColors.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(rawName)));
+              if (dialogueColors.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+                break;
               }
-              dialogueColors.push(normalized);
             }
             FqReaderStore.settings.customDialogueColors = dialogueColors;
           }
@@ -646,6 +753,15 @@ export class FqReaderStore {
     FqReaderStore.settings.flipIndex = Math.min(2, Math.max(0, Math.trunc(flipIndex)));
     FqReaderStore.settings.fontIndex = Math.min(4, Math.max(0, Math.trunc(fontIndex)));
     FqReaderStore.settings.showParagraphComment = showParagraphComment;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 眉页/眉脚偏移与左右避让保存（全局默认值；钳制后落盘）。 */
+  public static savePageLayoutOffsets(headerOffsetVp: number, footerOffsetVp: number,
+    sideAvoidVp: number): void {
+    FqReaderStore.settings.headerOffsetVp = fqClampPageZoneOffset(headerOffsetVp);
+    FqReaderStore.settings.footerOffsetVp = fqClampPageZoneOffset(footerOffsetVp);
+    FqReaderStore.settings.sideAvoidVp = fqClampPageSideAvoid(sideAvoidVp);
     FqReaderStore.persistSettings();
   }
 
@@ -710,38 +826,83 @@ export class FqReaderStore {
     FqReaderStore.persistSettings();
   }
 
+  /** 色板中查找颜色下标（按 hex 精确匹配）；未命中返回 -1。 */
+  private static indexOfCustomColor(colors: FqCustomColor[], color: string): number {
+    for (let i: number = 0; i < colors.length; i++) {
+      if (colors[i].color === color) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
   /** 取自定义对话高亮色板。 */
-  public static getCustomDialogueColors(): string[] {
+  public static getCustomDialogueColors(): FqCustomColor[] {
     return FqReaderStore.settings.customDialogueColors;
   }
 
-  /** 新增自定义对话高亮色：规范化去重后追加到末尾（已存在则移到末尾），落盘。 */
-  public static addCustomDialogueColor(color: string): void {
+  /** 新增自定义对话高亮色：规范化去重后追加到末尾（已存在则移到末尾并更新名称），落盘。 */
+  public static addCustomDialogueColor(color: string, name: string = ''): void {
     const normalized: string = fqNormalizeDialogueColor(color);
     if (normalized.length === 0) {
       return;
     }
-    const next: string[] = [];
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [];
     for (const item of FqReaderStore.settings.customDialogueColors) {
-      if (item !== normalized) {
+      if (item.color !== normalized) {
         next.push(item);
       }
     }
-    next.push(normalized);
+    next.push(new FqCustomColor(normalized, cleanName));
+    while (next.length > FQ_CUSTOM_COLOR_MAX_COUNT) {
+      next.shift();
+    }
     FqReaderStore.settings.customDialogueColors = next;
     FqReaderStore.persistSettings();
   }
 
-  /** 删除自定义对话高亮色（色板移除，落盘）；不在色板返回 false。 */
+  /** 编辑自定义对话高亮色（按旧 hex 定位，原地更新色值与名称；hex 变更即替换键），落盘。 */
+  public static updateCustomDialogueColor(color: string, newColor: string, name: string): boolean {
+    const oldNormalized: string = fqNormalizeDialogueColor(color);
+    const newNormalized: string = fqNormalizeDialogueColor(newColor);
+    if (oldNormalized.length === 0 || newNormalized.length === 0) {
+      return false;
+    }
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [];
+    let found: boolean = false;
+    for (const item of FqReaderStore.settings.customDialogueColors) {
+      if (item.color === oldNormalized) {
+        if (!found) {
+          next.push(new FqCustomColor(newNormalized, cleanName));
+          found = true;
+        }
+        continue;
+      }
+      if (item.color === newNormalized) {
+        continue;
+      }
+      next.push(item);
+    }
+    if (!found) {
+      return false;
+    }
+    FqReaderStore.settings.customDialogueColors = next;
+    FqReaderStore.persistSettings();
+    return true;
+  }
+
+  /** 删除自定义对话高亮色（按 hex，色板移除，落盘）；不在色板返回 false。 */
   public static removeCustomDialogueColor(color: string): boolean {
     const normalized: string = fqNormalizeDialogueColor(color);
     if (normalized.length === 0) {
       return false;
     }
-    const next: string[] = [];
+    const next: FqCustomColor[] = [];
     let found: boolean = false;
     for (const item of FqReaderStore.settings.customDialogueColors) {
-      if (item === normalized) {
+      if (item.color === normalized) {
         found = true;
       } else {
         next.push(item);
@@ -756,14 +917,17 @@ export class FqReaderStore {
   }
 
   /** 恢复自定义对话高亮色板（备份恢复整表替换：逐条规范化去重，坏值跳过）。 */
-  public static restoreCustomDialogueColors(colors: string[]): void {
-    const next: string[] = [];
+  public static restoreCustomDialogueColors(colors: FqCustomColor[]): void {
+    const next: FqCustomColor[] = [];
     for (const color of colors) {
-      const normalized: string = fqNormalizeDialogueColor(color);
-      if (normalized.length === 0 || next.indexOf(normalized) >= 0) {
+      const normalized: string = fqNormalizeDialogueColor(color.color);
+      if (normalized.length === 0 || FqReaderStore.indexOfCustomColor(next, normalized) >= 0) {
         continue;
       }
-      next.push(normalized);
+      next.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(color.name)));
+      if (next.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+        break;
+      }
     }
     FqReaderStore.settings.customDialogueColors = next;
     FqReaderStore.persistSettings();
@@ -832,36 +996,71 @@ export class FqReaderStore {
   }
 
   /** 取自定义字色板（新色在前）。 */
-  public static getCustomFontColors(): string[] {
+  public static getCustomFontColors(): FqCustomColor[] {
     return FqReaderStore.settings.customFontColors;
   }
 
-  /** 新增自定义字色：规范化去重后插到最前（已存在则提前），落盘。 */
-  public static addCustomFontColor(color: string): void {
+  /** 新增自定义字色：规范化去重后插到最前（已存在则提前并更新名称），落盘。 */
+  public static addCustomFontColor(color: string, name: string = ''): void {
     const normalized: string = fqNormalizeThemeFontColor(color);
     if (normalized.length === 0) {
       return;
     }
-    const next: string[] = [normalized];
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [new FqCustomColor(normalized, cleanName)];
     for (const item of FqReaderStore.settings.customFontColors) {
-      if (item !== normalized) {
+      if (item.color !== normalized) {
         next.push(item);
       }
+    }
+    while (next.length > FQ_CUSTOM_COLOR_MAX_COUNT) {
+      next.pop();
     }
     FqReaderStore.settings.customFontColors = next;
     FqReaderStore.persistSettings();
   }
 
-  /** 删除自定义字色（色板移除，落盘）；不在色板返回 false。 */
+  /** 编辑自定义字色（按旧 hex 定位，原地更新色值与名称；hex 变更即替换键），落盘。 */
+  public static updateCustomFontColor(color: string, newColor: string, name: string): boolean {
+    const oldNormalized: string = fqNormalizeThemeFontColor(color);
+    const newNormalized: string = fqNormalizeThemeFontColor(newColor);
+    if (oldNormalized.length === 0 || newNormalized.length === 0) {
+      return false;
+    }
+    const cleanName: string = fqNormalizeCustomColorName(name);
+    const next: FqCustomColor[] = [];
+    let found: boolean = false;
+    for (const item of FqReaderStore.settings.customFontColors) {
+      if (item.color === oldNormalized) {
+        if (!found) {
+          next.push(new FqCustomColor(newNormalized, cleanName));
+          found = true;
+        }
+        continue;
+      }
+      if (item.color === newNormalized) {
+        continue;
+      }
+      next.push(item);
+    }
+    if (!found) {
+      return false;
+    }
+    FqReaderStore.settings.customFontColors = next;
+    FqReaderStore.persistSettings();
+    return true;
+  }
+
+  /** 删除自定义字色（按 hex，色板移除，落盘）；不在色板返回 false。 */
   public static removeCustomFontColor(color: string): boolean {
     const normalized: string = fqNormalizeThemeFontColor(color);
     if (normalized.length === 0) {
       return false;
     }
-    const next: string[] = [];
+    const next: FqCustomColor[] = [];
     let found: boolean = false;
     for (const item of FqReaderStore.settings.customFontColors) {
-      if (item === normalized) {
+      if (item.color === normalized) {
         found = true;
       } else {
         next.push(item);
@@ -873,6 +1072,23 @@ export class FqReaderStore {
     FqReaderStore.settings.customFontColors = next;
     FqReaderStore.persistSettings();
     return true;
+  }
+
+  /** 恢复自定义字色板（备份恢复整表替换：逐条规范化去重，坏值跳过）。 */
+  public static restoreCustomFontColors(colors: FqCustomColor[]): void {
+    const next: FqCustomColor[] = [];
+    for (const color of colors) {
+      const normalized: string = fqNormalizeThemeFontColor(color.color);
+      if (normalized.length === 0 || FqReaderStore.indexOfCustomColor(next, normalized) >= 0) {
+        continue;
+      }
+      next.push(new FqCustomColor(normalized, fqNormalizeCustomColorName(color.name)));
+      if (next.length >= FQ_CUSTOM_COLOR_MAX_COUNT) {
+        break;
+      }
+    }
+    FqReaderStore.settings.customFontColors = next;
+    FqReaderStore.persistSettings();
   }
 
   /** 自定义字体条目解析（JSON 记录 → 模型；id/fileName 缺失返回 null）。 */
@@ -955,6 +1171,15 @@ export class FqReaderStore {
       entry.lightCustomFontId = fqStr(rec, 'lightCustomFontId').trim();
       entry.lightSystemFontFamily = fqStr(rec, 'lightSystemFontFamily').trim().substring(0, 64);
       entry.lightLineHeight = fqClampThemeLineHeight(fqNum(rec, 'lightLineHeight'));
+      entry.lightHeaderOffsetOn = rec['lightHeaderOffsetOn'] === true;
+      entry.lightHeaderOffset = entry.lightHeaderOffsetOn
+        ? fqClampPageZoneOffset(fqNum(rec, 'lightHeaderOffset')) : 0;
+      entry.lightFooterOffsetOn = rec['lightFooterOffsetOn'] === true;
+      entry.lightFooterOffset = entry.lightFooterOffsetOn
+        ? fqClampPageZoneOffset(fqNum(rec, 'lightFooterOffset')) : 0;
+      entry.lightSideAvoidOn = rec['lightSideAvoidOn'] === true;
+      entry.lightSideAvoid = entry.lightSideAvoidOn
+        ? fqClampPageSideAvoid(fqNum(rec, 'lightSideAvoid')) : 0;
       entry.darkBgPath = darkBgPath;
       entry.darkBgColor = darkBgColor;
       entry.darkFontColor = fqNormalizeThemeFontColor(fqStr(rec, 'darkFontColor'));
@@ -965,6 +1190,15 @@ export class FqReaderStore {
       entry.darkCustomFontId = fqStr(rec, 'darkCustomFontId').trim();
       entry.darkSystemFontFamily = fqStr(rec, 'darkSystemFontFamily').trim().substring(0, 64);
       entry.darkLineHeight = fqClampThemeLineHeight(fqNum(rec, 'darkLineHeight'));
+      entry.darkHeaderOffsetOn = rec['darkHeaderOffsetOn'] === true;
+      entry.darkHeaderOffset = entry.darkHeaderOffsetOn
+        ? fqClampPageZoneOffset(fqNum(rec, 'darkHeaderOffset')) : 0;
+      entry.darkFooterOffsetOn = rec['darkFooterOffsetOn'] === true;
+      entry.darkFooterOffset = entry.darkFooterOffsetOn
+        ? fqClampPageZoneOffset(fqNum(rec, 'darkFooterOffset')) : 0;
+      entry.darkSideAvoidOn = rec['darkSideAvoidOn'] === true;
+      entry.darkSideAvoid = entry.darkSideAvoidOn
+        ? fqClampPageSideAvoid(fqNum(rec, 'darkSideAvoid')) : 0;
     }
     entry.lightDialogue = FqReaderStore.decodeThemeDialogue(rec['lightDialogue']);
     entry.darkDialogue = FqReaderStore.decodeThemeDialogue(rec['darkDialogue']);
@@ -1018,6 +1252,15 @@ export class FqReaderStore {
     entry.lightCustomFontId = draft.lightCustomFontId.trim();
     entry.lightSystemFontFamily = draft.lightSystemFontFamily.trim().substring(0, 64);
     entry.lightLineHeight = fqClampThemeLineHeight(draft.lightLineHeight);
+    entry.lightHeaderOffsetOn = draft.lightHeaderOffsetOn;
+    entry.lightHeaderOffset = draft.lightHeaderOffsetOn
+      ? fqClampPageZoneOffset(draft.lightHeaderOffset) : 0;
+    entry.lightFooterOffsetOn = draft.lightFooterOffsetOn;
+    entry.lightFooterOffset = draft.lightFooterOffsetOn
+      ? fqClampPageZoneOffset(draft.lightFooterOffset) : 0;
+    entry.lightSideAvoidOn = draft.lightSideAvoidOn;
+    entry.lightSideAvoid = draft.lightSideAvoidOn
+      ? fqClampPageSideAvoid(draft.lightSideAvoid) : 0;
     entry.darkBgPath = draft.darkBgPath;
     entry.darkBgColor = fqNormalizeThemeFontColor(draft.darkBgColor);
     entry.darkFontColor = fqNormalizeThemeFontColor(draft.darkFontColor);
@@ -1026,6 +1269,15 @@ export class FqReaderStore {
     entry.darkCustomFontId = draft.darkCustomFontId.trim();
     entry.darkSystemFontFamily = draft.darkSystemFontFamily.trim().substring(0, 64);
     entry.darkLineHeight = fqClampThemeLineHeight(draft.darkLineHeight);
+    entry.darkHeaderOffsetOn = draft.darkHeaderOffsetOn;
+    entry.darkHeaderOffset = draft.darkHeaderOffsetOn
+      ? fqClampPageZoneOffset(draft.darkHeaderOffset) : 0;
+    entry.darkFooterOffsetOn = draft.darkFooterOffsetOn;
+    entry.darkFooterOffset = draft.darkFooterOffsetOn
+      ? fqClampPageZoneOffset(draft.darkFooterOffset) : 0;
+    entry.darkSideAvoidOn = draft.darkSideAvoidOn;
+    entry.darkSideAvoid = draft.darkSideAvoidOn
+      ? fqClampPageSideAvoid(draft.darkSideAvoid) : 0;
     entry.lightDialogue = FqReaderStore.sanitizeThemeDialogue(draft.lightDialogue);
     entry.darkDialogue = FqReaderStore.sanitizeThemeDialogue(draft.darkDialogue);
     return entry;
@@ -1466,7 +1718,13 @@ export class FqReaderStore {
     lightCustomFontId: string = '', darkCustomFontId: string = '',
     lightDialogue: FqThemeDialogueConfig | null = null,
     darkDialogue: FqThemeDialogueConfig | null = null,
-    lightSystemFontFamily: string = '', darkSystemFontFamily: string = ''): boolean {
+    lightSystemFontFamily: string = '', darkSystemFontFamily: string = '',
+    lightHeaderOffset: number = 0, lightHeaderOffsetOn: boolean = false,
+    lightFooterOffset: number = 0, lightFooterOffsetOn: boolean = false,
+    lightSideAvoid: number = 0, lightSideAvoidOn: boolean = false,
+    darkHeaderOffset: number = 0, darkHeaderOffsetOn: boolean = false,
+    darkFooterOffset: number = 0, darkFooterOffsetOn: boolean = false,
+    darkSideAvoid: number = 0, darkSideAvoidOn: boolean = false): boolean {
     const cleanId: string = id.trim();
     if (cleanId.length === 0) {
       return false;
@@ -1492,6 +1750,12 @@ export class FqReaderStore {
       entry.lightCustomFontId = lightCustomFontId.trim();
       entry.lightSystemFontFamily = lightSystemFontFamily.trim().substring(0, 64);
       entry.lightLineHeight = fqClampThemeLineHeight(lightLineHeight);
+      entry.lightHeaderOffsetOn = lightHeaderOffsetOn;
+      entry.lightHeaderOffset = lightHeaderOffsetOn ? fqClampPageZoneOffset(lightHeaderOffset) : 0;
+      entry.lightFooterOffsetOn = lightFooterOffsetOn;
+      entry.lightFooterOffset = lightFooterOffsetOn ? fqClampPageZoneOffset(lightFooterOffset) : 0;
+      entry.lightSideAvoidOn = lightSideAvoidOn;
+      entry.lightSideAvoid = lightSideAvoidOn ? fqClampPageSideAvoid(lightSideAvoid) : 0;
       entry.lightDialogue = FqReaderStore.sanitizeThemeDialogue(
         lightDialogue !== null ? lightDialogue : new FqThemeDialogueConfig());
     }
@@ -1506,6 +1770,12 @@ export class FqReaderStore {
       entry.darkCustomFontId = darkCustomFontId.trim();
       entry.darkSystemFontFamily = darkSystemFontFamily.trim().substring(0, 64);
       entry.darkLineHeight = fqClampThemeLineHeight(darkLineHeight);
+      entry.darkHeaderOffsetOn = darkHeaderOffsetOn;
+      entry.darkHeaderOffset = darkHeaderOffsetOn ? fqClampPageZoneOffset(darkHeaderOffset) : 0;
+      entry.darkFooterOffsetOn = darkFooterOffsetOn;
+      entry.darkFooterOffset = darkFooterOffsetOn ? fqClampPageZoneOffset(darkFooterOffset) : 0;
+      entry.darkSideAvoidOn = darkSideAvoidOn;
+      entry.darkSideAvoid = darkSideAvoidOn ? fqClampPageSideAvoid(darkSideAvoid) : 0;
       entry.darkDialogue = FqReaderStore.sanitizeThemeDialogue(
         darkDialogue !== null ? darkDialogue : new FqThemeDialogueConfig());
     }
@@ -1568,6 +1838,9 @@ export class FqReaderStore {
     rec['readerFollowSystemBrightness'] = FqReaderStore.settings.readerFollowSystemBrightness;
     rec['readerAppearanceMode'] = FqReaderStore.settings.readerAppearanceMode;
     rec['comicAppearanceMode'] = FqReaderStore.settings.comicAppearanceMode;
+    rec['headerOffsetVp'] = FqReaderStore.settings.headerOffsetVp;
+    rec['footerOffsetVp'] = FqReaderStore.settings.footerOffsetVp;
+    rec['sideAvoidVp'] = FqReaderStore.settings.sideAvoidVp;
     rec['dialogueHighlightColor'] = FqReaderStore.settings.dialogueHighlightColor;
     rec['dialogueBgOn'] = FqReaderStore.settings.dialogueBgOn;
     rec['dialogueUnderlineOn'] = FqReaderStore.settings.dialogueUnderlineOn;
@@ -1587,6 +1860,12 @@ export class FqReaderStore {
       themeRec['lightCustomFontId'] = item.lightCustomFontId;
       themeRec['lightSystemFontFamily'] = item.lightSystemFontFamily;
       themeRec['lightLineHeight'] = item.lightLineHeight;
+      themeRec['lightHeaderOffsetOn'] = item.lightHeaderOffsetOn;
+      themeRec['lightHeaderOffset'] = item.lightHeaderOffset;
+      themeRec['lightFooterOffsetOn'] = item.lightFooterOffsetOn;
+      themeRec['lightFooterOffset'] = item.lightFooterOffset;
+      themeRec['lightSideAvoidOn'] = item.lightSideAvoidOn;
+      themeRec['lightSideAvoid'] = item.lightSideAvoid;
       themeRec['darkBgPath'] = item.darkBgPath;
       themeRec['darkBgColor'] = item.darkBgColor;
       themeRec['darkFontColor'] = item.darkFontColor;
@@ -1595,6 +1874,12 @@ export class FqReaderStore {
       themeRec['darkCustomFontId'] = item.darkCustomFontId;
       themeRec['darkSystemFontFamily'] = item.darkSystemFontFamily;
       themeRec['darkLineHeight'] = item.darkLineHeight;
+      themeRec['darkHeaderOffsetOn'] = item.darkHeaderOffsetOn;
+      themeRec['darkHeaderOffset'] = item.darkHeaderOffset;
+      themeRec['darkFooterOffsetOn'] = item.darkFooterOffsetOn;
+      themeRec['darkFooterOffset'] = item.darkFooterOffset;
+      themeRec['darkSideAvoidOn'] = item.darkSideAvoidOn;
+      themeRec['darkSideAvoid'] = item.darkSideAvoid;
       themeRec['lightDialogue'] = fqThemeDialogueToRecord(item.lightDialogue);
       themeRec['darkDialogue'] = fqThemeDialogueToRecord(item.darkDialogue);
       themes.push(themeRec);

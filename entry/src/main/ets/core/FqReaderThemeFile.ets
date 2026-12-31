@@ -17,6 +17,8 @@ import {
   fqNormalizeDialogueColor,
   fqNormalizeThemeFontColor,
   fqThemeDialogueToRecord,
+  fqClampPageZoneOffset,
+  fqClampPageSideAvoid,
 } from './FqReaderStore';
 import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 
@@ -161,6 +163,12 @@ function fqThemeToExportRecord(theme: FqCustomReaderTheme): Record<string, Objec
   rec['lightCustomFontId'] = theme.lightCustomFontId;
   rec['lightSystemFontFamily'] = theme.lightSystemFontFamily;
   rec['lightLineHeight'] = theme.lightLineHeight;
+  rec['lightHeaderOffsetOn'] = theme.lightHeaderOffsetOn;
+  rec['lightHeaderOffset'] = theme.lightHeaderOffset;
+  rec['lightFooterOffsetOn'] = theme.lightFooterOffsetOn;
+  rec['lightFooterOffset'] = theme.lightFooterOffset;
+  rec['lightSideAvoidOn'] = theme.lightSideAvoidOn;
+  rec['lightSideAvoid'] = theme.lightSideAvoid;
   rec['lightDialogue'] = fqThemeDialogueToRecord(theme.lightDialogue);
   rec['darkBgColor'] = theme.darkBgColor;
   rec['darkFontColor'] = theme.darkFontColor;
@@ -169,6 +177,12 @@ function fqThemeToExportRecord(theme: FqCustomReaderTheme): Record<string, Objec
   rec['darkCustomFontId'] = theme.darkCustomFontId;
   rec['darkSystemFontFamily'] = theme.darkSystemFontFamily;
   rec['darkLineHeight'] = theme.darkLineHeight;
+  rec['darkHeaderOffsetOn'] = theme.darkHeaderOffsetOn;
+  rec['darkHeaderOffset'] = theme.darkHeaderOffset;
+  rec['darkFooterOffsetOn'] = theme.darkFooterOffsetOn;
+  rec['darkFooterOffset'] = theme.darkFooterOffset;
+  rec['darkSideAvoidOn'] = theme.darkSideAvoidOn;
+  rec['darkSideAvoid'] = theme.darkSideAvoid;
   rec['darkDialogue'] = fqThemeDialogueToRecord(theme.darkDialogue);
   const lightBgData: string = fqReadBgBase64(theme.lightBgPath);
   if (lightBgData.length > 0) {
@@ -236,7 +250,13 @@ function fqImportOneTheme(rec: Record<string, Object>): boolean {
     lightBgColor, darkBgColor, '', '',
     fqThemeDialogueFromRecord(rec['lightDialogue']),
     fqThemeDialogueFromRecord(rec['darkDialogue']),
-    lightFamily, darkFamily);
+    lightFamily, darkFamily,
+    fqClampPageZoneOffset(fqNum(rec, 'lightHeaderOffset')), rec['lightHeaderOffsetOn'] === true,
+    fqClampPageZoneOffset(fqNum(rec, 'lightFooterOffset')), rec['lightFooterOffsetOn'] === true,
+    fqClampPageSideAvoid(fqNum(rec, 'lightSideAvoid')), rec['lightSideAvoidOn'] === true,
+    fqClampPageZoneOffset(fqNum(rec, 'darkHeaderOffset')), rec['darkHeaderOffsetOn'] === true,
+    fqClampPageZoneOffset(fqNum(rec, 'darkFooterOffset')), rec['darkFooterOffsetOn'] === true,
+    fqClampPageSideAvoid(fqNum(rec, 'darkSideAvoid')), rec['darkSideAvoidOn'] === true);
   if (!ok) {
     fqUnlinkQuietly(lightFile);
     fqUnlinkQuietly(darkFile);

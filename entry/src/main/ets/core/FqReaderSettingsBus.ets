@@ -42,6 +42,12 @@ export class FqReaderSettingsBus {
   @Trace customFontId: string = '';
   /** 系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
   @Trace systemFontFamily: string = '';
+  /** 眉页上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  @Trace headerOffsetVp: number = 0;
+  /** 眉脚上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  @Trace footerOffsetVp: number = 0;
+  /** 正文左右避让距离（vp，0~60，默认 0）。 */
+  @Trace sideAvoidVp: number = 0;
   /** 阅读页注册的变更处理器（aboutToAppear 注册、aboutToDisappear 注销）。 */
   public handler: FqReaderSettingsHandler | null = null;
 }
@@ -70,6 +76,8 @@ export interface FqReaderSettingsHandler {
   changeDialogueForms: (bgOn: boolean, underlineOn: boolean, fontColorOn: boolean) => void;
   /** 选择对话高亮下划线线型（0-4 对应 TextDecorationStyle 五种线型）。 */
   changeDialogueUnderlineStyle: (style: number) => void;
+  /** 眉页/眉脚上下偏移与左右避让（vp；全局默认值）。 */
+  changePageLayoutOffsets: (headerOffsetVp: number, footerOffsetVp: number, sideAvoidVp: number) => void;
   /** 图库选图新增自定义主题并选中。 */
   pickCustomTheme: () => void;
   /** 选中指定自定义主题（themeIndex 切到 3）。 */

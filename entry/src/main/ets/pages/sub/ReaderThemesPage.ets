@@ -642,6 +642,18 @@ export struct ReaderThemesPage {
     draft.darkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
     draft.darkSystemFontFamily = DialogManager.readerThemeDarkSystemFontFamily;
     draft.darkLineHeight = DialogManager.readerThemeDarkLineHeight;
+    draft.lightHeaderOffsetOn = DialogManager.readerThemeLightHeaderOffsetOn;
+    draft.lightHeaderOffset = DialogManager.readerThemeLightHeaderOffset;
+    draft.lightFooterOffsetOn = DialogManager.readerThemeLightFooterOffsetOn;
+    draft.lightFooterOffset = DialogManager.readerThemeLightFooterOffset;
+    draft.lightSideAvoidOn = DialogManager.readerThemeLightSideAvoidOn;
+    draft.lightSideAvoid = DialogManager.readerThemeLightSideAvoid;
+    draft.darkHeaderOffsetOn = DialogManager.readerThemeDarkHeaderOffsetOn;
+    draft.darkHeaderOffset = DialogManager.readerThemeDarkHeaderOffset;
+    draft.darkFooterOffsetOn = DialogManager.readerThemeDarkFooterOffsetOn;
+    draft.darkFooterOffset = DialogManager.readerThemeDarkFooterOffset;
+    draft.darkSideAvoidOn = DialogManager.readerThemeDarkSideAvoidOn;
+    draft.darkSideAvoid = DialogManager.readerThemeDarkSideAvoid;
     draft.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
     draft.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
     return draft;

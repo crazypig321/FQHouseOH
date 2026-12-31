@@ -18,6 +18,19 @@ import { FqLegadoSourceEntry } from '../core/FqLegadoSources';
 /** 「选择书源」弹窗里的固定「聚合搜索」项标识（发现页选中它时搜索走全部书源聚合）。 */
 export const FQ_EXPLORE_AGGREGATE_SOURCE: string = '@legado-aggregate-search';
 
+/** 自定义颜色弹窗确认结果（色值 + 名称）。
+
+ *  名称模式未开启时 name 恒为空串。 */
+export class FqCustomColorResult {
+  hex: string = '';
+  name: string = '';
+
+  constructor(hex: string = '', name: string = '') {
+    this.hex = hex;
+    this.name = name;
+  }
+}
+
 export class DialogManager {
   /** 当前弹窗标识（如「通用确认」；空串表示当前无弹窗）。 */
   public static dialogChangeKey: string = '';
@@ -72,8 +85,12 @@ export class DialogManager {
   public static customColorInitial: string = '#FF7A3D';
   /** 自定义颜色弹窗：当前拖选色（确认后回传，取消丢弃）。 */
   public static customColorPicked: string = '#FF7A3D';
-  /** 自定义颜色弹窗确认回调（确认后执行并回传所选色；取消/关闭不触发）。 */
-  private static customColorConfirmCallback: ((hex: string) => void) | null = null;
+  /** 自定义颜色弹窗：是否开启名称输入模式（阅读设置/主题编辑的色板入口开启）。 */
+  public static customColorWithName: boolean = false;
+  /** 自定义颜色弹窗：名称输入框当前值（最多 8 字）。 */
+  public static customColorName: string = '';
+  /** 自定义颜色弹窗确认回调（确认后执行并回传所选色与名称；取消/关闭不触发）。 */
+  private static customColorConfirmCallback: ((result: FqCustomColorResult) => void) | null = null;
 
   // ===== WebDAV 备份选择弹窗参数（打开前由调用方赋值，弹窗关闭后自动清空） =====
   /** 远端备份条目列表。 */
@@ -185,6 +202,18 @@ export class DialogManager {
   /** 编辑中深色模式行距（0 = 跟随全局）。 */
   public static readerThemeDarkLineHeight: number = 0;
   /** 编辑中浅色模式对话高亮配置（override=false 跟随全局）。 */
+  public static readerThemeLightHeaderOffset: number = 0;
+  public static readerThemeLightHeaderOffsetOn: boolean = false;
+  public static readerThemeLightFooterOffset: number = 0;
+  public static readerThemeLightFooterOffsetOn: boolean = false;
+  public static readerThemeLightSideAvoid: number = 0;
+  public static readerThemeLightSideAvoidOn: boolean = false;
+  public static readerThemeDarkHeaderOffset: number = 0;
+  public static readerThemeDarkHeaderOffsetOn: boolean = false;
+  public static readerThemeDarkFooterOffset: number = 0;
+  public static readerThemeDarkFooterOffsetOn: boolean = false;
+  public static readerThemeDarkSideAvoid: number = 0;
+  public static readerThemeDarkSideAvoidOn: boolean = false;
   public static readerThemeLightDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
   /** 编辑中深色模式对话高亮配置（override=false 跟随全局）。 */
   public static readerThemeDarkDialogue: FqThemeDialogueConfig = new FqThemeDialogueConfig();
@@ -351,10 +380,15 @@ export class DialogManager {
     DialogManager.OpenDialog('分组密码');
   }
 
-  /** 自定义颜色弹窗（HSB 取色器 + 确认/取消）：initial 取色器起始色，onConfirm 确认后回传所选色（取消/关闭不触发）。 */
-  public static ShowCustomColorPicker(initial: string, onConfirm: (hex: string) => void): void {
+  /** 自定义颜色弹窗（HSB 取色器 + 确认/取消）：initial 取色器起始色，
+   *  withName 是否开启名称输入模式（默认关闭），initialName 名称预填；
+   *  onConfirm 确认后回传所选色与名称（取消/关闭不触发）。 */
+  public static ShowCustomColorPicker(initial: string, onConfirm: (result: FqCustomColorResult) => void,
+    withName: boolean = false, initialName: string = ''): void {
     DialogManager.customColorInitial = initial;
     DialogManager.customColorPicked = initial;
+    DialogManager.customColorWithName = withName;
+    DialogManager.customColorName = withName ? initialName.trim().substring(0, 8) : '';
     DialogManager.customColorConfirmCallback = onConfirm;
     DialogManager.OpenDialog('自定义颜色');
   }
@@ -627,6 +661,18 @@ export class DialogManager {
     DialogManager.readerThemeDarkCustomFontId = initial === null ? '' : initial.darkCustomFontId;
     DialogManager.readerThemeDarkSystemFontFamily = initial === null ? '' : initial.darkSystemFontFamily;
     DialogManager.readerThemeDarkLineHeight = initial === null ? 0 : initial.darkLineHeight;
+    DialogManager.readerThemeLightHeaderOffsetOn = initial === null ? false : initial.lightHeaderOffsetOn;
+    DialogManager.readerThemeLightHeaderOffset = initial === null ? 0 : initial.lightHeaderOffset;
+    DialogManager.readerThemeLightFooterOffsetOn = initial === null ? false : initial.lightFooterOffsetOn;
+    DialogManager.readerThemeLightFooterOffset = initial === null ? 0 : initial.lightFooterOffset;
+    DialogManager.readerThemeLightSideAvoidOn = initial === null ? false : initial.lightSideAvoidOn;
+    DialogManager.readerThemeLightSideAvoid = initial === null ? 0 : initial.lightSideAvoid;
+    DialogManager.readerThemeDarkHeaderOffsetOn = initial === null ? false : initial.darkHeaderOffsetOn;
+    DialogManager.readerThemeDarkHeaderOffset = initial === null ? 0 : initial.darkHeaderOffset;
+    DialogManager.readerThemeDarkFooterOffsetOn = initial === null ? false : initial.darkFooterOffsetOn;
+    DialogManager.readerThemeDarkFooterOffset = initial === null ? 0 : initial.darkFooterOffset;
+    DialogManager.readerThemeDarkSideAvoidOn = initial === null ? false : initial.darkSideAvoidOn;
+    DialogManager.readerThemeDarkSideAvoid = initial === null ? 0 : initial.darkSideAvoid;
     DialogManager.readerThemeLightDialogue =
       initial === null ? new FqThemeDialogueConfig() : initial.lightDialogue.clone();
     DialogManager.readerThemeDarkDialogue =
@@ -707,6 +753,18 @@ export class DialogManager {
     draft.darkCustomFontId = DialogManager.readerThemeDarkCustomFontId;
     draft.darkSystemFontFamily = DialogManager.readerThemeDarkSystemFontFamily;
     draft.darkLineHeight = DialogManager.readerThemeDarkLineHeight;
+    draft.lightHeaderOffsetOn = DialogManager.readerThemeLightHeaderOffsetOn;
+    draft.lightHeaderOffset = DialogManager.readerThemeLightHeaderOffset;
+    draft.lightFooterOffsetOn = DialogManager.readerThemeLightFooterOffsetOn;
+    draft.lightFooterOffset = DialogManager.readerThemeLightFooterOffset;
+    draft.lightSideAvoidOn = DialogManager.readerThemeLightSideAvoidOn;
+    draft.lightSideAvoid = DialogManager.readerThemeLightSideAvoid;
+    draft.darkHeaderOffsetOn = DialogManager.readerThemeDarkHeaderOffsetOn;
+    draft.darkHeaderOffset = DialogManager.readerThemeDarkHeaderOffset;
+    draft.darkFooterOffsetOn = DialogManager.readerThemeDarkFooterOffsetOn;
+    draft.darkFooterOffset = DialogManager.readerThemeDarkFooterOffset;
+    draft.darkSideAvoidOn = DialogManager.readerThemeDarkSideAvoidOn;
+    draft.darkSideAvoid = DialogManager.readerThemeDarkSideAvoid;
     draft.lightDialogue = DialogManager.readerThemeLightDialogue.clone();
     draft.darkDialogue = DialogManager.readerThemeDarkDialogue.clone();
     if (draft.lightBgPath.length === 0 && draft.darkBgPath.length === 0
@@ -770,6 +828,18 @@ export class DialogManager {
     DialogManager.readerThemeDarkCustomFontId = '';
     DialogManager.readerThemeDarkSystemFontFamily = '';
     DialogManager.readerThemeDarkLineHeight = 0;
+    DialogManager.readerThemeLightHeaderOffset = 0;
+    DialogManager.readerThemeLightHeaderOffsetOn = false;
+    DialogManager.readerThemeLightFooterOffset = 0;
+    DialogManager.readerThemeLightFooterOffsetOn = false;
+    DialogManager.readerThemeLightSideAvoid = 0;
+    DialogManager.readerThemeLightSideAvoidOn = false;
+    DialogManager.readerThemeDarkHeaderOffset = 0;
+    DialogManager.readerThemeDarkHeaderOffsetOn = false;
+    DialogManager.readerThemeDarkFooterOffset = 0;
+    DialogManager.readerThemeDarkFooterOffsetOn = false;
+    DialogManager.readerThemeDarkSideAvoid = 0;
+    DialogManager.readerThemeDarkSideAvoidOn = false;
     DialogManager.readerThemeLightDialogue = new FqThemeDialogueConfig();
     DialogManager.readerThemeDarkDialogue = new FqThemeDialogueConfig();
     DialogManager.readerThemeSaveCallback = null;
@@ -971,9 +1041,11 @@ export class DialogManager {
       }
     }
     if (key === '自定义颜色') {
-      const cb: ((hex: string) => void) | null = DialogManager.customColorConfirmCallback;
+      const cb: ((result: FqCustomColorResult) => void) | null = DialogManager.customColorConfirmCallback;
       if (cb !== null) {
-        cb(DialogManager.customColorPicked);
+        const name: string = DialogManager.customColorWithName
+          ? DialogManager.customColorName.trim().substring(0, 8) : '';
+        cb(new FqCustomColorResult(DialogManager.customColorPicked, name));
       }
     }
     if (key === '自定义主题编辑') {
@@ -1126,6 +1198,8 @@ export class DialogManager {
     if (key === '自定义颜色') {
       DialogManager.customColorInitial = '#FF7A3D';
       DialogManager.customColorPicked = '#FF7A3D';
+      DialogManager.customColorWithName = false;
+      DialogManager.customColorName = '';
       DialogManager.customColorConfirmCallback = null;
     }
     // WebDAV 备份选择弹窗参数一次性，关闭后清理

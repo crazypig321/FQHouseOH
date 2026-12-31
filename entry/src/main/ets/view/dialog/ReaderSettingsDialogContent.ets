@@ -9,13 +9,13 @@
  * 配色跟随系统深浅色（弹窗卡片为系统色），阅读主题常量集中于此导出供宿主页共用。
  */
 import { FQ_FONT_OPTIONS, FqFontOption } from '../../core/FqOnlineParser';
-import { FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS, FQ_DIALOGUE_COLOR_LABELS, FQ_PARAGRAPH_COMMENT_COLORS, FQ_PARAGRAPH_COMMENT_COLOR_LABELS, FQ_PARAGRAPH_COMMENT_STYLE_LABELS } from '../../core/FqReaderStore';
+import { FqCustomColor, FqCustomReaderFont, FqCustomReaderTheme, FqReaderStore, fqCustomThemeUseDark, FQ_DIALOGUE_DECORATION_STYLE_LABELS, FQ_DIALOGUE_COLORS, FQ_DIALOGUE_COLOR_LABELS, FQ_PARAGRAPH_COMMENT_COLORS, FQ_PARAGRAPH_COMMENT_COLOR_LABELS, FQ_PARAGRAPH_COMMENT_STYLE_LABELS } from '../../core/FqReaderStore';
 import { FqSystemFontEntry, fqSystemFontListAsync } from '../../core/FqSystemFonts';
 import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { appState } from '../../entryability/AppState';
 import { themeUtils } from '../../utils/ThemeUtils';
 import { selectImmersiveModifier } from '../../utils/ModifierUtils';
-import { DialogManager } from '../../utils/DialogUtils';
+import { DialogManager, FqCustomColorResult } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { SettingChip } from '../CommonCom';
 
@@ -108,6 +108,12 @@ export struct ReaderSettingsDialogContent {
   @Param customFontId: string = '';
   /** 系统字体族名（fontIndex=4 时生效；空 = 未选择）。 */
   @Param systemFontFamily: string = '';
+  /** 眉页上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  @Param headerOffsetVp: number = 0;
+  /** 眉脚上下偏移（vp，-60~60，默认 0；正值向下）。 */
+  @Param footerOffsetVp: number = 0;
+  /** 正文左右避让距离（vp，0~60，默认 0）。 */
+  @Param sideAvoidVp: number = 0;
   /** 「跟随系统」色卡预览背景（当前生效主题背景）。 */
   @Param followThemeBg: string = '#F6F4EF';
   /** 「跟随系统」色卡预览字色（当前生效主题字色）。 */
@@ -127,6 +133,9 @@ export struct ReaderSettingsDialogContent {
   /** 切换下划线线型（0-4）。 */
   @Event dialogueUnderlineStyleChange: (style: number) => void = (_style: number): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
+  /** 眉页/眉脚上下偏移与左右避让（vp；全局默认值）。 */
+  @Event pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number, sideAvoidVp: number) => void =
+    (_headerOffsetVp: number, _footerOffsetVp: number, _sideAvoidVp: number): void => {};
   @Event tapPagingModeChange: (mode: number) => void = (_mode: number): void => {};
   /** 图库选图新增自定义主题。 */
   @Event addCustomThemeChange: () => void = (): void => {};
@@ -148,7 +157,7 @@ export struct ReaderSettingsDialogContent {
   /** 字体列表滚动控制器（打开/选中变化时滚到选中项）。 */
   private fontScroller: Scroller = new Scroller();
   /** 自定义对话高亮色板（持久化于 FqReaderStore，弹窗打开时读入）。 */
-  @Local customColors: string[] = [];
+  @Local customColors: FqCustomColor[] = [];
   /** 系统字体列表（字体服务 API 枚举，打开时异步拉取，进程内缓存）。 */
   @Local systemFontEntries: FqSystemFontEntry[] = [];
   /** 高亮对话颜色行显隐（aboutToAppear 初始化 + @Monitor 同步，切换包 animateTo 让卡片高度与行转场同步过渡）。 */
@@ -167,6 +176,12 @@ export struct ReaderSettingsDialogContent {
     } catch (error) {
       this.systemFontEntries = [];
     }
+  }
+
+  /** 眉页/眉脚偏移显示文案（带符号 + vp 单位）。 */
+  private offsetLabel(value: number): string {
+    const rounded: number = Math.round(value);
+    return `${rounded > 0 ? '+' : ''}${rounded}vp`;
   }
 
   /** 双页行说明文案（按当前选中模式，简短说明生效条件）。 */
@@ -274,6 +289,110 @@ export struct ReaderSettingsDialogContent {
         .width('100%')
         .alignItems(VerticalAlign.Center)
         .justifyContent(FlexAlign.SpaceBetween)
+      }
+
+      ListItem() {
+        Column({ space: 4 }) {
+          Row() {
+            Text('眉页位置')
+              .fontSize(14)
+              .fontColor(themeUtils.textColor)
+            Text('正值向下靠近正文')
+              .fontSize(11)
+              .fontColor(themeUtils.terTextColor)
+              .margin({ left: 8 })
+            Blank()
+            Text(this.offsetLabel(this.headerOffsetVp))
+              .fontSize(12)
+              .fontColor(themeUtils.terTextColor)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Slider({
+            value: this.headerOffsetVp,
+            min: -60,
+            max: 60,
+            step: 1,
+          })
+            .width('100%')
+            .selectedColor(appState.accentColor)
+            .trackColor($r('sys.color.comp_divider'))
+            .blockColor(appState.accentColor)
+            .onChange((value: number): void => {
+              this.pageLayoutChange(Math.round(value), this.footerOffsetVp, this.sideAvoidVp);
+            })
+        }
+        .width('100%')
+      }
+
+      ListItem() {
+        Column({ space: 4 }) {
+          Row() {
+            Text('眉脚位置')
+              .fontSize(14)
+              .fontColor(themeUtils.textColor)
+            Text('正值向下靠近底部')
+              .fontSize(11)
+              .fontColor(themeUtils.terTextColor)
+              .margin({ left: 8 })
+            Blank()
+            Text(this.offsetLabel(this.footerOffsetVp))
+              .fontSize(12)
+              .fontColor(themeUtils.terTextColor)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Slider({
+            value: this.footerOffsetVp,
+            min: -60,
+            max: 60,
+            step: 1,
+          })
+            .width('100%')
+            .selectedColor(appState.accentColor)
+            .trackColor($r('sys.color.comp_divider'))
+            .blockColor(appState.accentColor)
+            .onChange((value: number): void => {
+              this.pageLayoutChange(this.headerOffsetVp, Math.round(value), this.sideAvoidVp);
+            })
+        }
+        .width('100%')
+      }
+
+      ListItem() {
+        Column({ space: 4 }) {
+          Row() {
+            Text('左右避让')
+              .fontSize(14)
+              .fontColor(themeUtils.textColor)
+            Text('正文左右额外留白')
+              .fontSize(11)
+              .fontColor(themeUtils.terTextColor)
+              .margin({ left: 8 })
+            Blank()
+            Text(`${Math.round(this.sideAvoidVp)}vp`)
+              .fontSize(12)
+              .fontColor(themeUtils.terTextColor)
+          }
+          .width('100%')
+          .alignItems(VerticalAlign.Center)
+          Slider({
+            value: this.sideAvoidVp,
+            min: 0,
+            max: 60,
+            step: 1,
+          })
+            .width('100%')
+            .selectedColor(appState.accentColor)
+            .trackColor($r('sys.color.comp_divider'))
+            .blockColor(appState.accentColor)
+            .onChange((value: number, mode: SliderChangeMode): void => {
+              if (mode === SliderChangeMode.End || mode === SliderChangeMode.Click) {
+                this.pageLayoutChange(this.headerOffsetVp, this.footerOffsetVp, Math.round(value));
+              }
+            })
+        }
+        .width('100%')
       }
 
       ListItem() {
@@ -615,33 +734,36 @@ export struct ReaderSettingsDialogContent {
                 })
               }
             }, (color: string): string => color)
-            ForEach(this.customColors, (color: string) => {
+            ForEach(this.customColors, (item: FqCustomColor) => {
               ListItem() {
                 Column({ space: 3 }) {
                   Column()
                     .width(24)
                     .height(24)
                     .borderRadius(12)
-                    .backgroundColor(color)
+                    .backgroundColor(item.color)
                     .border({
-                      width: this.dialogueHighlightColor === color ? 2 : 1,
-                      color: this.dialogueHighlightColor === color ? appState.accentColor : themeUtils.terTextColor,
+                      width: this.dialogueHighlightColor === item.color ? 2 : 1,
+                      color: this.dialogueHighlightColor === item.color ? appState.accentColor : themeUtils.terTextColor,
                     })
-                  Text('自定义')
+                  Text(item.name.length > 0 ? item.name : '自定义')
                     .fontSize(9)
                     .fontColor(themeUtils.textColor)
-                    .opacity(this.dialogueHighlightColor === color ? 1 : 0.6)
+                    .opacity(this.dialogueHighlightColor === item.color ? 1 : 0.6)
+                    .maxLines(1)
+                    .textOverflow({ overflow: TextOverflow.Ellipsis })
                 }
                 .alignItems(HorizontalAlign.Center)
+                .id(this.customColorAnchorId(item.color))
                 .onClick((): void => {
-                  this.dialogueHighlightColorChange(color);
+                  this.dialogueHighlightColorChange(item.color);
                 })
                 .gesture(LongPressGesture()
                   .onAction((): void => {
-                    this.confirmRemoveDialogueColor(color);
+                    this.openCustomColorMenu(item);
                   }))
               }
-            }, (color: string): string => `cd_${color}`)
+            }, (item: FqCustomColor): string => `cd_${item.color}_${item.name}`)
           }
           .listDirection(Axis.Horizontal)
           .layoutWeight(1)
@@ -834,25 +956,61 @@ export struct ReaderSettingsDialogContent {
     return FQ_DIALOGUE_COLORS;
   }
 
-  /** 对话高亮自定义选色：取色器初始值为当前色（无当前色给预设首色），确认入板并选中。 */
+  /** 自定义色板条目菜单锚点 id（按颜色区分）。 */
+  private customColorAnchorId(color: string): string {
+    return `rs_custom_color_${color}`;
+  }
+
+  /** 对话高亮自定义选色：取色器初始值为当前色（无当前色给预设首色），名称模式开启，确认入板并选中。 */
   private openDialogueColorPicker(): void {
     DialogManager.ShowCustomColorPicker(
       this.dialogueHighlightColor.length > 0 ? this.dialogueHighlightColor : this.dialoguePresetColors()[0],
-      (hex: string): void => {
-        this.addPickedDialogueColor(hex);
-      });
+      (result: FqCustomColorResult): void => {
+        this.addPickedDialogueColor(result.hex, result.name);
+      }, true);
   }
 
   /** 取色确认：与预设同色不进色板；新色入板置顶（持久保留）并选中。 */
-  private addPickedDialogueColor(hex: string): void {
+  private addPickedDialogueColor(hex: string, name: string): void {
     if (FQ_DIALOGUE_COLORS.indexOf(hex) < 0) {
-      FqReaderStore.addCustomDialogueColor(hex);
+      FqReaderStore.addCustomDialogueColor(hex, name);
       this.customColors = FqReaderStore.getCustomDialogueColors();
     }
     this.dialogueHighlightColorChange(hex);
   }
 
-  /** 长按自定义对话色卡：确认后从色板移除（不自动消失）；移除的是当前色则清空高亮色。 */
+  /** 长按自定义对话色卡：FqMenu 菜单（编辑 / 删除）。 */
+  private openCustomColorMenu(item: FqCustomColor): void {
+    const items: FqMenuItem[] = [];
+    const editItem: FqMenuItem = new FqMenuItem();
+    editItem.label = '编辑';
+    editItem.onAction = (): void => {
+      this.editDialogueColor(item);
+    };
+    items.push(editItem);
+    const deleteItem: FqMenuItem = new FqMenuItem();
+    deleteItem.label = '删除';
+    deleteItem.icon = $r('sys.symbol.trash');
+    deleteItem.onAction = (): void => {
+      this.confirmRemoveDialogueColor(item.color);
+    };
+    items.push(deleteItem);
+    FqMenu.open(this.getUIContext(), this.customColorAnchorId(item.color), items);
+  }
+
+  /** 编辑自定义对话色：以当前色与名称重开取色器，确认原地更新（hex 变更即替换键）。 */
+  private editDialogueColor(item: FqCustomColor): void {
+    DialogManager.ShowCustomColorPicker(item.color,
+      (result: FqCustomColorResult): void => {
+        const updated: boolean = FqReaderStore.updateCustomDialogueColor(item.color, result.hex, result.name);
+        this.customColors = FqReaderStore.getCustomDialogueColors();
+        if (updated && this.dialogueHighlightColor === item.color && result.hex !== item.color) {
+          this.dialogueHighlightColorChange(result.hex);
+        }
+      }, true, item.name);
+  }
+
+  /** 长按自定义对话色卡菜单「删除」：确认后从色板移除（不自动消失）；移除的是当前色则清空高亮色。 */
   private confirmRemoveDialogueColor(color: string): void {
     DialogManager.ShowConfirm('移除自定义颜色', '从色卡中移除该颜色', '移除', (): void => {
       FqReaderStore.removeCustomDialogueColor(color);
