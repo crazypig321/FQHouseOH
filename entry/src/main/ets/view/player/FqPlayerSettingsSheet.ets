@@ -24,6 +24,8 @@ export struct FqPlayerSettingsSheet {
   @Param hwdecOn: boolean = true;
   /** 画面铺满（true 铺满屏幕 / false 原始尺寸）。 */
   @Param fillScreen: boolean = false;
+  /** 右侧屏幕长按加速倍数（默认 2）。 */
+  @Param longPressBoostSpeed: number = 2;
   // ---- 弹幕设置参数 ----
   /** 「显示区域」行语义：true 横屏片源；false 竖屏片源。 */
   @Param danmakuIsLandscape: boolean = false;
@@ -45,6 +47,7 @@ export struct FqPlayerSettingsSheet {
   @Event danmakuToggle: (on: boolean) => void = (_on: boolean): void => {};
   @Event hwdecToggle: (on: boolean) => void = (_on: boolean): void => {};
   @Event fillToggle: (fill: boolean) => void = (_fill: boolean): void => {};
+  @Event longPressBoostChange: (speed: number) => void = (_speed: number): void => {};
   @Event rowClick: (key: string) => void = (_key: string): void => {};
   // ---- 弹幕设置事件 ----
   @Event alphaChange: (value: number) => void = (_value: number): void => {};
@@ -136,6 +139,7 @@ export struct FqPlayerSettingsSheet {
         danmakuOn: this.danmakuOn,
         hwdecOn: this.hwdecOn,
         fillScreen: this.fillScreen,
+        longPressBoostSpeed: this.longPressBoostSpeed,
         speedCommit: (value: number): void => {
           this.speedCommit(value);
         },
@@ -150,6 +154,9 @@ export struct FqPlayerSettingsSheet {
         },
         fillToggle: (fill: boolean): void => {
           this.fillToggle(fill);
+        },
+        longPressBoostChange: (speed: number): void => {
+          this.longPressBoostChange(speed);
         },
         rowClick: (key: string): void => {
           this.rowClick(key);

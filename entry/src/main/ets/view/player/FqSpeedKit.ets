@@ -3,9 +3,9 @@
  * 从原三处逐字相同的本地副本抽公共：PlayerPage / ListenVideoPage / 两个设置面板）。
  */
 
-/** 播放设置倍速档位（0.5-2.0 步进 0.25 + 3× 直跳；2×-3× 之间不设中间档）。 */
-export const FQ_SPEED_STEPS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 3.0];
-/** 倍速滑杆值 = 档位下标（0..N-1 步进 1；非均匀倍速经下标映射，2× → 3× 直跳）。 */
+/** 播放设置倍速档位（0.5-2.0 步进 0.25 + 2.5× / 2.75× / 3×）。 */
+export const FQ_SPEED_STEPS: number[] = [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5, 2.75, 3.0];
+/** 倍速滑杆值 = 档位下标（0..N-1 步进 1；非均匀倍速经下标映射）。 */
 export const FQ_SPEED_SLIDER_MAX: number = FQ_SPEED_STEPS.length - 1;
 /** 档位命中容差（±；档位标识高亮判定）。 */
 export const FQ_SPEED_MATCH_TOLERANCE: number = 0.125;
@@ -18,7 +18,7 @@ export const FQ_DARK_TRACK: string = '#33FFFFFF';
 /** 深色宿主次级文本。 */
 export const FQ_DARK_TERTIARY_TEXT: string = '#99FFFFFF';
 
-/** 倍速滑杆断点值（0.5 → 2.0 步进 0.25 + 3× 直跳档）。 */
+/** 倍速滑杆断点值（0.5 → 2.0 步进 0.25 + 2.5× / 2.75× / 3×）。 */
 export function fqSpeedSteps(): number[] {
   return FQ_SPEED_STEPS;
 }

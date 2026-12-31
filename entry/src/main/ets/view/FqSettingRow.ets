@@ -7,6 +7,8 @@
 export struct FqSettingRow {
   /** 左侧图标（SymbolGlyph 资源）。 */
   @Param icon: Resource = $r('sys.symbol.chevron_right')
+  /** 左侧图标旋转角度（度；0 不旋转，负值逆时针）。 */
+  @Param iconRotateAngle: number = 0
   /** 标题文本。 */
   @Param title: string = ''
   /** 图标与标题颜色。 */
@@ -23,6 +25,7 @@ export struct FqSettingRow {
         SymbolGlyph(this.icon)
           .fontSize(22)
           .fontColor([this.tintColor])
+          .rotate({ angle: this.iconRotateAngle })
         Text(this.title)
           .fontSize(15)
           .fontColor(this.tintColor)

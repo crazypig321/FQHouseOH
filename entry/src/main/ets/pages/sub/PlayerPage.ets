@@ -143,8 +143,6 @@ import { appState } from '../../entryability/AppState';
 const FQ_STORY_BOTTOM_INSET: number = 163;
 /** 全屏控件自动隐藏延时（官方横屏 3s，_scheduleHide）。 */
 const FQ_FS_HIDE_MS: number = 3000;
-/** 长按临时快进倍速（官方长按 setRate(2)）。 */
-const FQ_BOOST_SPEED: number = 2.0;
 /** 长按识别时长（ms）。 */
 const FQ_LONG_PRESS_MS: number = 500;
 /** 锁定按钮自动隐藏延时（官方 d.G6() 5s）。 */
@@ -410,6 +408,8 @@ export struct PlayerPage {
   @Local hwDecode: boolean = FqAppSettingsStore.isVideoHwdec();
   /** 画面铺满（开 = 全屏画面矩形 cover 撑满裁溢出不变形；关 = 原始比例留黑边；全屏底部「铺满」菜单切换）。 */
   @Local fillScreen: boolean = FqAppSettingsStore.isVideoFillScreen();
+  /** 右侧屏幕长按加速倍数（默认 2 倍速；播放设置「右侧屏幕长按倍数」可调）。 */
+  @Local longPressBoostSpeed: number = FqAppSettingsStore.getVideoLongPressBoostSpeed();
   /** 侧边栏缓存网格滚动器。 */
   private sideCacheScroller: Scroller = new Scroller();
   /** 侧边栏缓存面板打开后定位当前集的定时器（0 无任务）。 */
@@ -1005,9 +1005,9 @@ export struct PlayerPage {
               .fontColor(Color.White)
           }
 
-          // 长按 2 倍速快进指示（官方「2倍速快进中」，长按期间显示）
+          // 长按倍数快进指示（官方「2倍速快进中」，长按期间显示；倍数可自定义）
           if (this.speedBoost) {
-            Text('2倍速快进中')
+            Text(`${this.longPressBoostSpeed}倍速快进中`)
               .fontSize(13)
               .fontColor(Color.White)
               .padding({ left: 14, right: 14, top: 8, bottom: 8 })
@@ -2482,6 +2482,7 @@ export struct PlayerPage {
       danmakuOn: this.danmakuOn,
       hwdecOn: this.hwDecode,
       fillScreen: this.fillScreen,
+      longPressBoostSpeed: this.longPressBoostSpeed,
       danmakuIsLandscape: this.isLandscapeDanmaku(),
       alphaPercent: this.danmakuAlphaPercent,
       speedTier: this.danmakuSpeedTier,
@@ -2504,6 +2505,9 @@ export struct PlayerPage {
       },
       fillToggle: (fill: boolean): void => {
         this.setFillScreen(fill);
+      },
+      longPressBoostChange: (speed: number): void => {
+        this.setLongPressBoostSpeed(speed);
       },
       rowClick: (key: string): void => {
         this.onSettingRowClick(key);
@@ -3585,6 +3589,7 @@ export struct PlayerPage {
         danmakuOn: this.danmakuOn,
         hwdecOn: this.hwDecode,
         fillScreen: this.fillScreen,
+        longPressBoostSpeed: this.longPressBoostSpeed,
         speedCommit: (value: number): void => {
           this.player.setSpeed(value);
         },
@@ -3599,6 +3604,9 @@ export struct PlayerPage {
         },
         fillToggle: (fill: boolean): void => {
           this.setFillScreen(fill);
+        },
+        longPressBoostChange: (speed: number): void => {
+          this.setLongPressBoostSpeed(speed);
         },
         rowClick: (key: string): void => {
           this.onSettingRowClick(key);
@@ -4389,6 +4397,12 @@ export struct PlayerPage {
     }
     this.fillScreen = fill;
     FqAppSettingsStore.setVideoFillScreen(fill);
+  }
+
+  /** 设置右侧屏幕长按加速倍数（持久化；长按快进实时光标读本字段）。 */
+  private setLongPressBoostSpeed(speed: number): void {
+    this.longPressBoostSpeed = speed;
+    FqAppSettingsStore.setVideoLongPressBoostSpeed(speed);
   }
 
   /**
@@ -5332,10 +5346,10 @@ export struct PlayerPage {
     const current: number = this.player.state.speed;
     this.boostRestoreSpeed = current > 0 ? current : 1.0;
     this.speedBoost = true;
-    this.player.setSpeed(FQ_BOOST_SPEED);
+    this.player.setSpeed(this.longPressBoostSpeed);
   }
 
-  /** 松开长按：结束 2 倍速快进，恢复原倍速。 */
+  /** 松开长按：结束倍数快进，恢复原倍速。 */
   private endSpeedBoost(): void {
     if (!this.speedBoost) {
       return;

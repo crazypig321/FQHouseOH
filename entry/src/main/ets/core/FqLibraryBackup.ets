@@ -20,7 +20,8 @@ import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_DANMAKU_ALPHA_MIN_PERCENT, FQ_DANMAKU_ALPHA_MAX_PERCENT,
   FQ_VIDEO_QUALITY_PREF_WHITELIST, FQ_PERSONAL_REC_ACCOUNT_WHITELIST,
   FQ_LISTEN_CONTROL_STYLE_WHITELIST,
-  FQ_VIDEO_PLAYBACK_RATE_MIN, FQ_VIDEO_PLAYBACK_RATE_MAX } from './FqAppSettingsStore';
+  FQ_VIDEO_PLAYBACK_RATE_MIN, FQ_VIDEO_PLAYBACK_RATE_MAX,
+  FQ_VIDEO_LONG_PRESS_SPEED_MIN, FQ_VIDEO_LONG_PRESS_SPEED_MAX } from './FqAppSettingsStore';
 import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId } from './FqHttpTts';
@@ -554,6 +555,8 @@ export class FqBackupPlaybackSettings {
   readonly videoGestureGuideShown: boolean | null;
   /** 全屏手势操作说明已展示（null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly videoFullscreenGestureGuideShown: boolean | null;
+  /** 右侧屏幕长按加速倍数（null = 旧备份缺省，恢复时跳过不重置本机）。 */
+  readonly videoLongPressBoostSpeed: number | null;
 
   constructor(danmakuAlphaPercent: number, danmakuSpeedTier: number, danmakuLineCount: number,
     danmakuLineSpaceTier: number, danmakuSizeTier: number, danmakuBgTransparent: boolean,
@@ -564,7 +567,8 @@ export class FqBackupPlaybackSettings {
     videoFillScreen: boolean | null = null, videoCrossSeasonNext: boolean | null = null,
     ttsEngineId: string | null = null, ttsCastId: string | null = null,
     listenControlStyle: string | null = null, videoGestureGuideShown: boolean | null = null,
-    videoFullscreenGestureGuideShown: boolean | null = null) {
+    videoFullscreenGestureGuideShown: boolean | null = null,
+    videoLongPressBoostSpeed: number | null = null) {
     this.danmakuAlphaPercent = danmakuAlphaPercent;
     this.danmakuSpeedTier = danmakuSpeedTier;
     this.danmakuLineCount = danmakuLineCount;
@@ -589,6 +593,7 @@ export class FqBackupPlaybackSettings {
     this.ttsCastId = ttsCastId;
     this.videoGestureGuideShown = videoGestureGuideShown;
     this.videoFullscreenGestureGuideShown = videoFullscreenGestureGuideShown;
+    this.videoLongPressBoostSpeed = videoLongPressBoostSpeed;
   }
 }
 
@@ -1045,7 +1050,8 @@ export class FqLibraryBackup {
       FqAppSettingsStore.getTtsCastId(),
       FqAppSettingsStore.getListenControlStyle(),
       FqAppSettingsStore.isVideoGestureGuideShown(),
-      FqAppSettingsStore.isVideoFullscreenGestureGuideShown());
+      FqAppSettingsStore.isVideoFullscreenGestureGuideShown(),
+      FqAppSettingsStore.getVideoLongPressBoostSpeed());
     const settings: FqBackupAppSettings = new FqBackupAppSettings(
       FqAppSettingsStore.getThemeMode(),
       FqAppSettingsStore.getThemeColor(),
@@ -1509,6 +1515,10 @@ export class FqLibraryBackup {
         if (data.settings.playback.videoFullscreenGestureGuideShown !== null) {
           playback['videoFullscreenGestureGuideShown'] =
             data.settings.playback.videoFullscreenGestureGuideShown;
+        }
+        // 右侧屏幕长按加速倍数（旧备份无此字段跳过）
+        if (data.settings.playback.videoLongPressBoostSpeed !== null) {
+          playback['videoLongPressBoostSpeed'] = data.settings.playback.videoLongPressBoostSpeed;
         }
         settings['playback'] = playback;
       }
@@ -2233,6 +2243,12 @@ export class FqLibraryBackup {
         // 全屏手势操作说明已展示（旧备份无此字段为 null，恢复时跳过不重置本机）
         const pbFullGestureGuide: boolean | null = pbRec['videoFullscreenGestureGuideShown'] === undefined
           ? null : fqBackupCheckBool(pbRec, 'videoFullscreenGestureGuideShown');
+        // 右侧屏幕长按加速倍数（旧备份无此字段为 null，恢复时跳过不重置本机）
+        let pbLongPressSpeed: number | null = null;
+        if (pbRec['videoLongPressBoostSpeed'] !== undefined) {
+          pbLongPressSpeed = fqBackupCheckRange(pbRec, 'videoLongPressBoostSpeed',
+            FQ_VIDEO_LONG_PRESS_SPEED_MIN, FQ_VIDEO_LONG_PRESS_SPEED_MAX);
+        }
         playback = new FqBackupPlaybackSettings(pbAlpha, pbSpeed, pbLines, pbSpace, pbSize,
           fqBackupCheckBool(pbRec, 'danmakuBgTransparent'),
           fqBackupCheckBool(pbRec, 'videoHwdec'),
@@ -2252,7 +2268,8 @@ export class FqLibraryBackup {
           pbTtsCastId,
           pbListenControlStyle,
           pbGestureGuide,
-          pbFullGestureGuide);
+          pbFullGestureGuide,
+          pbLongPressSpeed);
       }
       // 旧备份（v1/v2）主题档位迁移：2=夜间→3，3=自定义→4；v3 备份已是新档位。
       let readerThemeIndex: number =
@@ -2681,6 +2698,10 @@ export class FqLibraryBackup {
         // 全屏手势操作说明已展示（旧备份无此字段为 null，跳过不重置本机已有设置）
         if (playback.videoFullscreenGestureGuideShown !== null) {
           FqAppSettingsStore.setVideoFullscreenGestureGuideShown(playback.videoFullscreenGestureGuideShown);
+        }
+        // 右侧屏幕长按加速倍数（旧备份无此字段为 null，跳过不重置本机已有设置）
+        if (playback.videoLongPressBoostSpeed !== null) {
+          FqAppSettingsStore.setVideoLongPressBoostSpeed(playback.videoLongPressBoostSpeed);
         }
         playbackApplied = true;
       }

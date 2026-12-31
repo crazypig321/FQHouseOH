@@ -62,6 +62,7 @@
  * - videoGestureGuideShown：非全屏手势操作说明已展示（false = 首次看视频自动弹一次）。
  * - videoFullscreenGestureGuideShown：全屏手势操作说明已展示（false = 首次进全屏自动弹一次）。
  *   播放设置「操作说明」按当前播放状态进入对应页，可再次呼出。
+ * - videoLongPressBoostSpeed：右侧屏幕长按加速倍数（默认 2 倍速；播放设置「右侧屏幕长按倍数」可调）。
  * - addShelfPickGroup：加入书架时可选分组（默认关）：开 = 各「加入书架」入口先弹分组选择
  *   弹窗（不分组 + 全部分组单选），确认后加入书架并归入选中分组；关 = 直接加入书架（未分组）。
  * - listenControlStyle：听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部胶囊；
@@ -119,6 +120,7 @@ const FQ_SETTINGS_KEY_VIDEO_PLAYBACK_RATE: string = 'videoPlaybackRate';
 const FQ_SETTINGS_KEY_VIDEO_FILL_SCREEN: string = 'videoFillScreen';
 const FQ_SETTINGS_KEY_VIDEO_CROSS_SEASON: string = 'videoCrossSeasonNext';
 const FQ_SETTINGS_KEY_VIDEO_GESTURE_GUIDE: string = 'videoGestureGuideShown';
+const FQ_SETTINGS_KEY_VIDEO_LONG_PRESS_SPEED: string = 'videoLongPressBoostSpeed';
 const FQ_SETTINGS_KEY_VIDEO_FULL_GESTURE_GUIDE: string = 'videoFullscreenGestureGuideShown';
 const FQ_SETTINGS_KEY_PERSONAL_RECOMMEND: string = 'personalRecommend';
 const FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT: string = 'personalRecommendAccount';
@@ -157,6 +159,14 @@ export const FQ_DANMAKU_ALPHA_MAX_PERCENT: number = 100;
 export const FQ_VIDEO_PLAYBACK_RATE_MIN: number = 0.5;
 /** 视频倍速上限（与播放设置倍速滑杆最大档一致）。 */
 export const FQ_VIDEO_PLAYBACK_RATE_MAX: number = 3.0;
+/** 右侧屏幕长按加速默认倍数（官方/原版：2 倍速）。 */
+export const FQ_VIDEO_LONG_PRESS_SPEED_DEFAULT: number = 2.0;
+/** 右侧屏幕长按加速倍数可选档位。 */
+export const FQ_VIDEO_LONG_PRESS_SPEED_PRESETS: number[] = [1.5, 2, 3, 4];
+/** 右侧屏幕长按加速倍数下限（与可选档位最小值一致）。 */
+export const FQ_VIDEO_LONG_PRESS_SPEED_MIN: number = 1.5;
+/** 右侧屏幕长按加速倍数上限（与可选档位最大值一致）。 */
+export const FQ_VIDEO_LONG_PRESS_SPEED_MAX: number = 4.0;
 /**
  * 视频清晰度偏好档名白名单（'' = 跟随默认最高可用档）。
  * 与后端档名映射一致（短边像素映射 360P~4K）；decode 校验与 store 钳制共用。
@@ -285,6 +295,8 @@ export class FqAppSettingsStore {
   private static videoGestureGuideShown: boolean = false;
   /** 全屏手势操作说明已展示（false = 首次进入全屏自动弹一次）。 */
   private static videoFullscreenGestureGuideShown: boolean = false;
+  /** 右侧屏幕长按加速倍数（默认 2 倍速；播放设置「右侧屏幕长按倍数」可调）。 */
+  private static videoLongPressBoostSpeed: number = FQ_VIDEO_LONG_PRESS_SPEED_DEFAULT;
   /** 按账号个性化推荐开关（开 = 使用本机已登录红果/番茄 Cookie 请求推荐流）。 */
   private static personalRecommend: boolean = false;
   /** 账号个性化推荐账号选择（'auto' 番茄优先 / 'fanqie' / 'hongguo'；白名单外回退 'auto'）。 */
@@ -516,6 +528,13 @@ export class FqAppSettingsStore {
         pref.getSync(FQ_SETTINGS_KEY_VIDEO_FULL_GESTURE_GUIDE, false);
       if (typeof rawFullGestureGuide === 'boolean') {
         FqAppSettingsStore.videoFullscreenGestureGuideShown = rawFullGestureGuide;
+      }
+      const rawLongPressSpeed: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_VIDEO_LONG_PRESS_SPEED, FQ_VIDEO_LONG_PRESS_SPEED_DEFAULT);
+      if (typeof rawLongPressSpeed === 'number' && Number.isFinite(rawLongPressSpeed)
+        && rawLongPressSpeed >= FQ_VIDEO_LONG_PRESS_SPEED_MIN
+        && rawLongPressSpeed <= FQ_VIDEO_LONG_PRESS_SPEED_MAX) {
+        FqAppSettingsStore.videoLongPressBoostSpeed = rawLongPressSpeed;
       }
       const rawPersonalRec: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_PERSONAL_RECOMMEND, false);
       if (typeof rawPersonalRec === 'boolean') {
@@ -1374,6 +1393,32 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_VIDEO_GESTURE_GUIDE, shown);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 右侧屏幕长按加速倍数（默认 2 倍速）。 */
+  public static getVideoLongPressBoostSpeed(): number {
+    return FqAppSettingsStore.videoLongPressBoostSpeed;
+  }
+
+  /** 设置右侧屏幕长按加速倍数（范围外静默忽略）。 */
+  public static setVideoLongPressBoostSpeed(speed: number): void {
+    if (!Number.isFinite(speed) || speed < FQ_VIDEO_LONG_PRESS_SPEED_MIN
+      || speed > FQ_VIDEO_LONG_PRESS_SPEED_MAX) {
+      return;
+    }
+    FqAppSettingsStore.videoLongPressBoostSpeed = speed;
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(FQ_SETTINGS_KEY_VIDEO_LONG_PRESS_SPEED, speed);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

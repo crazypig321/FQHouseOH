@@ -7,6 +7,7 @@
 import { FqSettingRow } from '../FqSettingRow';
 import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { appState } from '../../entryability/AppState';
+import { FQ_VIDEO_LONG_PRESS_SPEED_PRESETS } from '../../core/FqAppSettingsStore';
 import { FqColorUtils } from '../../utils/FqColorUtils';
 import {
   FQ_DARK_CARD_BG,
@@ -25,17 +26,21 @@ import {
 const FQ_SETTINGS_HWDEC_ANCHOR_ID: string = 'player_settings_hwdec_anchor';
 /** 铺满屏幕菜单锚点（右侧当前值 + 箭头）。 */
 const FQ_SETTINGS_FILL_ANCHOR_ID: string = 'player_settings_fill_anchor';
+/** 右侧屏幕长按倍数菜单锚点（右侧当前值 + 箭头）。 */
+const FQ_SETTINGS_BOOST_ANCHOR_ID: string = 'player_settings_boost_anchor';
 
 /** 播放设置行描述（key 决定右侧控件：speed 滑杆 / cache、listen、danmakuSettings 箭头 / danmaku 开关）。 */
 class FqSettingItem {
   readonly key: string;
   readonly title: string;
   readonly icon: Resource;
+  readonly iconRotate: number;
 
-  constructor(key: string, title: string, icon: Resource) {
+  constructor(key: string, title: string, icon: Resource, iconRotate: number = 0) {
     this.key = key;
     this.title = title;
     this.icon = icon;
+    this.iconRotate = iconRotate;
   }
 }
 
@@ -53,6 +58,8 @@ export struct FqPlayerSettingsPanel {
   @Param hwdecOn: boolean = true;
   /** 画面铺满（true 铺满屏幕 cover 撑满裁溢出 / false 原始尺寸留黑边）。 */
   @Param fillScreen: boolean = false;
+  /** 右侧屏幕长按加速倍数（默认 2）。 */
+  @Param longPressBoostSpeed: number = 2;
   /** 倍速松手/点按提交（宿主调 mpv setSpeed）。 */
   @Event speedCommit: (value: number) => void = (_value: number): void => {};
   /** 倍速拖动预览（宿主更新 speedPreview 驱动文案高亮）。 */
@@ -63,6 +70,8 @@ export struct FqPlayerSettingsPanel {
   @Event hwdecToggle: (on: boolean) => void = (_on: boolean): void => {};
   /** 画面铺满切换（宿主 setFillScreen：全屏画面矩形 cover/contain + 持久化）。 */
   @Event fillToggle: (fill: boolean) => void = (_fill: boolean): void => {};
+  /** 右侧屏幕长按倍数切换（宿主 setLongPressBoostSpeed：更新长按快进倍数 + 持久化）。 */
+  @Event longPressBoostChange: (speed: number) => void = (_speed: number): void => {};
   /** 设置行点击（cache/listen/share/danmakuSettings；倍速/弹幕行右侧控件自理）。 */
   @Event rowClick: (key: string) => void = (_key: string): void => {};
 
@@ -112,11 +121,16 @@ export struct FqPlayerSettingsPanel {
     ListItem() {
       FqSettingRow({
         icon: item.icon,
+        iconRotateAngle: item.iconRotate,
         title: item.title,
         tintColor: this.dark ? Color.White : $r('sys.color.font'),
         click: (): void => {
           if (item.key === 'fill') {
             this.openFillMenu();
+            return;
+          }
+          if (item.key === 'boostSpeed') {
+            this.openBoostSpeedMenu();
             return;
           }
           this.rowClick(item.key);
@@ -189,6 +203,17 @@ export struct FqPlayerSettingsPanel {
               .fontColor([this.dark ? FQ_DARK_TERTIARY_TEXT : $r('sys.color.font_tertiary')])
           }
           .id(FQ_SETTINGS_FILL_ANCHOR_ID)
+        } else if (item.key === 'boostSpeed') {
+          // 右侧屏幕长按倍数：当前值 + 箭头（FqMenu 锚点）；整行点击弹倍数菜单
+          Row({ space: 3 }) {
+            Text(`${this.longPressBoostSpeed}倍速`)
+              .fontSize(12.5)
+              .fontColor(this.dark ? FQ_DARK_TERTIARY_TEXT : $r('sys.color.font_secondary'))
+            SymbolGlyph($r('sys.symbol.chevron_right'))
+              .fontSize(13)
+              .fontColor([this.dark ? FQ_DARK_TERTIARY_TEXT : $r('sys.color.font_tertiary')])
+          }
+          .id(FQ_SETTINGS_BOOST_ANCHOR_ID)
         } else if (item.key === 'danmaku') {
           // 弹幕开关：Switch（宿主 toggleDanmaku，含官方 Toast 文案）
           Toggle({ type: ToggleType.Switch, isOn: this.danmakuOn })
@@ -212,6 +237,7 @@ export struct FqPlayerSettingsPanel {
   private settingItems(): FqSettingItem[] {
     const items: FqSettingItem[] = [
       new FqSettingItem('speed', '倍速', $r('sys.symbol.speed_multiple')),
+      new FqSettingItem('boostSpeed', '右侧屏幕长按倍数', $r('sys.symbol.chevron_down_2_circle'), -90),
       new FqSettingItem('hwdec', '解码方式', $r('sys.symbol.video')),
       new FqSettingItem('fill', '铺满屏幕', $r('sys.symbol.arrow_up_left_and_arrow_down_right')),
       new FqSettingItem('cache', '离线缓存', $r('sys.symbol.download')),
@@ -280,6 +306,23 @@ export struct FqPlayerSettingsPanel {
     };
     items.push(originItem);
     FqMenu.open(this.getUIContext(), FQ_SETTINGS_FILL_ANCHOR_ID, items);
+  }
+
+  /** 右侧屏幕长按倍数菜单：公共 FqMenu 档位直选（1.5/2/3/4 倍速，当前项尾勾）。 */
+  private openBoostSpeedMenu(): void {
+    const items: Array<FqMenuItem> = [];
+    for (const speed of FQ_VIDEO_LONG_PRESS_SPEED_PRESETS) {
+      const boostItem: FqMenuItem = new FqMenuItem();
+      boostItem.label = `${speed}倍速`;
+      if (Math.abs(speed - this.longPressBoostSpeed) < 0.01) {
+        boostItem.endIcon = $r('sys.symbol.checkmark');
+      }
+      boostItem.onAction = (): void => {
+        this.longPressBoostChange(speed);
+      };
+      items.push(boostItem);
+    }
+    FqMenu.open(this.getUIContext(), FQ_SETTINGS_BOOST_ANCHOR_ID, items);
   }
 
   /** 断点倍速高亮判定（当前值取拖动预览优先；容差内视为命中该断点）。 */

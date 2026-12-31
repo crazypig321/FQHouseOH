@@ -65,18 +65,9 @@ export struct FqPlayerGestureGuide {
 
       // 视频画面区域示意
       Stack() {
-        Row({ space: 8 }) {
-          // 左侧主体区：单击 / 竖滑切集 / 横滑快进快退
-          Column({ space: 8 }) {
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.play_fill'))
-                .fontSize(15)
-                .fontColor(['rgba(255,255,255,0.92)'])
-              Text('单击画面  播放 / 暂停')
-                .fontSize(12)
-                .fontColor('rgba(255,255,255,0.92)')
-            }
-
+        Column() {
+          Row({ space: 8 }) {
+            // 左侧主体区：整面竖滑切集
             Column({ space: 2 }) {
               SymbolGlyph($r('sys.symbol.arrow_up'))
                 .fontSize(18)
@@ -88,40 +79,40 @@ export struct FqPlayerGestureGuide {
                 .fontSize(18)
                 .fontColor([appState.accentColor])
             }
+            .layoutWeight(2)
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
 
-            Row({ space: 6 }) {
-              SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
-                .fontSize(15)
-                .fontColor(['rgba(255,255,255,0.92)'])
-              Text('左右滑动  快进 / 快退')
-                .fontSize(12)
-                .fontColor('rgba(255,255,255,0.92)')
+            // 右侧高亮区：长按 2 倍速
+            Column({ space: 4 }) {
+              SymbolGlyph($r('sys.symbol.speed_multiple'))
+                .fontSize(24)
+                .fontColor([appState.accentColor])
+              Text('长按倍速播放（可自定义）')
+                .fontSize(10)
+                .fontColor('rgba(255,255,255,0.8)')
+                .textAlign(TextAlign.Center)
+                .maxLines(2)
             }
+            .layoutWeight(1)
+            .height('100%')
+            .justifyContent(FlexAlign.Center)
+            .alignItems(HorizontalAlign.Center)
+            .borderRadius(12)
+            .backgroundColor('rgba(255,255,255,0.07)')
+            .border({ width: 1, color: 'rgba(255,255,255,0.2)', style: BorderStyle.Dashed })
           }
-          .layoutWeight(2)
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-
-          // 右侧高亮区：长按 2 倍速
-          Column({ space: 4 }) {
-            SymbolGlyph($r('sys.symbol.speed_multiple'))
-              .fontSize(24)
-              .fontColor([appState.accentColor])
-            Text('长按右侧')
-              .fontSize(12)
-              .fontColor(Color.White)
-            Text('2 倍速快进')
-              .fontSize(12)
-              .fontColor('rgba(255,255,255,0.8)')
-          }
+          .width('100%')
           .layoutWeight(1)
-          .height('100%')
-          .justifyContent(FlexAlign.Center)
-          .alignItems(HorizontalAlign.Center)
-          .borderRadius(12)
-          .backgroundColor('rgba(255,255,255,0.07)')
-          .border({ width: 1, color: 'rgba(255,255,255,0.2)', style: BorderStyle.Dashed })
+
+          // 整面生效的手势放底部，位于横滑之上
+          Column({ space: 6 }) {
+            this.GlobalTipRow($r('sys.symbol.play_fill'), '单击画面  播放 / 暂停')
+            this.GlobalTipRow($r('sys.symbol.arrow_left_arrow_right'), '左右滑动  快进 / 快退')
+          }
+          .width('100%')
+          .padding({ top: 8 })
         }
         .width('100%')
         .height('100%')
@@ -162,22 +153,19 @@ export struct FqPlayerGestureGuide {
         Column() {
           Row({ space: 6 }) {
             this.ZoneCard($r('sys.symbol.sun_max'), '亮度', ['上下滑动', '调节屏幕亮度'])
-            this.ZoneCard($r('sys.symbol.film'), '切集', ['上下滑动 切换剧集', '双击 播放 / 暂停', '单击 显隐控制条'])
-            this.ZoneCard($r('sys.symbol.speaker_wave_3_fill'), '音量', ['上下滑动', '调节播放音量', '长按 2 倍速'])
+            this.ZoneCard($r('sys.symbol.film'), '切集', ['上下滑动', '切换剧集'])
+            this.ZoneCard($r('sys.symbol.speaker_wave_3_fill'), '音量', ['上下滑动 调节播放音量', '长按倍速播放（可自定义）'])
           }
           .width('100%')
           .layoutWeight(1)
 
-          Row({ space: 6 }) {
-            SymbolGlyph($r('sys.symbol.arrow_left_arrow_right'))
-              .fontSize(15)
-              .fontColor(['rgba(255,255,255,0.92)'])
-            Text('左右滑动  快进 / 快退')
-              .fontSize(12)
-              .fontColor('rgba(255,255,255,0.92)')
+          // 全屏都能触发的手势放底部，位于横滑之上
+          Column({ space: 6 }) {
+            this.GlobalTipRow($r('sys.symbol.play_fill'), '双击画面  播放 / 暂停')
+            this.GlobalTipRow($r('sys.symbol.eye'), '单击画面  显示 / 隐藏控制条')
+            this.GlobalTipRow($r('sys.symbol.arrow_left_arrow_right'), '左右滑动  快进 / 快退')
           }
           .width('100%')
-          .justifyContent(FlexAlign.Center)
           .padding({ top: 8 })
         }
         .width('100%')
@@ -200,7 +188,19 @@ export struct FqPlayerGestureGuide {
     .alignItems(HorizontalAlign.Center)
   }
 
-  /** 「我知道了」按钮（两页共用：与标题同组居中，紧贴中间示意组件）。 */
+  /** 全局手势提示行（两页共用：图标 + 文案，居中排在横滑上方）。 */
+  @Builder
+  private GlobalTipRow(icon: Resource, text: string) {
+    Row({ space: 6 }) {
+      SymbolGlyph(icon)
+        .fontSize(15)
+        .fontColor(['rgba(255,255,255,0.92)'])
+      Text(text)
+        .fontSize(12)
+        .fontColor('rgba(255,255,255,0.92)')
+    }
+  }
+
   @Builder
   private CloseButton() {
     Button('我知道了')
@@ -229,10 +229,10 @@ export struct FqPlayerGestureGuide {
         .fontColor(Color.White)
       ForEach(lines, (line: string) => {
         Text(line)
-          .fontSize(11)
+          .fontSize(10)
           .fontColor('rgba(255,255,255,0.78)')
           .textAlign(TextAlign.Center)
-          .maxLines(1)
+          .maxLines(2)
       }, (line: string) => line)
     }
     .layoutWeight(1)
