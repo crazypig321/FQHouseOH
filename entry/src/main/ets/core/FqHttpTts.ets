@@ -53,6 +53,12 @@ export const FQ_TTS_BUILTIN_EDGE_ID_PREFIX: string = 'builtin-edge-';
 /** 内置 Edge 引擎单次合成字符上限（rust tts 端点单次上限 2000，留安全余量）。 */
 const FQ_TTS_BUILTIN_EDGE_MAX_CHARS: number = 500;
 
+/** TTS 引擎音色性别标签钳制（分角色朗读自动分配/随机音色匹配用）：'' | 'male' | 'female'。 */
+export function fqTtsVoiceGenderClamp(raw: string): string {
+  const value: string = raw.trim().toLowerCase();
+  return value === 'male' || value === 'female' ? value : '';
+}
+
 /** 引擎声明语气条数上限。 */
 const FQ_TTS_STYLE_MAX_COUNT: number = 20;
 /** 引擎声明语气 value/label 长度上限。 */
@@ -184,11 +190,14 @@ export class FqHttpTtsEngine {
   styles: FqTtsStyleOption[];
   /** 当前选中语气 value（{{style}} 替换值；无声明恒空）。 */
   styleValue: string;
+  /** 音色性别（'male' | 'female' | ''；分角色朗读自动分配与随机音色按性别匹配用）。 */
+  voiceGender: string;
 
   constructor(id: string, name: string, url: string, method: string, contentType: string,
     body: string, headers: Record<string, string>, format: string, maxChars: number,
     enabled: boolean, tokenHeader: string = '', tokenLabel: string = '',
-    tokenValue: string = '', styles: FqTtsStyleOption[] = [], styleValue: string = '') {
+    tokenValue: string = '', styles: FqTtsStyleOption[] = [], styleValue: string = '',
+    voiceGender: string = '') {
     this.id = id;
     this.name = name;
     this.url = url;
@@ -204,6 +213,7 @@ export class FqHttpTtsEngine {
     this.tokenValue = tokenValue;
     this.styles = styles;
     this.styleValue = styleValue;
+    this.voiceGender = fqTtsVoiceGenderClamp(voiceGender);
   }
 
   /** 存储序列化（preferences / 备份共用形态）。 */
@@ -232,6 +242,7 @@ export class FqHttpTtsEngine {
       'tokenValue': this.tokenValue,
       'styles': styleRecords,
       'styleValue': this.styleValue,
+      'voiceGender': this.voiceGender,
     };
     return record;
   }
@@ -324,8 +335,9 @@ export class FqHttpTtsEngine {
     if (!styles.some((style: FqTtsStyleOption): boolean => style.value === styleValue)) {
       styleValue = styles.length > 0 ? styles[0].value : '';
     }
+    const voiceGender: string = fqTtsVoiceGenderClamp(fqStr(rec, 'voiceGender'));
     return new FqHttpTtsEngine(id, name, url, method, contentType, body, headers, format,
-      maxChars, enabled, tokenHeader, tokenLabel, tokenValue, styles, styleValue);
+      maxChars, enabled, tokenHeader, tokenLabel, tokenValue, styles, styleValue, voiceGender);
   }
 
   /** 引擎稳定 id：url+method+body 哈希（同配置重复导入去重）。 */

@@ -25,6 +25,8 @@ import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { fqAsArray, fqAsRecord, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
+import { FqHttpTtsEngine } from './FqHttpTts';
+import { FqTtsEngineStore } from './FqTtsEngineStore';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from './FqLlmModel';
 import { createSession, submit, reset, destroySession, FqLlmResult } from 'libfqllm_napi.so';
 
@@ -309,6 +311,47 @@ export class FqVoiceCast {
     return new FqVoiceCast(id, name.substring(0, FQ_VOICE_NAME_MAX),
       fqStr(rec, 'narratorEngineId').substring(0, FQ_VOICE_ID_MAX), roles, pool);
   }
+}
+
+/**
+ * 有效随机音色池：方案显式配置的音色池条目 + 已启用且已在 TTS 引擎页配置男/女声的引擎。
+ * 池条目优先（保留池内性别覆盖与占用标记），引擎 id 去重；引擎配置了音色性别后
+ * 无需再手动勾选加入音色池即可参与自动分配与未指定角色随机音色。
+ */
+export function fqEffectiveVoicePool(cast: FqVoiceCast): FqVoicePoolItem[] {
+  const out: FqVoicePoolItem[] = [];
+  const seen: Set<string> = new Set<string>();
+  for (const item of cast.pool) {
+    out.push(item);
+    seen.add(item.engineId);
+  }
+  for (const engine of FqTtsEngineStore.all()) {
+    if (!engine.enabled || engine.voiceGender.length === 0 || seen.has(engine.id)) {
+      continue;
+    }
+    out.push(new FqVoicePoolItem(engine.id, engine.voiceGender, ''));
+    seen.add(engine.id);
+  }
+  return out;
+}
+
+/** 池条目有效性别：池内显式标签优先，否则回退引擎自身配置的音色性别。 */
+export function fqVoicePoolGender(item: FqVoicePoolItem): string {
+  if (item.gender.length > 0) {
+    return item.gender;
+  }
+  const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
+  return engine !== null ? engine.voiceGender : '';
+}
+
+/** 引擎是否已被方案某个角色绑定（绑定后不再参与未指定角色随机音色）。 */
+export function fqEngineBoundByRole(cast: FqVoiceCast, engineId: string): boolean {
+  for (const role of cast.roles) {
+    if (role.engineId === engineId) {
+      return true;
+    }
+  }
+  return false;
 }
 
 /** AI 说话人识别配置（OpenAI 兼容 {baseUrl}/chat/completions + Bearer key + 识别方式档位）。 */
@@ -1280,14 +1323,14 @@ export class FqVoiceAnnotator {
    *  相邻池组避免连续同引擎（有多选时）；blocked/narratorForced/已归属组不进池；
    *  非对白段引号（poolEligible=false 且无性别提示，强调/指代词如 他要的“东西”）恒旁白。 */
   public static applyRandomPool(groups: FqVoiceGroup[], cast: FqVoiceCast): void {
-    const all: FqVoicePoolItem[] = cast.pool;
+    const all: FqVoicePoolItem[] = fqEffectiveVoicePool(cast);
     if (all.length === 0) {
       return;
     }
     // 已被方案角色占用的音色不参与未指定角色随机（避免主角和路人共用同一音色）
     const pool: FqVoicePoolItem[] = [];
     for (const item of all) {
-      if (item.reservedBy.length === 0) {
+      if (item.reservedBy.length === 0 && !fqEngineBoundByRole(cast, item.engineId)) {
         pool.push(item);
       }
     }
@@ -1308,7 +1351,7 @@ export class FqVoiceAnnotator {
       if (group.genderHint === 'male' || group.genderHint === 'female') {
         const matched: FqVoicePoolItem[] = [];
         for (const item of pool) {
-          if (item.gender === group.genderHint) {
+          if (fqVoicePoolGender(item) === group.genderHint) {
             matched.push(item);
           }
         }
@@ -1341,8 +1384,8 @@ export class FqVoiceAnnotator {
     for (const role of cast.roles) {
       parts.push(`${role.id}.${role.name}.${role.engineId}.${role.gender}`);
     }
-    for (const item of cast.pool) {
-      parts.push(`pool.${item.engineId}.${item.gender}.${item.reservedBy}`);
+    for (const item of fqEffectiveVoicePool(cast)) {
+      parts.push(`pool.${item.engineId}.${fqVoicePoolGender(item)}.${item.reservedBy}`);
     }
     return parts.join('|');
   }
@@ -2399,13 +2442,13 @@ export class FqVoiceLlmAttributor {
   /** LLM 识别但未配置角色的说话人：同名对白组共用同一池音色（按性别优先
    *  匹配，不同名字尽量错开引擎）；池空保持未归属（旁白朗读）。 */
   private static applyNamedPool(groups: FqVoiceGroup[], cast: FqVoiceCast): void {
-    const all: FqVoicePoolItem[] = cast.pool;
+    const all: FqVoicePoolItem[] = fqEffectiveVoicePool(cast);
     if (all.length === 0) {
       return;
     }
     const pool: FqVoicePoolItem[] = [];
     for (const item of all) {
-      if (item.reservedBy.length === 0) {
+      if (item.reservedBy.length === 0 && !fqEngineBoundByRole(cast, item.engineId)) {
         pool.push(item);
       }
     }
@@ -2425,7 +2468,7 @@ export class FqVoiceLlmAttributor {
         if (group.genderHint === 'male' || group.genderHint === 'female') {
           const matched: FqVoicePoolItem[] = [];
           for (const item of pool) {
-            if (item.gender === group.genderHint) {
+            if (fqVoicePoolGender(item) === group.genderHint) {
               matched.push(item);
             }
           }

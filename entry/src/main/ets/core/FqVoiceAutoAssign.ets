@@ -10,7 +10,8 @@
  * - 性别优先精确匹配，同性别池耗尽时在同性别内复用（不跨性别借用），仍无则留空跟随旁白。
  */
 
-import { FqVoiceCast, FqVoiceRole, FqVoicePoolItem } from './FqVoiceCast';
+import { FqVoiceCast, FqVoiceRole, FqVoicePoolItem, fqEffectiveVoicePool,
+  fqVoicePoolGender, fqEngineBoundByRole } from './FqVoiceCast';
 import { FqHttpTtsEngine } from './FqHttpTts';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 
@@ -43,11 +44,11 @@ class FqAssignVoice {
   readonly gender: string;
   used: boolean = false;
 
-  constructor(item: FqVoicePoolItem, name: string) {
+  constructor(item: FqVoicePoolItem, name: string, gender: string) {
     this.item = item;
     this.engineId = item.engineId;
     this.name = name;
-    this.gender = item.gender;
+    this.gender = gender;
   }
 }
 
@@ -57,7 +58,7 @@ function fqAssignVoiceOf(item: FqVoicePoolItem): FqAssignVoice | null {
   if (engine === null || !engine.enabled) {
     return null;
   }
-  return new FqAssignVoice(item, engine.name);
+  return new FqAssignVoice(item, engine.name, fqVoicePoolGender(item));
 }
 
 /** 清理失效占用：角色已删除或已不绑该引擎时，池条目恢复为可用。 */
@@ -94,9 +95,9 @@ export function fqReleaseRoleReservations(cast: FqVoiceCast, roleId: string): bo
   return changed;
 }
 
-/** 池里是否有可参与新分配的音色（未被角色占用且引擎可用）。 */
+/** 有效音色池里是否有可参与新分配的音色（未被角色占用且引擎可用）。 */
 export function fqHasAssignableVoice(cast: FqVoiceCast): boolean {
-  for (const item of cast.pool) {
+  for (const item of fqEffectiveVoicePool(cast)) {
     if (item.reservedBy.length === 0 && fqAssignVoiceOf(item) !== null) {
       return true;
     }
@@ -104,17 +105,19 @@ export function fqHasAssignableVoice(cast: FqVoiceCast): boolean {
   return false;
 }
 
-/** 池中缺少的性别（页面提示用）：返回 'male' / 'female' / ''（不缺）。 */
+/** 有效音色池中缺少的性别（页面提示用）：返回 'male' / 'female' / ''（不缺）。 */
 export function fqMissingVoiceGender(cast: FqVoiceCast): string {
   let hasMale: boolean = false;
   let hasFemale: boolean = false;
-  for (const item of cast.pool) {
-    if (item.reservedBy.length > 0 || fqAssignVoiceOf(item) === null) {
+  for (const item of fqEffectiveVoicePool(cast)) {
+    if (item.reservedBy.length > 0 || fqEngineBoundByRole(cast, item.engineId)
+      || fqAssignVoiceOf(item) === null) {
       continue;
     }
-    if (item.gender === 'male') {
+    const gender: string = fqVoicePoolGender(item);
+    if (gender === 'male') {
       hasMale = true;
-    } else if (item.gender === 'female') {
+    } else if (gender === 'female') {
       hasFemale = true;
     }
   }
@@ -137,12 +140,13 @@ export function fqAutoAssignRoleEngines(cast: FqVoiceCast,
   importanceOf?: (role: FqVoiceRole) => number): FqVoiceAssignResult {
   const result: FqVoiceAssignResult = new FqVoiceAssignResult();
   fqSyncPoolReservations(cast);
-  if (cast.pool.length === 0) {
+  const allPool: FqVoicePoolItem[] = fqEffectiveVoicePool(cast);
+  if (allPool.length === 0) {
     return result;
   }
   const voices: FqAssignVoice[] = [];
   const seen: Set<string> = new Set<string>();
-  for (const item of cast.pool) {
+  for (const item of allPool) {
     // 已被其它角色占用的音色不再参与分配（主角音色不回流到随机池/其它角色）
     if (item.reservedBy.length > 0) {
       continue;

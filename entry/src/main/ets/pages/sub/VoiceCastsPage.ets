@@ -23,7 +23,8 @@ import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
 import { FqVoiceCast, FqVoiceCastStore, FqVoiceAiConfig, FqVoiceAiAnalyzer, FqVoicePoolItem,
   FqVoiceRole, FqVoiceAnnotator, FQ_VOICE_CAST_MAX, FQ_VOICE_POOL_MAX, FQ_VOICE_ROLE_MAX,
-  FQ_VOICE_NAME_MAX } from '../../core/FqVoiceCast';
+  FQ_VOICE_NAME_MAX, fqEffectiveVoicePool, fqVoicePoolGender, fqEngineBoundByRole }
+  from '../../core/FqVoiceCast';
 import {
   FqVoiceAssignResult,
   fqAssignSummaryText,
@@ -64,15 +65,18 @@ class FqVoicePoolRow {
   readonly gender: string;
   /** 已被某个角色占用时的角色显示名（空 = 未占用，可作为未指定角色随机音色）。 */
   readonly reservedLabel: string;
+  /** 未加入音色池、但因 TTS 引擎已配置音色性别而自动参与。 */
+  readonly auto: boolean;
 
   constructor(engineId: string, name: string, enabled: boolean, inPool: boolean,
-    gender: string, reservedLabel: string = '') {
+    gender: string, reservedLabel: string = '', auto: boolean = false) {
     this.engineId = engineId;
     this.name = name;
     this.enabled = enabled;
     this.inPool = inPool;
     this.gender = gender;
     this.reservedLabel = reservedLabel;
+    this.auto = auto;
   }
 }
 
@@ -460,7 +464,7 @@ export struct VoiceCastsPage {
           .fontSize(13)
           .fontColor($r('sys.color.font_primary'))
         Blank()
-        Text(cast.pool.length > 0 ? `音色池 ${cast.pool.length} 个` : '未配置')
+        Text(this.poolCountText(cast))
           .fontSize(12)
           .fontColor($r('sys.color.font_secondary'))
           .maxLines(1)
@@ -924,7 +928,7 @@ export struct VoiceCastsPage {
     Column({ space: 8 }) {
       this.NoteText('分角色朗读：为方案配置旁白与角色朗读引擎，选中方案后离线朗读按说话人切换音色。引号内的对白由角色音色朗读，引导语与叙述由旁白朗读；角色名需与正文中人名一致（如「林枫」），同一角色的多个称呼可用分号隔开（如「张幼微;幼微」）共用音色，识别「林枫说道」「林枫：」等模式，独立成段的引号对白会联系上下文（前后说话人、对话轮替）自动归属。')
       this.NoteText('角色性别：长按角色设置性别后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「女子说道」「老者叹道」等性别泛称引导语会为对白就近匹配同性别音色；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
-      this.NoteText('未指定角色随机音色：展开方案配置音色池后，未识别到角色的对白从池内引擎随机挑选音色朗读；引擎可设男/女标签，按「他说/她说」性别提示就近匹配；AI 识别出说话人时按其性别匹配，未配置角色的同一人物同章内保持同一音色。')
+      this.NoteText('未指定角色随机音色：未识别到角色的对白从可用音色中随机挑选朗读；已启用且在 TTS 引擎页长按设置过男/女声的引擎会自动参与（无需在音色池勾选），并按「他说/她说」性别提示就近匹配；音色池内仍可手动勾选引擎并覆盖性别标签。AI 识别出说话人时按其性别匹配，未配置角色的同一人物同章内保持同一音色。')
       this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
       this.NoteText('AI 说话人识别（可选）：识别方式选自动时在线优先（未配置接口走端侧）、端侧优先仅本机识别不上传正文、在线优先仅调云端接口、关闭则只用规则匹配。端侧识别在本机运行 Qwen3-4B 识别模型，不联网、不上传正文，需先下载约 2.3GB 模型（进入端侧识别页下载）；在线识别配置 OpenAI 兼容接口后逐段识别对白说话人，联网调用大模型，识别更准。未配置或识别失败自动回退规则匹配；接口地址填到 /v1 层级，如 https://api.example.com/v1。填本机/局域网模型服务（如电脑上的 LM Studio、Ollama，形如 http://ip:端口/v1）时无需密钥，模型列表自动获取直接选择。「情绪朗读（实验）」开启后说话人识别会同批判定对白情绪，仅对声明了情绪风格（styles，可在引擎「语气」里配置）的在线引擎生效，系统朗读与未声明风格的引擎按默认语气朗读。')
     }
@@ -1017,10 +1021,17 @@ export struct VoiceCastsPage {
     return `旁白：${this.narratorLabel(cast)} · ${cast.roles.length} 个角色${used}`;
   }
 
+  /** 有效音色数量文案（方案音色池 + 已配置男/女声的已启用引擎）。 */
+  private poolCountText(cast: FqVoiceCast): string {
+    const count: number = fqEffectiveVoicePool(cast).length;
+    return count > 0 ? `可用音色 ${count} 个` : '未配置';
+  }
+
   /** 自动分配入口右侧提示：待分配角色数 / 已分配 / 池未配置或被角色占满。 */
   private assignHintOf(cast: FqVoiceCast): string {
     if (!fqHasAssignableVoice(cast)) {
-      return cast.pool.length > 0 ? '音色池音色已全部分给角色' : '先在音色池配置引擎';
+      return fqEffectiveVoicePool(cast).length > 0
+        ? '音色池音色已全部分给角色' : '先给 TTS 引擎设置音色性别';
     }
     let pending: number = 0;
     for (const role of cast.roles) {
@@ -1033,30 +1044,32 @@ export struct VoiceCastsPage {
 
   /** 音色池告警文案（缺同性别音色 / 未标注性别），无问题时返回空串。 */
   private poolWarningOf(cast: FqVoiceCast): string {
-    if (cast.pool.length === 0 || !fqHasAssignableVoice(cast)) {
+    const pool: FqVoicePoolItem[] = fqEffectiveVoicePool(cast);
+    if (pool.length === 0 || !fqHasAssignableVoice(cast)) {
       return '';
     }
     const missing: string = fqMissingVoiceGender(cast);
     if (missing === 'male') {
-      return '音色池缺少男声音色，男角色将跟随旁白';
+      return '可用音色缺少男声，男角色将跟随旁白';
     }
     if (missing === 'female') {
-      return '音色池缺少女声音色，女角色将跟随旁白';
+      return '可用音色缺少女声，女角色将跟随旁白';
     }
-    for (const item of cast.pool) {
-      if (item.gender.length > 0) {
+    for (const item of pool) {
+      if (item.reservedBy.length === 0 && !fqEngineBoundByRole(cast, item.engineId)
+        && fqVoicePoolGender(item).length > 0) {
         return '';
       }
     }
-    return '音色池未标注性别，自动分配无法按性别匹配';
+    return '音色未标注性别，自动分配无法按性别匹配（可在 TTS 引擎页长按设置男/女声）';
   }
 
   /** 按角色性别自动分配音色（若启用 AI 分配规则则按规则由 AI 分配后兜底；只填空位）。 */
   private async autoAssignVoices(cast: FqVoiceCast): Promise<void> {
     if (!fqHasAssignableVoice(cast)) {
       this.getUIContext().getPromptAction().showToast({
-        message: '先在「未指定角色随机音色」里添加已启用的引擎',
-        duration: 1800,
+        message: '请先长按 TTS 引擎设置音色性别（男声/女声），或在「未指定角色随机音色」里添加引擎',
+        duration: 2000,
       });
       return;
     }
@@ -1595,7 +1608,7 @@ export struct VoiceCastsPage {
         .fontColor($r('sys.color.font_secondary'))
         .lineHeight(18)
         .padding({ left: 20, right: 20, top: 2 })
-      Text('已加入音色池的引擎，点右侧标签可切换男/女')
+      Text('已加入音色池的引擎，点右侧标签可切换男/女；未勾选但已在 TTS 引擎页设置男/女声的引擎会自动参与')
         .fontSize(12)
         .fontColor('#FFEF4444')
         .lineHeight(18)
@@ -1606,8 +1619,8 @@ export struct VoiceCastsPage {
             this.PoolEngineRow(row)
           }
         }, (row: FqVoicePoolRow) =>
-          `pool_${row.engineId}_${row.inPool ? 1 : 0}_${row.gender}_${row.enabled ? 1 : 0}`
-          + `_${row.reservedLabel}`)
+          `pool_${row.engineId}_${row.inPool ? 1 : 0}_${row.auto ? 1 : 0}_${row.gender}`
+          + `_${row.enabled ? 1 : 0}_${row.reservedLabel}`)
         if (this.poolRowList.length === 0) {
           ListItem() {
             Text('暂无启用的朗读引擎，请先在 TTS 引擎页添加并启用')
@@ -1637,7 +1650,7 @@ export struct VoiceCastsPage {
         SymbolGlyph($r('sys.symbol.circle'))
           .fontSize(21)
           .fontColor([$r('sys.color.icon_tertiary')])
-        if (row.inPool) {
+        if (row.inPool || row.auto) {
           SymbolGlyph($r('sys.symbol.checkmark_circle_fill'))
             .fontSize(21)
             .fontColor([appState.accentColor])
@@ -1666,6 +1679,13 @@ export struct VoiceCastsPage {
           .onClick((): void => {
             this.cyclePoolGender(row.engineId);
           })
+      } else if (row.auto && row.gender.length > 0) {
+        Text(`自动 · ${this.poolGenderLabel(row.gender)}`)
+          .fontSize(10.5)
+          .fontColor($r('sys.color.font_secondary'))
+          .padding({ left: 6, right: 6, top: 2, bottom: 2 })
+          .borderRadius(6)
+          .backgroundColor($r('sys.color.comp_background_tertiary'))
       }
     }
     .width('100%')
@@ -1687,9 +1707,9 @@ export struct VoiceCastsPage {
   /** sheet 打开时池配置说明文案。 */
   private poolSheetHint(): string {
     const cast: FqVoiceCast | null = this.poolSheetCast();
-    const count: number = cast === null ? 0 : cast.pool.length;
-    return `未识别到角色的对白将从勾选的引擎中随机挑选音色朗读（当前 ${count} 个）；`
-      + '已被角色拿走的音色会标记「已用于」且不再参与随机，角色改为「跟随旁白」后自动释放。';
+    const count: number = cast === null ? 0 : fqEffectiveVoicePool(cast).length;
+    return `未识别到角色的对白将从有效音色中随机挑选朗读（当前 ${count} 个）；`
+      + '已启用且在 TTS 引擎页设置男/女声的引擎会自动参与；已被角色拿走的音色不再参与随机。';
   }
 
   private openPoolSheet(cast: FqVoiceCast): void {
@@ -1726,13 +1746,20 @@ export struct VoiceCastsPage {
         for (const item of cast.pool) {
           if (item.engineId === engine.id) {
             inPool = true;
-            gender = item.gender;
+            gender = fqVoicePoolGender(item);
             reservedLabel = this.reservedRoleLabel(cast, item.reservedBy);
             break;
           }
         }
+        if (!inPool) {
+          gender = engine.voiceGender;
+        }
+        if (reservedLabel.length === 0) {
+          reservedLabel = this.roleBoundLabel(cast, engine.id);
+        }
+        const auto: boolean = !inPool && engine.voiceGender.length > 0;
         rows.push(new FqVoicePoolRow(engine.id, engine.name, true, inPool, gender,
-          reservedLabel));
+          reservedLabel, auto));
       }
       for (const item of cast.pool) {
         const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
@@ -1758,6 +1785,17 @@ export struct VoiceCastsPage {
     }
     const aliases: string[] = FqVoiceAnnotator.roleAliases(role);
     return aliases.length > 0 ? aliases[0] : role.name;
+  }
+
+  /** 引擎已被某角色绑定时的角色显示名（'' = 未被绑定）。 */
+  private roleBoundLabel(cast: FqVoiceCast, engineId: string): string {
+    for (const role of cast.roles) {
+      if (role.engineId === engineId) {
+        const aliases: string[] = FqVoiceAnnotator.roleAliases(role);
+        return aliases.length > 0 ? aliases[0] : role.name;
+      }
+    }
+    return '';
   }
 
   /** 点行切换池内成员（池内停用/已删引擎仅剩移除路径）。 */

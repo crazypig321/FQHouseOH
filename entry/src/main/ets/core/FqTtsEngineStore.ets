@@ -15,7 +15,7 @@ import { fqAsArray, fqAsRecord } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 import { FqHttpTtsEngine, FQ_TTS_BUILTIN_EDGE_VOICES,
   FQ_TTS_BUILTIN_EDGE_MULTILINGUAL_VOICES, fqTtsBuiltinEdgeEngine,
-  fqTtsBuiltinEdgeId, FqTtsStyleOption } from './FqHttpTts';
+  fqTtsBuiltinEdgeId, fqTtsVoiceGenderClamp, FqTtsStyleOption } from './FqHttpTts';
 
 const FQ_TTS_ENGINE_STORE_NAME: string = 'fq_tts_engines';
 const FQ_TTS_ENGINE_KEY_DOC: string = 'doc_v1';
@@ -300,24 +300,50 @@ export class FqTtsEngineStore {
     return false;
   }
 
+  /** 设置引擎音色性别（长按菜单「音色性别」；'' 清除）。 */
+  public static setVoiceGender(id: string, voiceGender: string): boolean {
+    const gender: string = fqTtsVoiceGenderClamp(voiceGender);
+    for (let index: number = 0; index < FqTtsEngineStore.engines.length; index++) {
+      const engine: FqHttpTtsEngine = FqTtsEngineStore.engines[index];
+      if (engine.id === id) {
+        if (engine.voiceGender === gender) {
+          return true;
+        }
+        FqTtsEngineStore.engines[index] = FqTtsEngineStore.cloneWithVoiceGender(engine, gender);
+        FqTtsEngineStore.persist();
+        fqStoreBus.ttsEngineVersion++;
+        return true;
+      }
+    }
+    return false;
+  }
+
   private static cloneWithEnabled(engine: FqHttpTtsEngine, enabled: boolean): FqHttpTtsEngine {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
       engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars, enabled,
-      engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles, engine.styleValue);
+      engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles, engine.styleValue,
+      engine.voiceGender);
   }
 
   private static cloneWithTokenValue(engine: FqHttpTtsEngine, tokenValue: string): FqHttpTtsEngine {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
       engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
       engine.enabled, engine.tokenHeader, engine.tokenLabel, tokenValue, engine.styles,
-      engine.styleValue);
+      engine.styleValue, engine.voiceGender);
   }
 
   private static cloneWithStyleValue(engine: FqHttpTtsEngine, styleValue: string): FqHttpTtsEngine {
     return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
       engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
       engine.enabled, engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles,
-      styleValue);
+      styleValue, engine.voiceGender);
+  }
+
+  private static cloneWithVoiceGender(engine: FqHttpTtsEngine, voiceGender: string): FqHttpTtsEngine {
+    return new FqHttpTtsEngine(engine.id, engine.name, engine.url, engine.method,
+      engine.contentType, engine.body, engine.headers, engine.format, engine.maxChars,
+      engine.enabled, engine.tokenHeader, engine.tokenLabel, engine.tokenValue, engine.styles,
+      engine.styleValue, voiceGender);
   }
 
   private static persist(): void {

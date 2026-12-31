@@ -201,6 +201,11 @@ function fqBackupParseTtsEngine(rec: Record<string, Object>): FqHttpTtsEngine | 
     || fqStr(rec, 'styleValue').length > FQ_BACKUP_TTS_STYLE_TEXT_MAX) {
     return null;
   }
+  // 音色性别白名单（与 FqHttpTtsEngine.fromRecord 钳制一致；旧备份缺省为空）
+  const voiceGender: string = fqStr(rec, 'voiceGender').trim().toLowerCase();
+  if (voiceGender.length > 0 && voiceGender !== 'male' && voiceGender !== 'female') {
+    return null;
+  }
   const tokenRec: Record<string, Object> | null = fqAsRecord(rec['token']);
   if (tokenRec !== null
     && (fqStr(tokenRec, 'header').length > FQ_BACKUP_TTS_TEXT_MAX

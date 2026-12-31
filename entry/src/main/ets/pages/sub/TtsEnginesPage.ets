@@ -385,13 +385,29 @@ export struct TtsEnginesPage {
         .backgroundColor(FqColorUtils.withOpacity(appState.accentColor, 0.12))
 
       Column({ space: 3 }) {
-        Text(engine.name)
-          .fontSize(14.5)
-          .fontWeight(FontWeight.Medium)
-          .fontColor(engine.enabled
-            ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
-          .maxLines(1)
-          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 6 }) {
+          Text(engine.name)
+            .fontSize(14.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor(engine.enabled
+              ? $r('sys.color.font_primary') : $r('sys.color.font_tertiary'))
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+            .layoutWeight(1)
+          if (engine.voiceGender.length > 0) {
+            Text(this.genderName(engine.voiceGender))
+              .fontSize(10)
+              .fontWeight(FontWeight.Medium)
+              .fontColor(engine.enabled ? appState.accentColor : $r('sys.color.font_tertiary'))
+              .padding({ left: 5, right: 5, top: 1.5, bottom: 1.5 })
+              .borderRadius(4)
+              .backgroundColor(engine.enabled
+                ? FqColorUtils.withOpacity(appState.accentColor, 0.12)
+                : $r('sys.color.comp_background_tertiary'))
+          }
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
         Text(this.engineSubtitle(engine))
           .fontSize(11.5)
           .fontColor($r('sys.color.font_secondary'))
@@ -566,8 +582,8 @@ export struct TtsEnginesPage {
       this.NoteText('httpTTS 引擎需联网使用：将正文分段发送到引擎地址，返回 mp3/wav 音频在线朗读。引擎 JSON 兼容 legado httpTTS 格式（name、url 必填），支持 method、body、contentType、headers、format（mp3/wav）、maxChars 扩展字段，可粘贴、本地文件或网络导入。')
       this.NoteText('内置 Edge 朗读：后端直连微软 Edge 语音，含晓晓等六个中文音色与 Ava/Emma/Brian/Andrew 四个多语言音色（中英混读），无需自建服务，联网可用；删除后可在导入菜单「恢复内置 Edge 引擎」找回。')
       this.NoteText('朗读文本占位符：{{speakText}} 为正文文本（URL 中自动转义），{{speedRate}} 为语速（如 1.25），{{speedPercent}} 为语速百分比（如 125）。')
-      this.NoteText('长按引擎可试听、启停或删除；声明了密钥（token）或语气（styles）的引擎，长按还可填写密钥、切换语气（如 Azure 晓晓语气插件）。停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
-      this.NoteText('分角色朗读：为旁白与各角色绑定不同朗读引擎，对白与旁白自动切换音色；支持接入 AI 说话人识别（OpenAI 兼容接口）提升识别准确度，未配置时按角色名规则离线识别。')
+      this.NoteText('长按引擎可试听、启停或删除，并可设置音色性别（男声/女声）；声明了密钥（token）或语气（styles）的引擎，长按还可填写密钥、切换语气（如 Azure 晓晓语气插件）。停用或删除使用中的引擎会自动回退系统朗读。引擎选择为全局设置，听书页文字朗读与此处同步生效。')
+      this.NoteText('分角色朗读：为旁白与各角色绑定不同朗读引擎，对白与旁白自动切换音色；已启用且设置了音色性别的引擎会自动参与自动分配音色与未指定角色随机音色，并按男/女声自动匹配。支持接入 AI 说话人识别（OpenAI 兼容接口）提升识别准确度，未配置时按角色名规则离线识别。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -699,6 +715,7 @@ export struct TtsEnginesPage {
       }
       items.push(styleItem);
     }
+    items.push(this.buildGenderMenuItem(engine));
     const toggleItem: FqMenuItem = new FqMenuItem();
     toggleItem.label = engine.enabled ? '停用' : '启用';
     toggleItem.icon = engine.enabled
@@ -799,6 +816,52 @@ export struct TtsEnginesPage {
     if (FqTtsEngineStore.setStyleValue(engine.id, styleValue)) {
       this.getUIContext().getPromptAction().showToast({
         message: `已切换语气：${styleLabel}`,
+        duration: 1200,
+      });
+    }
+  }
+
+  /** 音色性别显示名（副标题后缀 / toast）。 */
+  private genderName(gender: string): string {
+    if (gender === 'male') {
+      return '男声';
+    }
+    if (gender === 'female') {
+      return '女声';
+    }
+    return '';
+  }
+
+  /** 长按菜单「音色性别」级联菜单：男声 / 女声 / 未设置。 */
+  private buildGenderMenuItem(engine: FqHttpTtsEngine): FqMenuItem {
+    const item: FqMenuItem = new FqMenuItem();
+    item.label = '音色性别';
+    item.subItems.push(this.buildGenderOption(engine, 'male', '男声'));
+    item.subItems.push(this.buildGenderOption(engine, 'female', '女声'));
+    item.subItems.push(this.buildGenderOption(engine, '', '未设置'));
+    return item;
+  }
+
+  private buildGenderOption(engine: FqHttpTtsEngine, value: string,
+    label: string): FqMenuItem {
+    const sub: FqMenuItem = new FqMenuItem();
+    sub.label = label;
+    sub.selected = engine.voiceGender === value;
+    if (sub.selected) {
+      sub.endIcon = $r('sys.symbol.checkmark');
+    }
+    sub.onAction = (): void => {
+      this.applyVoiceGender(engine, value, label);
+    };
+    return sub;
+  }
+
+  /** 设置引擎音色性别（长按菜单「音色性别」）；分角色朗读自动分配/随机音色按此匹配男女声。 */
+  private applyVoiceGender(engine: FqHttpTtsEngine, gender: string, label: string): void {
+    if (FqTtsEngineStore.setVoiceGender(engine.id, gender)) {
+      fqAudioSession.refreshTtsCast();
+      this.getUIContext().getPromptAction().showToast({
+        message: gender.length > 0 ? `已设置音色性别：${label}` : '已清除音色性别设置',
         duration: 1200,
       });
     }

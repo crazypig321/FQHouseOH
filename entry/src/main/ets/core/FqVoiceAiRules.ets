@@ -21,6 +21,9 @@ import {
   FqVoiceAiAnalyzer,
   FqVoiceAnnotator,
   FqVoiceLlmAttributor,
+  fqEffectiveVoicePool,
+  fqVoicePoolGender,
+  fqEngineBoundByRole,
 } from './FqVoiceCast';
 import { FqTtsEngineStore } from './FqTtsEngineStore';
 import { FqHttpTtsEngine } from './FqHttpTts';
@@ -764,8 +767,8 @@ function fqApplyStructuredVoicePrefs(cast: FqVoiceCast, rule: FqVoiceRule): FqVo
     if (key.length === 0) {
       return null;
     }
-    for (const item of cast.pool) {
-      if (item.reservedBy.length > 0) {
+    for (const item of fqEffectiveVoicePool(cast)) {
+      if (item.reservedBy.length > 0 || fqEngineBoundByRole(cast, item.engineId)) {
         continue;
       }
       const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
@@ -778,7 +781,8 @@ function fqApplyStructuredVoicePrefs(cast: FqVoiceCast, rule: FqVoiceRule): FqVo
       if (!nameMatch) {
         continue;
       }
-      if (genderWanted.length > 0 && item.gender.length > 0 && item.gender !== genderWanted) {
+      const gender: string = fqVoicePoolGender(item);
+      if (genderWanted.length > 0 && gender.length > 0 && gender !== genderWanted) {
         continue;
       }
       return item;
@@ -845,15 +849,16 @@ function fqBuildAssignPrompt(cast: FqVoiceCast, rule: FqVoiceRule): string {
     roleLines.push(`- ${role.name}（性别：${g}）`);
   }
   const voiceLines: string[] = [];
-  for (const item of cast.pool) {
-    if (item.reservedBy.length > 0) {
+  for (const item of fqEffectiveVoicePool(cast)) {
+    if (item.reservedBy.length > 0 || fqEngineBoundByRole(cast, item.engineId)) {
       continue;
     }
     const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
     if (engine === null || !engine.enabled) {
       continue;
     }
-    const g: string = item.gender === 'male' ? '男' : (item.gender === 'female' ? '女' : '不限');
+    const gender: string = fqVoicePoolGender(item);
+    const g: string = gender === 'male' ? '男' : (gender === 'female' ? '女' : '不限');
     voiceLines.push(`- ${engine.name}（id: ${engine.id}，性别标签：${g}）`);
   }
   let ruleText: string = '【用户自定义音色分配规则（必须遵守）】';
@@ -977,8 +982,8 @@ export async function fqAssignVoiceEnginesWithRule(cast: FqVoiceCast, bookId: st
       }
       const key: string = voiceName.toLowerCase();
       let itemHit: FqVoicePoolItem | null = null;
-      for (const item of cast.pool) {
-        if (item.reservedBy.length > 0) {
+      for (const item of fqEffectiveVoicePool(cast)) {
+        if (item.reservedBy.length > 0 || fqEngineBoundByRole(cast, item.engineId)) {
           continue;
         }
         const engine: FqHttpTtsEngine | null = FqTtsEngineStore.byId(item.engineId);
