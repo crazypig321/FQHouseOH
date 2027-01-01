@@ -134,6 +134,17 @@ export const FQ_LEGADO_SEARCH_TIMEOUT_MS: number = 10000;
 const FQ_HONGGUO_DOWNLOAD_RETRY_DELAYS_MS: number[] = [3000, 8000];
 /** 红果 detail 目录会话缓存条数上限（超过淘汰最早条目）。 */
 const FQ_HONGGUO_DETAIL_CACHE_MAX: number = 8;
+/** 章段评计数载荷短缓存 TTL（ms）：装饰性数据，短时复用即可；
+ *  进阅读页预取与 fetchIdeaCounts 两次调用落在同一章，命中缓存免二次网络往返。 */
+const CHAPTER_REVIEWS_TTL_MS: number = 60000;
+/** 章段评计数载荷缓存条数上限：超过即整体清空，避免长期驻留堆积内存。 */
+const CHAPTER_REVIEWS_CACHE_MAX: number = 32;
+
+/** 章段评计数载荷缓存条目（载荷 + 写入时间戳，用于 TTL 判定）。 */
+interface FqChapterReviewsCacheEntry {
+  payload: Record<string, Object>;
+  ts: number;
+}
 
 export class FqRequestError extends Error {
   readonly statusCode: number;
@@ -162,6 +173,10 @@ export class FqBackend {
   private legadoHttpClients: Map<string, http.HttpRequest[]> = new Map<string, http.HttpRequest[]>();
   /** 已取消的 legado HTTP tag（取消后尚未发出的请求直接失败）。 */
   private legadoHttpCancelled: Set<string> = new Set<string>();
+  /** 章段评计数载荷短缓存（itemId → 载荷+时间戳，TTL 60s，纯内存不持久化）。 */
+  private chapterReviewsCache: Map<string, FqChapterReviewsCacheEntry> = new Map();
+  /** 章段评计数载荷在途去重（itemId → 请求 promise，共享同一网络往返）。 */
+  private chapterReviewsInflight: Map<string, Promise<Record<string, Object>>> = new Map();
 
   private constructor() {
   }
@@ -1357,13 +1372,48 @@ export class FqBackend {
     return fqParseRelatedSeries(payload, seriesId);
   }
 
-  /** 章段评气泡计数（/api/v1/chapters/{itemId}/reviews?comment_source=3，data.data 按段 map）；
+  /** 章段评计数原始载荷（/api/v1/chapters/{itemId}/reviews?comment_source=3）：
+   *  60s 短缓存 + 在途去重——阅读页进章提前预热与 fetchIdeaCounts 共用同一往返，
+   *  网络请求与正文拉取/字体注册重叠；失败照旧抛错由调用方决定降级。 */
+  public chapterReviewsPayload(itemId: string): Promise<Record<string, Object>> {
+    const cached: FqChapterReviewsCacheEntry | undefined = this.chapterReviewsCache.get(itemId);
+    if (cached !== undefined) {
+      if (Date.now() - cached.ts < CHAPTER_REVIEWS_TTL_MS) {
+        return Promise.resolve(cached.payload);
+      }
+      this.chapterReviewsCache.delete(itemId);
+    }
+    const inflight: Promise<Record<string, Object>> | undefined = this.chapterReviewsInflight.get(itemId);
+    if (inflight !== undefined) {
+      return inflight;
+    }
+    const task: Promise<Record<string, Object>> = this.loadChapterReviewsPayload(itemId);
+    this.chapterReviewsInflight.set(itemId, task);
+    return task;
+  }
+
+  /** 实际拉取章段评计数载荷并落短缓存；finally 保证在途表清理（失败同样复位以便重试）。 */
+  private async loadChapterReviewsPayload(itemId: string): Promise<Record<string, Object>> {
+    try {
+      const payload: Record<string, Object> = await this.getJson(
+        `/api/v1/chapters/${encodeURIComponent(itemId)}/reviews`, 'comment_source=3', FQ_SHORT_TIMEOUT_MS);
+      if (this.chapterReviewsCache.size >= CHAPTER_REVIEWS_CACHE_MAX) {
+        this.chapterReviewsCache.clear();
+      }
+      const entry: FqChapterReviewsCacheEntry = { payload: payload, ts: Date.now() };
+      this.chapterReviewsCache.set(itemId, entry);
+      return payload;
+    } finally {
+      this.chapterReviewsInflight.delete(itemId);
+    }
+  }
+
+  /** 章段评气泡计数（基于 chapterReviewsPayload 的短缓存/在途去重，data.data 按段 map）；
    *  paraIdx[i] 为第 i 个展示段对应的上游段 id（-1 无标记恒 0）；
    *  装饰性数据，失败返回全 0。 */
   public async chapterIdeaCounts(itemId: string, paraIdx: number[]): Promise<number[]> {
     try {
-      const payload: Record<string, Object> = await this.getJson(
-        `/api/v1/chapters/${encodeURIComponent(itemId)}/reviews`, 'comment_source=3', FQ_SHORT_TIMEOUT_MS);
+      const payload: Record<string, Object> = await this.chapterReviewsPayload(itemId);
       return fqParseChapterIdeaCounts(payload, paraIdx);
     } catch (error) {
       const counts: number[] = [];

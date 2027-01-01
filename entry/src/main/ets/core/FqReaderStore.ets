@@ -2266,6 +2266,7 @@ export class FqReaderStore {
     }
     // 整书百分比变化（含首次记录）→ 版本总线 +1，书架封面角标实时刷新
     if (prevPercent !== eff) {
+      fqStoreBus.readerProgressBookId = bookId;
       fqStoreBus.readerProgressVersion++;
     }
   }

@@ -279,6 +279,38 @@ class ShelfDataSource implements IDataSource {
       listener.onDataReloaded();
     }
   }
+
+  /** 按条目 id 查找行下标，未找到返回 -1。 */
+  indexOf(id: string): number {
+    for (let i = 0; i < this.rows.length; i++) {
+      if (this.rows[i].id === id) {
+        return i;
+      }
+    }
+    return -1;
+  }
+
+  /** 按下标取行，越界返回 null。 */
+  rowAt(index: number): ShelfRow | null {
+    if (index < 0 || index >= this.rows.length) {
+      return null;
+    }
+    return this.rows[index];
+  }
+
+  /** 定向更新单行进度百分比：ShelfRow 字段 readonly，只能按原字段重建替换，
+   *  并只通知该下标变化（onDataChange），避免整表重载。 */
+  patchPercent(index: number, percent: number): void {
+    if (index < 0 || index >= this.rows.length) {
+      return;
+    }
+    const old: ShelfRow = this.rows[index];
+    this.rows[index] = new ShelfRow(old.id, old.kind, old.title, old.cover, old.sub,
+      percent, old.serial, old.hasUpdate, old.visitedAt);
+    for (const listener of this.listeners) {
+      listener.onDataChange(index);
+    }
+  }
 }
 
 @ComponentV2
@@ -375,11 +407,89 @@ export struct ShelfPage {
   /** 签名封面过期后的刷新去重（每会话每条书目最多刷新一次）。 */
   private coverRefreshTried: Set<string> = new Set<string>();
 
-  /** 书架/浏览历史/已看剧集/阅读进度/听书记录/分组数据变化（详情页收藏、阅读/观看/听书记录、看剧/阅读进度、批量移除、归组等）实时刷新列表。 */
+  /** 书架/浏览历史/已看剧集/听书记录/分组数据变化（详情页收藏、阅读/观看/听书记录、批量移除、归组等）实时刷新列表。 */
   @Monitor('storeBus.shelfVersion', 'storeBus.browseVersion', 'storeBus.watchedVersion',
-    'storeBus.readerProgressVersion', 'storeBus.listenVersion', 'storeBus.shelfGroupVersion')
+    'storeBus.listenVersion', 'storeBus.shelfGroupVersion')
   onStoreDataChange(): void {
     this.scheduleRefresh();
+  }
+
+  /** 阅读进度变化（saveProgress 整书百分比变化 / 阅读·漫画页退出强制 +1）：
+   *  优先定向更新单行进度角标，覆盖不了的场景回退全量刷新。 */
+  @Monitor('storeBus.readerProgressVersion')
+  onReaderProgressChange(): void {
+    this.applyReaderProgressPatch();
+  }
+
+  /** 阅读进度定向更新：只 patch 对应书目的 percent 角标，排序不变时零整表重建；
+   *  任一覆盖不了的场景回退 scheduleRefresh 全量刷新。 */
+  private applyReaderProgressPatch(): void {
+    const bookId: string = fqStoreBus.readerProgressBookId;
+    // 无载荷：来源未带书籍 id（旧调用点/外部写入），无法定位目标行，回退全量
+    if (bookId.length === 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 页面不可见或滑动中：沿用既有挂起/去抖机制（refreshData 在不可见时自挂起，滑停后补刷），
+    // 不直接 patch 以免与转场/滚动手势同帧竞争
+    if (!this.pageVisible || this.scrolling) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 浏览历史 tab：相对时间副标题与 visitedAt 排序涉及整行重建，定向 patch 覆盖不了
+    if (this.currentTab !== 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 立体书架：分组段与 fxItem 指纹需整体重建才能刷新角标
+    if (this.layout === 3) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 搜索关键词生效：匹配列表与排序结果可能变化（关键词命中的是标题，但整表构建路径不同）
+    if (this.searchKeyword.length > 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 阅读状态筛选：进度跨过 100% 会改变条目是否可见（已看完/未看完），需重算筛选
+    if (this.filterStatus !== 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 连载筛选：筛选路径统一走全量构建，避免与定向补丁状态不一致
+    if (this.filterSerial !== 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 分组筛选激活（非「全部」）：可见集合依赖分组匹配，整表构建更稳妥
+    if (this.filterGroupId.length > 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    const idx: number = this.dataSource.indexOf(bookId);
+    const row: ShelfRow | null = idx >= 0 ? this.dataSource.rowAt(idx) : null;
+    // 该书不在当前可见列表（可能已被移除/被筛选隐藏）：无法定位，回退全量
+    if (row === null) {
+      this.scheduleRefresh();
+      return;
+    }
+    const newPercent: number = this.entryPercent(bookId, row.kind);
+    // 最近观看排序（正/倒序）：刚读的书 lastUsedAt 已刷新，位置可能前移，需整表重排
+    if ((this.sortMode === 4 || this.sortMode === 5) && idx > 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 进度排序（正/倒序）：percent 变化可能改变排序位置，需整表重排
+    if ((this.sortMode === 2 || this.sortMode === 3) && newPercent !== row.percent && idx > 0) {
+      this.scheduleRefresh();
+      return;
+    }
+    // 其余排序（名称/加入时间）不受阅读进度影响，可安全定向更新
+    if (newPercent !== row.percent) {
+      this.dataSource.patchPercent(idx, newPercent);
+      return;
+    }
+    // 进度未变（短读常见路径）：排序与角标都不变，零 UI 工作，替代旧的全量重建
   }
 
   /** 主 Tab 切离书架页（embedded 页不触发 CommonNav onHidden）：立体书架加锁分组重新上锁隐藏。 */
@@ -708,12 +818,12 @@ export struct ShelfPage {
     let raw: string = cover.trim();
     if (raw.length === 0) {
       const fallback: string = this.fallbackShelfCover(id, kind);
-      hilog.info(0x0001, SHELF_LOG_TAG,
+      hilog.debug(0x0001, SHELF_LOG_TAG,
         'cover-missing id=%{public}s kind=%{public}s fallback=%{public}s', id, kind, fallback);
       raw = fallback;
     }
     if (raw.length === 0) {
-      hilog.info(0x0001, SHELF_LOG_TAG, 'cover-empty id=%{public}s kind=%{public}s', id, kind);
+      hilog.debug(0x0001, SHELF_LOG_TAG, 'cover-empty id=%{public}s kind=%{public}s', id, kind);
       return '';
     }
     if (fqIsLegadoShelfId(id)) {
@@ -724,11 +834,11 @@ export struct ShelfPage {
     } else if (raw.startsWith('//')) {
       raw = `https:${raw}`;
     }
-    hilog.info(0x0001, SHELF_LOG_TAG,
+    hilog.debug(0x0001, SHELF_LOG_TAG,
       'cover-resolved id=%{public}s kind=%{public}s raw=%{public}s resolved=%{public}s',
       id, kind, cover, raw);
     if (fqSignedCoverExpired(raw) && !fqIsLegadoShelfId(id)) {
-      hilog.info(0x0001, SHELF_LOG_TAG,
+      hilog.debug(0x0001, SHELF_LOG_TAG,
         'cover-expired id=%{public}s kind=%{public}s url=%{public}s', id, kind, raw);
       this.scheduleShelfCoverRefresh(id, kind);
     }

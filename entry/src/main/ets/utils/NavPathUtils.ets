@@ -9,7 +9,7 @@ export class NavPathUtils {
       appState.pageInfos.replacePath({ name: key });
       return;
     }
-    appState.pageInfos.pushPathByName(key, false);
+    appState.pageInfos.pushPathByName(key, true);
   }
 
   static pop(): void {
@@ -21,10 +21,10 @@ export class NavPathUtils {
   /** 替换栈顶进新页（覆盖当前页：返回不回旧页，避免旧页残留状态/进度与新页不一致；
    *  PC 侧边栏布局 push 本就替换栈顶，两布局行为一致）。 */
   static replace(key: string): void {
-    appState.pageInfos.replacePathByName(key, false);
+    appState.pageInfos.replacePathByName(key, true);
   }
 
   static clear(): void {
-    appState.pageInfos.clear(false);
+    appState.pageInfos.clear(true);
   }
 }

@@ -509,6 +509,16 @@ export struct ReaderPage {
   private immersiveToken: number = 0;
   /** 返回退出已发起（等待状态栏恢复落地后 pop）：防等待期间重复返回触发多次 pop。 */
   private exitingByBack: boolean = false;
+  /** 进入阅读页的 push 转场窗口（~450ms）：期间首章排版结果暂存不上屏，
+   *  避免内容树搭建（curLayout 赋值）与转场动画抢 UI 线程导致掉帧。 */
+  private pushTransitionActive: boolean = true;
+  /** push 转场窗口定时器（-1 表示无；aboutToDisappear 配套清理）。 */
+  private pushTransitionTimer: number = -1;
+  /** 转场窗口期暂存的首次内容上屏回调（窗口结束取出执行后置 null）。 */
+  private pendingPushApply: (() => void) | null = null;
+  /** 字体注册在途去重（转场期预热与 openChapter 共用同一 promise，完成后复位）；
+   *  换字体场景仍直调 prepareReaderFont，强制重新准备不命中去重。 */
+  private fontPreparePromise: Promise<void> | null = null;
 
   aboutToAppear(): void {
     this.bookId = ReaderNavParams.id;
@@ -637,7 +647,20 @@ export struct ReaderPage {
     this.immersiveToken = fqAcquireImmersiveBar();
     this.deferSystemBarHide();
     this.attachSettingsBus();
+    // 字体注册提前预热：与 load()/正文拉取并行，缩小首章排版前的等待窗口
+    void this.ensureReaderFont().catch((): void => {});
     this.load();
+    // push 转场窗口结束才允许暂存的首章排版结果上屏：窗口内只显示加载骨架，
+    // 转场动画全程不抢 UI 线程；窗口期退出由 aboutToDisappear 清理并有 token 校验兜底
+    this.pushTransitionTimer = setTimeout((): void => {
+      this.pushTransitionTimer = -1;
+      this.pushTransitionActive = false;
+      const apply: (() => void) | null = this.pendingPushApply;
+      this.pendingPushApply = null;
+      if (apply !== null) {
+        apply();
+      }
+    }, 450);
   }
 
   aboutToDisappear(): void {
@@ -651,6 +674,13 @@ export struct ReaderPage {
     }
     this.restoreWindowBrightness();
     this.cancelSystemBarHide();
+    // 转场窗口清理：定时器取消 + 暂存上屏回调作废（闭包内 token 校验双重兜底）
+    if (this.pushTransitionTimer >= 0) {
+      clearTimeout(this.pushTransitionTimer);
+      this.pushTransitionTimer = -1;
+    }
+    this.pushTransitionActive = false;
+    this.pendingPushApply = null;
     // 记录退出时刻（≈pop 转场起点，backpress 未走到的退出路径在此兜底记录）
     fqNoteImmersiveExit();
     // 已被新沉浸实例接管（快速退出→再进入）则不恢复，避免状态栏落进新转场中途
@@ -670,6 +700,7 @@ export struct ReaderPage {
     // 接管时同样跳过。
     fqSchedulePendingShelfRefresh(400, (): void => {
       if (fqImmersiveBarHeldBy(this.immersiveToken)) {
+        fqStoreBus.readerProgressBookId = this.bookId;
         fqStoreBus.readerProgressVersion++;
       }
     });
@@ -4466,6 +4497,17 @@ export struct ReaderPage {
     }
   }
 
+  /** 阅读字体预热的在途去重入口：转场期预热与 openChapter 共用同一准备过程，
+   *  同时调用只发一次注册；完成后复位，后续进章仍可重新准备。 */
+  private ensureReaderFont(): Promise<void> {
+    if (this.fontPreparePromise === null) {
+      this.fontPreparePromise = this.prepareReaderFont().finally((): void => {
+        this.fontPreparePromise = null;
+      });
+    }
+    return this.fontPreparePromise;
+  }
+
   /** 阅读字体准备：系统字体拷沙箱副本 + 注册为自定义字体族（幂等，独立于 Reader Kit）。
    *  副本完整性校验（大小与源一致）：拷贝中断/损坏时删除重拷，
    *  避免注册坏文件后渲染静默回退系统字体（书宋回退问题）。 */
@@ -5557,6 +5599,10 @@ export struct ReaderPage {
     this.loadingState = true;
     this.errorMsg = '';
     try {
+      // 段评计数预热：与正文拉取/字体注册重叠网络往返；只读书与本地书无段评请求
+      if (!this.readOnly && !FqLocalBookStore.isLocalBookId(this.bookId)) {
+        void FqBackend.get().chapterReviewsPayload(chapter.itemId).catch((): void => {});
+      }
       const normalized: FqNormalizedChapter = await this.fetchChapterText(index);
       if (token !== this.loadToken) {
         return;
@@ -5566,7 +5612,7 @@ export struct ReaderPage {
         this.loadingState = false;
         return;
       }
-      await this.prepareReaderFont();
+      await this.ensureReaderFont();
       if (token !== this.loadToken) {
         return;
       }
@@ -5581,34 +5627,46 @@ export struct ReaderPage {
       if (layout === null || token !== this.loadToken) {
         return;
       }
-      this.curLayout = layout;
-      this.prevLayout = null;
-      this.nextLayout = null;
-      this.pageIndex = this.restorePageIndex(layout,
-        this.resolveListenDomPos(chapter, paragraphs, domPos));
-      this.shownPageOffset = this.pageIndex;
-      this.chapterPages.set(index, layout.pages.length);
-      this.persistChapterPages();
-      this.loadingState = false;
-      this.saveProgressNow();
-      this.resetListenState();
-      if (this.listenAlong) {
-        this.syncListenHighlight();
-      }
-      if (this.flipIndex === 2) {
-        this.buildVertical(this.verticalStartPara(domPos));
-      }
-      // 书源小说：按设置后台预下载后续章正文（章节缓存，0 = 关闭）
-      if (this.legadoCtx !== null) {
-        this.preloadLegadoChapters(index);
-      }
-      // 邻章预载延迟：进入阅读页的首章排版紧贴 push 转场，预载排版再叠上去会掉帧；
-      // 延到转场窗口（~400ms）后再启动，转场结束即无缝衔接（预载期间翻章回退整章加载）
-      setTimeout((): void => {
-        if (token === this.loadToken) {
-          this.preloadNeighbors(token);
+      // 排版落地（内容上屏）：push 转场窗口内仅暂存延后执行，翻章/重进立即执行
+      const apply: () => void = (): void => {
+        if (token !== this.loadToken) {
+          return;
         }
-      }, 400);
+        this.curLayout = layout;
+        this.prevLayout = null;
+        this.nextLayout = null;
+        this.pageIndex = this.restorePageIndex(layout,
+          this.resolveListenDomPos(chapter, paragraphs, domPos));
+        this.shownPageOffset = this.pageIndex;
+        this.chapterPages.set(index, layout.pages.length);
+        this.persistChapterPages();
+        this.loadingState = false;
+        this.saveProgressNow();
+        this.resetListenState();
+        if (this.listenAlong) {
+          this.syncListenHighlight();
+        }
+        if (this.flipIndex === 2) {
+          this.buildVertical(this.verticalStartPara(domPos));
+        }
+        // 书源小说：按设置后台预下载后续章正文（章节缓存，0 = 关闭）
+        if (this.legadoCtx !== null) {
+          this.preloadLegadoChapters(index);
+        }
+        // 邻章预载延迟：进入阅读页的首章排版紧贴 push 转场，预载排版再叠上去会掉帧；
+        // 延到转场窗口（~400ms）后再启动，转场结束即无缝衔接（预载期间翻章回退整章加载）
+        setTimeout((): void => {
+          if (token === this.loadToken) {
+            this.preloadNeighbors(token);
+          }
+        }, 400);
+      };
+      if (this.pushTransitionActive) {
+        // 转场期：只存回调，loadingState 保持 true 显示骨架，待转场结束再上屏
+        this.pendingPushApply = apply;
+      } else {
+        apply();
+      }
     } catch (error) {
       if (token === this.loadToken) {
         this.errorMsg = fqErrorMessage(error);

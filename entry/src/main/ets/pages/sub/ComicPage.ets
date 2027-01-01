@@ -480,6 +480,7 @@ export struct ComicPage {
     // 避免书架全量重建落进退出/进入转场中途。
     fqSchedulePendingShelfRefresh(400, (): void => {
       if (fqImmersiveBarHeldBy(this.immersiveToken)) {
+        fqStoreBus.readerProgressBookId = this.bookId;
         fqStoreBus.readerProgressVersion++;
       }
     });

@@ -22,6 +22,9 @@ export class FqStoreBus {
   /** 阅读进度版本（FqReaderStore.saveProgress 整书百分比变化、阅读/漫画页退出 +1；
    *  驱动书架角标与「最近观看」排序实时刷新）。 */
   @Trace readerProgressVersion: number = 0;
+  /** 最近一次阅读进度变化的书籍 id（随 readerProgressVersion 一并写入，供书架定向更新消费；
+   *  '' = 无载荷，书架收到空载荷回退全量刷新）。 */
+  @Trace readerProgressBookId: string = '';
   /** 听书记录数据版本（FqAudioHistory.put 每次变更 +1）。 */
   @Trace listenVersion: number = 0;
   /** 书架分组数据版本（FqShelfGroupStore 每次变更 +1）。 */
