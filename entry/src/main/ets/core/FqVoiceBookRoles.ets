@@ -46,7 +46,7 @@ const DOC_KEY: string = 'profiles_v1';
 /** 单书角色画像上限（LRU）。 */
 const MAX_PROFILES: number = 200;
 /** 提示词/解析版本：升级会令旧缓存失效。 */
-const PROMPT_VERSION: number = 3;
+const PROMPT_VERSION: number = 4;
 /** 本地统计章节数（只抽取证据，不整章喂模型）。 */
 const SAMPLE_CHAPTERS: number = 8;
 /** 多读的候选章数（用来按对白密度筛掉无对白章，如序/说明章）。 */
@@ -113,6 +113,10 @@ const ROLE_VERB_RE: RegExp =
 
 /** 引号特征（判断段落是否为对白）。 */
 const QUOTE_CHAR_RE: RegExp = /[“"「『]/;
+
+/** 冒号式对白说话人（`名字：“……”` / `名字:「……」`，补充没有「说/道」动词的网文排版）。 */
+const COLON_SPEAKER_RE: RegExp =
+  /(?:^|[。！？!?\s])([\u4e00-\u9fa5]{2,4})[：:]\s*[“"「『]/g;
 
 /** 人名清洗：剥掉前置代词与尾部副词（"他说" / "韩立轻" 这类正则噪音）。 */
 const PRONOUN_PREFIXES: string[] = [
@@ -884,9 +888,6 @@ function fqAccumulateChapter(text: string, chapterIndex: number,
     }
     ROLE_VERB_RE.lastIndex = 0;
     let match: RegExpExecArray | null = ROLE_VERB_RE.exec(para);
-    if (match === null) {
-      continue;
-    }
     const names: string[] = [];
     while (match !== null) {
       const name: string = fqCleanEvidenceName(match[1]);
@@ -894,6 +895,15 @@ function fqAccumulateChapter(text: string, chapterIndex: number,
         names.push(name);
       }
       match = ROLE_VERB_RE.exec(para);
+    }
+    COLON_SPEAKER_RE.lastIndex = 0;
+    let colonMatch: RegExpExecArray | null = COLON_SPEAKER_RE.exec(para);
+    while (colonMatch !== null) {
+      const name: string = fqCleanEvidenceName(colonMatch[1]);
+      if (!fqIsStopword(name) && names.indexOf(name) < 0) {
+        names.push(name);
+      }
+      colonMatch = COLON_SPEAKER_RE.exec(para);
     }
     if (names.length === 0) {
       continue;
@@ -1185,10 +1195,11 @@ function fqKeepManualEdits(fresh: FqBookRoleCandidate[],
 }
 
 /** 提示词：候选表 + 证据片段（约 2k token，模型只做合并/补漏/判性别）。 */
-function fqBuildRolePrompt(stats: FqBookRoleStat[], rulePrompt: string = ''): string {
+function fqBuildRolePrompt(stats: FqBookRoleStat[], corpus: string[] = [],
+  rulePrompt: string = ''): string {
   const parts: string[] = [];
-  parts.push('你是小说角色抽取器。下面给出从多章对白本地统计的【候选角色表】和对应【证据片段】。');
-  parts.push('任务：1) 把同一人的不同称呼归并为主名 + aliases；2) 补上候选表漏掉的有对白角色；'
+  parts.push('你是小说角色抽取器。下面给出从多章对白本地统计的【候选角色表】、对应【证据片段】与【对白片段】。');
+  parts.push('任务：1) 把同一人的不同称呼归并为主名 + aliases；2) 补上候选表漏掉的有对白角色（可从对白片段中的称呼/上下文找出）；'
     + '3) 判断每个角色性别；4) 排除旁白/拟声词/泛称。');
   parts.push('规则：');
   parts.push('- 只输出有对白角色；旁白、叙述者、拟声词（如“砰！”）、泛称（他/她/我/你/众人/老师等）不要；');
@@ -1222,6 +1233,13 @@ function fqBuildRolePrompt(stats: FqBookRoleStat[], rulePrompt: string = ''): st
   parts.push('【证据片段】');
   for (const stat of stats.slice(0, EVIDENCE_MAX)) {
     parts.push(`[${stat.name}] ${stat.quote}`);
+  }
+  if (corpus.length > 0) {
+    parts.push('');
+    parts.push('【对白片段】（用于发现候选表遗漏的角色与称呼）');
+    for (const line of corpus.slice(0, 24)) {
+      parts.push(line);
+    }
   }
   return parts.join('\n');
 }
@@ -1517,10 +1535,11 @@ export class FqBookRoleScanner {
 
   /** 单轮模型尝试：在线 → 端侧（按 mode），含「解析 0 条时一次严格格式重试」。 */
   private static async tryAiModels(context: common.Context, ai: FqVoiceAiConfig,
-    mode: string, stats: FqBookRoleStat[], corpusText: string,
+    mode: string, stats: FqBookRoleStat[], corpus: string[],
     hooks: FqBookRoleScanHooks, rulePrompt: string = ''): Promise<FqAiAttempt> {
     const attempt: FqAiAttempt = new FqAiAttempt();
-    const prompt: string = fqBuildRolePrompt(stats, rulePrompt);
+    const corpusText: string = corpus.join('\n');
+    const prompt: string = fqBuildRolePrompt(stats, corpus, rulePrompt);
     const cloudReady: boolean = ai.configured() && (mode === 'auto' || mode === 'cloud');
     const localReady: boolean = mode === 'auto' || mode === 'llm';
     if (cloudReady) {
@@ -1674,13 +1693,14 @@ export class FqBookRoleScanner {
       hilog.info(0x0001, TAG, 'scan density pass=%{public}d read=%{public}d keep=%{public}d',
         pass, readChapters.length, keep.length);
       stats = fqSortedStats(statsMap).slice(0, STAT_MAX);
-      const promptChars: number = stats.length > 0 ? fqBuildRolePrompt(stats, rulePrompt).length : 0;
+      const promptChars: number = stats.length > 0 || corpus.length > 0
+        ? fqBuildRolePrompt(stats, corpus, rulePrompt).length : 0;
       hilog.info(0x0001, TAG,
-        'scan evidence pass=%{public}d stats=%{public}d promptChars=%{public}d readMs=%{public}d',
-        pass, stats.length, promptChars, readMs);
-      if (stats.length > 0) {
+        'scan evidence pass=%{public}d stats=%{public}d corpus=%{public}d promptChars=%{public}d readMs=%{public}d',
+        pass, stats.length, corpus.length, promptChars, readMs);
+      if (stats.length > 0 || corpus.length > 0) {
         const attempt: FqAiAttempt = await FqBookRoleScanner.tryAiModels(context, ai, mode,
-          stats, corpus.join('\n'), hooks, rulePrompt);
+          stats, corpus, hooks, rulePrompt);
         aiMs += attempt.aiMs;
         if (attempt.candidates.length > 0) {
           candidates = attempt.candidates;
