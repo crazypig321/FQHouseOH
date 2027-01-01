@@ -513,14 +513,17 @@ export class FqVoiceAiConfig {
   mode: string;
   /** 情绪朗读（实验，默认关）：识别说话人时同时标注情绪，带情绪风格的引擎按情绪换语气。 */
   emotionEnabled: boolean;
+  /** 逐章预识别（默认关）：开章先识别说话人并预识别下一章，仅支持在线 AI，增加 token 消耗。 */
+  preAnnotateEnabled: boolean;
 
   constructor(baseUrl: string = '', apiKey: string = '', model: string = '',
-    mode: string = 'auto', emotionEnabled: boolean = false) {
+    mode: string = 'auto', emotionEnabled: boolean = false, preAnnotateEnabled: boolean = false) {
     this.baseUrl = baseUrl;
     this.apiKey = apiKey;
     this.model = model;
     this.mode = FqVoiceAiConfig.clampMode(mode);
     this.emotionEnabled = emotionEnabled;
+    this.preAnnotateEnabled = preAnnotateEnabled;
   }
 
   /** 识别方式白名单钳制（非法/缺失一律 auto）。 */
@@ -566,6 +569,7 @@ export class FqVoiceAiConfig {
       'model': this.model,
       'mode': this.mode,
       'emotionEnabled': this.emotionEnabled,
+      'preAnnotateEnabled': this.preAnnotateEnabled,
     };
     return record;
   }
@@ -576,7 +580,8 @@ export class FqVoiceAiConfig {
       fqStr(rec, 'apiKey').substring(0, FQ_VOICE_AI_KEY_MAX),
       fqStr(rec, 'model').substring(0, FQ_VOICE_AI_MODEL_MAX),
       FqVoiceAiConfig.clampMode(fqStr(rec, 'mode')),
-      rec['emotionEnabled'] === true);
+      rec['emotionEnabled'] === true,
+      rec['preAnnotateEnabled'] === true);
   }
 }
 

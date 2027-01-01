@@ -346,6 +346,8 @@ export class FqAudioSession {
   private ttsPieceEngineId: string = '';
   /** 说话人标注结果缓存（bookId:itemId:正文长度 → 区间表；容量 12 章，最旧先清）。 */
   private ttsAnnotateCache: Map<string, FqSpeakerRun[]> = new Map<string, FqSpeakerRun[]>();
+  /** 下一章预识别在途键（防重复触发）。 */
+  private ttsPrefetchKeys: Set<string> = new Set<string>();
   /** 冻结式打断暂停标记：临时失焦打断时保留渲染器冻结（RESUME 打断事件
    *  只会投递给收到 PAUSE 的同一渲染器实例，释放即失去自动续播能力），
    *  焦点恢复时作废冻结管线、从当前朗读位置重建续播；flushTtsAudio 统一清除。 */
@@ -1441,7 +1443,7 @@ export class FqAudioSession {
       }
       this.ttsText = text;
       this.ttsEstimatedDurationSec = FqAudioSession.estimateTtsDurationSec(text, this.rate);
-      // 分角色朗读：正文就绪后解析方案并标注说话人区间（缓存→L1 规则→AI 异步热替换）
+      // 分角色朗读：正文就绪后解析方案并标注说话人区间（缓存→L1 规则先开播→AI 完成后热替换）
       this.resolveActiveCast();
       if (this.ttsCast !== null) {
         this.loadOrAnnotateRuns();
@@ -1780,7 +1782,13 @@ export class FqAudioSession {
     }
   }
 
-  /** 装载/标注当前章说话人区间（缓存 → L1 规则 → AI 异步热替换）。
+  /** 逐章预识别是否生效：开关打开 + 在线 AI 已配置且识别方式为自动/在线优先（端侧不支持）。 */
+  private canPreAnnotate(ai: FqVoiceAiConfig): boolean {
+    return ai.preAnnotateEnabled && ai.configured()
+      && (ai.mode === 'auto' || ai.mode === 'cloud');
+  }
+
+  /** 装载/标注当前章说话人区间（缓存 → L1 规则先开播 → AI 异步完成后热替换）。
    *  缓存键含方案签名与识别方式：同章换方案/改角色/切识别方式不命中旧标注。 */
   private loadOrAnnotateRuns(): void {
     const cast: FqVoiceCast | null = this.ttsCast;
@@ -1794,6 +1802,7 @@ export class FqAudioSession {
     const cached: FqSpeakerRun[] | undefined = this.ttsAnnotateCache.get(cacheKey);
     if (cached !== undefined) {
       this.ttsCastRuns = cached;
+      this.prefetchNextChapterAnnotation();
       return;
     }
     // 持久化标注缓存（P3 补齐）：已定稿的说话人/情绪标注跨会话命中，免重跑端侧识别
@@ -1801,6 +1810,7 @@ export class FqAudioSession {
     if (persisted !== null) {
       this.ttsCastRuns = persisted;
       this.cacheAnnotateRuns(cacheKey, persisted);
+      this.prefetchNextChapterAnnotation();
       return;
     }
     this.ttsCastRuns = FqVoiceAnnotator.annotateRuns(this.ttsText, cast);
@@ -1827,6 +1837,7 @@ export class FqAudioSession {
       if (cast !== null && this.ttsText.length > 0 && this.ttsCastRuns.length > 0) {
         FqVoiceAnnotCache.write(cacheKey, this.ttsCastRuns);
       }
+      this.prefetchNextChapterAnnotation();
       return;
     }
     const context: common.Context | null = this.context;
@@ -1837,7 +1848,8 @@ export class FqAudioSession {
     const rulePrompt: string = FqVoiceRuleStore.recognitionPrompt(this.bookId);
     const cloudReady: boolean = ai.configured();
     if (cloudReady && (ai.mode === 'auto' || ai.mode === 'cloud')) {
-      this.runAiEnhance(FqVoiceAnnotator.enhanceRuns(text, cast, ai, rulePrompt), cacheKey, text, 'cloud');
+      this.runAiEnhance(
+        FqVoiceAnnotator.enhanceRuns(text, cast, ai, rulePrompt), cacheKey, text, 'cloud');
       return;
     }
     if (ai.mode === 'llm' || (ai.mode === 'auto' && !cloudReady)) {
@@ -1855,16 +1867,83 @@ export class FqAudioSession {
     }
   }
 
+  /** 当前章识别完成后预识别下一章（仅在线 AI；结果写持久化缓存，进章直接命中）。 */
+  private prefetchNextChapterAnnotation(): void {
+    const cast: FqVoiceCast | null = this.ttsCast;
+    const context: common.Context | null = this.context;
+    if (cast === null || context === null) {
+      return;
+    }
+    const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    if (!this.canPreAnnotate(ai)) {
+      return;
+    }
+    const nextIndex: number = this.index + 1;
+    if (nextIndex < 0 || nextIndex >= this.chapters.length) {
+      return;
+    }
+    const chapter: FqChapter = this.chapters[nextIndex];
+    const bookId: string = this.bookId;
+    const castSig: string = FqVoiceAnnotator.castSignature(cast);
+    const aiMode: string = ai.mode;
+    const emotion: boolean = ai.emotionEnabled;
+    const flightKey: string = `${bookId}:${chapter.itemId}:${castSig}:${aiMode}:${emotion ? 1 : 0}`;
+    if (this.ttsPrefetchKeys.has(flightKey)) {
+      return;
+    }
+    this.ttsPrefetchKeys.add(flightKey);
+    const clone: FqVoiceCast | null = FqVoiceCast.fromRecord(cast.toRecord());
+    const prefetchCast: FqVoiceCast = clone !== null ? clone : cast;
+    this.fetchTtsChapterText(nextIndex)
+      .then((nextText: string): void => {
+        this.ttsPrefetchKeys.delete(flightKey);
+        if (nextText.trim().length === 0) {
+          return;
+        }
+        const curAi: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+        if (this.bookId !== bookId || !this.canPreAnnotate(curAi)
+          || curAi.mode !== aiMode || curAi.emotionEnabled !== emotion) {
+          return;
+        }
+        const liveCast: FqVoiceCast | null = this.ttsCast;
+        if (liveCast === null || FqVoiceAnnotator.castSignature(liveCast) !== castSig) {
+          return;
+        }
+        const nextKey: string = `${bookId}:${chapter.itemId}:${nextText.length}`
+          + `:${castSig}:${aiMode}:${emotion ? 1 : 0}`;
+        if (this.ttsAnnotateCache.has(nextKey) || FqVoiceAnnotCache.read(nextKey) !== null) {
+          return;
+        }
+        const nextRulePrompt: string = FqVoiceRuleStore.recognitionPrompt(bookId);
+        hilog.info(0x0001, TAG,
+          `voice cast pre-annotate next chapter: ${nextIndex}/${this.chapters.length} chars=${nextText.length}`);
+        FqVoiceAnnotator.enhanceRuns(nextText, prefetchCast, curAi, nextRulePrompt)
+          .then((runs: FqSpeakerRun[]): void => {
+            if (runs.length > 0) {
+              FqVoiceAnnotCache.write(nextKey, runs);
+              this.cacheAnnotateRuns(nextKey, runs);
+              hilog.info(0x0001, TAG, `voice cast pre-annotate ready: ${runs.length}`);
+            }
+          })
+          .catch((error: BusinessError): void => {
+            hilog.warn(0x0001, TAG, `voice cast pre-annotate failed: ${error.message}`);
+          });
+      })
+      .catch((_error: BusinessError): void => {
+        this.ttsPrefetchKeys.delete(flightKey);
+      });
+  }
+
   /** AI 增强结果热替换（同章守卫：切章/切书/方案/识别方式变化后结果作废），
-   *  失败保留 L1。 */
+   *  失败保留 L1；完成后触发下一章预识别。 */
   private runAiEnhance(task: Promise<FqSpeakerRun[]>, cacheKey: string, text: string,
-    engine: string): void {
+    engine: string): Promise<void> {
     const cast: FqVoiceCast | null = this.ttsCast;
     const bookId: string = this.bookId;
     const itemId: string = this.itemId;
     this.ttsAiRunningCount += 1;
     this.ttsAiRunning = engine;
-    task
+    return task
       .then((runs: FqSpeakerRun[]): void => {
         this.settleAiEnhance();
         if (this.ttsCast !== cast || this.bookId !== bookId || this.itemId !== itemId
@@ -1875,10 +1954,14 @@ export class FqAudioSession {
         this.cacheAnnotateRuns(cacheKey, runs);
         FqVoiceAnnotCache.write(cacheKey, runs);
         hilog.info(0x0001, TAG, `voice cast ai(${engine}) runs ready: ${runs.length}`);
+        this.prefetchNextChapterAnnotation();
       })
       .catch((error: BusinessError): void => {
         this.settleAiEnhance();
         hilog.warn(0x0001, TAG, `voice cast ai(${engine}) enhance failed: ${error.message}`);
+        if (this.ttsCast === cast && this.bookId === bookId && this.itemId === itemId) {
+          this.prefetchNextChapterAnnotation();
+        }
       });
   }
 

@@ -109,6 +109,8 @@ export struct VoiceCastsPage {
   @Local aiMode: string = 'auto';
   /** 情绪朗读开关快照（默认关）。 */
   @Local aiEmotion: boolean = false;
+  /** 逐章预识别开关快照（默认关；仅在线 AI 可用）。 */
+  @Local aiPreAnnotate: boolean = false;
   /** 在线识别配置快照（store 版本变化时刷新，驱动接口地址/模型/密钥行显示）。 */
   @Local aiConfig: FqVoiceAiConfig = new FqVoiceAiConfig();
   /** 在线识别配置区展开态（接口地址/模型/密钥三行，默认收起）。 */
@@ -125,6 +127,7 @@ export struct VoiceCastsPage {
     this.selectedCastId = FqAppSettingsStore.getTtsCastId();
     this.aiMode = FqVoiceCastStore.getAiConfig().mode;
     this.aiEmotion = FqVoiceCastStore.getAiConfig().emotionEnabled;
+    this.aiPreAnnotate = FqVoiceCastStore.getAiConfig().preAnnotateEnabled;
     this.refresh();
     this.refreshLlmInstalled();
     this.testAiLink(true);
@@ -732,6 +735,43 @@ export struct VoiceCastsPage {
         .color($r('sys.color.comp_divider'))
         .margin({ left: 46, right: 12 })
 
+      // 逐章预识别（默认关，仅在线 AI 可用）：开章先识别本章说话人，完成后预识别下一章
+      Row({ space: 12 }) {
+        SymbolGlyph($r('sys.symbol.clock'))
+          .fontSize(20)
+          .fontColor([appState.accentColor])
+        Column({ space: 3 }) {
+          Text('逐章预识别')
+            .fontSize(13.5)
+            .fontWeight(FontWeight.Medium)
+            .fontColor($r('sys.color.font_primary'))
+          Text(this.aiPreAnnotateAvailable()
+            ? '先按规则开播，AI识别本章后自动替换并预识别下一章；仅在线AI，会增加token消耗'
+            : '仅支持在线识别，需先配置在线接口并选择自动/在线优先（端侧不支持）')
+            .fontSize(11.5)
+            .fontColor($r('sys.color.font_secondary'))
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        .alignItems(HorizontalAlign.Start)
+        .layoutWeight(1)
+
+        Toggle({ type: ToggleType.Switch, isOn: this.aiPreAnnotate })
+          .selectedColor(appState.accentColor)
+          .enabled(this.aiPreAnnotateAvailable())
+          .onChange((isOn: boolean): void => {
+            this.savePreAnnotateEnabled(isOn);
+          })
+      }
+      .width('100%')
+      .padding({ left: 14, right: 14, top: 12, bottom: 12 })
+      .alignItems(VerticalAlign.Center)
+
+      Divider()
+        .strokeWidth(0.6)
+        .color($r('sys.color.comp_divider'))
+        .margin({ left: 46, right: 12 })
+
       // 端侧识别：Qwen3-4B 模型下载/管理入口（跳转端侧识别模型页）
       Row({ space: 12 }) {
         SymbolGlyph($r('sys.symbol.wand_and_stars'))
@@ -946,7 +986,7 @@ export struct VoiceCastsPage {
       this.NoteText('角色性别与年龄段：长按角色设置性别/年龄段后，正文中「他说道：」「她问道：」等代词引导语会按性别归属到最近提及的对应角色；「女子说道」「老者叹道」等性别泛称引导语会为对白就近匹配音色；AI 识别或角色识别会补充年龄段与特点标签，角色绑定音色与自动分配按「性别 → 年龄段 → 特点标签」匹配推荐；「他们说」「众人喊道」等多人群戏对白不归属，由旁白朗读。')
       this.NoteText('未指定角色随机音色：未识别到角色的对白从可用音色中随机挑选朗读；已启用且在 TTS 引擎页长按设置过男/女声的引擎会自动参与（无需在音色池勾选），并按「他说/她说」性别提示就近匹配；音色池内仍可手动勾选引擎并覆盖性别标签。AI 识别出说话人时按其性别匹配，未配置角色的同一人物同章内保持同一音色。')
       this.NoteText('角色引擎失效时自动回落旁白引擎；旁白可设为跟随全局朗读引擎。分角色朗读仅对离线朗读（文字朗读）生效，使用 httpTTS 引擎需联网。修改方案后立即生效。')
-      this.NoteText('AI 说话人识别（可选）：识别方式选自动时在线优先（未配置接口走端侧）、端侧优先仅本机识别不上传正文、在线优先仅调云端接口、关闭则只用规则匹配。端侧识别在本机运行 Qwen3-4B 识别模型，不联网、不上传正文，需先下载约 2.3GB 模型（进入端侧识别页下载）；在线识别配置 OpenAI 兼容接口后逐段识别对白说话人，联网调用大模型，识别更准。未配置或识别失败自动回退规则匹配；接口地址填到 /v1 层级，如 https://api.example.com/v1。填本机/局域网模型服务（如电脑上的 LM Studio、Ollama，形如 http://ip:端口/v1）时无需密钥，模型列表自动获取直接选择。「情绪朗读（实验）」开启后说话人识别会同批判定对白情绪，仅对声明了情绪风格（styles，可在引擎「语气」里配置）的在线引擎生效，系统朗读与未声明风格的引擎按默认语气朗读。')
+      this.NoteText('AI 说话人识别（可选）：识别方式选自动时在线优先（未配置接口走端侧）、端侧优先仅本机识别不上传正文、在线优先仅调云端接口、关闭则只用规则匹配。端侧识别在本机运行 Qwen3-4B 识别模型，不联网、不上传正文，需先下载约 2.3GB 模型（进入端侧识别页下载）；在线识别配置 OpenAI 兼容接口后逐段识别对白说话人，联网调用大模型，识别更准。未配置或识别失败自动回退规则匹配；接口地址填到 /v1 层级，如 https://api.example.com/v1。填本机/局域网模型服务（如电脑上的 LM Studio、Ollama，形如 http://ip:端口/v1）时无需密钥，模型列表自动获取直接选择。「情绪朗读（实验）」开启后说话人识别会同批判定对白情绪，仅对声明了情绪风格（styles，可在引擎「语气」里配置）的在线引擎生效，系统朗读与未声明风格的引擎按默认语气朗读。「逐章预识别」开启后，每次开章先按规则匹配开播（不卡顿），在线 AI 识别本章完成后自动热替换为 AI 结果，并预识别下一章，仅支持在线识别（端侧不支持），会明显增加在线 AI 接口的 token 消耗。')
     }
     .alignItems(HorizontalAlign.Start)
     .width('100%')
@@ -1217,17 +1257,49 @@ export struct VoiceCastsPage {
     FqMenu.open(this.getUIContext(), FQ_AI_MODE_ANCHOR_ID, items);
   }
 
+  /** 逐章预识别是否可用：须在线接口已配置且识别方式为自动/在线优先（端侧不支持）。 */
+  private aiPreAnnotateAvailable(): boolean {
+    const config: FqVoiceAiConfig = this.aiConfig;
+    return config.configured() && (this.aiMode === 'auto' || this.aiMode === 'cloud');
+  }
+
+  /** 保存逐章预识别开关（仅在线 AI；开启时提醒会增加 token 消耗）。 */
+  private savePreAnnotateEnabled(enabled: boolean): void {
+    if (this.aiPreAnnotate === enabled) {
+      return;
+    }
+    if (enabled && !this.aiPreAnnotateAvailable()) {
+      this.getUIContext().getPromptAction().showToast({
+        message: '逐章预识别仅支持在线识别，请先配置在线接口并选择自动或在线优先',
+        duration: 2000,
+      });
+      return;
+    }
+    const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    const next: FqVoiceAiConfig = new FqVoiceAiConfig(config.baseUrl, config.apiKey,
+      config.model, config.mode, config.emotionEnabled, enabled);
+    FqVoiceCastStore.setAiConfig(next);
+    this.aiConfig = next;
+    this.aiPreAnnotate = enabled;
+    this.getUIContext().getPromptAction().showToast({
+      message: enabled ? '已开启逐章预识别，在线识别会增加token消耗' : '已关闭逐章预识别',
+      duration: 1800,
+    });
+  }
+
   /** 保存识别方式：生效方案立即重标注（缓存键含识别方式，切档即重跑识别）。 */
   private saveAiMode(mode: string): void {
     if (this.aiMode === mode) {
       return;
     }
     const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
+    const keepPre: boolean = (mode === 'llm' || mode === 'off') ? false : config.preAnnotateEnabled;
     const next: FqVoiceAiConfig =
-      new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, mode, this.aiEmotion);
+      new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, mode, this.aiEmotion, keepPre);
     FqVoiceCastStore.setAiConfig(next);
     this.aiConfig = next;
     this.aiMode = mode;
+    this.aiPreAnnotate = keepPre;
     fqAudioSession.refreshTtsCast();
     this.getUIContext().getPromptAction()
       .showToast({ message: `识别方式：${this.aiModeNameOf(mode)}`, duration: 1200 });
@@ -1240,7 +1312,7 @@ export struct VoiceCastsPage {
     }
     const config: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const next: FqVoiceAiConfig = new FqVoiceAiConfig(config.baseUrl, config.apiKey,
-      config.model, config.mode, enabled);
+      config.model, config.mode, enabled, config.preAnnotateEnabled);
     FqVoiceCastStore.setAiConfig(next);
     this.aiConfig = next;
     this.aiEmotion = enabled;
@@ -2207,7 +2279,7 @@ export struct VoiceCastsPage {
     DialogManager.InputTextField(title, initial, placeholder, hint, (value: string): void => {
       const next: FqVoiceAiConfig =
         new FqVoiceAiConfig(config.baseUrl, config.apiKey, config.model, config.mode,
-        config.emotionEnabled);
+        config.emotionEnabled, config.preAnnotateEnabled);
       if (field === 'baseUrl') {
         next.baseUrl = value;
       } else if (field === 'model') {
@@ -2277,7 +2349,7 @@ export struct VoiceCastsPage {
     }
     const next: FqVoiceAiConfig =
       new FqVoiceAiConfig(this.aiConfig.baseUrl, this.aiConfig.apiKey, model,
-        this.aiConfig.mode, this.aiEmotion);
+        this.aiConfig.mode, this.aiEmotion, this.aiConfig.preAnnotateEnabled);
     FqVoiceCastStore.setAiConfig(next);
     this.aiConfig = next;
     this.testAiLink(true);
