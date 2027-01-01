@@ -65,6 +65,9 @@
  * - videoLongPressBoostSpeed：右侧屏幕长按加速倍数（默认 2 倍速；播放设置「右侧屏幕长按倍数」可调）。
  * - addShelfPickGroup：加入书架时可选分组（默认关）：开 = 各「加入书架」入口先弹分组选择
  *   弹窗（不分组 + 全部分组单选），确认后加入书架并归入选中分组；关 = 直接加入书架（未分组）。
+ * - sleepTimerMode：听书定时关闭生效方式（0 关闭 / 1 此次生效 / 2 全局生效）；全局生效时
+ *   定时关闭类型/分钟档/截止时间戳/剩余章节数持久化（sleepTimerType/Minutes/Deadline/Chapters），
+ *   随备份恢复；此次生效仅作用于当前会话，不进备份。
  * - listenControlStyle：听书播控样式（'ball' 播控球（默认）/ 'bottom' 阅读页底部胶囊；
  *   仅影响阅读页（含边读边听）：ball = 全局悬浮播控球，bottom = 隐藏球、阅读底部中间
  *   悬浮播放/暂停键；其他页面始终播控球不受影响；设置页「阅读与播放」切换）。
@@ -126,6 +129,11 @@ const FQ_SETTINGS_KEY_PERSONAL_RECOMMEND: string = 'personalRecommend';
 const FQ_SETTINGS_KEY_PERSONAL_REC_ACCOUNT: string = 'personalRecommendAccount';
 const FQ_SETTINGS_KEY_ADD_SHELF_PICK_GROUP: string = 'addShelfPickGroup';
 const FQ_SETTINGS_KEY_LISTEN_CONTROL_STYLE: string = 'listenControlStyle';
+const FQ_SETTINGS_KEY_SLEEP_TIMER_MODE: string = 'sleepTimerMode';
+const FQ_SETTINGS_KEY_SLEEP_TIMER_TYPE: string = 'sleepTimerType';
+const FQ_SETTINGS_KEY_SLEEP_TIMER_MINUTES: string = 'sleepTimerMinutes';
+const FQ_SETTINGS_KEY_SLEEP_TIMER_DEADLINE: string = 'sleepTimerDeadline';
+const FQ_SETTINGS_KEY_SLEEP_TIMER_CHAPTERS: string = 'sleepTimerChapters';
 
 /** 章节自动缓存大小上限默认值（MB）。 */
 export const FQ_CHAPTER_CACHE_LIMIT_DEFAULT_MB: number = 80;
@@ -183,6 +191,28 @@ export const FQ_PERSONAL_REC_ACCOUNT_WHITELIST: string[] = ['auto', 'fanqie', 'h
  * decode 校验与 store 钳制共用；白名单外值按 'ball' 处理。
  */
 export const FQ_LISTEN_CONTROL_STYLE_WHITELIST: string[] = ['ball', 'bottom'];
+/** 听书定时关闭生效方式：关闭。 */
+export const FQ_SLEEP_MODE_OFF: number = 0;
+/** 听书定时关闭生效方式：此次生效（仅本次会话，不持久化参数）。 */
+export const FQ_SLEEP_MODE_SESSION: number = 1;
+/** 听书定时关闭生效方式：全局生效（参数持久化并随备份恢复）。 */
+export const FQ_SLEEP_MODE_GLOBAL: number = 2;
+/** 听书定时关闭生效方式白名单（decode 校验与 store 钳制共用）。 */
+export const FQ_SLEEP_MODE_WHITELIST: number[] = [0, 1, 2];
+/** 听书定时关闭类型：无。 */
+export const FQ_SLEEP_TYPE_NONE: number = 0;
+/** 听书定时关闭类型：按分钟倒计时。 */
+export const FQ_SLEEP_TYPE_MINUTES: number = 1;
+/** 听书定时关闭类型：播完本章。 */
+export const FQ_SLEEP_TYPE_CHAPTER_END: number = 2;
+/** 听书定时关闭类型：播完自定义章节数。 */
+export const FQ_SLEEP_TYPE_CHAPTERS: number = 3;
+/** 听书定时关闭类型白名单（decode 校验与 store 钳制共用）。 */
+export const FQ_SLEEP_TYPE_WHITELIST: number[] = [0, 1, 2, 3];
+/** 听书定时关闭分钟档上限（分钟；备份恢复与 store 钳制一致）。 */
+export const FQ_SLEEP_MINUTES_MAX: number = 1440;
+/** 听书定时关闭自定义章节数上限（章；备份恢复与 store 钳制一致）。 */
+export const FQ_SLEEP_CHAPTERS_MAX: number = 999;
 
 /** 深色模式档位：跟随系统。 */
 export const FQ_THEME_FOLLOW: number = 0;
@@ -305,6 +335,16 @@ export class FqAppSettingsStore {
   private static addShelfPickGroup: boolean = false;
   /** 听书播控样式（'ball' 播控球 / 'bottom' 阅读页底部胶囊；白名单外回退 'ball'）。 */
   private static listenControlStyle: string = 'ball';
+  /** 听书定时关闭生效方式（0 关闭 / 1 此次生效 / 2 全局生效）。 */
+  private static sleepTimerMode: number = FQ_SLEEP_MODE_OFF;
+  /** 全局生效时的定时关闭类型（0 无 / 1 分钟 / 2 播完本章 / 3 自定义章节数）。 */
+  private static sleepTimerType: number = FQ_SLEEP_TYPE_NONE;
+  /** 全局生效时的分钟档。 */
+  private static sleepTimerMinutes: number = 0;
+  /** 全局生效时的分钟倒计时截止时间戳（毫秒；0 = 无）。 */
+  private static sleepTimerDeadline: number = 0;
+  /** 全局生效时的剩余章节数（播完自定义章节）。 */
+  private static sleepTimerChapters: number = 0;
 
   public static init(context: common.Context): void {
     if (FqAppSettingsStore.pref !== null) {
@@ -556,6 +596,31 @@ export class FqAppSettingsStore {
       if (typeof rawListenControlStyle === 'string'
         && FQ_LISTEN_CONTROL_STYLE_WHITELIST.indexOf(rawListenControlStyle) >= 0) {
         FqAppSettingsStore.listenControlStyle = rawListenControlStyle;
+      }
+      const rawSleepMode: preferences.ValueType =
+        pref.getSync(FQ_SETTINGS_KEY_SLEEP_TIMER_MODE, FQ_SLEEP_MODE_OFF);
+      if (typeof rawSleepMode === 'number' && FQ_SLEEP_MODE_WHITELIST.indexOf(Math.round(rawSleepMode)) >= 0) {
+        FqAppSettingsStore.sleepTimerMode = Math.round(rawSleepMode);
+      }
+      const rawSleepType: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_SLEEP_TIMER_TYPE,
+        FQ_SLEEP_TYPE_NONE);
+      if (typeof rawSleepType === 'number' && FQ_SLEEP_TYPE_WHITELIST.indexOf(Math.round(rawSleepType)) >= 0) {
+        FqAppSettingsStore.sleepTimerType = Math.round(rawSleepType);
+      }
+      const rawSleepMinutes: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_SLEEP_TIMER_MINUTES, 0);
+      if (typeof rawSleepMinutes === 'number' && rawSleepMinutes >= 0
+        && rawSleepMinutes <= FQ_SLEEP_MINUTES_MAX) {
+        FqAppSettingsStore.sleepTimerMinutes = Math.round(rawSleepMinutes);
+      }
+      const rawSleepDeadline: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_SLEEP_TIMER_DEADLINE, 0);
+      if (typeof rawSleepDeadline === 'number' && Number.isFinite(rawSleepDeadline)
+        && rawSleepDeadline >= 0) {
+        FqAppSettingsStore.sleepTimerDeadline = rawSleepDeadline;
+      }
+      const rawSleepChapters: preferences.ValueType = pref.getSync(FQ_SETTINGS_KEY_SLEEP_TIMER_CHAPTERS, 0);
+      if (typeof rawSleepChapters === 'number' && rawSleepChapters >= 0
+        && rawSleepChapters <= FQ_SLEEP_CHAPTERS_MAX) {
+        FqAppSettingsStore.sleepTimerChapters = Math.round(rawSleepChapters);
       }
     } catch (error) {
       // 损坏数据按默认值处理
@@ -1465,6 +1530,76 @@ export class FqAppSettingsStore {
     }
     try {
       pref.putSync(FQ_SETTINGS_KEY_LISTEN_CONTROL_STYLE, style);
+      pref.flush().catch((_error: BusinessError): void => {
+        // 落盘失败不阻断
+      });
+    } catch (error) {
+      // 忽略写入失败
+    }
+  }
+
+  /** 听书定时关闭生效方式（0 关闭 / 1 此次生效 / 2 全局生效）。 */
+  public static getSleepTimerMode(): number {
+    return FqAppSettingsStore.sleepTimerMode;
+  }
+
+  public static setSleepTimerMode(mode: number): void {
+    if (FQ_SLEEP_MODE_WHITELIST.indexOf(mode) < 0) {
+      return;
+    }
+    FqAppSettingsStore.sleepTimerMode = mode;
+    FqAppSettingsStore.putSleepTimer(FQ_SETTINGS_KEY_SLEEP_TIMER_MODE, mode);
+  }
+
+  /** 全局生效定时关闭类型（0 无 / 1 分钟 / 2 播完本章 / 3 自定义章节数）。 */
+  public static getSleepTimerType(): number {
+    return FqAppSettingsStore.sleepTimerType;
+  }
+
+  public static getSleepTimerMinutes(): number {
+    return FqAppSettingsStore.sleepTimerMinutes;
+  }
+
+  public static getSleepTimerDeadline(): number {
+    return FqAppSettingsStore.sleepTimerDeadline;
+  }
+
+  public static getSleepTimerChapters(): number {
+    return FqAppSettingsStore.sleepTimerChapters;
+  }
+
+  /** 写入全局生效定时参数（类型/分钟/截止时间戳/章节数；越界按 0 落盘）。 */
+  public static setSleepTimerParams(type: number, minutes: number, deadline: number,
+    chapters: number): void {
+    const safeType: number = FQ_SLEEP_TYPE_WHITELIST.indexOf(type) >= 0 ? type : FQ_SLEEP_TYPE_NONE;
+    FqAppSettingsStore.sleepTimerType = safeType;
+    FqAppSettingsStore.sleepTimerMinutes = Number.isFinite(minutes) && minutes >= 0
+      ? Math.min(FQ_SLEEP_MINUTES_MAX, Math.round(minutes)) : 0;
+    FqAppSettingsStore.sleepTimerDeadline = Number.isFinite(deadline) && deadline >= 0
+      ? deadline : 0;
+    FqAppSettingsStore.sleepTimerChapters = Number.isFinite(chapters) && chapters >= 0
+      ? Math.min(FQ_SLEEP_CHAPTERS_MAX, Math.round(chapters)) : 0;
+    FqAppSettingsStore.putSleepTimer(FQ_SETTINGS_KEY_SLEEP_TIMER_TYPE, FqAppSettingsStore.sleepTimerType);
+    FqAppSettingsStore.putSleepTimer(FQ_SETTINGS_KEY_SLEEP_TIMER_MINUTES,
+      FqAppSettingsStore.sleepTimerMinutes);
+    FqAppSettingsStore.putSleepTimer(FQ_SETTINGS_KEY_SLEEP_TIMER_DEADLINE,
+      FqAppSettingsStore.sleepTimerDeadline);
+    FqAppSettingsStore.putSleepTimer(FQ_SETTINGS_KEY_SLEEP_TIMER_CHAPTERS,
+      FqAppSettingsStore.sleepTimerChapters);
+  }
+
+  /** 清空全局生效定时参数（保留生效方式本身）。 */
+  public static clearSleepTimerParams(): void {
+    FqAppSettingsStore.setSleepTimerParams(FQ_SLEEP_TYPE_NONE, 0, 0, 0);
+  }
+
+  private static putSleepTimer(key: string, value: preferences.ValueType): void {
+    const pref: preferences.Preferences | null = FqAppSettingsStore.pref;
+    if (pref === null) {
+      return;
+    }
+    try {
+      pref.putSync(key, value);
       pref.flush().catch((_error: BusinessError): void => {
         // 落盘失败不阻断
       });

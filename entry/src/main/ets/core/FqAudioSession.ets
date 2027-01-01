@@ -29,7 +29,16 @@ import { FqAudioEngine } from './FqAudioEngine';
 import { FqMediaBgTask } from './FqMediaBgTask';
 import { FqAudioHistory, FqListenRecord } from './FqAudioHistory';
 import { FqReadStatsStore } from './FqReadStatsStore';
-import { FqAppSettingsStore } from './FqAppSettingsStore';
+import {
+  FqAppSettingsStore,
+  FQ_SLEEP_MODE_OFF,
+  FQ_SLEEP_MODE_SESSION,
+  FQ_SLEEP_MODE_GLOBAL,
+  FQ_SLEEP_TYPE_NONE,
+  FQ_SLEEP_TYPE_MINUTES,
+  FQ_SLEEP_TYPE_CHAPTER_END,
+  FQ_SLEEP_TYPE_CHAPTERS,
+} from './FqAppSettingsStore';
 import { FqBackend, fqErrorMessage } from './FqBackend';
 import { FqAudioCacheStore } from './FqAudioCacheStore';
 import { FqChapterCacheStore } from './FqChapterCacheStore';
@@ -236,6 +245,15 @@ export class FqAudioSession {
   /** 定时关闭所选分钟档（0 = 未选分钟档）。 */
   @Trace sleepMinutesChoice: number = 0;
 
+  /** 定时关闭剩余章节数（播完自定义章节；0 = 未启用）。 */
+  @Trace sleepChapterRemaining: number = 0;
+
+  /** 自定义播放章节设定值（全局生效持久化的是这个设定值，下次会话重新按此起算）。 */
+  private sleepChapterChoice: number = 0;
+
+  /** 定时关闭生效方式（0 关闭 / 1 此次生效 / 2 全局生效）。 */
+  @Trace sleepMode: number = FQ_SLEEP_MODE_OFF;
+
   // ---- 离线朗读（CoreSpeechKit textToSpeech）----
   /** 离线朗读模式（与在线听书互斥，共享章节/历史/AVSession/长时任务，随时互切）。 */
   @Trace ttsMode: boolean = false;
@@ -423,7 +441,7 @@ export class FqAudioSession {
   }
 
   get sleepActive(): boolean {
-    return this.sleepDeadline > 0 || this.sleepAtChapterEnd;
+    return this.sleepDeadline > 0 || this.sleepAtChapterEnd || this.sleepChapterRemaining > 0;
   }
 
   /** 设置/清除外部音源提供者（书源听书进入前置位；非空即外部模式）。 */
@@ -504,6 +522,8 @@ export class FqAudioSession {
     this.errorMessage = '';
     this.wantPlay = false;
     this.rate = 1;
+    this.resetSleepState();
+    this.restoreGlobalSleep();
     this.ttsMode = false;
     this.ttsProgress = 0;
     this.ttsCueText = '';
@@ -647,10 +667,7 @@ export class FqAudioSession {
     this.loading = false;
     this.switchingVersion = false;
     this.errorMessage = '';
-    this.sleepDeadline = 0;
-    this.sleepAtChapterEnd = false;
-    this.sleepRemainingSec = -1;
-    this.sleepMinutesChoice = 0;
+    this.resetSleepState();
     this.tonesPromise = null;
     this.voicesPromise = null;
     // 书源听书外部音源/书源小说正文提供者随会话关闭清除（下次进入由听书页重新置位）
@@ -1017,31 +1034,162 @@ export class FqAudioSession {
   // 睡眠定时
   // ---------------------------------------------------------------------------
 
-  /** minutes <= 0 关闭定时。 */
-  public setSleepMinutes(minutes: number): void {
+  /** 清空会话内定时状态（不动持久化与生效方式）。 */
+  private resetSleepState(): void {
+    this.sleepDeadline = 0;
+    this.sleepRemainingSec = -1;
     this.sleepAtChapterEnd = false;
-    this.sleepMinutesChoice = minutes > 0 ? minutes : 0;
-    if (minutes <= 0) {
-      this.sleepDeadline = 0;
-      this.sleepRemainingSec = -1;
+    this.sleepMinutesChoice = 0;
+    this.sleepChapterRemaining = 0;
+    this.sleepChapterChoice = 0;
+  }
+
+  /** 进入新会话时按持久化生效方式恢复：全局生效按设定值重新起算（分钟从现在起、章节从设定数起）。 */
+  private restoreGlobalSleep(): void {
+    this.resetSleepState();
+    this.sleepMode = FqAppSettingsStore.getSleepTimerMode();
+    if (this.sleepMode !== FQ_SLEEP_MODE_GLOBAL) {
+      FqAppSettingsStore.clearSleepTimerParams();
       return;
     }
+    const type: number = FqAppSettingsStore.getSleepTimerType();
+    if (type === FQ_SLEEP_TYPE_MINUTES) {
+      const minutes: number = FqAppSettingsStore.getSleepTimerMinutes();
+      if (minutes > 0) {
+        this.sleepMinutesChoice = minutes;
+        this.sleepDeadline = Date.now() + minutes * 60000;
+        this.sleepRemainingSec = minutes * 60;
+      } else {
+        FqAppSettingsStore.clearSleepTimerParams();
+      }
+    } else if (type === FQ_SLEEP_TYPE_CHAPTER_END) {
+      this.sleepAtChapterEnd = true;
+    } else if (type === FQ_SLEEP_TYPE_CHAPTERS) {
+      const chapters: number = FqAppSettingsStore.getSleepTimerChapters();
+      if (chapters > 0) {
+        this.sleepChapterChoice = chapters;
+        this.sleepChapterRemaining = chapters;
+      } else {
+        FqAppSettingsStore.clearSleepTimerParams();
+      }
+    } else if (type !== FQ_SLEEP_TYPE_NONE) {
+      FqAppSettingsStore.clearSleepTimerParams();
+    }
+  }
+
+  /** 全局生效时把「设定值」落盘（不落剩余章节/截止时间，下次会话重新起算）；非全局清空持久化参数。 */
+  private persistGlobalSleepIfNeeded(): void {
+    if (this.sleepMode !== FQ_SLEEP_MODE_GLOBAL) {
+      FqAppSettingsStore.clearSleepTimerParams();
+      return;
+    }
+    if (this.sleepMinutesChoice > 0) {
+      FqAppSettingsStore.setSleepTimerParams(FQ_SLEEP_TYPE_MINUTES, this.sleepMinutesChoice, 0, 0);
+    } else if (this.sleepAtChapterEnd) {
+      FqAppSettingsStore.setSleepTimerParams(FQ_SLEEP_TYPE_CHAPTER_END, 0, 0, 0);
+    } else if (this.sleepChapterChoice > 0) {
+      FqAppSettingsStore.setSleepTimerParams(FQ_SLEEP_TYPE_CHAPTERS, 0, 0, this.sleepChapterChoice);
+    } else {
+      FqAppSettingsStore.clearSleepTimerParams();
+    }
+  }
+
+  /** 未明确开启生效方式时选中定时自动进入「此次生效」。 */
+  private ensureActiveSleepMode(): void {
+    if (this.sleepMode === FQ_SLEEP_MODE_OFF) {
+      this.sleepMode = FQ_SLEEP_MODE_SESSION;
+      FqAppSettingsStore.setSleepTimerMode(FQ_SLEEP_MODE_SESSION);
+    }
+  }
+
+  /** 定时关闭生效方式：0 关闭（等同关闭定时）/ 1 此次生效 / 2 全局生效。 */
+  public setSleepMode(mode: number): void {
+    if (mode !== FQ_SLEEP_MODE_OFF && mode !== FQ_SLEEP_MODE_SESSION
+      && mode !== FQ_SLEEP_MODE_GLOBAL) {
+      return;
+    }
+    this.sleepMode = mode;
+    FqAppSettingsStore.setSleepTimerMode(mode);
+    if (mode === FQ_SLEEP_MODE_OFF) {
+      this.clearSleep();
+      return;
+    }
+    if (mode === FQ_SLEEP_MODE_SESSION) {
+      FqAppSettingsStore.clearSleepTimerParams();
+      return;
+    }
+    // 全局生效：当前会话有定时则落盘设定值，否则按已存配置重新起算
+    if (this.sleepMinutesChoice > 0 || this.sleepAtChapterEnd || this.sleepChapterChoice > 0) {
+      this.persistGlobalSleepIfNeeded();
+    } else {
+      this.restoreGlobalSleep();
+    }
+  }
+
+  /** minutes <= 0 关闭定时。 */
+  public setSleepMinutes(minutes: number): void {
+    if (minutes <= 0) {
+      this.clearSleep();
+      return;
+    }
+    this.ensureActiveSleepMode();
+    this.sleepAtChapterEnd = false;
+    this.sleepChapterRemaining = 0;
+    this.sleepChapterChoice = 0;
+    this.sleepMinutesChoice = minutes;
     this.sleepDeadline = Date.now() + minutes * 60000;
     this.sleepRemainingSec = minutes * 60;
+    this.persistGlobalSleepIfNeeded();
   }
 
   public setSleepAtChapterEnd(): void {
+    this.ensureActiveSleepMode();
     this.sleepAtChapterEnd = true;
     this.sleepMinutesChoice = 0;
     this.sleepDeadline = 0;
     this.sleepRemainingSec = -1;
+    this.sleepChapterRemaining = 0;
+    this.sleepChapterChoice = 0;
+    this.persistGlobalSleepIfNeeded();
   }
 
-  public clearSleep(): void {
-    this.sleepDeadline = 0;
-    this.sleepRemainingSec = -1;
+  /** 播放完 count 章后停止（count <= 0 关闭定时）。 */
+  public setSleepChapters(count: number): void {
+    const chapters: number = Math.round(count);
+    if (!Number.isFinite(chapters) || chapters <= 0) {
+      this.clearSleep();
+      return;
+    }
+    this.ensureActiveSleepMode();
     this.sleepAtChapterEnd = false;
     this.sleepMinutesChoice = 0;
+    this.sleepDeadline = 0;
+    this.sleepRemainingSec = -1;
+    this.sleepChapterChoice = chapters;
+    this.sleepChapterRemaining = chapters;
+    this.persistGlobalSleepIfNeeded();
+  }
+
+  /** 关闭定时：清空会话状态与全局持久化参数（生效方式由调用方单独设置）。 */
+  public clearSleep(): void {
+    this.resetSleepState();
+    FqAppSettingsStore.clearSleepTimerParams();
+  }
+
+  /** 章尾结算定时：返回 true = 本章播完即停止；自定义章节每章递减（设定值保持不变，下次会话重新起算）。 */
+  private consumeChapterSleep(): boolean {
+    if (this.sleepAtChapterEnd) {
+      this.sleepAtChapterEnd = false;
+      return true;
+    }
+    if (this.sleepChapterRemaining > 0) {
+      this.sleepChapterRemaining -= 1;
+      if (this.sleepChapterRemaining <= 0) {
+        this.sleepChapterRemaining = 0;
+        return true;
+      }
+    }
+    return false;
   }
 
   // ---------------------------------------------------------------------------
@@ -2646,8 +2794,7 @@ export class FqAudioSession {
     this.ttsCueText = '';
     this.persistHistory();
     this.syncAvPlaybackState(true);
-    if (this.sleepAtChapterEnd) {
-      this.sleepAtChapterEnd = false;
+    if (this.consumeChapterSleep()) {
       return;
     }
     if (this.autoAdvance && this.index + 1 < this.chapters.length) {
@@ -3265,6 +3412,7 @@ export class FqAudioSession {
       if (remainSec <= 0) {
         this.sleepDeadline = 0;
         this.sleepRemainingSec = -1;
+        this.sleepMinutesChoice = 0;
         this.pause();
       }
     }
@@ -3296,8 +3444,7 @@ export class FqAudioSession {
     this.positionSec = this.durationSec;
     this.persistHistory();
     this.syncAvPlaybackState(true);
-    if (this.sleepAtChapterEnd) {
-      this.sleepAtChapterEnd = false;
+    if (this.consumeChapterSleep()) {
       this.wantPlay = false;
       return;
     }

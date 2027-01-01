@@ -24,7 +24,9 @@ import { FqAppSettingsStore, FQ_DRAMA_AUTO_CACHE_AHEAD_MAX,
   FQ_VIDEO_QUALITY_PREF_WHITELIST, FQ_PERSONAL_REC_ACCOUNT_WHITELIST,
   FQ_LISTEN_CONTROL_STYLE_WHITELIST,
   FQ_VIDEO_PLAYBACK_RATE_MIN, FQ_VIDEO_PLAYBACK_RATE_MAX,
-  FQ_VIDEO_LONG_PRESS_SPEED_MIN, FQ_VIDEO_LONG_PRESS_SPEED_MAX } from './FqAppSettingsStore';
+  FQ_VIDEO_LONG_PRESS_SPEED_MIN, FQ_VIDEO_LONG_PRESS_SPEED_MAX,
+  FQ_SLEEP_MODE_WHITELIST, FQ_SLEEP_TYPE_WHITELIST,
+  FQ_SLEEP_MINUTES_MAX, FQ_SLEEP_CHAPTERS_MAX } from './FqAppSettingsStore';
 import { fqAsArray, fqAsRecord, fqNum, fqStr } from './FqJson';
 import { FqReaderBookmark, FqReaderBookmarkStore, FQ_BOOKMARK_EXCERPT_MAX, FQ_BOOKMARK_MAX_ENTRIES } from './FqReaderBookmarkStore';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID, fqTtsIsBuiltinEdgeId } from './FqHttpTts';
@@ -690,6 +692,16 @@ export class FqBackupPlaybackSettings {
   readonly videoFullscreenGestureGuideShown: boolean | null;
   /** 右侧屏幕长按加速倍数（null = 旧备份缺省，恢复时跳过不重置本机）。 */
   readonly videoLongPressBoostSpeed: number | null;
+  /** 听书定时关闭生效方式（0 关闭 / 1 此次生效 / 2 全局生效；null = 旧备份缺省）。 */
+  readonly sleepTimerMode: number | null;
+  /** 全局生效定时关闭类型（0 无 / 1 分钟 / 2 播完本章 / 3 自定义章节数；null = 旧备份缺省）。 */
+  readonly sleepTimerType: number | null;
+  /** 全局生效定时关闭分钟档（null = 旧备份缺省）。 */
+  readonly sleepTimerMinutes: number | null;
+  /** 全局生效定时关闭分钟截止时间戳（毫秒；null = 旧备份缺省）。 */
+  readonly sleepTimerDeadline: number | null;
+  /** 全局生效定时关闭剩余章节数（null = 旧备份缺省）。 */
+  readonly sleepTimerChapters: number | null;
 
   constructor(danmakuAlphaPercent: number, danmakuSpeedTier: number, danmakuLineCount: number,
     danmakuLineSpaceTier: number, danmakuSizeTier: number, danmakuBgTransparent: boolean,
@@ -701,7 +713,12 @@ export class FqBackupPlaybackSettings {
     ttsEngineId: string | null = null, ttsCastId: string | null = null,
     listenControlStyle: string | null = null, videoGestureGuideShown: boolean | null = null,
     videoFullscreenGestureGuideShown: boolean | null = null,
-    videoLongPressBoostSpeed: number | null = null) {
+    videoLongPressBoostSpeed: number | null = null,
+    sleepTimerMode: number | null = null,
+    sleepTimerType: number | null = null,
+    sleepTimerMinutes: number | null = null,
+    sleepTimerDeadline: number | null = null,
+    sleepTimerChapters: number | null = null) {
     this.danmakuAlphaPercent = danmakuAlphaPercent;
     this.danmakuSpeedTier = danmakuSpeedTier;
     this.danmakuLineCount = danmakuLineCount;
@@ -727,6 +744,11 @@ export class FqBackupPlaybackSettings {
     this.videoGestureGuideShown = videoGestureGuideShown;
     this.videoFullscreenGestureGuideShown = videoFullscreenGestureGuideShown;
     this.videoLongPressBoostSpeed = videoLongPressBoostSpeed;
+    this.sleepTimerMode = sleepTimerMode;
+    this.sleepTimerType = sleepTimerType;
+    this.sleepTimerMinutes = sleepTimerMinutes;
+    this.sleepTimerDeadline = sleepTimerDeadline;
+    this.sleepTimerChapters = sleepTimerChapters;
   }
 }
 
@@ -1214,7 +1236,12 @@ export class FqLibraryBackup {
       FqAppSettingsStore.getListenControlStyle(),
       FqAppSettingsStore.isVideoGestureGuideShown(),
       FqAppSettingsStore.isVideoFullscreenGestureGuideShown(),
-      FqAppSettingsStore.getVideoLongPressBoostSpeed());
+      FqAppSettingsStore.getVideoLongPressBoostSpeed(),
+      FqAppSettingsStore.getSleepTimerMode(),
+      FqAppSettingsStore.getSleepTimerType(),
+      FqAppSettingsStore.getSleepTimerMinutes(),
+      FqAppSettingsStore.getSleepTimerDeadline(),
+      FqAppSettingsStore.getSleepTimerChapters());
     const settings: FqBackupAppSettings = new FqBackupAppSettings(
       FqAppSettingsStore.getThemeMode(),
       FqAppSettingsStore.getThemeColor(),
@@ -1749,6 +1776,22 @@ export class FqLibraryBackup {
         // 右侧屏幕长按加速倍数（旧备份无此字段跳过）
         if (data.settings.playback.videoLongPressBoostSpeed !== null) {
           playback['videoLongPressBoostSpeed'] = data.settings.playback.videoLongPressBoostSpeed;
+        }
+        // 听书定时关闭生效方式与全局生效参数（旧备份无此字段跳过）
+        if (data.settings.playback.sleepTimerMode !== null) {
+          playback['sleepTimerMode'] = data.settings.playback.sleepTimerMode;
+        }
+        if (data.settings.playback.sleepTimerType !== null) {
+          playback['sleepTimerType'] = data.settings.playback.sleepTimerType;
+        }
+        if (data.settings.playback.sleepTimerMinutes !== null) {
+          playback['sleepTimerMinutes'] = data.settings.playback.sleepTimerMinutes;
+        }
+        if (data.settings.playback.sleepTimerDeadline !== null) {
+          playback['sleepTimerDeadline'] = data.settings.playback.sleepTimerDeadline;
+        }
+        if (data.settings.playback.sleepTimerChapters !== null) {
+          playback['sleepTimerChapters'] = data.settings.playback.sleepTimerChapters;
         }
         settings['playback'] = playback;
       }
@@ -2540,6 +2583,35 @@ export class FqLibraryBackup {
           pbLongPressSpeed = fqBackupCheckRange(pbRec, 'videoLongPressBoostSpeed',
             FQ_VIDEO_LONG_PRESS_SPEED_MIN, FQ_VIDEO_LONG_PRESS_SPEED_MAX);
         }
+        // 听书定时关闭生效方式与全局生效参数（旧备份无此字段为 null，恢复时跳过不重置本机）
+        let pbSleepMode: number | null = null;
+        if (pbRec['sleepTimerMode'] !== undefined) {
+          const rawMode: number = fqBackupCheckRange(pbRec, 'sleepTimerMode', 0, 2);
+          if (FQ_SLEEP_MODE_WHITELIST.indexOf(rawMode) < 0) {
+            throw new Error('备份字段 sleepTimerMode 无效');
+          }
+          pbSleepMode = rawMode;
+        }
+        let pbSleepType: number | null = null;
+        if (pbRec['sleepTimerType'] !== undefined) {
+          const rawType: number = fqBackupCheckRange(pbRec, 'sleepTimerType', 0, 3);
+          if (FQ_SLEEP_TYPE_WHITELIST.indexOf(rawType) < 0) {
+            throw new Error('备份字段 sleepTimerType 无效');
+          }
+          pbSleepType = rawType;
+        }
+        let pbSleepMinutes: number | null = null;
+        if (pbRec['sleepTimerMinutes'] !== undefined) {
+          pbSleepMinutes = fqBackupCheckRange(pbRec, 'sleepTimerMinutes', 0, FQ_SLEEP_MINUTES_MAX);
+        }
+        let pbSleepDeadline: number | null = null;
+        if (pbRec['sleepTimerDeadline'] !== undefined) {
+          pbSleepDeadline = fqBackupCheckNumber(pbRec, 'sleepTimerDeadline', 9999999999999);
+        }
+        let pbSleepChapters: number | null = null;
+        if (pbRec['sleepTimerChapters'] !== undefined) {
+          pbSleepChapters = fqBackupCheckRange(pbRec, 'sleepTimerChapters', 0, FQ_SLEEP_CHAPTERS_MAX);
+        }
         playback = new FqBackupPlaybackSettings(pbAlpha, pbSpeed, pbLines, pbSpace, pbSize,
           fqBackupCheckBool(pbRec, 'danmakuBgTransparent'),
           fqBackupCheckBool(pbRec, 'videoHwdec'),
@@ -2560,7 +2632,12 @@ export class FqLibraryBackup {
           pbListenControlStyle,
           pbGestureGuide,
           pbFullGestureGuide,
-          pbLongPressSpeed);
+          pbLongPressSpeed,
+          pbSleepMode,
+          pbSleepType,
+          pbSleepMinutes,
+          pbSleepDeadline,
+          pbSleepChapters);
       }
       // 旧备份（v1/v2）主题档位迁移：2=夜间→3，3=自定义→4；v3 备份已是新档位。
       let readerThemeIndex: number =
@@ -2999,6 +3076,15 @@ export class FqLibraryBackup {
         // 右侧屏幕长按加速倍数（旧备份无此字段为 null，跳过不重置本机已有设置）
         if (playback.videoLongPressBoostSpeed !== null) {
           FqAppSettingsStore.setVideoLongPressBoostSpeed(playback.videoLongPressBoostSpeed);
+        }
+        // 听书定时关闭生效方式与全局生效参数（旧备份缺省跳过，不重置本机）
+        if (playback.sleepTimerMode !== null) {
+          FqAppSettingsStore.setSleepTimerMode(playback.sleepTimerMode);
+        }
+        if (playback.sleepTimerType !== null && playback.sleepTimerMinutes !== null
+          && playback.sleepTimerDeadline !== null && playback.sleepTimerChapters !== null) {
+          FqAppSettingsStore.setSleepTimerParams(playback.sleepTimerType, playback.sleepTimerMinutes,
+            playback.sleepTimerDeadline, playback.sleepTimerChapters);
         }
         playbackApplied = true;
       }

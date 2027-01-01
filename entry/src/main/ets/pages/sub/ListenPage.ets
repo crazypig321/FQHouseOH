@@ -12,6 +12,7 @@ import { promptAction, display, SymbolGlyphModifier } from '@kit.ArkUI';
 import { common } from '@kit.AbilityKit';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { CommonSheet, FqSheetOptions } from '../../view/sheet/CommonSheet';
+import { FqMenu, FqMenuItem } from '../../view/CommonMenu';
 import { FqCatalogSheet } from '../../view/sheet/FqCatalogSheet';
 import { FqCommentSheet, fqCommentSheetHeightVp } from '../../view/sheet/FqCommentSheet';
 import {
@@ -36,7 +37,12 @@ import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqHttpTtsEngine, FQ_TTS_SYSTEM_ENGINE_ID } from '../../core/FqHttpTts';
 import { FqTtsEngineStore } from '../../core/FqTtsEngineStore';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
-import { FqAppSettingsStore } from '../../core/FqAppSettingsStore';
+import {
+  FqAppSettingsStore,
+  FQ_SLEEP_MODE_OFF,
+  FQ_SLEEP_MODE_SESSION,
+  FQ_SLEEP_MODE_GLOBAL,
+} from '../../core/FqAppSettingsStore';
 import { FqVoiceCast, FqVoiceCastStore } from '../../core/FqVoiceCast';
 import {
   FqBookCastPick,
@@ -84,6 +90,9 @@ const FQ_SLEEP_MINUTES: number[] = [15, 30, 60];
 
 /** 音色条分角色朗读 chip id 前缀（与引擎/系统音色 id 区分）。 */
 const FQ_TTS_CAST_CHIP_PREFIX: string = 'cast:';
+
+/** 定时关闭生效方式菜单锚点 id。 */
+const FQ_LISTEN_SLEEP_MODE_ANCHOR: string = 'fq-listen-sleep-mode';
 
 /** 听书页半模态种类（单 bindSheet 内切换内容，规避同节点多 bindSheet 互斥闪关）。 */
 enum FqListenSheetKind {
@@ -1816,7 +1825,7 @@ export struct ListenPage {
     }
   }
 
-  /** 定时关闭：分钟档 / 播完本章 / 关闭定时。 */
+  /** 定时关闭：生效方式菜单 / 分钟档 / 播完本章 / 自定义播放章节。 */
   @Builder
   private SleepSheetBuilder() {
     CommonSheet({
@@ -1827,6 +1836,39 @@ export struct ListenPage {
       },
     }) {
       Column({ space: 0 }) {
+        Row() {
+          Text('定时关闭生效方式')
+            .fontSize(15)
+            .fontColor($r('sys.color.font_primary'))
+          Blank()
+          Row({ space: 2 }) {
+            Text(this.sleepModeLabel())
+              .fontSize(12)
+              .fontColor(fqAudioSession.sleepMode === FQ_SLEEP_MODE_OFF
+                ? $r('sys.color.font_primary') : '#FFFFFF')
+              .maxLines(1)
+              .textOverflow({ overflow: TextOverflow.Ellipsis })
+            SymbolGlyph($r('sys.symbol.chevron_down'))
+              .fontSize(12)
+              .fontColor([fqAudioSession.sleepMode === FQ_SLEEP_MODE_OFF
+                ? $r('sys.color.font_primary') : '#FFFFFF'])
+          }
+          .backgroundColor(fqAudioSession.sleepMode === FQ_SLEEP_MODE_OFF
+            ? $r('app.color.reader_chip_bg') : appState.accentColor)
+          .borderRadius(13)
+          .padding({ left: 12, right: 10, top: 6, bottom: 6 })
+          .constraintSize({ maxWidth: 150 })
+          .id(FQ_LISTEN_SLEEP_MODE_ANCHOR)
+          .onClick((): void => {
+            this.openSleepModeMenu();
+          })
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 10, right: 10 })
+        Divider()
+          .color($r('sys.color.comp_divider'))
+          .margin({ top: 2, bottom: 6, left: 10, right: 10 })
         ForEach(FQ_SLEEP_MINUTES, (minutes: number) => {
           Row() {
             Text(`${minutes} 分钟后`)
@@ -1853,6 +1895,31 @@ export struct ListenPage {
           })
         }, (minutes: number) => `sleep_${minutes}`)
         Row() {
+          Text('自定义播放时间')
+            .fontSize(15)
+            .fontColor(this.isCustomSleepMinutesActive() ? appState.accentColor
+              : $r('sys.color.font_primary'))
+          Blank()
+          if (this.isCustomSleepMinutesActive()) {
+            Text(`剩余 ${Math.ceil(fqAudioSession.sleepRemainingSec / 60)} 分钟`)
+              .fontSize(13)
+              .fontColor(appState.accentColor)
+              .margin({ right: 4 })
+          }
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(16)
+            .fontColor([$r('sys.color.font_secondary')])
+        }
+        .width('100%')
+        .height(48)
+        .padding({ left: 10, right: 10 })
+        .borderRadius(8)
+        .backgroundColor(this.isCustomSleepMinutesActive()
+          ? FqColorUtils.withOpacity(appState.accentColor, 0.1) : Color.Transparent)
+        .onClick((): void => {
+          this.openSleepMinutesDialog();
+        })
+        Row() {
           Text('播完本章')
             .fontSize(15)
             .fontColor(fqAudioSession.sleepAtChapterEnd ? appState.accentColor
@@ -1874,35 +1941,114 @@ export struct ListenPage {
           this.closeSheet();
           promptAction.showToast({ message: '将在播完本章后停止', duration: 1500 });
         })
-        Divider()
-          .color($r('sys.color.comp_divider'))
-          .margin({ top: 6, bottom: 6, left: 10, right: 10 })
         Row() {
-          Text('关闭定时')
+          Text('自定义播放章节')
             .fontSize(15)
-            .fontColor(!fqAudioSession.sleepActive ? appState.accentColor
+            .fontColor(fqAudioSession.sleepChapterRemaining > 0 ? appState.accentColor
               : $r('sys.color.font_primary'))
           Blank()
-          if (!fqAudioSession.sleepActive) {
-            SymbolGlyph($r('sys.symbol.checkmark'))
-              .fontSize(16)
-              .fontColor([appState.accentColor])
+          if (fqAudioSession.sleepChapterRemaining > 0) {
+            Text(`剩余 ${fqAudioSession.sleepChapterRemaining} 章`)
+              .fontSize(13)
+              .fontColor(appState.accentColor)
+              .margin({ right: 4 })
           }
+          SymbolGlyph($r('sys.symbol.chevron_right'))
+            .fontSize(16)
+            .fontColor([$r('sys.color.font_secondary')])
         }
         .width('100%')
         .height(48)
-        .borderRadius(8)
         .padding({ left: 10, right: 10 })
-        .backgroundColor(!fqAudioSession.sleepActive ? FqColorUtils.withOpacity(appState.accentColor, 0.1) : Color.Transparent)
+        .borderRadius(8)
+        .backgroundColor(fqAudioSession.sleepChapterRemaining > 0
+          ? FqColorUtils.withOpacity(appState.accentColor, 0.1) : Color.Transparent)
         .onClick((): void => {
-          fqAudioSession.clearSleep();
-          this.closeSheet();
-          promptAction.showToast({ message: '已关闭定时', duration: 1500 });
+          this.openSleepChaptersDialog();
         })
       }
       .width('100%')
       .padding({ left: 12, right: 12 })
     }
+  }
+
+  /** 定时关闭生效方式文案。 */
+  private sleepModeLabel(): string {
+    if (fqAudioSession.sleepMode === FQ_SLEEP_MODE_GLOBAL) {
+      return '全局生效';
+    }
+    if (fqAudioSession.sleepMode === FQ_SLEEP_MODE_SESSION) {
+      return '此次生效';
+    }
+    return '关闭';
+  }
+
+  /** 定时关闭生效方式菜单（关闭 / 此次生效 / 全局生效）。 */
+  private openSleepModeMenu(): void {
+    const items: Array<FqMenuItem> = [];
+    const offItem: FqMenuItem = new FqMenuItem();
+    offItem.label = '关闭';
+    offItem.selected = fqAudioSession.sleepMode === FQ_SLEEP_MODE_OFF;
+    offItem.endIcon = fqAudioSession.sleepMode === FQ_SLEEP_MODE_OFF ? $r('sys.symbol.checkmark') : '';
+    offItem.onAction = (): void => {
+      FqMenu.dismiss();
+      fqAudioSession.setSleepMode(FQ_SLEEP_MODE_OFF);
+      promptAction.showToast({ message: '已关闭定时', duration: 1500 });
+    };
+    items.push(offItem);
+    const sessionItem: FqMenuItem = new FqMenuItem();
+    sessionItem.label = '此次生效';
+    sessionItem.selected = fqAudioSession.sleepMode === FQ_SLEEP_MODE_SESSION;
+    sessionItem.endIcon = fqAudioSession.sleepMode === FQ_SLEEP_MODE_SESSION
+      ? $r('sys.symbol.checkmark') : '';
+    sessionItem.onAction = (): void => {
+      FqMenu.dismiss();
+      fqAudioSession.setSleepMode(FQ_SLEEP_MODE_SESSION);
+      promptAction.showToast({ message: '定时仅此次生效', duration: 1500 });
+    };
+    items.push(sessionItem);
+    const globalItem: FqMenuItem = new FqMenuItem();
+    globalItem.label = '全局生效';
+    globalItem.selected = fqAudioSession.sleepMode === FQ_SLEEP_MODE_GLOBAL;
+    globalItem.endIcon = fqAudioSession.sleepMode === FQ_SLEEP_MODE_GLOBAL
+      ? $r('sys.symbol.checkmark') : '';
+    globalItem.onAction = (): void => {
+      FqMenu.dismiss();
+      fqAudioSession.setSleepMode(FQ_SLEEP_MODE_GLOBAL);
+      promptAction.showToast({ message: '定时已设为全局生效', duration: 1500 });
+    };
+    items.push(globalItem);
+    FqMenu.open(this.getUIContext(), FQ_LISTEN_SLEEP_MODE_ANCHOR, items);
+  }
+
+  /** 当前是否命中自定义播放时间（非 15/30/60 预设分钟档）。 */
+  private isCustomSleepMinutesActive(): boolean {
+    return fqAudioSession.sleepRemainingSec > 0 && fqAudioSession.sleepMinutesChoice > 0
+      && FQ_SLEEP_MINUTES.indexOf(fqAudioSession.sleepMinutesChoice) < 0;
+  }
+
+  /** 自定义播放时间弹窗：输入分钟数，到点关闭。 */
+  private openSleepMinutesDialog(): void {
+    const initial: string = fqAudioSession.sleepMinutesChoice > 0
+      ? `${fqAudioSession.sleepMinutesChoice}` : '30';
+    this.closeSheet();
+    DialogManager.InputNumberField('自定义播放时间', initial, '输入分钟数',
+      '播放指定分钟后自动停止', 1, 1440, (value: number): void => {
+        fqAudioSession.setSleepMinutes(value);
+        promptAction.showToast({ message: `将在 ${value} 分钟后停止播放`, duration: 1500 });
+      });
+  }
+
+  /** 自定义播放章节弹窗：输入章节数，播放完 N 章后关闭。 */
+  private openSleepChaptersDialog(): void {
+    const initial: string = fqAudioSession.sleepChapterRemaining > 0
+      ? `${fqAudioSession.sleepChapterRemaining}` : '1';
+    this.closeSheet();
+    DialogManager.InputNumberField('自定义播放章节', initial, '输入章节数',
+      '播放完指定章节数后自动停止', 1, 999, (value: number): void => {
+        fqAudioSession.setSleepChapters(value);
+        promptAction.showToast({ message: `将在播完 ${value} 章后停止`, duration: 1500 });
+      });
   }
 
   /** 更多（播放设置）：定时 / 目录 / 自动连播。 */
@@ -2234,7 +2380,7 @@ export struct ListenPage {
       case FqListenSheetKind.rates:
         return 380;
       case FqListenSheetKind.sleep:
-        return 420;
+        return 528;
       case FqListenSheetKind.more:
         return 400;
       case FqListenSheetKind.excerpt:
@@ -2527,6 +2673,9 @@ export struct ListenPage {
   private sleepSummary(): string {
     if (fqAudioSession.sleepAtChapterEnd) {
       return '播完本章后停止';
+    }
+    if (fqAudioSession.sleepChapterRemaining > 0) {
+      return `剩余 ${fqAudioSession.sleepChapterRemaining} 章后停止`;
     }
     if (fqAudioSession.sleepRemainingSec > 0) {
       return `剩余 ${Math.ceil(fqAudioSession.sleepRemainingSec / 60)} 分钟`;
