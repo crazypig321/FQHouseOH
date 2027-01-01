@@ -3180,7 +3180,8 @@ export struct PlayerPage {
                 this.loadEpisode(index);
               })
             }
-          })
+          }, (episode: FqChapter): string => episode.itemId,
+            { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         }
         .columnsTemplate('1fr 1fr 1fr 1fr')
         .columnsGap(8)
@@ -3475,7 +3476,8 @@ export struct PlayerPage {
                 this.loadEpisode(index);
               })
             }
-          })
+          }, (episode: FqChapter): string => episode.itemId,
+            { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         }
         .columnsTemplate('1fr 1fr 1fr 1fr 1fr')
         .columnsGap(8)
@@ -3709,7 +3711,8 @@ export struct PlayerPage {
           GridItem() {
             this.CacheEpisodeCell(episode, index, true)
           }
-        })
+        }, (episode: FqChapter): string => episode.itemId,
+          { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
       }
       .columnsTemplate('1fr 1fr 1fr')
       .columnsGap(8)

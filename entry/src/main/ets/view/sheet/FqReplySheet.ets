@@ -311,7 +311,7 @@ export struct FqReplySection {
                   })
                 }
               }, (reply: FqCommentReply): string =>
-                reply.id.length > 0 ? reply.id : `r${reply.createdAtMs}_${reply.text.length}`)
+                reply.id.length > 0 ? reply.id : `r${reply.createdAtMs}_${reply.text.length}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
             }
             .width('100%')
             .constraintSize({ maxHeight: fqReplyListMaxHeightVp() })

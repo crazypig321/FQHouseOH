@@ -271,7 +271,7 @@ export struct FqCacheAccordionList {
             this.taskRowsOf(row.group.id)
           }
         }
-      }, (row: FqAccordionRow) => `${row.kind}-${row.group.id}-${row.detail.id}`)
+      }, (row: FqAccordionRow) => `${row.kind}-${row.group.id}-${row.detail.id}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
     }
     .padding({ left: 16, right: 16 })
     .width('100%')

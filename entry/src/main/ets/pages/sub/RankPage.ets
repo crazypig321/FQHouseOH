@@ -197,7 +197,7 @@ export struct RankPage {
                 .alignItems(VerticalAlign.Top)
                 .onClick(() => this.openDetail(entry))
               }
-            }, (entry: FqRankEntry): string => `${entry.position}:${entry.id}`)
+            }, (entry: FqRankEntry): string => `${entry.position}:${entry.id}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
             if (this.loadMoreError.length > 0) {
               ListItem() {
                 Text(this.loadMoreError)

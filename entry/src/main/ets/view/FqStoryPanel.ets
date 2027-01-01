@@ -184,7 +184,8 @@ export struct FqStoryPanel {
                 this.onSelectEpisode(index);
               })
             }
-          })
+          }, (episode: FqChapter): string => episode.itemId,
+            { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         }
         .columnsTemplate('1fr 1fr 1fr 1fr 1fr 1fr')
         .columnsGap(8)

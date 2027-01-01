@@ -327,7 +327,7 @@ export struct LegadoExploreSourceContent {
         ListItem() {
           this.SourceRow(entry)
         }
-      }, (entry: FqLegadoSourceEntry): string => `picker_src_${entry.sourceUrl}`)
+      }, (entry: FqLegadoSourceEntry): string => `picker_src_${entry.sourceUrl}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
       if (this.displayedCount() === 0) {
         ListItem() {
           Column() {

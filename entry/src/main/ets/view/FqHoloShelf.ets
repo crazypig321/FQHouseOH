@@ -111,7 +111,7 @@ export struct FqHoloBookshelf {
             ListItem() {
               this.bookItem(item, index)
             }
-          }, (item: FqShelfFxItem): string => item.id)
+          }, (item: FqShelfFxItem): string => item.id, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         }
         .listDirection(Axis.Horizontal)
         .scrollBar(BarState.Off)

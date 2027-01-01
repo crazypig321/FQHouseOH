@@ -288,7 +288,7 @@ export struct SearchPage {
                 },
               })
             }
-          }, (item: FqMediaItem): string => `${item.kind}:${item.id}`)
+          }, (item: FqMediaItem): string => `${item.kind}:${item.id}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
           if (this.loadingMore) {
             ListItem() {
               Row({ space: 8 }) {

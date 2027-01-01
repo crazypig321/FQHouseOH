@@ -1277,7 +1277,7 @@ export struct ComicPage {
               .objectFit(ImageFit.Contain)
               .draggable(false)
           }
-        }, (item: FqComicImageItem): string => `${item.chapterIndex}_${item.imageIndex}`)
+        }, (item: FqComicImageItem): string => `${item.chapterIndex}_${item.imageIndex}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
       }
       .width('100%')
       .layoutWeight(1)

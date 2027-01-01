@@ -250,7 +250,7 @@ export struct HomePage {
                   ListItem() {
                     this.GridSlot(row, i)
                   }//.transition(TransitionEffect.scale({ x: 0.8, y: 0.8 }).animation({ duration: 300, curve: Curve.Smooth }))
-                }, (row: FqMediaItem, index: number): string => this.rowKey(row, index))
+                }, (row: FqMediaItem, index: number): string => this.rowKey(row, index), { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
               }
               .width('100%')
               .lanes(feedColumns(appState.WidthBp), 20)

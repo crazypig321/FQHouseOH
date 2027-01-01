@@ -501,7 +501,7 @@ export struct FqCommentSheet {
                 })
               }
             }, (comment: FqBookComment): string =>
-              comment.id.length > 0 ? comment.id : `c${comment.createdAtMs}_${comment.text.length}`)
+              comment.id.length > 0 ? comment.id : `c${comment.createdAtMs}_${comment.text.length}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
             ListItem() {
               this.MoreFooter()
             }

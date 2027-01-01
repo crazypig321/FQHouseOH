@@ -412,7 +412,7 @@ export struct LogsPage {
               ListItem() {
                 FqLogRowItem({ row: row })
               }
-            }, (row: FqLogRow) => `${row.entry.seq}-${row.entry.timeMs}`)
+            }, (row: FqLogRow) => `${row.entry.seq}-${row.entry.timeMs}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
           }
           .padding({ left: 16, right: 16, top: 10 })
           .width('100%')

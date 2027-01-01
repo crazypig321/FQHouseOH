@@ -935,7 +935,7 @@ export struct LegadoExplorePage {
           topPadding: 'auto'
         })
       }
-    }, (book: FqLegadoSearchBook): string => `legado_item_${book.bookUrl}_${book.name}`)
+    }, (book: FqLegadoSearchBook): string => `legado_item_${book.bookUrl}_${book.name}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
   }
 
   /** 发现结果网格卡（LazyForEach 直接挂 List + lanes，列数/边距对齐首页）。 */
@@ -953,7 +953,7 @@ export struct LegadoExplorePage {
           subLabelText: book.author.length > 0 ? book.author : '佚名',
         })
       }
-    }, (book: FqLegadoSearchBook): string => `legado_card_${book.bookUrl}_${book.name}`)
+    }, (book: FqLegadoSearchBook): string => `legado_card_${book.bookUrl}_${book.name}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
   }
 
   /** 搜索结果列表行（LazyForEach 直接挂 List，FqItemCard 行样式）。 */
@@ -969,7 +969,7 @@ export struct LegadoExplorePage {
         })
       }
     }, (book: FqLegadoSearchBook): string =>
-      `legado_search_item_${this.searchSourceUrlOf(book)}_${book.bookUrl}_${book.name}`)
+      `legado_search_item_${this.searchSourceUrlOf(book)}_${book.bookUrl}_${book.name}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
   }
 
   /** 搜索结果网格卡（LazyForEach 直接挂 List + lanes，列数/边距对齐首页）。 */
@@ -988,7 +988,7 @@ export struct LegadoExplorePage {
         })
       }
     }, (book: FqLegadoSearchBook): string =>
-      `legado_search_card_${this.searchSourceUrlOf(book)}_${book.bookUrl}_${book.name}`)
+      `legado_search_card_${this.searchSourceUrlOf(book)}_${book.bookUrl}_${book.name}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
   }
 
   /** 搜索条目来源书源地址（聚合搜索跨源同名同址书去重用：确保 LazyForEach key 唯一）。 */

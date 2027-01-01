@@ -171,7 +171,7 @@ export struct CachedBooksPage {
               },
               swipeActionOptions: this.bookSwipeOptions(row)
             })
-          }, (row: CachedBookRow) => `${row.summary.bookId}-${row.summary.chapterCount}`)
+          }, (row: CachedBookRow) => `${row.summary.bookId}-${row.summary.chapterCount}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         }
         .padding({ left: 16, right: 16 })
         .width('100%')

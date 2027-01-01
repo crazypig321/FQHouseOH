@@ -682,7 +682,7 @@ export struct ShelfPage {
                 this.onRowLongPress(row);
               }))
           }, (row: ShelfRow, index: number): string =>
-            `${row.id}_${row.cover.length > 0 ? row.cover : 'n'}_${this.layout}_${row.percent}_${row.serial}_${row.hasUpdate}`)
+            `${row.id}_${row.cover.length > 0 ? row.cover : 'n'}_${this.layout}_${row.percent}_${row.serial}_${row.hasUpdate}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         }
         .width('100%')
         .height('100%')
@@ -3490,7 +3490,7 @@ export struct ShelfPage {
           .width('100%')
           .padding({ top: 6, bottom: 0 })
         }
-      }, (section: FqHoloShelfSection): string => section.stamp)
+      }, (section: FqHoloShelfSection): string => section.stamp, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
     }
     .width('100%')
     .height('100%')

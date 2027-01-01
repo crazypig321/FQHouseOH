@@ -461,7 +461,7 @@ export struct FqCatalogSheet {
                       ListItem() {
                         this.ChapterRow(child)
                       }
-                    }, (child: FqCatalogNode): string => child.key)
+                    }, (child: FqCatalogNode): string => child.key, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
                   }
                 }
                 .divider({
@@ -475,7 +475,7 @@ export struct FqCatalogSheet {
                   this.ChapterRow(node)
                 }
               }
-            }, (node: FqCatalogNode): string => node.key)
+            }, (node: FqCatalogNode): string => node.key, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
           }
           .contentEndOffset(this.contentEndExtra)
           .cachedCount(12)

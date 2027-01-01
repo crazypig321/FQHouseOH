@@ -410,7 +410,7 @@ export struct LegadoSourcesPage {
     }, (entry: FqLegadoSourceEntry): string =>
     `legado_src_${entry.sourceUrl}_${entry.enabled}`
     + `_${this.sourceDebugState(entry.sourceUrl)}`
-    + `_${this.batchMode ? 1 : 0}_${this.isSourceChecked(entry.sourceUrl) ? 1 : 0}`)
+    + `_${this.batchMode ? 1 : 0}_${this.isSourceChecked(entry.sourceUrl) ? 1 : 0}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
             if (this.displayed.length === 0) {
               ListItem() {
                 if (this.ready) {
@@ -736,7 +736,7 @@ export struct LegadoSourcesPage {
           ListItem() {
             this.GroupChip(group, group)
           }
-        }, (group: string): string => group)
+        }, (group: string): string => group, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
       }
       .listDirection(Axis.Horizontal)
       .scrollBar(BarState.Off)

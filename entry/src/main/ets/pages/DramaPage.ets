@@ -309,7 +309,7 @@ struct FqDramaPosterGrid {
               },
             })
           }
-        }, (item: FqMediaItem) => `${item.kind}:${item.id}`)
+        }, (item: FqMediaItem) => `${item.kind}:${item.id}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         if (this.grid.hasMore) {
           ListItem() {
             Column() {
@@ -432,7 +432,7 @@ struct FqDramaHistoryGrid {
               this.cardClick(card);
             })
           }
-        }, (card: FqDramaHistoryCardData) => `${card.kind}:${card.id}`)
+        }, (card: FqDramaHistoryCardData) => `${card.kind}:${card.id}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
       }
       .width('100%')
       .height('100%')
@@ -1847,7 +1847,7 @@ export struct DramaPage {
         Swiper(this.swiperController) {
           ForEach(this.feedItems, (item: FqMediaItem, index: number) => {
             this.DramaCard(item, index)
-          }, (item: FqMediaItem) => `${item.kind}:${item.id}`)
+        }, (item: FqMediaItem) => `${item.kind}:${item.id}`)
         }
         .width('100%')
         .height('100%')

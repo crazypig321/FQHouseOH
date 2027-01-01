@@ -36,7 +36,7 @@ import { FqReplaceRuleEditorSheet } from '../../view/sheet/FqReplaceRuleEditorSh
 import { fqDetailCacheRemove } from '../../core/FqDetailCache';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
-import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
+import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT, FQ_DIRECT_READ_OFF } from '../../core/FqAppSettingsStore';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
@@ -1835,7 +1835,7 @@ export struct ReaderPage {
               }
             }
           }, (item: FqVerticalTextItem): string =>
-            `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.paragraphCommentColor}_${this.paragraphCommentStyle}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}_${this.findVisible ? 1 : 0}_${this.findQuery}_${this.findHits.length}_${this.findHitIndex}`)
+            `${item.chapterIndex}_${item.paraIndex}_${this.effFontSize()}_${this.effLineHeight()}_${this.effFontIndex()}_${this.effCustomFontId()}_${this.effSystemFontFamily()}_${this.paragraphCommentColor}_${this.paragraphCommentStyle}_${this.effDialogueHighlightColor()}_${this.effDialogueBgOn() ? 1 : 0}_${this.effDialogueUnderlineOn() ? 1 : 0}_${this.effDialogueFontColorOn() ? 1 : 0}_${this.effDialogueUnderlineStyle()}_${this.findVisible ? 1 : 0}_${this.findQuery}_${this.findHits.length}_${this.findHitIndex}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
         }
         .width('100%')
         .height('100%')
@@ -3309,7 +3309,17 @@ export struct ReaderPage {
       // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
       // 避免新进动画与仍在进行的退出动画重叠。
       fqNoteImmersiveExit();
-      NavPathUtils.pop();
+      // 直达阅读开启且阅读页直接压在主页 Tabs 上（栈内目的地数为 1，只有书架/主页直达
+      // 入口会出现该栈型）：退出改用 clear 清栈立即回主页书架，跳过 pop 出场转场的
+      // 渲染过程。关闭直达、或详情页/缓存页等压底（栈内目的地数 ≥ 2）时仍走 pop 带动画
+      // 退回上一页，行为不变。
+      const directOverHome: boolean = appState.directReadMode !== FQ_DIRECT_READ_OFF
+        && appState.pageInfos.size() === 1;
+      if (directOverHome) {
+        NavPathUtils.clear();
+      } else {
+        NavPathUtils.pop();
+      }
     });
     return true;
   }
@@ -6020,7 +6030,7 @@ export struct ReaderPage {
                 })
               }
             }, (comment: FqParagraphComment): string =>
-              comment.id.length > 0 ? comment.id : `c${comment.createdAtMs}_${comment.text.length}`)
+              comment.id.length > 0 ? comment.id : `c${comment.createdAtMs}_${comment.text.length}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
             ListItem() {
               this.ParaMoreFooter()
             }
