@@ -224,31 +224,6 @@ export struct SettingsPage {
         }
 
         ListItem() {
-          this.SectionHeader('TTS听书')
-        }
-        ListItem() {
-          FqSettingsCard() {
-            this.SettingRow($r('sys.symbol.waveform_headphones'), '#FF8B5CF6', '离线朗读',
-              '朗读音色下载与语速设置', '', true,
-              (): void => {
-                NavPathUtils.push(ROUTE_TTS_SETTINGS);
-              })
-            this.RowDivider()
-            this.SettingRow($r('sys.symbol.waveform_1'), '#FF3B82F6', 'TTS 引擎',
-              'httpTTS 在线朗读引擎导入与管理', '', true,
-              (): void => {
-                NavPathUtils.push(ROUTE_TTS_ENGINES);
-              })
-            this.RowDivider()
-            this.SettingRow($r('sys.symbol.person_2'), '#FF0EA5E9', '分角色朗读',
-              '分角色朗读方案、音色分配与 AI 说话人识别', '', true,
-              (): void => {
-                NavPathUtils.push(ROUTE_VOICE_CASTS);
-              })
-          }
-        }
-
-        ListItem() {
           this.SectionHeader('Legado 书源')
         }
         ListItem() {
@@ -269,6 +244,31 @@ export struct SettingsPage {
               '阅读时按规则替换正文内容（支持正则）', '', true,
               (): void => {
                 NavPathUtils.push(ROUTE_REPLACE_RULES);
+              })
+          }
+        }
+
+        ListItem() {
+          this.SectionHeader('TTS听书')
+        }
+        ListItem() {
+          FqSettingsCard() {
+            this.SettingRow($r('sys.symbol.waveform_headphones'), '#FF8B5CF6', '离线朗读',
+              '朗读音色下载与语速设置', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_TTS_SETTINGS);
+              })
+            this.RowDivider()
+            this.SettingRow($r('sys.symbol.waveform_1'), '#FF3B82F6', 'TTS 引擎',
+              'httpTTS 在线朗读引擎导入与管理', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_TTS_ENGINES);
+              })
+            this.RowDivider()
+            this.SettingRow($r('sys.symbol.person_2'), '#FF0EA5E9', '分角色朗读',
+              '分角色朗读方案、音色分配与 AI 说话人识别', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_VOICE_CASTS);
               })
           }
         }

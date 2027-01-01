@@ -26,9 +26,11 @@ import {
   FQ_VOICE_RULE_NAME_MAX,
   FQ_VOICE_RULE_OFF,
   FqVoiceRule,
+  FqVoiceRuleRole,
   FqVoiceRuleStore,
   fqParseVoiceRulesText,
 } from '../../core/FqVoiceAiRules';
+import { FqBookRoleCandidate, FqBookRoleProfile, FqVoiceBookRoleStore } from '../../core/FqVoiceBookRoles';
 import { FqTitleBarThreeMenusOptions, VoiceAiRuleNavParams } from '../../model/FqNavModels';
 import { FqVoiceAiConfig, FqVoiceCastStore, FqVoiceLlmAttributor } from '../../core/FqVoiceCast';
 import { FqLlmModel, FQ_LLM_MODEL_QWEN3_4B } from '../../core/FqLlmModel';
@@ -470,17 +472,63 @@ export struct VoiceAiRulesPage {
     }
   }
 
-  /** 端侧AI精简版生成指令（不拉取整份指南，缩短 prefill 耗时；强制生成通用规则）。 */
-  private buildCompactRulePrompt(kind: string): string {
-    if (kind === FQ_VOICE_RULE_KIND_ASSIGN) {
-      return '你是FQHouseOH的AI音色分配规则生成助手。请生成一条通用、可直接导入的AI音色分配规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n'
-        + 'JSON结构：{"kind":"assign","name":"不超过20字","description":"不超过60字","prompt":"分配规则正文，不超过800字","roles":[],"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}\n'
-        + '规则要求：1.必须是适用于任意书籍的通用规则，禁止出现任何具体书名、角色名、别名、人物关系或剧情，roles必须为空数组[]；2.严格使用候选音色列表中的引擎名或id，不要编造音色；3.按性别→年龄段→特点标签匹配优先（年龄段枚举 child 小孩/young 年轻/middle 中年/elder 老人），精确性别+年龄段优先，无匹配时逐级回退；4.旁白优先选择名称含“旁白/叙述”的音色；5.同一音色不重复分配给多个角色；6.结合身份、年龄、性格选择气质合适的音色。\n'
-        + 'prompt中明确要求AI：为角色输出年龄段与特点标签并按其匹配音色；只输出严格JSON：{"assign":[{"role":"角色名","voice":"候选音色名或id"}]}。genderVoices仅给出通用的男/女备选音色关键词，不要绑定具体角色。';
+  /** 本书专属规则的上下文（书名 + 已识别的本书角色画像）。 */
+  private buildBookRuleContext(profile: FqBookRoleProfile | null): string {
+    const lines: string[] = [];
+    lines.push(`本书书名：《${this.bookTitle.length > 0 ? this.bookTitle : '未知'}》。`);
+    const roles: FqBookRoleCandidate[] = profile === null ? [] : profile.roles;
+    if (roles.length > 0) {
+      lines.push('本书抽样识别到的部分角色（仅供参考，可能不完整，不代表全书只有这些角色）：');
+      for (let i: number = 0; i < roles.length && i < 30; i++) {
+        const role: FqBookRoleCandidate = roles[i];
+        const aliasText: string = role.aliases.length > 0 ? `，别名：${role.aliases.join('、')}` : '';
+        const genderText: string = role.gender === 'male' ? '男' : (role.gender === 'female' ? '女' : '未指定');
+        const ageText: string = role.age.length > 0 ? role.age : '未指定';
+        const tagsText: string = role.tags.length > 0 ? role.tags.join('、') : '未指定';
+        lines.push(`- ${role.name}${aliasText}，性别：${genderText}，年龄段：${ageText}，特点：${tagsText}`);
+      }
+    } else {
+      lines.push('本书暂无已识别的角色画像，请依据书名与通用叙事规律生成针对本书的规则。');
     }
-    return '你是FQHouseOH的AI识别规则生成助手。请生成一条通用、可直接导入的AI识别规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n'
-      + 'JSON结构：{"kind":"recognize","name":"不超过20字","description":"不超过60字","prompt":"识别规则正文，不超过1200字","roles":[],"exclude":["排除词"],"genderVoices":[]}\n'
-      + '规则要求：1.必须是适用于任意书籍的通用规则，禁止出现任何具体书名、角色名、别名、人物关系或剧情，roles必须为空数组[]；2.旁白、心理活动、动作、环境描写、引号外文字一律判为旁白；3.引号内对白按说话动词的主语判定说话人（不是离引号最近的名字）：引号后动作/神态描写的主语才是说话人（如“王夫人指着林安骂道”归王夫人）；「A对/向/朝/冲B道」A是说话人、B是听者；「B被A…道」施动者A是说话人；无名词主语的「他说道/她问道/又道」沿用上一个说话人（按性别线索对号）；引号前后无主语也无说话动词时判旁白；4.拟声词、语气词、短信/屏幕/牌匾/日期文字、系统播报等非人物对白一律判为旁白，短信内容按发信人归属；5.角色称呼优先归到方案角色主名或别名，无法确定时判为旁白；6.识别说话人时要求输出角色特点标签并映射年龄段（老者/老人→elder、少女/青年→young、孩童/小孩→child、中年→middle）；7.exclude仅列出通用拟声词与干扰项。';
+    return lines.join('\n');
+  }
+
+  /** 本书画像转规则固定角色（AI 未输出 roles 时兜底）。 */
+  private bookRolesToRuleRoles(profile: FqBookRoleProfile | null): FqVoiceRuleRole[] {
+    const out: FqVoiceRuleRole[] = [];
+    if (profile === null) {
+      return out;
+    }
+    for (const role of profile.roles) {
+      if (out.length >= 40) {
+        break;
+      }
+      const gender: string = role.gender === 'male' || role.gender === 'female' ? role.gender : '';
+      out.push(new FqVoiceRuleRole(role.name, role.aliases.slice(), gender, '', role.age, role.tags.slice()));
+    }
+    return out;
+  }
+
+  /** 端侧AI精简版生成指令（不拉取整份指南，缩短 prefill 耗时；默认生成通用规则，forBook 时生成本书专属规则）。 */
+  private buildCompactRulePrompt(kind: string, forBook: boolean, bookContext: string): string {
+    const scope: string = forBook
+      ? `你是FQHouseOH的AI规则生成助手。请为本书生成一条专属、可直接导入的规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n${bookContext}\n`
+      : '你是FQHouseOH的AI规则生成助手。请生成一条通用、可直接导入的规则，只输出一个合法JSON对象，不要输出解释或Markdown。\n';
+    const ruleScope: string = forBook
+      ? `1.必须是针对本书《${this.bookTitle}》的专属规则：name/description 体现本书，prompt 可参考上述抽样角色及其判定/分配倾向，但不得假设全书只有这些角色，其余未列出角色须按通用判定/分配原则正常处理；roles 只填上述已确认角色（没有则可为空），不要编造角色；`
+      : '1.必须是适用于任意书籍的通用规则，禁止出现任何具体书名、角色名、别名、人物关系或剧情，roles必须为空数组[]；';
+    if (kind === FQ_VOICE_RULE_KIND_ASSIGN) {
+      const rolesHint: string = forBook ? '[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","age":"child/young/middle/elder/空","tags":["特点"],"voice":"音色名或关键词"}]' : '[]';
+      const genderPart: string = forBook ? '' : 'genderVoices仅给出通用的男/女备选音色关键词，不要绑定具体角色。';
+      return scope
+        + `JSON结构：{"kind":"assign","name":"不超过20字","description":"不超过60字","prompt":"分配规则正文，不超过800字","roles":${rolesHint},"genderVoices":[{"gender":"male","voices":["男声关键词"]},{"gender":"female","voices":["女声关键词"]}],"exclude":[]}\n`
+        + `规则要求：${ruleScope}2.严格使用候选音色列表中的引擎名或id，不要编造音色；3.按性别→年龄段→特点标签匹配优先（年龄段枚举 child 小孩/young 年轻/middle 中年/elder 老人），精确性别+年龄段优先，无匹配时逐级回退；4.旁白优先选择名称含“旁白/叙述”的音色；5.同一音色不重复分配给多个角色；6.结合身份、年龄、性格选择气质合适的音色。\n`
+        + `prompt中明确要求AI：为角色输出年龄段与特点标签并按其匹配音色；只输出严格JSON：{"assign":[{"role":"角色名","voice":"候选音色名或id"}]}。${genderPart}`;
+    }
+    const rolesHint: string = forBook ? '[{"name":"角色名","aliases":["别名"],"gender":"male/female/空","age":"child/young/middle/elder/空","tags":["特点"],"voice":""}]' : '[]';
+    return scope
+      + `JSON结构：{"kind":"recognize","name":"不超过20字","description":"不超过60字","prompt":"识别规则正文，不超过1200字","roles":${rolesHint},"exclude":["排除词"],"genderVoices":[]}\n`
+      + `规则要求：${ruleScope}2.旁白、心理活动、动作、环境描写、引号外文字一律判为旁白；3.引号内对白按说话动词的主语判定说话人（不是离引号最近的名字）：引号后动作/神态描写的主语才是说话人（如“王夫人指着林安骂道”归王夫人）；「A对/向/朝/冲B道」A是说话人、B是听者；「B被A…道」施动者A是说话人；无名词主语的「他说道/她问道/又道」沿用上一个说话人（按性别线索对号）；引号前后无主语也无说话动词时判旁白；4.拟声词、语气词、短信/屏幕/牌匾/日期文字、系统播报等非人物对白一律判为旁白，短信内容按发信人归属；5.角色称呼优先归到方案角色主名或别名，无法确定时判为旁白；6.识别说话人时要求输出角色特点标签并映射年龄段（老者/老人→elder、少女/青年→young、孩童/小孩→child、中年→middle）；7.exclude仅列出通用拟声词与干扰项。`;
   }
 
   /** 从AI回复中提取 JSON 文本（兼容 Markdown 代码块与前后说明）。 */
@@ -543,6 +591,9 @@ export struct VoiceAiRulesPage {
       }
       const isAssign: boolean = kind === FQ_VOICE_RULE_KIND_ASSIGN;
       const kindLabel: string = isAssign ? 'AI音色分配规则' : 'AI识别规则';
+      const bindBook: boolean = forBook && this.bookId.length > 0;
+      const bookProfile: FqBookRoleProfile | null = bindBook ? FqVoiceBookRoleStore.byBookId(this.bookId) : null;
+      const bookContext: string = bindBook ? this.buildBookRuleContext(bookProfile) : '';
       let output: string = '';
       if (onlineReady) {
         this.aiGeneratingTip = '正在获取AI规则生成指南…';
@@ -566,14 +617,22 @@ export struct VoiceAiRulesPage {
           const guideText: string = guide.length > 8000 ? guide.substring(0, 8000) : guide;
           const systemPrompt: string = `你是 FQHouseOH 的${kindLabel}生成助手。请严格遵循用户提供的官方生成指南，`
             + `生成一条可直接导入的${kindLabel}；只输出一个合法 JSON 对象，不要输出解释、Markdown 代码块或任何额外文字。`;
-          const userPrompt: string = `官方生成指南：\n${guideText}\n\n`
-            + `请生成一条通用、可直接导入的${kindLabel}。要求：kind 必须为 "${isAssign ? 'assign' : 'recognize'}"；`
-            + 'name 不超过 20 字；prompt 清晰可执行；字段遵守指南中的结构、数量与长度限制。'
-            + (isAssign ? '' : 'prompt 必须明确说话人按说话动词的主语判定（不是离引号最近的名字）：引号后动作/神态描写的主语才是说话人；「A对/向/朝/冲B道」A是说话人、B是听者；「B被A…道」施动者A是说话人；「他说道/她问道/又道」无名词主语时沿用上一个说话人（按性别线索对号）；引号前后既无主语也无说话动词时判旁白。')
-            + 'prompt 必须要求输出角色特点标签并映射年龄段（老者/老人/老翁→elder、中年/大叔/大婶→middle、少女/青年/少年→young、孩童/小孩/儿童→child），分配时按性别→年龄段→特点标签匹配。'
-            + '注意：生成的是适用于任意书籍的通用规则，禁止照搬或参考指南中的示例书名、角色名、别名、人物关系和剧情；'
-            + 'roles 必须为空数组 []；prompt 中不得出现任何具体角色名或书名，只描述通用的判定/分配原则；'
-            + 'genderVoices 仅可使用通用音色关键词。'
+          const bookScopePrompt: string = bindBook
+            ? `请为本书生成一条专属、可直接导入的${kindLabel}。要求：kind 必须为 "${isAssign ? 'assign' : 'recognize'}"；`
+              + `${bookContext}\n`
+              + 'name 不超过 20 字且体现本书；description 与 prompt 针对本书（可参考上述抽样角色及其判定/分配倾向，但不得假设全书只有这些角色，其余未列出角色须按通用判定/分配原则正常处理）；prompt 清晰可执行；'
+              + 'roles 只填写上述已确认的抽样角色（主名/别名/性别/年龄段/特点，没有则可为空），不要编造不存在的角色；'
+              + '字段遵守指南中的结构、数量与长度限制。'
+              + (isAssign ? '' : 'prompt 必须明确说话人按说话动词的主语判定（不是离引号最近的名字）：引号后动作/神态描写的主语才是说话人；「A对/向/朝/冲B道」A是说话人、B是听者；「B被A…道」施动者A是说话人；「他说道/她问道/又道」无名词主语时沿用上一个说话人（按性别线索对号）；引号前后既无主语也无说话动词时判旁白。')
+              + 'prompt 必须要求输出角色特点标签并映射年龄段（老者/老人/老翁→elder、中年/大叔/大婶→middle、少女/青年/少年→young、孩童/小孩/儿童→child），分配时按性别→年龄段→特点标签匹配。'
+            : `请生成一条通用、可直接导入的${kindLabel}。要求：kind 必须为 "${isAssign ? 'assign' : 'recognize'}"；`
+              + 'name 不超过 20 字；prompt 清晰可执行；字段遵守指南中的结构、数量与长度限制。'
+              + (isAssign ? '' : 'prompt 必须明确说话人按说话动词的主语判定（不是离引号最近的名字）：引号后动作/神态描写的主语才是说话人；「A对/向/朝/冲B道」A是说话人、B是听者；「B被A…道」施动者A是说话人；「他说道/她问道/又道」无名词主语时沿用上一个说话人（按性别线索对号）；引号前后既无主语也无说话动词时判旁白。')
+              + 'prompt 必须要求输出角色特点标签并映射年龄段（老者/老人/老翁→elder、中年/大叔/大婶→middle、少女/青年/少年→young、孩童/小孩/儿童→child），分配时按性别→年龄段→特点标签匹配。'
+              + '注意：生成的是适用于任意书籍的通用规则，禁止照搬或参考指南中的示例书名、角色名、别名、人物关系和剧情；'
+              + 'roles 必须为空数组 []；prompt 中不得出现任何具体角色名或书名，只描述通用的判定/分配原则；'
+              + 'genderVoices 仅可使用通用音色关键词。';
+          const userPrompt: string = `官方生成指南：\n${guideText}\n\n` + bookScopePrompt
             + `输出 JSON 结构参考：${schemaHint}`;
           this.aiGeneratingTip = `正在生成${kindLabel}…`;
           let lastError: Error = new Error('AI规则生成失败，请重试');
@@ -599,8 +658,9 @@ export struct VoiceAiRulesPage {
         if (token !== this.aiGenerateSeq) {
           return;
         }
-        this.aiGeneratingTip = `正在用端侧AI生成${kindLabel}…`;
-        output = await FqVoiceLlmAttributor.runText(context, this.buildCompactRulePrompt(kind), 1024);
+        this.aiGeneratingTip = `正在用端侧AI生成${bindBook ? '本书' : ''}${kindLabel}…`;
+        output = await FqVoiceLlmAttributor.runText(context,
+          this.buildCompactRulePrompt(kind, bindBook, bookContext), 1024);
       }
       if (token !== this.aiGenerateSeq) {
         return;
@@ -618,17 +678,26 @@ export struct VoiceAiRulesPage {
       const rule: FqVoiceRule = parsed[0];
       rule.kind = kind;
       rule.source = 'json';
-      // 自动生成必须是通用规则：清空具体角色绑定，避免带入示例/上一本书的角色
-      rule.roles = [];
-      if (rule.name.trim().length === 0) {
-        rule.name = isAssign ? 'AI自动生成音色分配规则' : 'AI自动生成识别规则';
+      if (bindBook) {
+        // 本书专属规则：保留 AI 输出的本书角色，未给出时用本书画像补齐
+        if (rule.roles.length === 0) {
+          rule.roles = this.bookRolesToRuleRoles(bookProfile);
+        }
+        if (rule.name.trim().length === 0) {
+          rule.name = `本书${isAssign ? 'AI音色分配规则' : 'AI识别规则'}`;
+        }
+      } else {
+        // 通用规则：清空具体角色绑定，避免带入示例/上一本书的角色
+        rule.roles = [];
+        if (rule.name.trim().length === 0) {
+          rule.name = isAssign ? 'AI自动生成音色分配规则' : 'AI自动生成识别规则';
+        }
       }
       rule.name = rule.name.trim().substring(0, FQ_VOICE_RULE_NAME_MAX);
       if (FqVoiceRuleStore.put(rule) === null) {
         this.toast('AI规则数量已达上限');
         return;
       }
-      const bindBook: boolean = forBook && this.bookId.length > 0;
       if (bindBook) {
         FqVoiceRuleStore.setBookOverride(this.bookId, kind, rule.id);
       }
