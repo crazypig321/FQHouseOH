@@ -18,6 +18,11 @@ const FQ_READ_STATS_NAME: string = 'fq_read_stats';
 const FQ_READ_STATS_KEY: string = 'days';
 const FQ_READ_BOOKS_KEY: string = 'books';
 const FQ_READ_META_KEY: string = 'books_meta';
+/** 心跳累计的落盘最小间隔（ms）：心跳调用频繁（阅读 30s/听书 5s/视频 15s），
+ *  而 persist 是全量序列化 days+books+metas 三个 JSON 的同步重活，
+ *  数据量随阅读历史增长，逐心跳落盘会在 UI 线程产生周期性卡顿。
+ *  脏标记 + 60s 节流，进程退避（onBackground）时 flushNow 兜底，最多丢一个心跳周期。 */
+const FQ_PERSIST_MIN_INTERVAL_MS: number = 60000;
 
 /** 书目元数据（阅读/视听计时时随手记录；最近阅读/阅读排行无浏览记录时回填显示用）。 */
 export class FqStatsBookMeta {
@@ -39,6 +44,10 @@ export class FqReadStatsStore {
   private static books: Map<string, Map<string, number>> = new Map<string, Map<string, number>>();
   /** bookId → 书目元数据（kind/title/cover）。 */
   private static metas: Map<string, FqStatsBookMeta> = new Map<string, FqStatsBookMeta>();
+  /** 心跳累计后是否待落盘（节流用）。 */
+  private static dirty: boolean = false;
+  /** 上次实际落盘时间戳（节流窗口基准）。 */
+  private static lastPersistAt: number = 0;
 
   public static init(context: common.Context): void {
     if (FqReadStatsStore.pref !== null) {
@@ -80,7 +89,7 @@ export class FqReadStatsStore {
     const key: string = FqReadStatsStore.todayKey();
     const current: number = FqReadStatsStore.days.get(key) ?? 0;
     FqReadStatsStore.days.set(key, current + seconds);
-    FqReadStatsStore.persist();
+    FqReadStatsStore.persistThrottled();
   }
 
   /** 按书累计（全局日累计 + 按书日累计 + 可选书目元数据记录；bookId 空退化为仅全局累计）。 */
@@ -102,7 +111,7 @@ export class FqReadStatsStore {
     }
     bookDays.set(key, (bookDays.get(key) ?? 0) + seconds);
     FqReadStatsStore.noteBookMeta(bookId, kind, title, cover);
-    FqReadStatsStore.persist();
+    FqReadStatsStore.persistThrottled();
   }
 
   /** 今日累计阅读分钟数（向下取整）。 */
@@ -126,7 +135,8 @@ export class FqReadStatsStore {
     return FqReadStatsStore.metas.get(bookId) ?? null;
   }
 
-  /** 批量删除按书累计（阅读排行编辑模式多选删除；全局日累计与其余书不受影响）。 */
+  /** 批量删除按书累计（阅读排行编辑模式多选删除；全局日累计与其余书不受影响）。
+   *  显式用户操作，立即落盘。 */
   public static removeBooks(bookIds: string[]): void {
     if (bookIds.length === 0) {
       return;
@@ -141,15 +151,35 @@ export class FqReadStatsStore {
       }
     }
     if (changed) {
-      FqReadStatsStore.persist();
+      FqReadStatsStore.flushNow();
     }
   }
 
-  /** 清空全部阅读统计（设置-清空历史）。 */
+  /** 清空全部阅读统计（设置-清空历史）。显式用户操作，立即落盘。 */
   public static clear(): void {
     FqReadStatsStore.days.clear();
     FqReadStatsStore.books.clear();
     FqReadStatsStore.metas.clear();
+    FqReadStatsStore.flushNow();
+  }
+
+  /** 心跳累计的节流落盘：只标脏，距上次落盘不足间隔则跳过（数据仍在内存，
+   *  统计页读内存不受影响）；到点后的下一次心跳触发实际落盘。 */
+  private static persistThrottled(): void {
+    FqReadStatsStore.dirty = true;
+    if (Date.now() - FqReadStatsStore.lastPersistAt < FQ_PERSIST_MIN_INTERVAL_MS) {
+      return;
+    }
+    FqReadStatsStore.flushNow();
+  }
+
+  /** 立即落盘待写数据（节流窗口外的下次心跳、App 退后台、显式清删时调用）。 */
+  public static flushNow(): void {
+    if (!FqReadStatsStore.dirty) {
+      return;
+    }
+    FqReadStatsStore.dirty = false;
+    FqReadStatsStore.lastPersistAt = Date.now();
     FqReadStatsStore.persist();
   }
 

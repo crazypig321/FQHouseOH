@@ -391,6 +391,8 @@ export default class EntryAbility extends UIAbility {
     // Ability has back to background
     hilog.info(DOMAIN, 'testTag', '%{public}s', 'Ability onBackground');
     appState.appInBackground = true;
+    // 阅读时长心跳累计为节流落盘：退后台兜底刷一次，避免节流窗口内杀进程丢统计
+    FqReadStatsStore.flushNow();
     // 关闭后台播放时：切后台主动暂停全部播放（状态/图标一致，回前台一键续播）
     if (!FqAppSettingsStore.isBackgroundAudio()) {
       fqAudioSession.pause();

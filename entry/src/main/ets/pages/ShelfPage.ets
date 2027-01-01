@@ -50,10 +50,7 @@ import preferences from '@ohos.data.preferences';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { FqColorUtils } from '../utils/FqColorUtils';
-import { fqStableTopInset, fqImmersiveExitDelayMs } from '../utils/FqImmersiveBar';
-
-/** 沉浸页 pop 转场窗口：副标题（todayMinutesNum）更新推迟到窗口结束后，避免转场中重建 HDS 标题栏。 */
-const SHELF_EXIT_TRANSITION_WINDOW_MS: number = 480;
+import { fqStableTopInset } from '../utils/FqImmersiveBar';
 
 /** 书架页「更多」菜单锚点 id */
 const SHELF_MORE_ANCHOR_ID: string = 'shelf_more_anchor';
@@ -306,7 +303,6 @@ export struct ShelfPage {
   private holoSectionSource: FqHoloSectionDataSource = new FqHoloSectionDataSource();
   /** 书架排序：0/1=名称正/倒序 2/3=进度正/倒序 4/5=最近观看正/倒序 6/7=加入时间正/倒序（持久化，默认 6 保持加入顺序）。 */
   @Local sortMode: number = 6;
-  @Local todayMinutesNum: number = 0;
   @Local importing: boolean = false;
   @Local visibleCount: number = 0;
   /** 书架筛选：阅读状态（0=全部 1=未看完 2=已看完，持久化，仅书架 tab）。 */
@@ -359,8 +355,6 @@ export struct ShelfPage {
   private tagsVisibleBefore: boolean = false;
   /** 去抖刷新排程句柄（-1 = 无排程）。 */
   private refreshTimer: number = -1;
-  /** 副标题（今日已读分钟）延迟更新定时器：离页转场结束后再改 todayMinutesNum。 */
-  private todayMinutesTimer: number = -1;
   /** 列表滑动中（滑动期间挂起 store 刷新，滑停后补一次）：
    *  后台听书/阅读进度总线每几十秒 bump 一次，滑动中全量 reload 会与滚动手势同帧竞争掉帧。 */
   private scrolling: boolean = false;
@@ -516,10 +510,6 @@ export struct ShelfPage {
       clearTimeout(this.refreshTimer);
       this.refreshTimer = -1;
     }
-    if (this.todayMinutesTimer >= 0) {
-      clearTimeout(this.todayMinutesTimer);
-      this.todayMinutesTimer = -1;
-    }
   }
 
   build() {
@@ -668,11 +658,13 @@ export struct ShelfPage {
     return this.currentTab === 0 && this.layout !== 3 && this.sheetGroups.length > 0;
   }
 
-  /** 标题栏 op：副标题（今日已读分钟）或扩展区高度变化时才重建；
+  /** 标题栏 op：副标题（书架总本数）或扩展区高度变化时才重建；
    *  其余状态（当前 tab/筛选/分组/搜索框）由 bottomBuilder 内部 @Local 自刷新，
-   *  不换 content 对象以免 HDS 重建 bottomBuilder 致滑块/筛选组件闪一下。 */
+   *  不换 content 对象以免 HDS 重建 bottomBuilder 致滑块/筛选组件闪一下。
+   *  副标题用静态总本数（而非今日已读分钟）：分钟数阅读期间持续增长，
+   *  每次变化都重建 HDS 标题栏（换 content 对象），从阅读页返回转场中易掉帧。 */
   private titleBarOpNow(): TitleBarContentOptions {
-    const sub: string = `今日已读${this.todayMinutesNum}分钟`;
+    const sub: string = `共${FqShelfStore.all().length}本`;
     const extraHeight: number = this.titleExtraHeight();
     if (this.cachedTitleBarOp === undefined || this.cachedTitleSub !== sub
       || this.cachedTitleExtraHeight !== extraHeight) {
@@ -707,33 +699,7 @@ export struct ShelfPage {
     if (!this.pageVisible) {
       return;
     }
-    this.updateTodayMinutes();
     this.rebuildRows();
-  }
-
-  /** 副标题「今日已读N分钟」更新：离页转场窗口内先不更新 todayMinutesNum，
-   *  否则副标题一变就重建 HDS 标题栏 op（换 content 对象），pop 转场中底部滑块/筛选会闪一下；
-   *  推迟到转场窗口结束后再更新。 */
-  private updateTodayMinutes(): void {
-    const remainMs: number = fqImmersiveExitDelayMs(SHELF_EXIT_TRANSITION_WINDOW_MS);
-    if (remainMs > 0) {
-      if (this.todayMinutesTimer >= 0) {
-        clearTimeout(this.todayMinutesTimer);
-      }
-      this.todayMinutesTimer = setTimeout((): void => {
-        this.todayMinutesTimer = -1;
-        if (!this.pageVisible) {
-          return;
-        }
-        this.todayMinutesNum = FqReadStatsStore.todayMinutes();
-      }, remainMs + 60);
-      return;
-    }
-    if (this.todayMinutesTimer >= 0) {
-      clearTimeout(this.todayMinutesTimer);
-      this.todayMinutesTimer = -1;
-    }
-    this.todayMinutesNum = FqReadStatsStore.todayMinutes();
   }
 
   /** 书架条目封面解析：条目 cover 为空时从本地记录（Legado 收藏/bookJson、浏览/听书记录、
