@@ -319,21 +319,22 @@ export struct VoiceAiRulesPage {
     FqMenu.open(this.getUIContext(), ANCHOR_IMPORT_TITLE, items);
   }
 
-  /** AI自动生成规则二级菜单：自动生成AI识别规则 / 自动生成AI音色分配规则。 */
+  /** AI自动生成规则二级菜单：自动生成AI识别规则 / 自动生成AI音色分配规则（本书视图下生成本书规则并绑定）。 */
   private buildAutoGenerateSubItems(): FqMenuItem[] {
+    const forBook: boolean = this.bookId.length > 0;
     const subItems: FqMenuItem[] = [];
     const recognizeItem: FqMenuItem = new FqMenuItem();
-    recognizeItem.label = '自动生成AI识别规则';
+    recognizeItem.label = forBook ? '自动生成本书AI识别规则' : '自动生成AI识别规则';
     recognizeItem.onAction = (): void => {
       FqMenu.dismiss();
-      void this.generateRuleFromGuide(FQ_VOICE_RULE_KIND_RECOGNIZE);
+      void this.generateRuleFromGuide(FQ_VOICE_RULE_KIND_RECOGNIZE, forBook);
     };
     subItems.push(recognizeItem);
     const assignItem: FqMenuItem = new FqMenuItem();
-    assignItem.label = '自动生成AI音色分配规则';
+    assignItem.label = forBook ? '自动生成本书AI音色分配规则' : '自动生成AI音色分配规则';
     assignItem.onAction = (): void => {
       FqMenu.dismiss();
-      void this.generateRuleFromGuide(FQ_VOICE_RULE_KIND_ASSIGN);
+      void this.generateRuleFromGuide(FQ_VOICE_RULE_KIND_ASSIGN, forBook);
     };
     subItems.push(assignItem);
     return subItems;
@@ -506,7 +507,7 @@ export struct VoiceAiRulesPage {
   }
 
   /** 调用在线或端侧AI，按生成指南自动生成一条规则并加入对应规则分类。 */
-  private async generateRuleFromGuide(kind: string): Promise<void> {
+  private async generateRuleFromGuide(kind: string, forBook: boolean = false): Promise<void> {
     if (this.aiGenerating) {
       this.toast('正在生成AI规则，请稍候…');
       return;
@@ -627,8 +628,12 @@ export struct VoiceAiRulesPage {
         this.toast('AI规则数量已达上限');
         return;
       }
+      const bindBook: boolean = forBook && this.bookId.length > 0;
+      if (bindBook) {
+        FqVoiceRuleStore.setBookOverride(this.bookId, kind, rule.id);
+      }
       this.reload();
-      this.toast(`已生成${kindLabel}：${rule.name}`);
+      this.toast(`已生成${bindBook ? '本书' : ''}${kindLabel}：${rule.name}`);
     } catch (error) {
       if (token !== this.aiGenerateSeq) {
         return;
@@ -1325,11 +1330,11 @@ export struct VoiceAiRulesPage {
             this.SectionTitle(`本书AI规则（${this.bookTitle}）`)
           }
           ListItem() {
-            this.SelectorRow($r('sys.symbol.doc_text'), '本书AI识别规则',
+            this.SelectorRow($r('sys.symbol.person_2'), '本书AI识别规则',
               ANCHOR_BOOK_RECOGNIZE, true, FQ_VOICE_RULE_KIND_RECOGNIZE)
           }
           ListItem() {
-            this.SelectorRow($r('sys.symbol.waveform'), '本书AI音色分配规则',
+            this.SelectorRow($r('sys.symbol.person_badge_waveform'), '本书AI音色分配规则',
               ANCHOR_BOOK_ASSIGN, true, FQ_VOICE_RULE_KIND_ASSIGN)
           }
         }

@@ -17,7 +17,7 @@ import { FqPulseDot } from '../view/FqMotionFX';
 import { FqLegadoPrefs, FQ_LEGADO_CHAPTER_PRELOAD_OPTIONS, FQ_LEGADO_CONCURRENCY_OPTIONS,
   FQ_LEGADO_DEFAULT_CHAPTER_PRELOAD, FQ_LEGADO_DEFAULT_CONCURRENCY } from '../core/FqLegadoPrefs';
 import { common, Want } from '@kit.AbilityKit';
-import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_PROFILE, ROUTE_TIPS, ROUTE_LEGADO_SOURCES, ROUTE_REPLACE_RULES, ROUTE_READER_THEMES } from '../model/FqNavModels';
+import { FqTitleBarOptions, ROUTE_ABOUT, ROUTE_API_SERVICE, ROUTE_CACHE_MANAGE, ROUTE_LOGS, ROUTE_BACKUP, ROUTE_TTS_SETTINGS, ROUTE_TTS_ENGINES, ROUTE_VOICE_CASTS, ROUTE_PROFILE, ROUTE_TIPS, ROUTE_LEGADO_SOURCES, ROUTE_REPLACE_RULES, ROUTE_READER_THEMES } from '../model/FqNavModels';
 import { fqDockAutoHide } from '../utils/FqDockAutoHide';
 import { NavPathUtils } from '../utils/NavPathUtils';
 import {
@@ -213,6 +213,21 @@ export struct SettingsPage {
             this.RowDivider()
             this.ListenControlRow()
             this.RowDivider()
+            this.PipVideoRow()
+            this.RowDivider()
+            this.CrossSeasonRow()
+            this.RowDivider()
+            this.VideoSourceRow()
+            this.RowDivider()
+            this.HgSignRow()
+          }
+        }
+
+        ListItem() {
+          this.SectionHeader('TTS听书')
+        }
+        ListItem() {
+          FqSettingsCard() {
             this.SettingRow($r('sys.symbol.waveform_headphones'), '#FF8B5CF6', '离线朗读',
               '朗读音色下载与语速设置', '', true,
               (): void => {
@@ -225,34 +240,10 @@ export struct SettingsPage {
                 NavPathUtils.push(ROUTE_TTS_ENGINES);
               })
             this.RowDivider()
-            this.PipVideoRow()
-            this.RowDivider()
-            this.CrossSeasonRow()
-            this.RowDivider()
-            this.VideoSourceRow()
-            this.RowDivider()
-            this.HgSignRow()
-          }
-        }
-
-        ListItem() {
-          this.SectionHeader('数据')
-        }
-        ListItem() {
-          FqSettingsCard() {
-            this.SettingRow($r('sys.symbol.externaldrive'), '#FF3B82F6', '缓存与管理', '章节 / 剧集 / 听书 / 漫画离线缓存', '', true,
+            this.SettingRow($r('sys.symbol.person_2'), '#FF0EA5E9', '分角色朗读',
+              '分角色朗读方案、音色分配与 AI 说话人识别', '', true,
               (): void => {
-                NavPathUtils.push(ROUTE_CACHE_MANAGE);
-              })
-            this.RowDivider()
-            this.SettingRow($r('sys.symbol.archivebox'), '#FFF59E0B', '备份与恢复', '导出或恢复收藏、进度与已看剧集', '', true,
-              (): void => {
-                NavPathUtils.push(ROUTE_BACKUP);
-              })
-            this.RowDivider()
-            this.SettingRow($r('sys.symbol.trash'), '#FFF43F5E', '清除所有数据', '清空全部记录、缓存与设置，完成后重启应用', '', true,
-              (): void => {
-                this.confirmClearAllData();
+                NavPathUtils.push(ROUTE_VOICE_CASTS);
               })
           }
         }
@@ -278,6 +269,28 @@ export struct SettingsPage {
               '阅读时按规则替换正文内容（支持正则）', '', true,
               (): void => {
                 NavPathUtils.push(ROUTE_REPLACE_RULES);
+              })
+          }
+        }
+
+        ListItem() {
+          this.SectionHeader('数据')
+        }
+        ListItem() {
+          FqSettingsCard() {
+            this.SettingRow($r('sys.symbol.externaldrive'), '#FF3B82F6', '缓存与管理', '章节 / 剧集 / 听书 / 漫画离线缓存', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_CACHE_MANAGE);
+              })
+            this.RowDivider()
+            this.SettingRow($r('sys.symbol.archivebox'), '#FFF59E0B', '备份与恢复', '导出或恢复收藏、进度与已看剧集', '', true,
+              (): void => {
+                NavPathUtils.push(ROUTE_BACKUP);
+              })
+            this.RowDivider()
+            this.SettingRow($r('sys.symbol.trash'), '#FFF43F5E', '清除所有数据', '清空全部记录、缓存与设置，完成后重启应用', '', true,
+              (): void => {
+                this.confirmClearAllData();
               })
           }
         }
