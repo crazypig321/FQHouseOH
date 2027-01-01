@@ -25,6 +25,9 @@ export class NavPathUtils {
   }
 
   static clear(): void {
-    appState.pageInfos.clear(true);
+    // clear(animated?: boolean)：false = 无转场动画硬切回 NavBar 首页。
+    // 此前误传 true 导致直达退出清栈仍带 ~600ms 转场（hilog AceNavigation
+    // transition animated:1 可证），阅读页销毁被推迟到转场结束。
+    appState.pageInfos.clear(false);
   }
 }

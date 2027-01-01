@@ -682,7 +682,11 @@ export struct ShelfPage {
                 this.onRowLongPress(row);
               }))
           }, (row: ShelfRow, index: number): string =>
-            `${row.id}_${row.cover.length > 0 ? row.cover : 'n'}_${this.layout}_${row.percent}_${row.serial}_${row.hasUpdate}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
+            `${row.id}_${row.cover.length > 0 ? row.cover : 'n'}_${this.layout}_${row.percent}_${row.serial}_${row.hasUpdate}`,
+          { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
+        // 保留自动缓存优化（退后台/低内存裁剪预载节点省内存）。hilog 实测：停用与否
+        // 退出回显的封面重解码数量完全一致（~39 张，逐出发生在系统图片缓存层，与本策略
+        // 无关）；退出掉帧已由阅读/漫画页「转场内容收起」方案根治，与本页无涉。
         }
         .width('100%')
         .height('100%')
@@ -3490,7 +3494,9 @@ export struct ShelfPage {
           .width('100%')
           .padding({ top: 6, bottom: 0 })
         }
-      }, (section: FqHoloShelfSection): string => section.stamp, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
+      }, (section: FqHoloShelfSection): string => section.stamp,
+        { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
+      // 立体书架段同上：保留自动缓存优化（理由见主列表注释）。
     }
     .width('100%')
     .height('100%')

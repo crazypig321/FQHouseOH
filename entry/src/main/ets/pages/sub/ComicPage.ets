@@ -398,6 +398,10 @@ export struct ComicPage {
   private immersiveToken: number = 0;
   /** 返回退出已发起（等待状态栏恢复落地后 pop）：防等待期间重复返回触发多次 pop。 */
   private exitingByBack: boolean = false;
+  /** 退出转场内容收起（@Local 驱动重渲染）：返回键发起退出时置位，漫画图/工具栏整树
+   *  Visibility.None 不再参与绘制，退出转场期间出页只剩纯色背景——主页重组与封面
+   *  重解码不再与重内容出页同帧抢渲染掉帧（阅读页同款方案 B）。 */
+  @Local exitContentCollapsed: boolean = false;
 
   aboutToAppear(): void {
     this.bookId = ComicNavParams.id;
@@ -1309,6 +1313,9 @@ export struct ComicPage {
     .width('100%')
     .height('100%')
     .backgroundColor(FQ_COMIC_BG)
+    // 退出转场内容收起：整树不参与布局与绘制，出页只剩 CommonNav 纯色底
+    // （FQ_COMIC_BG 一致），转场渲染开销降到最低；页面随即销毁，不涉恢复。
+    .visibility(this.exitContentCollapsed ? Visibility.None : Visibility.Visible)
   }
 
   /** 上下滚动模式重建：当前章图片入源并定位（startImage 章内图下标）。 */
@@ -1685,10 +1692,14 @@ export struct ComicPage {
       return true;
     }
     this.exitingByBack = true;
+    // 退出转场期间收起重内容（见字段注释）：先置位让本帧重建卸载内容树，pop 转场
+    // 全程出页只渲染纯色背景；页面随即销毁，无需复位。
+    this.exitContentCollapsed = true;
     fqApplyImmersiveSystemBar(true).then((): void => {
       // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
       // 避免新进动画与仍在进行的退出动画重叠。
       fqNoteImmersiveExit();
+      // 与阅读页同款：退出保留 pop 动画，重内容已在置位收起，转场出页只渲染纯色背景。
       NavPathUtils.pop();
     });
     return true;

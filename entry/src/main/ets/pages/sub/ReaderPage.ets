@@ -36,7 +36,7 @@ import { FqReplaceRuleEditorSheet } from '../../view/sheet/FqReplaceRuleEditorSh
 import { fqDetailCacheRemove } from '../../core/FqDetailCache';
 import { fqEnsureDownloadSubdir } from '../../core/FqCacheExport';
 import { fqSystemFontPathOfAsync } from '../../core/FqSystemFonts';
-import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT, FQ_DIRECT_READ_OFF } from '../../core/FqAppSettingsStore';
+import { FqAppSettingsStore, FQ_THEME_DARK, FQ_THEME_LIGHT } from '../../core/FqAppSettingsStore';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqLocalBookStore } from '../../core/FqLocalBookStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
@@ -509,6 +509,10 @@ export struct ReaderPage {
   private immersiveToken: number = 0;
   /** 返回退出已发起（等待状态栏恢复落地后 pop）：防等待期间重复返回触发多次 pop。 */
   private exitingByBack: boolean = false;
+  /** 退出转场内容收起（@Local 驱动重渲染）：返回键发起退出时置位，正文/浮层整树
+   *  Visibility.None 不再参与绘制，退出转场期间出页只剩纯色背景——主页重组与
+   *  封面重解码不再与重内容出页同帧抢渲染（方案 B：带动画退出不掉帧）。 */
+  @Local exitContentCollapsed: boolean = false;
   /** 进入阅读页的 push 转场窗口（~450ms）：期间首章排版结果暂存不上屏，
    *  避免内容树搭建（curLayout 赋值）与转场动画抢 UI 线程导致掉帧。 */
   private pushTransitionActive: boolean = true;
@@ -1493,6 +1497,9 @@ export struct ReaderPage {
       .height('100%')
       .alignContent(Alignment.Top)
       .backgroundColor(this.theme().background)
+      // 退出转场内容收起：整树不参与布局与绘制，出页只剩 CommonNav pageBackgroundColor
+      // 纯色底（与主题背景一致），转场渲染开销降到最低；页面随即销毁，不涉恢复。
+      .visibility(this.exitContentCollapsed ? Visibility.None : Visibility.Visible)
       .bindSheet(this.sheetVisible, this.CatalogSheet(), FqSheetOptions((): void => {
         this.onSheetClose();
       }))
@@ -3305,21 +3312,16 @@ export struct ReaderPage {
       return true;
     }
     this.exitingByBack = true;
+    // 退出转场期间收起重内容（见字段注释）：先置位让本帧重建卸载内容树，pop 转场
+    // 全程出页只渲染纯色背景；页面随即销毁，无需复位。
+    this.exitContentCollapsed = true;
     fqApplyImmersiveSystemBar(true).then((): void => {
       // 记录退出时刻（≈pop 转场起点）：快速「退出→再进书」时进书点击据此延迟 push，
       // 避免新进动画与仍在进行的退出动画重叠。
       fqNoteImmersiveExit();
-      // 直达阅读开启且阅读页直接压在主页 Tabs 上（栈内目的地数为 1，只有书架/主页直达
-      // 入口会出现该栈型）：退出改用 clear 清栈立即回主页书架，跳过 pop 出场转场的
-      // 渲染过程。关闭直达、或详情页/缓存页等压底（栈内目的地数 ≥ 2）时仍走 pop 带动画
-      // 退回上一页，行为不变。
-      const directOverHome: boolean = appState.directReadMode !== FQ_DIRECT_READ_OFF
-        && appState.pageInfos.size() === 1;
-      if (directOverHome) {
-        NavPathUtils.clear();
-      } else {
-        NavPathUtils.pop();
-      }
+      // 退出保留 pop 动画：重内容已在本帧收起（exitContentCollapsed），转场期间出页
+      // 只渲染纯色背景，主页重组/封面重解码不再与动画抢渲染掉帧（hilog 实测定位）。
+      NavPathUtils.pop();
     });
     return true;
   }
