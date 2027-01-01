@@ -186,6 +186,8 @@ export class FqAudioSession {
   @Trace bookId: string = '';
   @Trace title: string = '';
   @Trace cover: string = '';
+  /** 书籍简介（详情页带入；角色识别用于提取主角）。 */
+  @Trace bookIntro: string = '';
   /** 目录 tab（'听书' / '小说'）。 */
   tab: string = '听书';
 

@@ -49,6 +49,7 @@ export struct BookRolesPage {
   @Local phaseText: string = '';
   private bookId: string = '';
   private bookTitle: string = '';
+  private bookIntro: string = '';
   /** 识别用的目录章节与正文加载器（详情页带入，或听书会话同书时取会话目录）。 */
   private chapters: FqChapter[] = [];
   private loader: ((chapter: FqChapter) => Promise<string>) | null = null;
@@ -64,6 +65,8 @@ export struct BookRolesPage {
       ? (chapter: FqChapter): Promise<string> => legadoCtx.loadText(chapter)
       : null;
     this.sourceKind = BookRoleNavParams.sourceKind;
+    this.bookIntro = BookRoleNavParams.bookIntro;
+    BookRoleNavParams.bookIntro = '';
     const autoScan: boolean = BookRoleNavParams.autoScan;
     BookRoleNavParams.bookId = '';
     BookRoleNavParams.bookTitle = '';
@@ -332,7 +335,7 @@ export struct BookRolesPage {
         onProgress: (phase: string, current: number, total: number): void => {
           this.phaseText = `${this.phaseLabel(phase)} ${current}/${total}`;
         },
-      }, this.sourceKind, this.chapterTitles())
+      }, this.sourceKind, this.chapterTitles(), this.bookIntro)
       .then((profile: FqBookRoleProfile): void => {
         this.scanning = false;
         this.phaseText = '';

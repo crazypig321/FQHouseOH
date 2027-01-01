@@ -33,6 +33,7 @@ import { FqVoiceRuleStore, fqAssignVoiceEnginesWithRule } from './FqVoiceAiRules
 import { fqAsArray, fqAsRecord, fqParseObject, fqStr } from './FqJson';
 import { fqStoreBus } from './FqStoreBus';
 import { FqAppSettingsStore } from './FqAppSettingsStore';
+import { fqDetailCacheGet } from './FqDetailCache';
 import {
   FQ_VOICE_ASSIGN_VERSION,
   FqVoiceAssignResult,
@@ -46,7 +47,7 @@ const DOC_KEY: string = 'profiles_v1';
 /** 单书角色画像上限（LRU）。 */
 const MAX_PROFILES: number = 200;
 /** 提示词/解析版本：升级会令旧缓存失效。 */
-const PROMPT_VERSION: number = 4;
+const PROMPT_VERSION: number = 6;
 /** 本地统计章节数（只抽取证据，不整章喂模型）。 */
 const SAMPLE_CHAPTERS: number = 8;
 /** 多读的候选章数（用来按对白密度筛掉无对白章，如序/说明章）。 */
@@ -117,6 +118,10 @@ const QUOTE_CHAR_RE: RegExp = /[“"「『]/;
 /** 冒号式对白说话人（`名字：“……”` / `名字:「……」`，补充没有「说/道」动词的网文排版）。 */
 const COLON_SPEAKER_RE: RegExp =
   /(?:^|[。！？!?\s])([\u4e00-\u9fa5]{2,4})[：:]\s*[“"「『]/g;
+
+/** 常见汉语姓氏 + 1~2 字名（兜底找最频繁人名，保证主角不会完全漏掉）。 */
+const SURNAME_NAME_RE: RegExp =
+  /[赵钱孙李周吴郑王冯陈褚卫蒋沈韩杨朱秦尤许何吕施张孔曹严华金魏陶姜戚谢邹喻柏章云苏潘葛奚范彭郎鲁韦昌马苗凤花方俞任袁柳鲍史唐费廉岑薛雷贺倪汤滕殷罗毕郝邬安常乐于时傅皮卞齐康伍余元卜顾孟平黄和穆萧尹姚邵汪祁毛禹狄米贝明臧计伏成戴谈宋茅庞熊纪舒屈项祝董梁杜阮蓝闵席季麻强贾路娄危江童颜郭梅盛林刁钟徐邱骆高夏蔡田樊胡凌霍虞万支柯管卢莫经房解应宗丁宣邓郁单杭洪包诸左石崔吉龚程邢滑裴陆荣翁惠甄曲家封储靳松井段富巫乌焦巴弓牧隗山谷车侯全秋仲伊宫宁仇栾甘厉戎祖武符刘景詹束龙叶幸司黎薄印宿白怀蒲从鄂索咸赖卓蔺屠蒙池乔阴胥苍闻莘党翟谭贡姬申扶堵冉雍桑桂牛寿通边燕浦尚农温庄晏柴瞿阎充慕连茹习艾鱼容向古易廖居衡步都耿满弘匡国文寇广禄东欧沃利蔚越隆师聂晁融冷辛简饶曾沙鞠须丰巢关查荆红游权盖益桓公][\u4e00-\u9fa5]{1,2}/g;
 
 /** 人名清洗：剥掉前置代词与尾部副词（"他说" / "韩立轻" 这类正则噪音）。 */
 const PRONOUN_PREFIXES: string[] = [
@@ -1150,6 +1155,138 @@ function fqFinalizeRoles(records: Record<string, Object>[], stats: FqBookRoleSta
   return roles.slice(0, ROLE_LIMIT);
 }
 
+/** 确保本地对白次数最高的角色（通常是主角）出现在识别结果中。 */
+function fqEnsureTopStatRole(roles: FqBookRoleCandidate[], stats: FqBookRoleStat[]): FqBookRoleCandidate[] {
+  if (stats.length === 0) {
+    return roles;
+  }
+  const top: FqBookRoleStat = stats[0];
+  for (const role of roles) {
+    if (role.name === top.name || role.aliases.indexOf(top.name) >= 0) {
+      return roles;
+    }
+  }
+  const gender: string = top.male > top.female ? 'male' : (top.female > top.male ? 'female' : 'unknown');
+  const next: FqBookRoleCandidate[] = roles.slice();
+  next.push(new FqBookRoleCandidate(top.name, [], gender, top.count, top.quote,
+    top.chapterIndex, 0.6));
+  next.sort((a: FqBookRoleCandidate, b: FqBookRoleCandidate): number => b.importance - a.importance);
+  return next.slice(0, ROLE_LIMIT);
+}
+
+/** 角色是否已存在（主名/别名任一命中）。 */
+function fqRolePresent(roles: FqBookRoleCandidate[], name: string): boolean {
+  for (const role of roles) {
+    if (role.name === name || role.aliases.indexOf(name) >= 0) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/** 把兜底主角并入结果（已有则不重复加）。 */
+function fqEnsureFallbackProtagonist(roles: FqBookRoleCandidate[],
+  fullText: string): FqBookRoleCandidate[] {
+  const protagonist: FqBookRoleCandidate | null = fqFallbackProtagonist(fullText);
+  if (protagonist === null || fqRolePresent(roles, protagonist.name)) {
+    return roles;
+  }
+  const next: FqBookRoleCandidate[] = roles.slice();
+  next.push(protagonist);
+  next.sort((a: FqBookRoleCandidate, b: FqBookRoleCandidate): number => b.importance - a.importance);
+  return next.slice(0, ROLE_LIMIT);
+}
+
+/** 兜底主角抽取：全文中最频繁的姓氏人名（仅在本地统计与模型均无结果时使用）。 */
+function fqFallbackProtagonist(text: string): FqBookRoleCandidate | null {
+  if (text.trim().length === 0) {
+    return null;
+  }
+  const counts: Map<string, number> = new Map<string, number>();
+  SURNAME_NAME_RE.lastIndex = 0;
+  let match: RegExpExecArray | null = SURNAME_NAME_RE.exec(text);
+  while (match !== null) {
+    const name: string = fqCleanEvidenceName(match[0]);
+    if (!fqIsStopword(name) && !fqIsGenericAlias(name)) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    match = SURNAME_NAME_RE.exec(text);
+  }
+  let bestName: string = '';
+  let bestCount: number = 0;
+  counts.forEach((count: number, name: string): void => {
+    if (count > bestCount) {
+      bestCount = count;
+      bestName = name;
+    }
+  });
+  if (bestCount < 3 || bestName.length === 0) {
+    return null;
+  }
+  return new FqBookRoleCandidate(bestName, [], 'unknown', bestCount, '', 0, 0.4);
+}
+
+/** 从简介提取最可能的主角名（姓氏人名出现次数最高；不要求出现多次）。 */
+function fqProtagonistFromIntro(intro: string): string {
+  const trimmed: string = intro.trim();
+  if (trimmed.length === 0) {
+    return '';
+  }
+  const counts: Map<string, number> = new Map<string, number>();
+  SURNAME_NAME_RE.lastIndex = 0;
+  let match: RegExpExecArray | null = SURNAME_NAME_RE.exec(trimmed);
+  while (match !== null) {
+    const name: string = fqCleanEvidenceName(match[0]);
+    if (name.length >= 2 && name.length <= 3 && !fqIsStopword(name) && !fqIsGenericAlias(name)) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    match = SURNAME_NAME_RE.exec(trimmed);
+  }
+  let bestName: string = '';
+  let bestCount: number = 0;
+  counts.forEach((count: number, name: string): void => {
+    if (count > bestCount) {
+      bestCount = count;
+      bestName = name;
+    }
+  });
+  return bestName;
+}
+
+/** 简介提取的主角补入结果（须在正文抽样中出现过，避免简介里的出版社/作者等词误判）。 */
+function fqEnsureIntroProtagonist(roles: FqBookRoleCandidate[], intro: string,
+  fullText: string): FqBookRoleCandidate[] {
+  const name: string = fqProtagonistFromIntro(intro);
+  if (name.length === 0 || fqRolePresent(roles, name)) {
+    return roles;
+  }
+  if (fullText.length > 0 && fullText.indexOf(name) < 0) {
+    return roles;
+  }
+  const next: FqBookRoleCandidate[] = roles.slice();
+  next.push(new FqBookRoleCandidate(name, [], 'unknown', 9999, '', 0, 0.6));
+  next.sort((a: FqBookRoleCandidate, b: FqBookRoleCandidate): number => b.importance - a.importance);
+  return next.slice(0, ROLE_LIMIT);
+}
+
+/** bookId（qimao:xx / shuqi:xx）→ 详情缓存里的简介（扫描入口未带简介时兜底）。 */
+function fqDetailIntroOf(bookId: string): string {
+  let kind: string = '';
+  let rawId: string = bookId;
+  if (bookId.startsWith('qimao:')) {
+    kind = 'qimao_book';
+    rawId = bookId.substring('qimao:'.length);
+  } else if (bookId.startsWith('shuqi:')) {
+    kind = 'shuqi_book';
+    rawId = bookId.substring('shuqi:'.length);
+  }
+  if (kind.length === 0 || rawId.length === 0) {
+    return '';
+  }
+  const entry = fqDetailCacheGet(kind, rawId);
+  return entry !== null ? entry.detail.abstractText : '';
+}
+
 /** 无模型兜底：直接按本地统计生成角色（对白次数即重要度）。 */
 function fqRolesFromStats(stats: FqBookRoleStat[]): FqBookRoleCandidate[] {
   const roles: FqBookRoleCandidate[] = [];
@@ -1196,13 +1333,22 @@ function fqKeepManualEdits(fresh: FqBookRoleCandidate[],
 
 /** 提示词：候选表 + 证据片段（约 2k token，模型只做合并/补漏/判性别）。 */
 function fqBuildRolePrompt(stats: FqBookRoleStat[], corpus: string[] = [],
-  rulePrompt: string = ''): string {
+  bookIntro: string = '', rulePrompt: string = ''): string {
   const parts: string[] = [];
-  parts.push('你是小说角色抽取器。下面给出从多章对白本地统计的【候选角色表】、对应【证据片段】与【对白片段】。');
+  parts.push('你是小说角色抽取器。下面给出从多章对白本地统计的【候选角色表】、对应【证据片段】、【对白片段】与【书籍简介】。');
+  if (bookIntro.trim().length > 0) {
+    const introText: string = bookIntro.trim().length > 1200
+      ? bookIntro.trim().substring(0, 1200) : bookIntro.trim();
+    parts.push('注意：书籍简介通常会直接点出主角姓名，请优先从简介中确认主角，并确保主角出现在输出 roles 中。');
+    parts.push('');
+    parts.push('【书籍简介】');
+    parts.push(introText);
+  }
   parts.push('任务：1) 把同一人的不同称呼归并为主名 + aliases；2) 补上候选表漏掉的有对白角色（可从对白片段中的称呼/上下文找出）；'
     + '3) 判断每个角色性别；4) 排除旁白/拟声词/泛称。');
+  parts.push('重点：主角（第一主角）必须识别出来，不得遗漏；即使候选表稀疏或只有 1 个名字，也要结合对白线索与书名/上下文把主角及主要角色补全。');
   parts.push('规则：');
-  parts.push('- 只输出有对白角色；旁白、叙述者、拟声词（如“砰！”）、泛称（他/她/我/你/众人/老师等）不要；');
+  parts.push('- 优先输出有对白角色，主角即使对白线索少也必须保留；旁白、叙述者、拟声词（如“砰！”）、泛称（他/她/我/你/众人/老师等）不要；');
   parts.push('- aliases 只放证据中出现过的真实称呼，不要泛称（师兄/长老/大人/前辈/道友等），不要单字；');
   parts.push('- 说话人取说话动词的主语，不是离引号最近的名字：A对/向/朝/冲B道中A说话、B是听者；B被A骂道取施动者A；引号后动作/神态描写的主语才是说话人（如“王夫人指着林安骂道”说话人是王夫人）；无名词主语的“他说道/她问道/又道”沿用上一说话人（按性别线索对号）；引号前后无主语也无说话动词、无法归属判旁白；');
   parts.push('- gender 依据证据中的他/她、称谓判断：male / female / unknown（不确定填 unknown）；');
@@ -1512,7 +1658,7 @@ export class FqBookRoleScanner {
     chapterCount: number,
     readChapter: (index: number) => Promise<string>,
     hooks: FqBookRoleScanHooks, sourceKind: string = '',
-    chapterTitles: string[] = []): Promise<FqBookRoleProfile> {
+    chapterTitles: string[] = [], bookIntro: string = ''): Promise<FqBookRoleProfile> {
     if (FqBookRoleScanner.scanning) {
       throw new Error('角色识别进行中，请稍候');
     }
@@ -1520,7 +1666,7 @@ export class FqBookRoleScanner {
     FqBookRoleScanner.cancelled = false;
     try {
       return await FqBookRoleScanner.doScan(context, bookId, bookTitle, chapterCount,
-        readChapter, hooks, sourceKind, chapterTitles);
+        readChapter, hooks, sourceKind, chapterTitles, bookIntro);
     } finally {
       FqBookRoleScanner.scanning = false;
       if (FqBookRoleScanner.cancelled) {
@@ -1535,11 +1681,12 @@ export class FqBookRoleScanner {
 
   /** 单轮模型尝试：在线 → 端侧（按 mode），含「解析 0 条时一次严格格式重试」。 */
   private static async tryAiModels(context: common.Context, ai: FqVoiceAiConfig,
-    mode: string, stats: FqBookRoleStat[], corpus: string[],
-    hooks: FqBookRoleScanHooks, rulePrompt: string = ''): Promise<FqAiAttempt> {
+    mode: string, stats: FqBookRoleStat[], corpus: string[], fullText: string,
+    bookIntro: string, hooks: FqBookRoleScanHooks, rulePrompt: string = ''): Promise<FqAiAttempt> {
     const attempt: FqAiAttempt = new FqAiAttempt();
-    const corpusText: string = corpus.join('\n');
-    const prompt: string = fqBuildRolePrompt(stats, corpus, rulePrompt);
+    const baseText: string = fullText.length > 0 ? fullText : corpus.join('\n');
+    const corpusText: string = bookIntro.trim().length > 0 ? baseText + '\n' + bookIntro : baseText;
+    const prompt: string = fqBuildRolePrompt(stats, corpus, bookIntro, rulePrompt);
     const cloudReady: boolean = ai.configured() && (mode === 'auto' || mode === 'cloud');
     const localReady: boolean = mode === 'auto' || mode === 'llm';
     if (cloudReady) {
@@ -1605,7 +1752,8 @@ export class FqBookRoleScanner {
     chapterCount: number,
     readChapter: (index: number) => Promise<string>,
     hooks: FqBookRoleScanHooks, sourceKind: string,
-    chapterTitles: string[]): Promise<FqBookRoleProfile> {
+    chapterTitles: string[], bookIntro: string): Promise<FqBookRoleProfile> {
+    const resolvedIntro: string = bookIntro.trim().length > 0 ? bookIntro.trim() : fqDetailIntroOf(bookId);
     const ai: FqVoiceAiConfig = FqVoiceCastStore.getAiConfig();
     const mode: string = ai.mode;
     const rulePrompt: string = FqVoiceRuleStore.recognitionPrompt(bookId);
@@ -1637,6 +1785,7 @@ export class FqBookRoleScanner {
       }
     }
     const corpus: string[] = [];
+    let fullText: string = '';
     let candidates: FqBookRoleCandidate[] = [];
     let model: string = 'rule';
     let aiMs: number = 0;
@@ -1684,6 +1833,9 @@ export class FqBookRoleScanner {
       const keep: FqReadChapter[] = dense.length > 0 ? dense : readChapters;
       for (const chapter of keep) {
         fqAccumulateChapter(chapter.text, chapter.index, statsMap, corpus);
+        if (fullText.length < 200000) {
+          fullText += chapter.text + '\n';
+        }
       }
       // 读过的章都记「已评估」，避免下次重复抽到空白章
       for (const chapter of readChapters) {
@@ -1694,13 +1846,13 @@ export class FqBookRoleScanner {
         pass, readChapters.length, keep.length);
       stats = fqSortedStats(statsMap).slice(0, STAT_MAX);
       const promptChars: number = stats.length > 0 || corpus.length > 0
-        ? fqBuildRolePrompt(stats, corpus, rulePrompt).length : 0;
+        ? fqBuildRolePrompt(stats, corpus, resolvedIntro, rulePrompt).length : 0;
       hilog.info(0x0001, TAG,
         'scan evidence pass=%{public}d stats=%{public}d corpus=%{public}d promptChars=%{public}d readMs=%{public}d',
         pass, stats.length, corpus.length, promptChars, readMs);
       if (stats.length > 0 || corpus.length > 0) {
         const attempt: FqAiAttempt = await FqBookRoleScanner.tryAiModels(context, ai, mode,
-          stats, corpus, hooks, rulePrompt);
+          stats, corpus, fullText, resolvedIntro, hooks, rulePrompt);
         aiMs += attempt.aiMs;
         if (attempt.candidates.length > 0) {
           candidates = attempt.candidates;
@@ -1731,6 +1883,9 @@ export class FqBookRoleScanner {
       candidates = fqRolesFromStats(startStats);
       model = 'rule';
     }
+    candidates = fqEnsureIntroProtagonist(candidates, resolvedIntro, fullText);
+    candidates = fqEnsureTopStatRole(candidates, startStats);
+    candidates = fqEnsureFallbackProtagonist(candidates, fullText);
     analyzed.sort((a: number, b: number): number => a - b);
     const signature: string =
       `${PROMPT_VERSION}:${fqHash(`${analyzed.join(',')}|${stats.length}`)}`;

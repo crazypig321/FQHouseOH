@@ -124,6 +124,8 @@ export class BookRoleNavParams {
   static legadoTextCtx: FqLegadoReaderContext | null = null;
   /** 书本来源（''/'legado'/'shuqi'/'qimao'，仅诊断）。 */
   static sourceKind: string = '';
+  /** 书籍简介（识别角色时用于提取主角，消费后复位）。 */
+  static bookIntro: string = '';
   /** 进入角色页后自动开始识别（详情页入口；已有画像时不自动跑；消费后复位）。 */
   static autoScan: boolean = false;
 }
@@ -244,6 +246,8 @@ export class ListenNavParams {
   static legadoCtx: FqLegadoAudioContext | null = null;
   /** 书源小说朗读上下文（详情页/阅读页注入，听书页消费后复位；非空走离线朗读/TTS/分角色朗读）。 */
   static legadoTextCtx: FqLegadoReaderContext | null = null;
+  /** 书籍简介（详情页带入；角色识别用于提取主角，消费后复位）。 */
+  static intro: string = '';
 }
 
 /** 播放页跳转参数（短剧/漫剧，mpv 播放器）。 */

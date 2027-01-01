@@ -190,6 +190,11 @@ export struct ListenPage {
     // 预览模式（分享「保持我的进度」）：本次收听不写收听历史
     const previewNoSave: boolean = ListenNavParams.previewNoSave;
     ListenNavParams.previewNoSave = false;
+    const navIntro: string = ListenNavParams.intro;
+    ListenNavParams.intro = '';
+    if (navIntro.length > 0) {
+      fqAudioSession.bookIntro = navIntro;
+    }
     fqAudioSession.open(ListenNavParams.bookId, ListenNavParams.tab,
       ListenNavParams.title, ListenNavParams.cover, ListenNavParams.chapters, startChapter)
       .then(async (): Promise<void> => {
@@ -1615,7 +1620,7 @@ export struct ListenPage {
         onProgress: (phase: string, current: number, total: number): void => {
           this.roleProgress = `${this.rolePhaseText(phase)} ${current}/${total}`;
         },
-      }, this.bookSourceKind(), this.chapterTitles())
+      }, this.bookSourceKind(), this.chapterTitles(), fqAudioSession.bookIntro)
       .then((profile: FqBookRoleProfile): void => {
         this.roleScanning = false;
         this.roleProgress = '';

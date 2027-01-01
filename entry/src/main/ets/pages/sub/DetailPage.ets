@@ -185,6 +185,7 @@ export struct DetailPage {
     BookRoleNavParams.legadoTextCtx = legadoCtx;
     BookRoleNavParams.sourceKind = this.legadoMode ? 'legado'
       : (this.shuqiMode ? 'shuqi' : (this.qimaoMode ? 'qimao' : ''));
+    BookRoleNavParams.bookIntro = this.detail.abstractText;
     BookRoleNavParams.autoScan = true;
     NavPathUtils.push(ROUTE_BOOK_ROLES);
   }
@@ -1676,6 +1677,7 @@ export struct DetailPage {
     ListenNavParams.bookId = this.detail.bookId.length > 0 ? this.detail.bookId : this.itemId;
     ListenNavParams.tab = fqKindToTab(this.itemKind);
     ListenNavParams.title = this.detail.title;
+    ListenNavParams.intro = this.detail.abstractText;
     ListenNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = chapterIndex;
@@ -1743,6 +1745,7 @@ export struct DetailPage {
     ListenNavParams.bookId = `shuqi:${this.itemId}`;
     ListenNavParams.tab = fqKindToTab(this.itemKind);
     ListenNavParams.title = this.detail.title;
+    ListenNavParams.intro = this.detail.abstractText;
     ListenNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
     ListenNavParams.chapters = chapters;
     ListenNavParams.chapterIndex = -1;
@@ -1999,6 +2002,7 @@ export struct DetailPage {
     ListenNavParams.bookId = this.itemId;
     ListenNavParams.tab = fqKindToTab('audio');
     ListenNavParams.title = this.detail.title;
+    ListenNavParams.intro = this.detail.abstractText;
     ListenNavParams.cover = this.legadoCover();
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = chapterIndex;
@@ -2020,6 +2024,7 @@ export struct DetailPage {
     ListenNavParams.bookId = this.itemId;
     ListenNavParams.tab = fqKindToTab('book');
     ListenNavParams.title = this.detail.title;
+    ListenNavParams.intro = this.detail.abstractText;
     ListenNavParams.cover = this.legadoCover();
     ListenNavParams.chapters = this.chapters;
     ListenNavParams.chapterIndex = chapterIndex;
@@ -2066,6 +2071,7 @@ export struct DetailPage {
     ListenNavParams.bookId = `qimao:${this.itemId}`;
     ListenNavParams.tab = fqKindToTab(this.itemKind);
     ListenNavParams.title = this.detail.title;
+    ListenNavParams.intro = this.detail.abstractText;
     ListenNavParams.cover = this.itemCover.length > 0 ? this.itemCover : this.detail.cover;
     ListenNavParams.chapters = chapters;
     ListenNavParams.chapterIndex = -1;
