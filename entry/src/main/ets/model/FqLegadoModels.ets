@@ -103,6 +103,118 @@ function fqLegadoJoinLines(text: string): string {
   return kept.join('\n');
 }
 
+/** 简介正文长度上限（字符；超出截断，避免异常源返回超长文本）。 */
+const FQ_LEGADO_INTRO_MAX_CHARS: number = 2000;
+
+/** 「简介」标题行：整行仅为标题（可带 emoji/【】前缀）或「简介：正文」。 */
+const FQ_LEGADO_INTRO_HEAD_ONLY_RE: RegExp =
+  /^[^\u4e00-\u9fffA-Za-z0-9]{0,4}\s*(?:【\s*)?(?:内容简介|作品简介|剧情简介|故事简介|简介)(?:\s*】)?\s*$/;
+const FQ_LEGADO_INTRO_HEAD_COLON_RE: RegExp =
+  /^[^\u4e00-\u9fffA-Za-z0-9]{0,4}\s*(?:【\s*)?(?:内容简介|作品简介|剧情简介|故事简介|简介)(?:\s*】)?\s*[:：]\s*(.*)$/;
+
+/** 元信息行：emoji/符号前缀 + 字段（📕书名/🏷️ 标签/📍版权）或 字段：值（更新时间：…）。 */
+const FQ_LEGADO_INTRO_META_SYMBOL_RE: RegExp =
+  /^[^\u4e00-\u9fffA-Za-z0-9]{1,4}\s*(?:书名|作者|字数|分类|标签|角色|评分|在线|更新|来源|版权|又名|状态|连载|最新章节|更新时间|发布时间|简介|内容简介|作品简介|剧情简介|故事简介)\s*[:：]?/;
+const FQ_LEGADO_INTRO_META_COLON_RE: RegExp =
+  /^(?:书名|作者|字数|分类|标签|角色|评分|在线|更新|来源|版权|又名|状态|连载|最新章节|更新时间|发布时间|简介|内容简介|作品简介|剧情简介|故事简介)\s*[:：]/;
+
+/** 免责声明/版权行：出现即截断其后内容。 */
+const FQ_LEGADO_INTRO_DISCLAIMER_RE: RegExp =
+  /(本书源仅供|仅供学习研究|请于24小时内删除|正版免费|请支持正版|版权来源|免责声明|侵权联系|如有侵权|授权七猫|授权.*负责)/;
+
+/** 书源简介清洗：部分书源规则把整个详情模板（<style> CSS + 元信息卡片 + 免责声明）当简介返回，
+ *  这里剥离模板噪声，只保留真正的简介正文：
+ *  1) 删除误入的 CSS 块（.card { ... }）与样式声明行；
+ *  2) 优先识别「简介」标题行，只取标题后的正文，到元信息块/免责声明为止；
+ *  3) 无标题则过滤元信息行（📕书名/更新时间：…）与免责声明后内容；
+ *  4) 正常简介（无明显噪声）原样保留，不改变普通书源观感。 */
+export function fqLegadoCleanIntro(raw: string): string {
+  const cleaned: string = fqLegadoCleanText(raw);
+  if (cleaned.length === 0) {
+    return '';
+  }
+  let text: string = cleaned;
+  let hadCss: boolean = false;
+  for (let pass = 0; pass < 2; pass++) {
+    text = text.replace(/[^\s{}][^{}]*\{[^{}]*\}/g, (block: string): string => {
+      if (/[:;]/.test(block)) {
+        hadCss = true;
+        return '\n';
+      }
+      return block;
+    });
+  }
+  const lines: string[] = text.split('\n');
+  // 定位简介标题行（纯标题行 / 「简介：正文」行）
+  let headIndex: number = -1;
+  let headRest: string = '';
+  for (let i = 0; i < lines.length; i++) {
+    const line: string = lines[i].trim();
+    if (line.length === 0) {
+      continue;
+    }
+    const withBody: RegExpMatchArray | null = line.match(FQ_LEGADO_INTRO_HEAD_COLON_RE);
+    if (withBody !== null) {
+      headIndex = i;
+      headRest = withBody.length > 1 ? withBody[1].trim() : '';
+      break;
+    }
+    if (FQ_LEGADO_INTRO_HEAD_ONLY_RE.test(line)) {
+      headIndex = i;
+      headRest = '';
+      break;
+    }
+  }
+  const body: string[] = [];
+  let noiseHits: number = hadCss || headIndex >= 0 ? 1 : 0;
+  let stopped: boolean = false;
+  const pushLine = (rawLine: string): void => {
+    const line: string = rawLine.trim();
+    if (line.length === 0) {
+      if (body.length > 0 && body[body.length - 1].length > 0) {
+        body.push('');
+      }
+      return;
+    }
+    if (FQ_LEGADO_INTRO_DISCLAIMER_RE.test(line)) {
+      noiseHits++;
+      stopped = true;
+      return;
+    }
+    if (FQ_LEGADO_INTRO_META_SYMBOL_RE.test(line) || FQ_LEGADO_INTRO_META_COLON_RE.test(line)) {
+      noiseHits++;
+      return;
+    }
+    // 残留样式行：花括号行或 CSS 声明行（background: #fff;）
+    if (line.includes('{') || line.includes('}')) {
+      noiseHits++;
+      return;
+    }
+    if (/^[a-zA-Z-]+\s*:\s*[^。！？，]{1,80};\s*$/.test(line)) {
+      noiseHits++;
+      return;
+    }
+    body.push(line);
+  };
+  const start: number = headIndex >= 0 ? headIndex + 1 : 0;
+  if (headIndex >= 0 && headRest.length > 0) {
+    pushLine(headRest);
+  }
+  for (let i = start; i < lines.length && !stopped; i++) {
+    pushLine(lines[i]);
+  }
+  while (body.length > 0 && body[body.length - 1].length === 0) {
+    body.pop();
+  }
+  const result: string = body.join('\n');
+  if (headIndex < 0 && noiseHits < 2) {
+    // 未发现明显模板噪声：保留原清洗文本（普通简介不受影响）
+    return cleaned;
+  }
+  return result.length > FQ_LEGADO_INTRO_MAX_CHARS
+    ? result.substring(0, FQ_LEGADO_INTRO_MAX_CHARS) : result;
+}
+
 /** 书源名称/分组关键词（声明类型为 0/缺省时兜底）。 */
 const FQ_LEGADO_AUDIO_WORDS: string[] = ['听书', '有声', '音频', '广播', '朗读', '评书'];
 const FQ_LEGADO_VIDEO_WORDS: string[] = ['视频', '短剧', '影视', '剧场', '电影', '剧集', '漫剧'];
@@ -776,7 +888,7 @@ export function fqParseLegadoSearchBooks(payload: Record<string, Object>): FqLeg
       fqStr(rec, 'bookUrl'),
       fqStr(rec, 'origin'),
       fqStr(rec, 'coverUrl'),
-      fqLegadoCleanText(fqStr(rec, 'intro')),
+      fqLegadoCleanIntro(fqStr(rec, 'intro')),
       kind,
       fqLegadoCleanText(fqStr(rec, 'lastChapter')),
       fqStr(rec, 'updateTime'),
@@ -806,7 +918,7 @@ export function fqParseLegadoBook(payload: Record<string, Object>): FqLegadoBook
     fqStr(data, 'origin'),
     fqStr(data, 'coverUrl'),
     fqStr(data, 'tocUrl'),
-    fqLegadoCleanText(fqStr(data, 'intro')),
+    fqLegadoCleanIntro(fqStr(data, 'intro')),
     fqLegadoCleanText(fqStr(data, 'kind')),
     fqLegadoCleanText(fqStr(data, 'latestChapterTitle')),
     fqStr(data, 'wordCount'),
