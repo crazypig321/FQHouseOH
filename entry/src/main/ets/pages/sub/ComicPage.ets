@@ -1371,6 +1371,10 @@ export struct ComicPage {
 
   /** 滚动模式结果处理：只换源不动效；item 已不在源中则仅视为落缓存（下次滚动预填命中）。 */
   private onScrollSrResult(index: number, item: FqComicImageItem, path: string): void {
+    if (!this.srEnabled) {
+      // 开关已关闭：在途任务结果只落磁盘缓存，不再换源
+      return;
+    }
     this.srAppliedUrls.add(item.url);
     this.srAppliedTick += 1;
     if (this.verticalSource.getData(index) !== item) { return; }
@@ -1410,6 +1414,10 @@ export struct ComicPage {
 
   /** 结果处理：离开槽位只落缓存不替换；缓存命中或非当前槽位静默替换；当前槽位（含翻页接手的预取任务）扫光一次。 */
   private onSuperResResult(url: string, result: FqComicSrResult): void {
+    if (!this.srEnabled) {
+      // 开关已关闭：在途任务结果只落磁盘缓存，不再上屏
+      return;
+    }
     if (this.comicFlipIndex === 2) {
       // 滚动模式：无扫描动效；条目可能在源中任意位置，按 url 重新定位
       this.srAppliedUrls.add(url);
@@ -1442,7 +1450,7 @@ export struct ComicPage {
       if (srMap === null) {
         return;
       }
-      if (this.disposed || this.srAppliedUrls.has(url)) {
+      if (this.disposed || !this.srEnabled || this.srAppliedUrls.has(url)) {
         this.releasePixelMapQuietly(srMap);
         return;
       }
@@ -1465,8 +1473,13 @@ export struct ComicPage {
         this.releasePixelMapQuietly(srMap);
         return;
       }
-      if (!this.srEnabled || url !== this.imageForSlot(0)) {
-        // 翻页已离开/开关关闭：若仍在槽位可静默替换，否则释放（不扫光）
+      if (!this.srEnabled) {
+        // 开关已关闭：解码位图直接丢弃
+        this.releasePixelMapQuietly(srMap);
+        return;
+      }
+      if (url !== this.imageForSlot(0)) {
+        // 翻页已离开当前槽位：仍在槽位可静默替换，否则释放（不扫光）
         if (!this.disposed && this.urlInUse(url)) {
           this.commitSuperResMap(url, srMap);
         } else {
@@ -2505,6 +2518,9 @@ export struct ComicPage {
     if (!on) {
       this.beginSrTurn();
       this.clearSrQueue();
+      this.cancelSrSweep();
+      // 撤销已上屏的 SR 显示，当前页恢复原图
+      this.revertSuperResDisplay();
       return;
     }
     // 开启超分：重置扫光消费标记，本次开启后首次超分上屏扫光一次
@@ -2521,6 +2537,77 @@ export struct ComicPage {
           this.superResSlots();
         }
       }
+    });
+  }
+
+  /** 关闭超分时撤销已上屏的 SR 显示，恢复原图：
+   *  滚动模式把已换源的条目恢复为原图 URL 直显；
+   *  翻页模式保留当前 SR 画面，异步重解码原图后在 pixelCache 里原子替换（不降级 URL 分支，避免闪屏）。 */
+  private revertSuperResDisplay(): void {
+    // 滚动模式：已换源条目恢复原图 URL
+    const total: number = this.verticalSource.totalCount();
+    for (let i = 0; i < total; i++) {
+      const item: FqComicImageItem | undefined = this.verticalSource.getData(i);
+      if (item !== undefined && item.srPath.length > 0) {
+        item.srPath = '';
+        item.srFileW = 0;
+        item.srFileH = 0;
+        this.verticalSource.changeAt(i);
+      }
+    }
+    this.srAppliedTick += 1;
+    if (this.comicFlipIndex === 2) {
+      this.srAppliedUrls.clear();
+      return;
+    }
+    // 翻页模式：逐张重解码原图后替换缓存中的 SR 位图（替换完成前画面保持 SR 图，无空档）
+    const revertUrls: string[] = Array.from(this.srAppliedUrls);
+    for (const url of revertUrls) {
+      const map: image.PixelMap | undefined = this.pixelCache.get(url);
+      if (map !== undefined) {
+        this.replaceSrWithOriginal(url, map);
+      } else {
+        this.srAppliedUrls.delete(url);
+      }
+    }
+  }
+
+  /** 关闭超分后恢复原图：异步解码原图，完成后把 pixelCache 中该 url 的 SR 位图原子替换为原图位图，
+   *  期间槽位仍显示 SR 位图（PixelMap→PixelMap 同帧换绘），不会降级到 Image URL 分支造成闪屏。 */
+  private replaceSrWithOriginal(url: string, srMap: image.PixelMap): void {
+    ComicPage.fetchPixelMap(url, this.pixelRequestHeaders(url)).then((origMap: image.PixelMap): void => {
+      if (this.disposed) {
+        this.releasePixelMapQuietly(origMap);
+        return;
+      }
+      const cur: image.PixelMap | undefined = this.pixelCache.get(url);
+      if (cur !== srMap) {
+        // 期间状态已变（重新开超分替换 / 换章清缓存）：放弃本次替换
+        this.releasePixelMapQuietly(origMap);
+        return;
+      }
+      this.pixelCache.set(url, origMap);
+      this.srAppliedUrls.delete(url);
+      this.srAppliedTick += 1;
+      this.refreshSlotSources();
+      // 延迟释放旧 SR 位图：等画布切到新位图后再释放，避免释放瞬间绘制已回收位图
+      setTimeout((): void => {
+        this.releasePixelMapQuietly(srMap);
+      }, 0);
+      if (this.srEnabled) {
+        // 期间又重新开启超分：基于恢复的原图重新发起（磁盘缓存命中会静默换回 SR）
+        this.requestSuperRes(url, origMap);
+      }
+    }).catch((error: BusinessError): void => {
+      if (this.disposed) {
+        return;
+      }
+      // 原图解码失败：保留当前 SR 画面，清掉超分标记（后续翻页/重进按常规链路处理）
+      if (this.srAppliedUrls.delete(url)) {
+        this.srAppliedTick += 1;
+      }
+      hilog.error(0x0000, FQ_COMIC_TAG, 'revert original decode failed: %{public}s code=%{public}d message=%{public}s',
+        url, error.code, error.message);
     });
   }
 

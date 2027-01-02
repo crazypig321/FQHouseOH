@@ -320,6 +320,8 @@ export struct ShelfPage {
   /** 滑块位置专用状态：与 currentTab 解耦，切 tab 后延迟到 HDS 重建 bottomBuilder 完成再更新，
    *  让新滑块节点先以旧位置挂载，再由 .animation 补间到新位置（否则节点被重建时直接落终点无动画）。 */
   @Local sliderTab: number = 0;
+  /** 切 tab 时列表整体的纵向过渡偏移（vp）：先抵消标题扩展区高度变化造成的瞬时位移，再动画归零。 */
+  @Local listSlideVp: number = 0;
   @Local showSearchBox: boolean = false;
   @Local searchInput: string = '';
   @Local searchKeyword: string = '';
@@ -718,6 +720,8 @@ export struct ShelfPage {
         })
         .contentStartOffset(this.listTopInset())
         .contentEndOffset(appState.bottomRect + 60 + (appState.isBatchMode ? 130 : 0))
+        // 切 tab 过渡补偿：抵消分组标签行显隐带来的瞬时位移，再平滑归零（见 switchTab）
+        .translate({ y: this.listSlideVp })
         }
 
         if (this.visibleCount === 0 && (this.layout !== 3 || this.holoSections.length === 0)) {
@@ -802,7 +806,13 @@ export struct ShelfPage {
    *  必须与 TitleExtraBuilder 实际内容高严格一致：插槽声明高与内容不符时，
    *  切换 tab 重建插槽会让底部组件（滑块/标签行）瞬时错位上下跳。 */
   private titleExtraHeight(): number {
-    return SHELF_CAPSULE_ROW_HEIGHT + (this.groupTagsVisible() ? SHELF_GROUP_TAGS_HEIGHT : 0)
+    return this.titleExtraHeightFor(this.currentTab);
+  }
+
+  /** 指定 tab 下的标题扩展区高度（切 tab 过渡补偿时用于预测新避让高度，与 titleExtraHeight 同源）。 */
+  private titleExtraHeightFor(tab: number): number {
+    const tags: boolean = tab === 0 && this.layout !== 3 && this.sheetGroups.length > 0;
+    return SHELF_CAPSULE_ROW_HEIGHT + (tags ? SHELF_GROUP_TAGS_HEIGHT : 0)
       + (this.showSearchBox ? SHELF_SEARCH_ROW_HEIGHT : 0) + 10;
   }
 
@@ -2872,18 +2882,56 @@ export struct ShelfPage {
     if (appState.isBatchMode) {
       this.exitBatchMode();
     }
+    // 切到浏览历史时分组标签行（36vp）收起，contentStartOffset 变小会让内容瞬间上跳；
+    // 先以反向 translate 抵消这一跳，再随切换动画平滑归零，让内容"平顺移上去"而不是突兀跳变
+    const slideDelta: number = this.titleExtraHeight() - this.titleExtraHeightFor(index);
+    if (slideDelta > 0) {
+      this.listSlideVp = slideDelta;
+      setTimeout((): void => {
+        if (this.currentTab !== index) {
+          this.listSlideVp = 0;
+          return;
+        }
+        this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
+          this.listSlideVp = 0;
+        });
+      }, 16);
+    }
     this.getUIContext().animateTo({ duration: 250, curve: Curve.EaseInOut }, (): void => {
       this.currentTab = index;
     });
     // 有分组时 titleExtraHeight 随 tab 变化 → HDS 重建 bottomBuilder（滑块节点重建），
     // 等重建完成后再改滑块位置，由 .animation 做补间；无重建时同样正常补间。
     setTimeout((): void => {
+      if (this.currentTab !== index) {
+        return;
+      }
       if (this.sliderTab !== this.currentTab) {
         this.sliderTab = this.currentTab;
       }
+      // 回顶必须等扩展区（分组标签行显隐）与 listTopInset 更新后再对齐：
+      // 立即 scrollEdge 会按旧避让高度被钳制，切回书架时新分组标签行会压住首行内容
+      this.scrollToTopNow();
+      setTimeout((): void => {
+        if (this.currentTab === index) {
+          this.scrollToTopNow();
+        }
+      }, 120);
     }, 32);
     this.rebuildRows();
-    this.scroller.scrollEdge(Edge.Top);
+  }
+
+  /** 列表对齐真实顶部（与双击回顶/展开搜索框同口径：yOffset = -listTopInset）；已对齐则不重复滚动。 */
+  private scrollToTopNow(): void {
+    const topOffset: number = -this.listTopInset();
+    if (Math.abs((this.scroller.currentOffset()?.yOffset ?? 0) - topOffset) < 0.5) {
+      return;
+    }
+    this.scroller.scrollTo({
+      xOffset: 0,
+      yOffset: topOffset,
+      animation: { duration: 200, curve: Curve.EaseOut },
+    });
   }
 
   private onRowTap(row: ShelfRow): void {
