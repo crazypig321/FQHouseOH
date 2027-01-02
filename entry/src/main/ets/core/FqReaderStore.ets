@@ -115,6 +115,12 @@ export class FqReaderSettings {
   tapPagingMode: number = 0;
   /** 漫画阅读页屏幕方向（0 跟随系统：四向可转且受系统旋转锁定约束 / 1 竖屏 / 2 横屏）。 */
   comicScreenOrientation: number = 0;
+  /** 漫画眉页上下偏移（vp，-20~20，默认 0；正值向下，浮层 translate 定位不影响正文）。 */
+  comicHeaderOffsetVp: number = 0;
+  /** 漫画眉脚上下偏移（vp，-20~20，默认 0；正值向下，浮层 translate 定位不影响正文）。 */
+  comicFooterOffsetVp: number = 0;
+  /** 漫画翻页模式是否显示眉页眉脚（默认显示；关闭 = 区高清零、图片沉浸全屏；上下滚动模式本就无眉页眉脚）。 */
+  comicShowHeaderFooter: boolean = true;
   /** 阅读页/漫画页窗口亮度百分比（0-100；-1 = 未自定义，进入页面按当前屏幕实际亮度）。 */
   readerBrightness: number = -1;
   /** 阅读页/漫画页环境光自动亮度开关。 */
@@ -511,6 +517,21 @@ export class FqReaderStore {
       FqReaderStore.settings.comicScreenOrientation =
         Math.min(2, Math.max(0, Math.trunc(comicScreenOrientation)));
     }
+    // 漫画眉页/眉脚偏移与显示开关（旧数据缺省 0 / true；偏移钳到 -20~20）
+    const comicHeaderOffsetVp: Object | undefined = rec['comicHeaderOffsetVp'];
+    if (typeof comicHeaderOffsetVp === 'number') {
+      FqReaderStore.settings.comicHeaderOffsetVp =
+        Math.min(20, Math.max(-20, Math.trunc(comicHeaderOffsetVp)));
+    }
+    const comicFooterOffsetVp: Object | undefined = rec['comicFooterOffsetVp'];
+    if (typeof comicFooterOffsetVp === 'number') {
+      FqReaderStore.settings.comicFooterOffsetVp =
+        Math.min(20, Math.max(-20, Math.trunc(comicFooterOffsetVp)));
+    }
+    const comicShowHeaderFooter: Object | undefined = rec['comicShowHeaderFooter'];
+    if (typeof comicShowHeaderFooter === 'boolean') {
+      FqReaderStore.settings.comicShowHeaderFooter = comicShowHeaderFooter;
+    }
     // 阅读页/漫画页菜单侧边控件（亮度 / 自动亮度 / 阅读模式；旧数据缺省保持默认）
     const readerBrightness: Object | undefined = rec['readerBrightness'];
     if (typeof readerBrightness === 'number') {
@@ -867,6 +888,19 @@ export class FqReaderStore {
   /** 漫画翻页方式单独保存（不动小说设置）。 */
   public static saveComicFlip(comicFlipIndex: number): void {
     FqReaderStore.settings.comicFlipIndex = Math.min(2, Math.max(0, Math.trunc(comicFlipIndex)));
+    FqReaderStore.persistSettings();
+  }
+
+  /** 漫画眉页/眉脚偏移保存（-20~20，正值向下；纯视觉设置不重排图片，钳制后落盘）。 */
+  public static saveComicPageLayout(headerOffsetVp: number, footerOffsetVp: number): void {
+    FqReaderStore.settings.comicHeaderOffsetVp = Math.min(20, Math.max(-20, Math.trunc(headerOffsetVp)));
+    FqReaderStore.settings.comicFooterOffsetVp = Math.min(20, Math.max(-20, Math.trunc(footerOffsetVp)));
+    FqReaderStore.persistSettings();
+  }
+
+  /** 漫画翻页模式眉页眉脚显示开关保存（关闭 = 区高清零沉浸全屏，图片需重排一次）。 */
+  public static saveComicShowHeaderFooter(show: boolean): void {
+    FqReaderStore.settings.comicShowHeaderFooter = show;
     FqReaderStore.persistSettings();
   }
 
@@ -2105,6 +2139,9 @@ export class FqReaderStore {
     rec['autoPageTurnSeconds'] = FqReaderStore.settings.autoPageTurnSeconds;
     rec['tapPagingMode'] = FqReaderStore.settings.tapPagingMode;
     rec['comicScreenOrientation'] = FqReaderStore.settings.comicScreenOrientation;
+    rec['comicHeaderOffsetVp'] = FqReaderStore.settings.comicHeaderOffsetVp;
+    rec['comicFooterOffsetVp'] = FqReaderStore.settings.comicFooterOffsetVp;
+    rec['comicShowHeaderFooter'] = FqReaderStore.settings.comicShowHeaderFooter;
     rec['readerBrightness'] = FqReaderStore.settings.readerBrightness;
     rec['readerAutoBrightness'] = FqReaderStore.settings.readerAutoBrightness;
     rec['readerFollowSystemBrightness'] = FqReaderStore.settings.readerFollowSystemBrightness;

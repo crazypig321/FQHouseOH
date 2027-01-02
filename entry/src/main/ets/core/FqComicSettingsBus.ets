@@ -9,6 +9,12 @@ export class FqComicSettingsBus {
   @Trace comicFlipIndex: number = 0;
   /** 漫画屏幕方向：0 跟随系统 / 1 竖屏 / 2 横屏。 */
   @Trace screenOrientation: number = 0;
+  /** 漫画翻页模式是否显示眉页眉脚（默认显示；关闭 = 区高清零沉浸全屏）。 */
+  @Trace showHeaderFooter: boolean = true;
+  /** 漫画眉页上下偏移（vp，-20~20，正值向下）。 */
+  @Trace headerOffsetVp: number = 0;
+  /** 漫画眉脚上下偏移（vp，-20~20，正值向下）。 */
+  @Trace footerOffsetVp: number = 0;
   /** 漫画页注册的变更处理器（aboutToAppear 注册、aboutToDisappear 注销）。 */
   public handler: FqComicSettingsHandler | null = null;
 }
@@ -18,6 +24,10 @@ export interface FqComicSettingsHandler {
   changeFlip: (index: number) => void;
   /** 切换屏幕方向：应用系统方向并持久化，随后回写总线。 */
   changeScreenOrientation: (mode: number) => void;
+  /** 调整眉页/眉脚上下偏移：持久化并驱动浮层 translate 实时更新。 */
+  pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number) => void;
+  /** 切换是否显示眉页眉脚：持久化并重算区高（图片重排一次）。 */
+  showHeaderFooterChange: (show: boolean) => void;
 }
 
 export const fqComicSettingsBus: FqComicSettingsBus = new FqComicSettingsBus();

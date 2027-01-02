@@ -691,6 +691,9 @@ struct Index {
         volumeKeyPaging: appState.volumeKeyPaging,
         tapPagingMode: appState.tapPagingMode,
         screenOrientation: fqComicSettingsBus.screenOrientation,
+        showHeaderFooter: fqComicSettingsBus.showHeaderFooter,
+        headerOffsetVp: fqComicSettingsBus.headerOffsetVp,
+        footerOffsetVp: fqComicSettingsBus.footerOffsetVp,
         flipChange: (index: number): void => {
           const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
           if (handler !== null) {
@@ -709,6 +712,22 @@ struct Index {
             handler.changeScreenOrientation(mode);
           } else {
             FqReaderStore.saveComicScreenOrientation(mode);
+          }
+        },
+        showHeaderFooterChange: (show: boolean): void => {
+          const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
+          if (handler !== null) {
+            handler.showHeaderFooterChange(show);
+          } else {
+            FqReaderStore.saveComicShowHeaderFooter(show);
+          }
+        },
+        pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number): void => {
+          const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
+          if (handler !== null) {
+            handler.pageLayoutChange(headerOffsetVp, footerOffsetVp);
+          } else {
+            FqReaderStore.saveComicPageLayout(headerOffsetVp, footerOffsetVp);
           }
         },
       })

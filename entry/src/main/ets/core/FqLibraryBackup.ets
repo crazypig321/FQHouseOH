@@ -782,6 +782,12 @@ export class FqBackupAppSettings {
   readonly readerTapPagingMode: number;
   /** 漫画阅读页屏幕方向（0 跟随系统 / 1 竖屏 / 2 横屏；旧备份缺省 -1，恢复时跳过不重置本机）。 */
   readonly readerComicScreenOrientation: number;
+  /** 漫画眉页上下偏移（vp，-20~20；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerComicHeaderOffsetVp: number | null;
+  /** 漫画眉脚上下偏移（vp，-20~20；旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerComicFooterOffsetVp: number | null;
+  /** 漫画翻页模式是否显示眉页眉脚（旧备份缺省 null，恢复时跳过不重置本机）。 */
+  readonly readerComicShowHeaderFooter: boolean | null;
   /** 阅读页/漫画页窗口亮度百分比（-1 未自定义跟随屏幕实际亮度 / 0-100；旧备份缺省 -1）。 */
   readonly readerBrightness: number;
   /** 阅读页/漫画页环境光自动亮度开关（旧备份缺省 null，恢复时跳过不重置本机）。 */
@@ -888,7 +894,10 @@ export class FqBackupAppSettings {
     readerFooterOffsetVp: number | null = null,
     readerSideAvoidVp: number | null = null,
     readerCustomParagraphColors: FqCustomColor[] | null = null,
-    readerCustomBgColors: FqCustomColor[] | null = null) {
+    readerCustomBgColors: FqCustomColor[] | null = null,
+    readerComicHeaderOffsetVp: number | null = null,
+    readerComicFooterOffsetVp: number | null = null,
+    readerComicShowHeaderFooter: boolean | null = null) {
     this.themeMode = themeMode;
     this.themeColor = themeColor;
     this.themeCustomColor = themeCustomColor;
@@ -928,6 +937,9 @@ export class FqBackupAppSettings {
     this.addShelfPickGroup = addShelfPickGroup;
     this.legadoExploreTabEnabled = legadoExploreTabEnabled;
     this.readerComicScreenOrientation = readerComicScreenOrientation;
+    this.readerComicHeaderOffsetVp = readerComicHeaderOffsetVp;
+    this.readerComicFooterOffsetVp = readerComicFooterOffsetVp;
+    this.readerComicShowHeaderFooter = readerComicShowHeaderFooter;
     this.readerBrightness = readerBrightness;
     this.readerAutoBrightness = readerAutoBrightness;
     this.readerFollowSystemBrightness = readerFollowSystemBrightness;
@@ -1297,7 +1309,10 @@ export class FqLibraryBackup {
       readerSettings.footerOffsetVp,
       readerSettings.sideAvoidVp,
       readerSettings.customParagraphColors,
-      readerSettings.customBgColors);
+      readerSettings.customBgColors,
+      readerSettings.comicHeaderOffsetVp,
+      readerSettings.comicFooterOffsetVp,
+      readerSettings.comicShowHeaderFooter);
     // 短剧观看历史段（短剧页「最近」频道）：local_ 排除，封面可移植化
     const watchHistory: FqWatchHistoryRecord[] = [];
     for (const record of FqWatchedStore.historyAll()) {
@@ -1725,6 +1740,16 @@ export class FqLibraryBackup {
       // 漫画屏幕方向（旧备份无此字段跳过）
       if (data.settings.readerComicScreenOrientation >= 0) {
         settings['readerComicScreenOrientation'] = data.settings.readerComicScreenOrientation;
+      }
+      // 漫画眉页/眉脚偏移与显示开关（旧备份无此字段跳过）
+      if (data.settings.readerComicHeaderOffsetVp !== null) {
+        settings['readerComicHeaderOffsetVp'] = data.settings.readerComicHeaderOffsetVp;
+      }
+      if (data.settings.readerComicFooterOffsetVp !== null) {
+        settings['readerComicFooterOffsetVp'] = data.settings.readerComicFooterOffsetVp;
+      }
+      if (data.settings.readerComicShowHeaderFooter !== null) {
+        settings['readerComicShowHeaderFooter'] = data.settings.readerComicShowHeaderFooter;
       }
       // 加入书架时可选分组（旧备份无此字段跳过）
       if (data.settings.addShelfPickGroup !== null) {
@@ -2461,6 +2486,18 @@ export class FqLibraryBackup {
       const readerComicScreenOrientation: number =
         settingsRec['readerComicScreenOrientation'] === undefined ? -1
           : fqBackupCheckRange(settingsRec, 'readerComicScreenOrientation', 0, 2);
+      // 漫画眉页/眉脚偏移与显示开关（旧备份缺省 null，恢复时跳过不重置本机；范围与 store 钳制一致）
+      const readerComicHeaderOffsetVp: number | null =
+        settingsRec['readerComicHeaderOffsetVp'] === undefined ? null
+          : fqBackupCheckRange(settingsRec, 'readerComicHeaderOffsetVp',
+            FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+      const readerComicFooterOffsetVp: number | null =
+        settingsRec['readerComicFooterOffsetVp'] === undefined ? null
+          : fqBackupCheckRange(settingsRec, 'readerComicFooterOffsetVp',
+            FQ_PAGE_ZONE_OFFSET_MIN_VP, FQ_PAGE_ZONE_OFFSET_MAX_VP);
+      const readerComicShowHeaderFooter: boolean | null =
+        settingsRec['readerComicShowHeaderFooter'] === undefined ? null
+          : fqBackupCheckBool(settingsRec, 'readerComicShowHeaderFooter');
       // 阅读页/漫画页菜单侧边控件（亮度 -1..100 / 自动亮度布尔 / 阅读模式 -1..2；旧备份缺省跳过）
       const readerBrightness: number = settingsRec['readerBrightness'] === undefined ? -1
         : fqBackupCheckRange(settingsRec, 'readerBrightness', -1, 100);
@@ -2707,7 +2744,10 @@ export class FqLibraryBackup {
         readerFooterOffsetVp,
         readerSideAvoidVp,
         readerCustomParagraphColors,
-        readerCustomBgColors);
+        readerCustomBgColors,
+        readerComicHeaderOffsetVp,
+        readerComicFooterOffsetVp,
+        readerComicShowHeaderFooter);
     }
     // TTS 引擎段（旧备份无此段为 null；无效条目跳过不阻断，重复 id 保留首条）
     let ttsEngines: FqHttpTtsEngine[] | null = null;
@@ -3181,6 +3221,16 @@ export class FqLibraryBackup {
       // 漫画屏幕方向（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.readerComicScreenOrientation >= 0) {
         FqReaderStore.saveComicScreenOrientation(settings.readerComicScreenOrientation);
+      }
+      // 漫画眉页/眉脚偏移与显示开关（旧备份无此字段跳过，不重置本机已有设置）
+      if (settings.readerComicHeaderOffsetVp !== null || settings.readerComicFooterOffsetVp !== null) {
+        const curComicLayout: FqReaderSettings = FqReaderStore.getSettings();
+        FqReaderStore.saveComicPageLayout(
+          settings.readerComicHeaderOffsetVp ?? curComicLayout.comicHeaderOffsetVp,
+          settings.readerComicFooterOffsetVp ?? curComicLayout.comicFooterOffsetVp);
+      }
+      if (settings.readerComicShowHeaderFooter !== null) {
+        FqReaderStore.saveComicShowHeaderFooter(settings.readerComicShowHeaderFooter);
       }
       // 阅读页/漫画页亮度 / 自动亮度 / 跟随系统亮度（旧备份无此字段跳过，不重置本机已有设置）
       if (settings.readerFollowSystemBrightness !== null || settings.readerAutoBrightness !== null

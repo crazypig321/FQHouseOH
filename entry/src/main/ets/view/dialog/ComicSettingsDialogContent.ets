@@ -7,6 +7,7 @@
  */
 import { themeUtils } from '../../utils/ThemeUtils';
 import { appState } from '../../entryability/AppState';
+import { DialogManager } from '../../utils/DialogUtils';
 import { FqMenu, FqMenuItem } from '../CommonMenu';
 import { FQ_TAP_PAGING_LABELS } from './ReaderSettingsDialogContent';
 
@@ -31,10 +32,21 @@ export struct ComicSettingsDialogContent {
   @Param tapPagingMode: number = 0;
   /** 漫画屏幕方向（0 跟随系统 / 1 竖屏 / 2 横屏）。 */
   @Param screenOrientation: number = 0;
+  /** 翻页模式是否显示眉页眉脚（默认显示；关闭 = 区高清零、图片沉浸全屏）。 */
+  @Param showHeaderFooter: boolean = true;
+  /** 漫画眉页上下偏移（vp，-20~20，正值向下）。 */
+  @Param headerOffsetVp: number = 0;
+  /** 漫画眉脚上下偏移（vp，-20~20，正值向下）。 */
+  @Param footerOffsetVp: number = 0;
   @Event flipChange: (index: number) => void = (_index: number): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
   @Event tapPagingModeChange: (mode: number) => void = (_mode: number): void => {};
   @Event screenOrientationChange: (mode: number) => void = (_mode: number): void => {};
+  /** 切换是否显示眉页眉脚。 */
+  @Event showHeaderFooterChange: (show: boolean) => void = (_show: boolean): void => {};
+  /** 调整眉页/眉脚上下偏移（vp，-20~20）。 */
+  @Event pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number) => void =
+    (_headerOffsetVp: number, _footerOffsetVp: number): void => {};
 
   /** 「屏幕方向」行说明文案（按当前档位）。 */
   private orientationDesc(): string {
@@ -63,6 +75,28 @@ export struct ComicSettingsDialogContent {
       items.push(item);
     }
     FqMenu.open(this.getUIContext(), FQ_COMIC_ORIENTATION_ANCHOR_ID, items);
+  }
+
+  /** 眉页/眉脚偏移显示文案（带符号 + vp 单位）。 */
+  private offsetLabel(value: number): string {
+    const rounded: number = Math.round(value);
+    return `${rounded > 0 ? '+' : ''}${rounded}vp`;
+  }
+
+  /** 点击眉页位置值：输入精确数值（-20~20，超出钳制）。 */
+  private editHeaderOffset(): void {
+    DialogManager.InputNumberField('眉页位置', `${Math.round(this.headerOffsetVp)}`, '输入 -20~20 的数字',
+      '范围 -20~20，正值向下靠近正文', -20, 20, (value: number): void => {
+        this.pageLayoutChange(value, this.footerOffsetVp);
+      });
+  }
+
+  /** 点击眉脚位置值：输入精确数值（-20~20，超出钳制）。 */
+  private editFooterOffset(): void {
+    DialogManager.InputNumberField('眉脚位置', `${Math.round(this.footerOffsetVp)}`, '输入 -20~20 的数字',
+      '范围 -20~20，正值向下靠近底部', -20, 20, (value: number): void => {
+        this.pageLayoutChange(this.headerOffsetVp, value);
+      });
   }
 
   /** 「屏幕区域点击翻页功能」行说明文案（按当前模式）。 */
@@ -147,7 +181,6 @@ export struct ComicSettingsDialogContent {
         Text('屏幕区域点击翻页')
           .fontSize(14)
           .fontColor(themeUtils.textColor)
-          .width(36)
         Text(this.tapPagingDesc())
           .fontSize(this.tapPagingMode === 2 ? 10 : 12)
           .fontColor(themeUtils.terTextColor)
@@ -180,7 +213,6 @@ export struct ComicSettingsDialogContent {
         Text('屏幕方向')
           .fontSize(14)
           .fontColor(themeUtils.textColor)
-          .width(36)
         Text(this.orientationDesc())
           .fontSize(12)
           .fontColor(themeUtils.terTextColor)
@@ -204,6 +236,84 @@ export struct ComicSettingsDialogContent {
         .id(FQ_COMIC_ORIENTATION_ANCHOR_ID)
         .onClick((): void => {
           this.openOrientationMenu();
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 12 }) {
+        Text('显示眉页眉脚')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+        Text('关闭后翻页模式沉浸全屏（上下滚动模式无眉页眉脚）')
+          .fontSize(12)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Toggle({ type: ToggleType.Switch, isOn: this.showHeaderFooter })
+          .selectedColor(appState.accentColor)
+          .switchPointColor(Color.White)
+          .onChange((isOn: boolean): void => {
+            this.showHeaderFooterChange(isOn);
+          })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 12 }) {
+        Text('眉页位置')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+        Text('正值向下靠近正文')
+          .fontSize(12)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 2 }) {
+          Text(this.offsetLabel(this.headerOffsetVp))
+            .fontSize(12)
+            .fontColor(themeUtils.textColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        // 数值 chip 对齐小说设置弹窗：灰色背景 + 正文色；主题色仅用于点击后弹出菜单的组件
+        .backgroundColor($r('app.color.reader_chip_bg'))
+        .borderRadius(13)
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+        .constraintSize({ maxWidth: 150 })
+        .onClick((): void => {
+          this.editHeaderOffset();
+        })
+      }
+      .width('100%')
+      .alignItems(VerticalAlign.Center)
+
+      Row({ space: 12 }) {
+        Text('眉脚位置')
+          .fontSize(14)
+          .fontColor(themeUtils.textColor)
+        Text('正值向下靠近底部')
+          .fontSize(12)
+          .fontColor(themeUtils.terTextColor)
+          .layoutWeight(1)
+          .maxLines(2)
+          .textOverflow({ overflow: TextOverflow.Ellipsis })
+        Row({ space: 2 }) {
+          Text(this.offsetLabel(this.footerOffsetVp))
+            .fontSize(12)
+            .fontColor(themeUtils.textColor)
+            .maxLines(1)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+        }
+        // 数值 chip 对齐小说设置弹窗：灰色背景 + 正文色；主题色仅用于点击后弹出菜单的组件
+        .backgroundColor($r('app.color.reader_chip_bg'))
+        .borderRadius(13)
+        .padding({ left: 12, right: 12, top: 6, bottom: 6 })
+        .constraintSize({ maxWidth: 150 })
+        .onClick((): void => {
+          this.editFooterOffset();
         })
       }
       .width('100%')

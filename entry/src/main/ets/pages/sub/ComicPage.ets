@@ -27,7 +27,7 @@ import { fqIsLegadoShelfId } from '../../core/FqLegadoShelf';
 import { FqLegadoMediaCache } from '../../core/FqLegadoMediaCache';
 import { fqLegadoImageUrlExpired } from '../../model/FqLegadoModels';
 import { FqChapter, FqCacheTaskView, fqKindToTab } from '../../model/FqModels';
-import { FqReaderProgress, FqReaderStore } from '../../core/FqReaderStore';
+import { FqReaderProgress, FqReaderSettings, FqReaderStore } from '../../core/FqReaderStore';
 import { fqStoreBus } from '../../core/FqStoreBus';
 import { FqReadStatsStore } from '../../core/FqReadStatsStore';
 import { FqShelfItem, FqShelfStore } from '../../core/FqShelfStore';
@@ -317,9 +317,15 @@ export struct ComicPage {
   @Local pagedImageHeightVp: number = 0;
   /** 三槽位图源（下标 0..2 对应 slot -1..+1；PixelMap 优先 / URL 回退，整体替换驱动重渲染）。 */
   @Local slotSources: Array<image.PixelMap | string> = ['', '', ''];
-  /** 翻页容器眉页/眉脚区高（vp，避让区变化时更新）。 */
+  /** 翻页容器眉页/眉脚区高（vp，避让区变化/切换显示开关时更新）。 */
   @Local headerZoneVp: number = 20;
   @Local footerZoneVp: number = 20;
+  /** 漫画眉页上下偏移（vp，-20~20；镜像 FqReaderStore，弹窗调整实时驱动 translate）。 */
+  @Local comicHeaderOffsetVp: number = 0;
+  /** 漫画眉脚上下偏移（vp，-20~20；镜像 FqReaderStore，弹窗调整实时驱动 translate）。 */
+  @Local comicFooterOffsetVp: number = 0;
+  /** 漫画翻页模式是否显示眉页眉脚（镜像 FqReaderStore；关闭 = 区高清零沉浸全屏）。 */
+  @Local comicShowHeaderFooter: boolean = true;
   /** 阅读体高（vp；菜单隐藏时实测校准，0=未测回退全窗高）。
    *  显式定高 + 顶偏移补偿：呼出菜单标题栏下压内容区时，阅读体钉在窗口原位不动。 */
   @Local bodyHeightVp: number = 0;
@@ -443,6 +449,9 @@ export struct ComicPage {
       && (readerSettings.readerBrightness >= 0 || this.autoBrightness);
     // 屏幕方向设置（0 跟随系统 / 1 竖屏 / 2 横屏）：进页应用，离页还原
     this.applyScreenOrientation(readerSettings.comicScreenOrientation);
+    this.comicHeaderOffsetVp = readerSettings.comicHeaderOffsetVp;
+    this.comicFooterOffsetVp = readerSettings.comicFooterOffsetVp;
+    this.comicShowHeaderFooter = readerSettings.comicShowHeaderFooter;
     this.updateZones();
     this.refreshFooterStatus();
     this.clockTimer = setInterval((): void => {
@@ -696,6 +705,8 @@ export struct ComicPage {
               canTurn: (isNext: boolean): boolean => this.flipTargetReady(isNext),
               headerZoneVp: this.headerZoneVp,
               footerZoneVp: this.footerZoneVp,
+              headerOffsetVp: this.comicHeaderOffsetVp,
+              footerOffsetVp: this.comicFooterOffsetVp,
               pageBgColor: FQ_COMIC_BG,
               pageRenderer: (slot: number): void => {
                 this.imageSlot(slot);
@@ -1821,12 +1832,15 @@ export struct ComicPage {
   }
 
   private updateZones(): void {
-    // 横屏：无眉页/眉脚，图片按内容区全高全屏显示
+    // 横屏或关闭显示开关：无眉页/眉脚，图片按内容区全高全屏显示
     const landscape: boolean = this.isLandscapeNow();
-    this.headerZoneVp = landscape ? 0 : Math.max(appState.maxTopRect, 32) + 22;
-    this.footerZoneVp = landscape ? 0 : appState.bottomRect + 40;
+    const hideZones: boolean = landscape || !this.comicShowHeaderFooter;
+    // 眉页区 = 状态栏避让 + 22；眉脚区 = 手势条避让 + 15（基线对齐小说页 buildMetrics）
+    this.headerZoneVp = hideZones ? 0 : Math.max(appState.maxTopRect, 32) + 22;
+    this.footerZoneVp = hideZones ? 0 : appState.bottomRect + 15;
     const body: number = this.bodyHeightVp > 0 ? this.bodyHeightVp : this.screenHeightVp();
-    this.pagedImageHeightVp = landscape ? body : body - 100;
+    // 图片定高 = 阅读体高 - 眉页/眉脚区高（随开关/横屏自动跟随，切开关图片尺寸正确重算）
+    this.pagedImageHeightVp = body - this.headerZoneVp - this.footerZoneVp;
   }
 
   /** 当前是否横屏（窗口宽 > 高；旋转/小窗切换由 windowWidth/windowHeight 驱动）。 */
@@ -2012,10 +2026,14 @@ export struct ComicPage {
   // 设置（fqComicSettingsBus 桥接「漫画设置」弹窗）
   // ---------------------------------------------------------------------------
 
-  /** 弹窗宿主在 Index：镜像翻页方式/屏幕方向并注册变更处理器（弹窗内容实时刷新）。 */
+  /** 弹窗宿主在 Index：镜像翻页方式/屏幕方向/眉页眉脚设置并注册变更处理器（弹窗内容实时刷新）。 */
   private attachSettingsBus(): void {
+    const st: FqReaderSettings = FqReaderStore.getSettings();
     fqComicSettingsBus.comicFlipIndex = this.comicFlipIndex;
-    fqComicSettingsBus.screenOrientation = FqReaderStore.getSettings().comicScreenOrientation;
+    fqComicSettingsBus.screenOrientation = st.comicScreenOrientation;
+    fqComicSettingsBus.showHeaderFooter = st.comicShowHeaderFooter;
+    fqComicSettingsBus.headerOffsetVp = st.comicHeaderOffsetVp;
+    fqComicSettingsBus.footerOffsetVp = st.comicFooterOffsetVp;
     fqComicSettingsBus.handler = {
       changeFlip: (index: number): void => {
         this.changeFlip(index);
@@ -2023,7 +2041,31 @@ export struct ComicPage {
       changeScreenOrientation: (mode: number): void => {
         this.changeScreenOrientation(mode);
       },
+      pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number): void => {
+        this.changePageLayout(headerOffsetVp, footerOffsetVp);
+      },
+      showHeaderFooterChange: (show: boolean): void => {
+        this.changeShowHeaderFooter(show);
+      },
     };
+  }
+
+  /** 设置弹窗调整眉页/眉脚偏移：持久化 + 镜像 + 回写总线（translate 浮层实时生效，不重排图片）。 */
+  private changePageLayout(headerOffsetVp: number, footerOffsetVp: number): void {
+    FqReaderStore.saveComicPageLayout(headerOffsetVp, footerOffsetVp);
+    const st: FqReaderSettings = FqReaderStore.getSettings();
+    this.comicHeaderOffsetVp = st.comicHeaderOffsetVp;
+    this.comicFooterOffsetVp = st.comicFooterOffsetVp;
+    fqComicSettingsBus.headerOffsetVp = st.comicHeaderOffsetVp;
+    fqComicSettingsBus.footerOffsetVp = st.comicFooterOffsetVp;
+  }
+
+  /** 设置弹窗切换眉页眉脚显示：持久化 + 镜像 + 区高/图片尺寸重算（区高在 0 与基准间切换）。 */
+  private changeShowHeaderFooter(show: boolean): void {
+    FqReaderStore.saveComicShowHeaderFooter(show);
+    this.comicShowHeaderFooter = show;
+    fqComicSettingsBus.showHeaderFooter = show;
+    this.updateZones();
   }
 
   /**
