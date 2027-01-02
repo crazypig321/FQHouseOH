@@ -217,18 +217,24 @@ export struct CacheManagePage {
             this.MediaCacheRow()
           }
         }
-        if (this.chapterBytes + this.dramaBytes + this.audioBytes + this.comicBytes + this.srBytes > 0) {
+        if (this.srBytes > 0) {
+          ListItem() {
+            this.SectionHeader('超分缓存')
+          }
+          ListItem() {
+            FqCacheManageCard() {
+              this.DangerRow('清理超分增强缓存', '删除漫画超分重建的缓存图片，原图缓存不受影响', (): void => {
+                this.confirmClearSrCache();
+              }, this.srBytes)
+            }
+          }
+        }
+        if (this.chapterBytes + this.dramaBytes + this.audioBytes + this.comicBytes > 0) {
           ListItem() {
             this.SectionHeader('清理')
           }
           ListItem() {
             FqCacheManageCard() {
-              if (this.srBytes > 0) {
-                this.DangerRow('清理超分增强缓存', '删除漫画超分重建的缓存图片，原图缓存不受影响', (): void => {
-                  this.confirmClearSrCache();
-                })
-                this.RowDivider()
-              }
               this.DangerRow('清空全部离线缓存', '删除章节 / 剧集 / 听书 / 漫画的全部已下载内容', (): void => {
                 this.confirmClearAll();
               })
@@ -346,9 +352,9 @@ export struct CacheManagePage {
     })
   }
 
-  /** 危险操作行（红色图标块 + 标题/副标题，无箭头）。 */
+  /** 危险操作行（红色图标块 + 标题/副标题，无箭头；sizeBytes >= 0 时右侧显示实际占用）。 */
   @Builder
-  private DangerRow(title: string, subtitle: string, onTap: () => void) {
+  private DangerRow(title: string, subtitle: string, onTap: () => void, sizeBytes: number = -1) {
     Row({ space: 12 }) {
       Stack() {
         SymbolGlyph($r('sys.symbol.trash'))
@@ -373,6 +379,12 @@ export struct CacheManagePage {
       }
       .alignItems(HorizontalAlign.Start)
       .layoutWeight(1)
+
+      if (sizeBytes >= 0) {
+        Text(fqFormatCacheBytes(sizeBytes))
+          .fontSize(12)
+          .fontColor($r('sys.color.font_tertiary'))
+      }
     }
     .padding({ left: 14, right: 14, top: 11, bottom: 11 })
     .width('100%')

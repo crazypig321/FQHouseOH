@@ -267,28 +267,6 @@ export struct ComicSettingsDialogContent {
       .width('100%')
       .alignItems(VerticalAlign.Center)
 
-      if (this.srSupported) {
-        Row({ space: 12 }) {
-          Text('超分增强')
-            .fontSize(14)
-            .fontColor(themeUtils.textColor)
-          Text('翻页模式 AI 重建更清晰；滚动模式不生效，首次每页约 1-2 秒')
-            .fontSize(12)
-            .fontColor(themeUtils.terTextColor)
-            .layoutWeight(1)
-            .maxLines(2)
-            .textOverflow({ overflow: TextOverflow.Ellipsis })
-          Toggle({ type: ToggleType.Switch, isOn: this.srEnabled })
-            .selectedColor(appState.accentColor)
-            .switchPointColor(Color.White)
-            .onChange((isOn: boolean): void => {
-              this.srEnabledChange(isOn);
-            })
-        }
-        .width('100%')
-        .alignItems(VerticalAlign.Center)
-      }
-
       Row({ space: 12 }) {
         Text('眉页位置')
           .fontSize(14)
@@ -346,6 +324,28 @@ export struct ComicSettingsDialogContent {
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+
+      if (this.srSupported) {
+        Row({ space: 12 }) {
+          Text('超分增强')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('翻页与上下滚动模式 AI 重建更清晰，首次每页约 1-2 秒')
+            .fontSize(12)
+            .fontColor(themeUtils.terTextColor)
+            .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Toggle({ type: ToggleType.Switch, isOn: this.srEnabled })
+            .selectedColor(appState.accentColor)
+            .switchPointColor(Color.White)
+            .onChange((isOn: boolean): void => {
+              this.srEnabledChange(isOn);
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
     }
     .width('100%')
   }

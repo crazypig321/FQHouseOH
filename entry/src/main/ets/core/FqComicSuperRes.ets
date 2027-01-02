@@ -55,6 +55,17 @@ export class FqComicSrResult {
   }
 }
 
+/** 图片尺寸（宽/高，px）。 */
+export class FqComicImageSize {
+  public readonly width: number;
+  public readonly height: number;
+
+  constructor(width: number, height: number) {
+    this.width = width;
+    this.height = height;
+  }
+}
+
 /** 队列请求项（input 位图引用归调用方所有，管理器不释放）。 */
 class FqComicSrTask {
   public readonly bookId: string;
@@ -236,6 +247,55 @@ export class FqComicSuperRes {
     });
   }
 
+  /** 查询某图是否已有 SR 磁盘缓存：有则返回缓存文件绝对路径，无则返回空串（同步、供滚动模式换源预填）。 */
+  public cachedPathFor(bookId: string, url: string): string {
+    if (this.filesDir.length === 0 || bookId.length === 0 || url.length === 0) { return ''; }
+    const path: string = this.cachePath(bookId, url);
+    return this.hasCacheFile(path) ? path : '';
+  }
+
+  /** 读图片文件尺寸（滚动模式缓存直换路径用；失败返回 null）。 */
+  public async readImageSize(path: string): Promise<FqComicImageSize | null> {
+    let source: image.ImageSource | null = null;
+    let file: fs.File | null = null;
+    try {
+      file = fs.openSync(path, fs.OpenMode.READ_ONLY);
+      source = image.createImageSource(file.fd);
+      const info: image.ImageInfo = await source.getImageInfo();
+      if (info.size.width <= 0 || info.size.height <= 0) { return null; }
+      return new FqComicImageSize(info.size.width, info.size.height);
+    } catch (error) {
+      return null;
+    } finally {
+      if (source !== null) { try { source.release(); } catch (e) { /* 忽略 */ } }
+      if (file !== null) { try { fs.closeSync(file); } catch (e) { /* 忽略 */ } }
+    }
+  }
+
+  /** 解码网络/本地图片为 SR 输入：宽高均在 (16,2048) 内原尺寸解码，否则等比缩到长边 limit（≤2040 保证 processTask 不再内部缩水）；失败返回 null。 */
+  public async decodeInputWithinLimit(url: string, limit: number): Promise<image.PixelMap | null> {
+    let source: image.ImageSource | null = null;
+    try {
+      source = image.createImageSource(url);
+      if (source === null) { return null; }
+      const info: image.ImageInfo = await source.getImageInfo();
+      const w: number = info.size.width;
+      const h: number = info.size.height;
+      if (w <= FQ_SR_INPUT_MIN || h <= FQ_SR_INPUT_MIN) { return null; }
+      const options: image.DecodingOptions = { desiredPixelFormat: image.PixelMapFormat.RGBA_8888 };
+      if (w >= FQ_SR_INPUT_MAX || h >= FQ_SR_INPUT_MAX) {
+        const scale: number = limit / Math.max(w, h);
+        options.desiredSize = { width: Math.max(17, Math.round(w * scale)), height: Math.max(17, Math.round(h * scale)) };
+      }
+      return await source.createPixelMap(options);
+    } catch (error) {
+      hilog.warn(0x0000, FQ_SR_TAG, 'decodeInputWithinLimit failed: %{public}s', `${error}`);
+      return null;
+    } finally {
+      if (source !== null) { try { source.release(); } catch (e) { /* 忽略 */ } }
+    }
+  }
+
   private hasCacheFile(path: string): boolean {
     try {
       return fs.accessSync(path);
@@ -310,9 +370,9 @@ export class FqComicSuperRes {
         sendMap = cloned;
         ownedMap = cloned;
       }
-      const request: visionBase.Request = new visionBase.Request();
+      // Request 声明为 class 但运行时无构造函数，必须用对象字面量构造（new 会抛 Constructor is false）
       const imageData: visionBase.ImageData = { pixelMap: sendMap };
-      request.inputData = imageData;
+      const request: visionBase.Request = { inputData: imageData };
       const response: imageSuperResolution.ISPResponse = await analyzer.process(request);
       srMap = response.pixelMap;
       try {

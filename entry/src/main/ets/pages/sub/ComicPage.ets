@@ -60,7 +60,7 @@ import { FqComicFlip } from '../../reader/FqComicFlip';
 import { FqFlipTurnController } from '../../reader/FqFlipTurn';
 import { FqComicCanvas } from '../../reader/FqComicCanvas';
 import { fqComicSettingsBus } from '../../core/FqComicSettingsBus';
-import { fqComicSuperRes, FqComicSrResult } from '../../core/FqComicSuperRes';
+import { fqComicSuperRes, FqComicSrResult, FqComicImageSize } from '../../core/FqComicSuperRes';
 import { FqVolumeKeyPaging } from '../../utils/FqVolumeKeyPaging';
 import { fqAcquireImmersiveBar, fqApplyImmersiveSystemBar, fqImmersiveBarHeldBy, fqNoteImmersiveExit, fqSchedulePendingShelfRefresh } from '../../utils/FqImmersiveBar';
 import { FqShareKit } from '../../utils/share/FqShareKit';
@@ -77,12 +77,18 @@ const FQ_COMIC_TEXT: string = '#E6E6E6';
 const FQ_SR_SWEEP_MS: number = 420;
 /** 扫描推进间隔（ms）。 */
 const FQ_SR_SWEEP_INTERVAL: number = 16;
+/** 上下滚动模式 SR 缓存文件解码宽度上限（px；框架按此降采样解码，控内存）。 */
+const FQ_SR_SCROLL_DECODE_MAX_W: number = 1600;
 
 /** 上下滚动模式单图条目（所属章下标 + 章内图下标 + 图片地址）。 */
 export class FqComicImageItem {
   readonly chapterIndex: number;
   readonly imageIndex: number;
   readonly url: string;
+  /** SR 缓存文件路径（非空时条目渲染 file:// 该文件）；0 值尺寸表示未知。 */
+  public srPath: string = '';
+  public srFileW: number = 0;
+  public srFileH: number = 0;
 
   constructor(chapterIndex: number, imageIndex: number, url: string) {
     this.chapterIndex = chapterIndex;
@@ -131,6 +137,13 @@ export class FqComicImageSource implements IDataSource {
     this.items = [];
     for (const listener of this.listeners) {
       listener.onDataReloaded();
+    }
+  }
+
+  /** 单条目数据变更通知（SR 换源后刷新对应 ListItem）。 */
+  changeAt(index: number): void {
+    for (const listener of this.listeners) {
+      listener.onDataChange(index);
     }
   }
 }
@@ -403,8 +416,12 @@ export struct ComicPage {
   private pixelFailed: Set<string> = new Set();
   /** 预解码失败 toast 只提示一次（诊断通道）。 */
   private decodeFailToastShown: boolean = false;
-  /** 超分增强开关镜像（FqReaderStore.comicSuperResolution）。 */
-  private srEnabled: boolean = false;
+  /** 超分增强开关镜像（FqReaderStore.comicSuperResolution；@Local 供右上角状态图标响应开关切换）。 */
+  @Local srEnabled: boolean = false;
+  /** 已超分页计数（每提交一次超分结果 +1，触发右上角图标状态刷新）。 */
+  @Local srAppliedTick: number = 0;
+  /** 上下滚动模式当前可见条目 url（驱动超分图标变色）。 */
+  @Local verticalCurrentUrl: string = '';
   /** 超分翻页令牌：翻页/退出递增，用于失效过期请求与取消在途扫描。 */
   private srTurnToken: number = 0;
   /** 超分请求在途 URL 集合（去重，防止槽位反复预载重复入队）。 */
@@ -782,6 +799,27 @@ export struct ComicPage {
           // 当前页书签标识（上下滚动模式页面外右上角；仿真/覆盖在 imageSlot 槽位页内）
           if (this.comicFlipIndex === 2 && this.currentPageBookmarked()) {
             FqBookmarkRibbon({ color: appState.accentColor })
+          }
+
+          // 右上角超分状态标识（叠层不拦截触摸；开启超分且翻页模式显示，当前页已超分亮主题色）
+          if (this.srEnabled && !this.menuVisible
+            && ((this.comicFlipIndex !== 2 && this.imageForSlot(0).length > 0)
+              || (this.comicFlipIndex === 2 && this.verticalCurrentUrl.length > 0))) {
+            Column() {
+              SymbolGlyph($r('sys.symbol.wand_and_stars'))
+                .fontSize(16)
+                .fontColor([this.srAppliedNow() ? appState.accentColor : FQ_COMIC_TEXT])
+                .opacity(this.srAppliedNow() ? 0.9 : 0.45)
+            }
+            .width('100%')
+            .height('100%')
+            .justifyContent(FlexAlign.Start)
+            .alignItems(HorizontalAlign.End)
+            // 与眉页文本垂直齐平（眉页在眉区内底部对齐，区底 = headerZoneVp）；
+            // 固定基准不含偏移，不受眉页位置调整影响；眉区隐藏时兜底贴状态栏下方
+            .position({ top: Math.max(this.headerZoneVp - 18, 8), right: 14 })
+            .hitTestBehavior(HitTestMode.None)
+            .transition(TransitionEffect.OPACITY.animation({ duration: 300 }))
           }
 
           // 邻页预载中提示（翻页门禁拒绝时显示；就绪自动消失，不拦截触摸）
@@ -1176,7 +1214,7 @@ export struct ComicPage {
   }
 
   // ---------------------------------------------------------------------------
-  // 超分增强（端侧 AI 4 倍超分；仅翻页模式，滚动模式不生效）
+  // 超分增强（端侧 AI 4 倍超分；翻页模式走槽位管线带扫描动效，滚动模式换源直显）
   // ---------------------------------------------------------------------------
 
   /** 翻页令牌切换：失效过期请求 + 取消在途扫描动效（快翻无累积）。 */
@@ -1202,6 +1240,84 @@ export struct ComicPage {
         this.requestSuperRes(url, map);
       }
     }
+  }
+
+  /** 上下滚动模式：为可见区间+下一张发起超分；已有磁盘缓存的直接换源（无动效）。 */
+  private superResScrollWindow(first: number, last: number): void {
+    if (!this.srEnabled || !fqComicSuperRes.isSupported() || this.bookId.length === 0) { return; }
+    const total: number = this.verticalSource.totalCount();
+    const end: number = Math.min(last + 1, total - 1);
+    for (let i = first; i <= end; i++) {
+      if (i < 0 || i >= total) { continue; }
+      const item: FqComicImageItem | undefined = this.verticalSource.getData(i);
+      if (item === undefined || item.url.length === 0) { continue; }
+      if (item.srPath.length > 0 || this.srAppliedUrls.has(item.url) || this.srPendingUrls.has(item.url)) { continue; }
+      const cachedPath: string = fqComicSuperRes.cachedPathFor(this.bookId, item.url);
+      if (cachedPath.length > 0) {
+        // 磁盘已有 SR 缓存：读文件尺寸后直接换源，不占 NPU 队列
+        this.srAppliedUrls.add(item.url);
+        this.applyScrollSrPath(i, item, cachedPath);
+        continue;
+      }
+      this.requestScrollSr(i, item);
+    }
+  }
+
+  /** 滚动模式换源：写 item.srPath 并通知对应条目刷新（item 已不在源中则跳过）。 */
+  private applyScrollSrPath(index: number, item: FqComicImageItem, path: string): void {
+    if (this.verticalSource.getData(index) !== item) { return; }
+    item.srPath = path;
+    if (item.srFileW <= 0) {
+      // 无尺寸信息（仅缓存直换且未读过文件尺寸时）：异步补读文件尺寸后刷新
+      this.fillSrFileDims(index, item, path);
+      return;
+    }
+    this.verticalSource.changeAt(index);
+  }
+
+  /** 异步读取 SR 缓存文件尺寸（滚动模式缓存直换路径用）。 */
+  private fillSrFileDims(index: number, item: FqComicImageItem, path: string): void {
+    fqComicSuperRes.readImageSize(path).then((size: FqComicImageSize | null): void => {
+      if (size === null || this.disposed || this.verticalSource.getData(index) !== item
+        || item.srPath !== path) { return; }
+      item.srFileW = size.width;
+      item.srFileH = size.height;
+      this.verticalSource.changeAt(index);
+    }).catch((): void => {});
+  }
+
+  /** 滚动模式单图超分请求：原图解码（超限等比缩到长边 2040，让 SR 输入合法化避免内部 1024 缩水）→ 入队。 */
+  private requestScrollSr(index: number, item: FqComicImageItem): void {
+    this.srPendingUrls.add(item.url);
+    const token: number = this.srTurnToken;
+    fqComicSuperRes.decodeInputWithinLimit(item.url, 2040).then((input: image.PixelMap | null): void => {
+      if (input === null) {
+        this.srPendingUrls.delete(item.url);
+        return;
+      }
+      const info: image.ImageInfo = input.getImageInfoSync();
+      item.srFileW = info.size.width * 4;
+      item.srFileH = info.size.height * 4;
+      fqComicSuperRes.request(this.bookId, item.url, input, token).then((result: FqComicSrResult | null): void => {
+        this.srPendingUrls.delete(item.url);
+        try { input.release(); } catch (e) { /* 释放失败忽略 */ }
+        if (this.disposed || result === null) { return; }
+        this.onScrollSrResult(index, item, result.path);
+      }).catch((): void => {
+        this.srPendingUrls.delete(item.url);
+      });
+    }).catch((): void => {
+      this.srPendingUrls.delete(item.url);
+    });
+  }
+
+  /** 滚动模式结果处理：只换源不动效；item 已不在源中则仅视为落缓存（下次滚动预填命中）。 */
+  private onScrollSrResult(index: number, item: FqComicImageItem, path: string): void {
+    this.srAppliedUrls.add(item.url);
+    this.srAppliedTick += 1;
+    if (this.verticalSource.getData(index) !== item) { return; }
+    item.srPath = path;
+    this.verticalSource.changeAt(index);
   }
 
   /** 像素图就绪挂钩：命中磁盘缓存静默替换，未命中入串行队列（当前页/下一页 token 管理）。 */
@@ -1232,6 +1348,22 @@ export struct ComicPage {
 
   /** 结果处理：离开当前槽位只落缓存不替换；缓存命中静默替换；新超分结果当前页走扫描动效。 */
   private onSuperResResult(url: string, result: FqComicSrResult, requestToken: number): void {
+    if (this.comicFlipIndex === 2) {
+      // 滚动模式：无扫描动效；条目可能在源中任意位置，按 url 重新定位
+      this.srAppliedUrls.add(url);
+      this.srAppliedTick += 1;
+      for (let i = 0; i < this.verticalSource.totalCount(); i++) {
+        const item: FqComicImageItem | undefined = this.verticalSource.getData(i);
+        if (item !== undefined && item.url === url) {
+          if (this.verticalSource.getData(i) === item) {
+            item.srPath = result.path;
+            this.verticalSource.changeAt(i);
+          }
+          break;
+        }
+      }
+      return;
+    }
     if (!this.urlInUse(url)) {
       return;
     }
@@ -1317,10 +1449,20 @@ export struct ComicPage {
     const old: image.PixelMap | undefined = this.pixelCache.get(url);
     this.pixelCache.set(url, srMap);
     this.srAppliedUrls.add(url);
+    this.srAppliedTick += 1;
     this.refreshSlotSources();
     if (old !== undefined && old !== srMap) {
       this.releasePixelMapQuietly(old);
     }
+  }
+
+  /** 当前页是否已超分（读 tick 建立渲染依赖；Set 非响应式靠计数触发刷新）。 */
+  private srAppliedNow(): boolean {
+    const _tick: number = this.srAppliedTick;
+    if (this.comicFlipIndex === 2) {
+      return this.verticalCurrentUrl.length > 0 && this.srAppliedUrls.has(this.verticalCurrentUrl);
+    }
+    return this.srAppliedUrls.has(this.imageForSlot(0));
   }
 
   /** 取消在途扫描并释放未提交的覆盖位图。 */
@@ -1509,10 +1651,21 @@ export struct ComicPage {
       List({ scroller: this.verticalScroller }) {
         LazyForEach(this.verticalSource, (item: FqComicImageItem) => {
           ListItem() {
-            Image(item.url)
-              .width('100%')
-              .objectFit(ImageFit.Contain)
-              .draggable(false)
+            if (item.srPath.length > 0 && item.srFileW > 0 && item.srFileH > 0) {
+              Image(`file://${item.srPath}`)
+                .sourceSize({
+                  width: Math.min(item.srFileW, FQ_SR_SCROLL_DECODE_MAX_W),
+                  height: Math.max(1, Math.round(item.srFileH * Math.min(item.srFileW, FQ_SR_SCROLL_DECODE_MAX_W) / item.srFileW))
+                })
+                .width('100%')
+                .objectFit(ImageFit.Contain)
+                .draggable(false)
+            } else {
+              Image(item.url)
+                .width('100%')
+                .objectFit(ImageFit.Contain)
+                .draggable(false)
+            }
           }
         }, (item: FqComicImageItem): string => `${item.chapterIndex}_${item.imageIndex}`, { memoryOptimizationStrategy: LazyForEachMemOptStrategy.ENABLE_AUTO_CACHE_OPTIMIZATION })
       }
@@ -1521,7 +1674,7 @@ export struct ComicPage {
       .scrollBar(BarState.Off)
       .cachedCount(4)
       .onScrollIndex((first: number, last: number): void => {
-        this.onVerticalScrollIndex(first);
+        this.onVerticalScrollIndex(first, last);
       })
       .onReachEnd((): void => {
         this.onVerticalReachEnd();
@@ -1570,11 +1723,13 @@ export struct ComicPage {
   }
 
   /** 滚动位置 → 阅读进度（首可见条目所属章/图，驱动目录定位与进度持久化）。 */
-  private onVerticalScrollIndex(first: number): void {
+  private onVerticalScrollIndex(first: number, last: number): void {
     if (first < 0 || first >= this.verticalSource.totalCount()) {
       return;
     }
     const item: FqComicImageItem = this.verticalSource.getData(first);
+    this.verticalCurrentUrl = item.url;
+    this.superResScrollWindow(first, last);
     if (item.chapterIndex !== this.chapterIndex || item.imageIndex !== this.pageIndex) {
       const chapterChanged: boolean = item.chapterIndex !== this.chapterIndex;
       if (item.chapterIndex > this.chapterIndex) {
