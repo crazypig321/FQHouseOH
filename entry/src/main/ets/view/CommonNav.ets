@@ -78,6 +78,10 @@ export struct CommonNav {
   @Param doubleTapToTop: boolean = false
   @Param scrollToTopYOffset: number = 0
   @Param scrollMaskExtraHeight?: number = 0
+  /** 标题栏遮罩配色（不传 = 透明/主题色淡底；漫画阅读页传黑色，白字才看得清） */
+  @Param barMaskColor: ResourceColor | undefined = undefined
+  /** tab 栏遮罩配色（不传 = 组件默认；漫画阅读页传黑色） */
+  @Param tabMaskColor: ResourceColor | undefined = undefined
   /** 隐藏标题栏（带动画）；阅读页阅读态传 true */
   @Param hideTitleBar: boolean = false
   /** 页面背景色；undefined 用 sys.color.background_secondary */
@@ -258,6 +262,7 @@ export struct CommonNav {
           },
           gradientMask: {
             maskHeight: !this.isShowBarController ? 0 : this.tabMaskHeight,
+            maskColor: this.tabMaskColor,
           },
           adaptToHandedness: true,
         })
@@ -269,7 +274,11 @@ export struct CommonNav {
       content: this.titleBarOp,
       style: {
         originalStyle: {
-          backgroundStyle: { maskExtraHeight: 0, blurRadius: this.navBlurRadius, backgroundColor: Color.Transparent, },
+          backgroundStyle: {
+            maskExtraHeight: this.barMaskColor !== undefined ? this.scrollMaskExtraHeight : 0,
+            blurRadius: this.navBlurRadius,
+            backgroundColor: this.barMaskColor ?? Color.Transparent,
+          },
           contentStyle: {
             // 深浅模式切换时由 themeUtils 触发重渲染（HDS 不会自动刷新系统色）；
             // barForegroundColor 固定前景色（漫画页黑底白字）优先
@@ -294,7 +303,7 @@ export struct CommonNav {
         },
         scrollEffectStyle: {
           backgroundStyle: {
-            backgroundColor: FqColorUtils.withOpacity(appState.accentColor, 0.1),
+            backgroundColor: this.barMaskColor ?? FqColorUtils.withOpacity(appState.accentColor, 0.1),
             maskExtraHeight: this.scrollMaskExtraHeight, blurRadius: this.navBlurRadius }
         },
         blurStrategy: this.blurStrategy,

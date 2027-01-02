@@ -37,6 +37,7 @@ import { ComicNavParams, ROUTE_CACHED_COMICS, DetailNavParams, ROUTE_DETAIL } fr
 import { NavPathUtils } from '../../utils/NavPathUtils';
 import { CommonNav, titleBarOf } from '../../view/CommonNav';
 import { FqReaderMenuSideControls } from '../../view/FqReaderMenuSideControls';
+import { FqSheenSweep } from '../../view/FqMotionFX';
 import { useSidebarLayout } from '../../utils/BreakpointUtils';
 import { CommonLoading } from '../../view/CommonCom';
 import { FqBookmarkRibbon } from '../../view/FqBookmarkRibbon';
@@ -73,10 +74,10 @@ const FQ_COMIC_BG: string = '#000000';
 const FQ_COMIC_TAG: string = 'FqComicPage';
 /** 漫画眉页/眉脚文字色（黑底白字）。 */
 const FQ_COMIC_TEXT: string = '#E6E6E6';
-/** 超分扫描替换总时长（ms）：420ms 线性匀速——可感知又不拖沓，快翻时由 token 取消无累积。 */
-const FQ_SR_SWEEP_MS: number = 420;
-/** 扫描推进间隔（ms）。 */
-const FQ_SR_SWEEP_INTERVAL: number = 16;
+/** 超分完成扫光时长（ms）：单次扫过图片（只扫一次；800ms 扫完全屏，约 750vp/s，清晰可感不仓促）。 */
+const FQ_SR_SWEEP_MS: number = 800;
+/** 扫光覆盖层额外保留时长（ms；动画结束后的兜底撤下余量）。 */
+const FQ_SR_SHEEN_HOLD_MS: number = 120;
 /** 上下滚动模式 SR 缓存文件解码宽度上限（px；框架按此降采样解码，控内存）。 */
 const FQ_SR_SCROLL_DECODE_MAX_W: number = 1600;
 
@@ -344,10 +345,8 @@ export struct ComicPage {
   @Local comicFooterOffsetVp: number = 0;
   /** 漫画翻页模式是否显示眉页眉脚（镜像 FqReaderStore；关闭 = 区高清零沉浸全屏）。 */
   @Local comicShowHeaderFooter: boolean = true;
-  /** 超分扫描替换覆盖位图（仅当前槽位绘制；null = 无动效）。 */
-  @Local srSweepPixelMap: image.PixelMap | null = null;
-  /** 超分扫描进度（0-1，左→右）。 */
-  @Local srSweepProgress: number = 0;
+  /** 超分完成扫光开关（一次扫光进行中为 true；覆盖层挂载即触发，结束后自动撤下）。 */
+  @Local srSheenActive: boolean = false;
   /** 阅读体高（vp；菜单隐藏时实测校准，0=未测回退全窗高）。
    *  显式定高 + 顶偏移补偿：呼出菜单标题栏下压内容区时，阅读体钉在窗口原位不动。 */
   @Local bodyHeightVp: number = 0;
@@ -428,7 +427,7 @@ export struct ComicPage {
   private srPendingUrls: Set<string> = new Set<string>();
   /** 已替换为超分显示位图的 URL 集合（避免同一页重复解码替换）。 */
   private srAppliedUrls: Set<string> = new Set<string>();
-  /** 扫描动效定时器句柄（-1 = 无在途）。 */
+  /** 超分扫光定时器句柄（-1 = 无在途）。 */
   private srSweepTimer: number = -1;
   private disposed: boolean = false;
   /** 页面当前可见（NavDestination onShown/onHidden 维护；被压栈隐藏时注销音量键拦截）。 */
@@ -529,6 +528,7 @@ export struct ComicPage {
     this.restoreScreenOrientation();
     // 超分：取消在途扫描 + 清空队列 + 销毁分析器（唯一调用方）
     this.beginSrTurn();
+    this.clearSrQueue();
     fqComicSuperRes.destroy().catch((): void => {
     });
     this.releasePixelCache();
@@ -699,8 +699,11 @@ export struct ComicPage {
       titleBarOp: this.titleBarOp,
       pageBackgroundColor: FQ_COMIC_BG,
       showBrandGradient: false,
-      scrollMaskExtraHeight: 0,
-      tabMaskHeight: 0,
+      // 标题栏/底栏遮罩：黑色 + 加高，白字在漫画图上才看得清（遮罩随标题栏/工具栏显隐，阅读态全隐藏）
+      scrollMaskExtraHeight: 48,
+      tabMaskHeight: 150,
+      barMaskColor: Color.Black,
+      tabMaskColor: Color.Black,
       isShowBar: true,
       isShowBarController: this.menuVisible,
       readBarKind: 'reader',
@@ -794,6 +797,29 @@ export struct ComicPage {
               },
             })
               .translate({ y: this.bookmarkPullVp })
+          }
+
+          // 超分完成扫光：主题色光带单次扫过图片（只扫一次，覆盖层随 srSheenActive 挂载触发，不拦截触摸）
+          if (this.srSheenActive) {
+            Column() {
+              FqSheenSweep({
+                fxActive: true,
+                fxDurationMs: FQ_SR_SWEEP_MS,
+                fxDelayMs: 0,
+                fxIterations: 1,
+                fxColor: appState.accentColor,
+                sweepWidth: 96,
+                sweepOpacity: 0.5,
+                sweepTravel: Math.max(420, appState.windowWidthVp + 120),
+              })
+            }
+            .width('100%')
+            .height('100%')
+            .padding({
+              top: this.comicFlipIndex === 2 ? 0 : this.headerZoneVp,
+              bottom: this.comicFlipIndex === 2 ? 0 : this.footerZoneVp,
+            })
+            .hitTestBehavior(HitTestMode.None)
           }
 
           // 当前页书签标识（上下滚动模式页面外右上角；仿真/覆盖在 imageSlot 槽位页内）
@@ -926,6 +952,12 @@ export struct ComicPage {
             dark: true,
             visible: this.menuVisible && !this.sheetVisible && !appState.settingsDialogVisible,
             showModePanel: false,
+            showSrToggle: true,
+            srEnabled: this.srEnabled,
+            srAvailable: fqComicSettingsBus.srSupported,
+            onSrToggle: (): void => {
+              this.changeSuperResolution(!this.srEnabled);
+            },
             autoBrightness: this.autoBrightness,
             followSystemBrightness: this.followSystemBrightness,
             onBrightnessChange: (value: number): void => {
@@ -977,8 +1009,6 @@ export struct ComicPage {
       FqComicCanvas({
         source: this.slotSources[slot + 1],
         heightVp: this.pagedImageHeightVp,
-        srOverlayPixelMap: slot === 0 ? this.srSweepPixelMap : null,
-        srProgress: slot === 0 ? this.srSweepProgress : 0,
       })
     }
   }
@@ -1019,11 +1049,36 @@ export struct ComicPage {
     this.slotSources = sources;
   }
 
+  /** 翻页后裁剪超分队列：只保留新当前页与新下一页的预取任务，其余取消并同步清在途标记。 */
+  private retainSrQueueForSlots(): void {
+    const keep: string[] = [];
+    for (let slot: number = 0; slot <= 1; slot++) {
+      const url: string = this.imageForSlot(slot);
+      if (url.length > 0) {
+        keep.push(url);
+      }
+    }
+    const cancelled: string[] = fqComicSuperRes.retainQueued(keep);
+    for (const url of cancelled) {
+      this.srPendingUrls.delete(url);
+    }
+  }
+
+  /** 清空超分排队任务并同步清在途标记（换章 / 跳页 / 关开关 / 切翻页模式 / 离页）。 */
+  private clearSrQueue(): void {
+    const cancelled: string[] = fqComicSuperRes.cancelQueued();
+    for (const url of cancelled) {
+      this.srPendingUrls.delete(url);
+    }
+  }
+
   /** 预解码当前三槽位图（上下滚动模式跳过）。 */
   private preloadVisiblePixels(): void {
     if (this.comicFlipIndex === 2 || this.curImages.length === 0) {
       return;
     }
+    // 裁剪超分队列：保住新当前页与新下一页的预取任务，其余取消（翻页后可直接用上超分图）
+    this.retainSrQueueForSlots();
     this.refreshSlotSources();
     // 当前页优先解码/超分，其次下一页预取，最后上一页
     const slots: number[] = [0, 1, -1];
@@ -1217,7 +1272,7 @@ export struct ComicPage {
   // 超分增强（端侧 AI 4 倍超分；翻页模式走槽位管线带扫描动效，滚动模式换源直显）
   // ---------------------------------------------------------------------------
 
-  /** 翻页令牌切换：失效过期请求 + 取消在途扫描动效（快翻无累积）。 */
+  /** 翻页令牌切换：代际递增（结果回传判定用）+ 取消在途扫描动效；队列取舍见 retainSrQueueForSlots / clearSrQueue。 */
   private beginSrTurn(): void {
     this.srTurnToken += 1;
     fqComicSuperRes.setActiveToken(this.srTurnToken);
@@ -1318,6 +1373,10 @@ export struct ComicPage {
     if (this.verticalSource.getData(index) !== item) { return; }
     item.srPath = path;
     this.verticalSource.changeAt(index);
+    // 当前可见页超分上屏：主题色扫光一次（预取邻图静默换源不扫光）
+    if (item.url === this.verticalCurrentUrl) {
+      this.playSrSheenOnce();
+    }
   }
 
   /** 像素图就绪挂钩：命中磁盘缓存静默替换，未命中入串行队列（当前页/下一页 token 管理）。 */
@@ -1339,15 +1398,15 @@ export struct ComicPage {
         if (this.disposed || result === null) {
           return;
         }
-        this.onSuperResResult(url, result, requestToken);
+        this.onSuperResResult(url, result);
       })
       .catch((): void => {
         this.srPendingUrls.delete(url);
       });
   }
 
-  /** 结果处理：离开当前槽位只落缓存不替换；缓存命中静默替换；新超分结果当前页走扫描动效。 */
-  private onSuperResResult(url: string, result: FqComicSrResult, requestToken: number): void {
+  /** 结果处理：离开槽位只落缓存不替换；缓存命中或非当前槽位静默替换；当前槽位（含翻页接手的预取任务）扫光一次。 */
+  private onSuperResResult(url: string, result: FqComicSrResult): void {
     if (this.comicFlipIndex === 2) {
       // 滚动模式：无扫描动效；条目可能在源中任意位置，按 url 重新定位
       this.srAppliedUrls.add(url);
@@ -1367,11 +1426,11 @@ export struct ComicPage {
     if (!this.urlInUse(url)) {
       return;
     }
-    if (result.cached || requestToken !== this.srTurnToken || url !== this.imageForSlot(0)) {
+    if (result.cached || url !== this.imageForSlot(0)) {
       this.applySuperResSilently(url, result.path);
       return;
     }
-    this.startSrSweep(url, result.path, requestToken);
+    this.startSrSweep(url, result.path);
   }
 
   /** 静默替换：解码显示位图后直接换槽位源（无动效）；离开槽位则释放。 */
@@ -1393,55 +1452,58 @@ export struct ComicPage {
     });
   }
 
-  /** 启动左→右扫描替换（420ms 线性匀速）：覆盖层绘制 4x 显示位图，结束后提交换源并释放原位图。 */
-  private startSrSweep(url: string, path: string, requestToken: number): void {
+  /** 超分结果上屏：直接提交 SR 显示位图到槽位，并触发一次主题色扫光（只扫一次，替代原左→右扫描揭示）。 */
+  private startSrSweep(url: string, path: string): void {
     fqComicSuperRes.decodeForDisplay(path).then((srMap: image.PixelMap | null): void => {
       if (srMap === null) {
         return;
       }
-      if (this.disposed || !this.srEnabled || requestToken !== this.srTurnToken
-        || url !== this.imageForSlot(0)) {
-        // 翻页已离开/开关关闭：若仍在槽位可静默替换，否则释放
-        if (!this.disposed && this.urlInUse(url) && !this.srAppliedUrls.has(url)) {
+      if (this.disposed || this.srAppliedUrls.has(url)) {
+        this.releasePixelMapQuietly(srMap);
+        return;
+      }
+      if (!this.srEnabled || url !== this.imageForSlot(0)) {
+        // 翻页已离开/开关关闭：若仍在槽位可静默替换，否则释放（不扫光）
+        if (!this.disposed && this.urlInUse(url)) {
           this.commitSuperResMap(url, srMap);
         } else {
           this.releasePixelMapQuietly(srMap);
         }
         return;
       }
-      this.cancelSrSweep();
-      this.srSweepPixelMap = srMap;
-      this.srSweepProgress = 0;
-      const startAt: number = Date.now();
-      this.srSweepTimer = setInterval((): void => {
-        const elapsed: number = Date.now() - startAt;
-        const progress: number = Math.min(1, elapsed / FQ_SR_SWEEP_MS);
-        this.srSweepProgress = progress;
-        if (progress >= 1) {
-          this.finishSrSweep(url, srMap);
-        }
-      }, FQ_SR_SWEEP_INTERVAL);
+      this.commitSuperResMap(url, srMap);
+      this.playSrSheenOnce();
     }).catch((): void => {
     });
   }
 
-  /** 扫描完成：提交 SR 显示位图到槽位并清除覆盖层（覆盖层与槽位复用同一位图，不释放）。 */
-  private finishSrSweep(url: string, srMap: image.PixelMap): void {
+  /** 触发一次主题色扫光（单次扫过，动画结束自动撤下覆盖层；连续触发时先撤再挂保证重新扫一遍）。 */
+  private playSrSheenOnce(): void {
     if (this.srSweepTimer >= 0) {
-      clearInterval(this.srSweepTimer);
+      clearTimeout(this.srSweepTimer);
       this.srSweepTimer = -1;
     }
-    this.srSweepPixelMap = null;
-    this.srSweepProgress = 0;
-    if (this.disposed || this.srAppliedUrls.has(url)) {
-      this.releasePixelMapQuietly(srMap);
+    if (this.srSheenActive) {
+      this.srSheenActive = false;
+      this.srSweepTimer = setTimeout((): void => {
+        this.srSweepTimer = -1;
+        this.beginSrSheen();
+      }, 16);
       return;
     }
-    if (!this.urlInUse(url)) {
-      this.releasePixelMapQuietly(srMap);
+    this.beginSrSheen();
+  }
+
+  /** 挂载扫光覆盖层（onAppear 触发动画）并定时撤下。 */
+  private beginSrSheen(): void {
+    if (this.disposed) {
       return;
     }
-    this.commitSuperResMap(url, srMap);
+    this.srSheenActive = true;
+    this.srSweepTimer = setTimeout((): void => {
+      this.srSweepTimer = -1;
+      this.srSheenActive = false;
+    }, FQ_SR_SWEEP_MS + FQ_SR_SHEEN_HOLD_MS);
   }
 
   /** 槽位替换为 SR 显示位图：pixelCache 同步更新该 url 映射并安全释放原位图。 */
@@ -1465,18 +1527,13 @@ export struct ComicPage {
     return this.srAppliedUrls.has(this.imageForSlot(0));
   }
 
-  /** 取消在途扫描并释放未提交的覆盖位图。 */
+  /** 取消在途扫光（翻页/关开关/离页时撤下覆盖层）。 */
   private cancelSrSweep(): void {
     if (this.srSweepTimer >= 0) {
-      clearInterval(this.srSweepTimer);
+      clearTimeout(this.srSweepTimer);
       this.srSweepTimer = -1;
     }
-    const overlay: image.PixelMap | null = this.srSweepPixelMap;
-    this.srSweepPixelMap = null;
-    this.srSweepProgress = 0;
-    if (overlay !== null) {
-      this.releasePixelMapQuietly(overlay);
-    }
+    this.srSheenActive = false;
   }
 
   /** 槽位图所属章下标（-1 无章）。 */
@@ -1976,6 +2033,7 @@ export struct ComicPage {
       return;
     }
     this.beginSrTurn();
+    this.clearSrQueue();
     this.pageIndex = target;
     this.saveProgressNow();
     this.preloadVisiblePixels();
@@ -2432,16 +2490,14 @@ export struct ComicPage {
     };
   }
 
-  /** 设置弹窗切换超分增强：持久化 + 总线镜像；开启时立即对当前槽位发起超分，关闭时取消在途。 */
+  /** 设置弹窗/侧边开关切换超分增强：持久化 + 总线镜像；开启时立即对当前页发起超分，关闭时取消在途。 */
   private changeSuperResolution(on: boolean): void {
     FqReaderStore.saveComicSuperResolution(on);
     this.srEnabled = on;
     fqComicSettingsBus.srEnabled = on;
     if (!on) {
       this.beginSrTurn();
-      return;
-    }
-    if (this.comicFlipIndex === 2) {
+      this.clearSrQueue();
       return;
     }
     fqComicSuperRes.probe().then((ok: boolean): void => {
@@ -2450,9 +2506,25 @@ export struct ComicPage {
       }
       fqComicSettingsBus.srSupported = ok;
       if (ok && this.srEnabled) {
-        this.superResSlots();
+        if (this.comicFlipIndex === 2) {
+          this.superResScrollCurrent();
+        } else {
+          this.superResSlots();
+        }
       }
     });
+  }
+
+  /** 滚动模式开启超分后立即对当前可见页发起（定位 verticalCurrentUrl 所在条目，含下一张预取）。 */
+  private superResScrollCurrent(): void {
+    const total: number = this.verticalSource.totalCount();
+    for (let i = 0; i < total; i++) {
+      const item: FqComicImageItem | undefined = this.verticalSource.getData(i);
+      if (item !== undefined && item.url === this.verticalCurrentUrl) {
+        this.superResScrollWindow(Math.max(0, i - 1), i);
+        return;
+      }
+    }
   }
 
   /** 设置弹窗调整眉页/眉脚偏移：持久化 + 镜像 + 回写总线（translate 浮层实时生效，不重排图片）。 */
@@ -2523,6 +2595,7 @@ export struct ComicPage {
     }
     const prevMode: number = this.comicFlipIndex;
     this.beginSrTurn();
+    this.clearSrQueue();
     this.comicFlipIndex = index;
     FqReaderStore.saveComicFlip(index);
     fqComicSettingsBus.comicFlipIndex = index;
@@ -2615,6 +2688,7 @@ export struct ComicPage {
     }
     const token: number = ++this.loadToken;
     this.beginSrTurn();
+    this.clearSrQueue();
     hilog.info(0x0001, 'ComicPage', `openChapter index=${index} domPos=${domPos}`);
     this.menuVisible = false;
     this.onSheetClose();

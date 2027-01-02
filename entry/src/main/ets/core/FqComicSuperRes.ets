@@ -9,7 +9,8 @@
  *   超分输出是 4 倍原始位图（单张解码 50MB+），不能在内存里多留；
  *   落盘后页面按显示分辨率重新解码（见 decodeForDisplay），换内存为磁盘换清晰度。
  * - 串行队列：同进程同特性禁并发（SDK 限制），同一时间只 process 一张；
- *   翻页时 setActiveToken 失效旧 token 的排队请求，队列只保留当前页/下一页相关任务。
+ *   翻页后由页面调用 retainQueued 裁剪排队任务，只保留「新当前页 + 新下一页」的预取任务，
+ *   其余取消（正在 process 的一张跑完照常落盘缓存，不中断）；换章/关开关/离页用 cancelQueued 全清。
  * - 显示解码 decodeForDisplay：缓存文件本身是 4 倍图，显示时不驻留 4 倍位图，
  *   按「原始页 2.5 倍」目标解码（缓存图 4 倍 → 缩放系数 2.5/4 = 0.625），
  *   控制单张显示位图约 13-20MB 量级，RGBA_8888 避免黑图。
@@ -112,7 +113,7 @@ export class FqComicSuperRes {
   /** 已入队/处理中的缓存键（同 url 去重）。 */
   private queuedKeys: Set<string> = new Set<string>();
   private running: boolean = false;
-  /** 当前翻页令牌：翻页时递增，排队中旧 token 任务直接丢弃。 */
+  /** 当前翻页代际标记（仅记录；队列取舍改由 retainQueued / cancelQueued 显式控制）。 */
   private activeToken: number = 0;
   /** 离页销毁请求（若正在 process 则等它结束后再 destroy，避免打断服务异常）。 */
   private destroyRequested: boolean = false;
@@ -210,19 +211,43 @@ export class FqComicSuperRes {
     return this.supported;
   }
 
-  /** 翻页令牌切换：丢弃排队中旧 token 任务（正在 process 的一张跑完只落缓存不返回展示）。 */
+  /** 翻页代际切换：只更新代际标记，不清空队列（下一张预取要继续算，队列取舍见 retainQueued / cancelQueued）。 */
   public setActiveToken(token: number): void {
     this.activeToken = token;
+  }
+
+  /**
+   * 裁剪排队任务：只保留 url 命中 keepUrls 的任务（翻页后传「新当前页 + 新下一页」），
+   * 其余取消并 resolve(null)（正在 process 的一张不受影响，跑完照常落盘缓存）。
+   * 返回被取消任务的 url 列表：调用方据此同步清理页面侧在途标记，避免翻页后当前页因标记残留无法重新入队。
+   */
+  public retainQueued(keepUrls: string[]): string[] {
     const keep: FqComicSrTask[] = [];
+    const cancelled: string[] = [];
     for (const task of this.queue) {
-      if (task.turnToken === token) {
+      if (keepUrls.indexOf(task.url) >= 0) {
         keep.push(task);
       } else {
         this.queuedKeys.delete(task.key);
+        cancelled.push(task.url);
         task.resolve(null);
       }
     }
     this.queue = keep;
+    return cancelled;
+  }
+
+  /** 清空全部排队任务（换章 / 跳页 / 关开关 / 切翻页模式 / 离页）；返回被取消任务的 url 列表。 */
+  public cancelQueued(): string[] {
+    const pending: FqComicSrTask[] = this.queue;
+    this.queue = [];
+    const cancelled: string[] = [];
+    for (const task of pending) {
+      this.queuedKeys.delete(task.key);
+      cancelled.push(task.url);
+      task.resolve(null);
+    }
+    return cancelled;
   }
 
   /** 提交一页超分请求：磁盘缓存命中直接返回路径；未命中按串行队列处理。 */

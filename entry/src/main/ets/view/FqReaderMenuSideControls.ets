@@ -32,6 +32,14 @@ export struct FqReaderMenuSideControls {
   @Param visible: boolean = false;
   /** 是否显示右侧阅读模式组件（漫画阅读页传 false，仅保留左侧亮度组件）。 */
   @Param showModePanel: boolean = true;
+  /** 是否显示右侧超分开关球（漫画阅读页传 true；与设置弹窗开关同步）。 */
+  @Param showSrToggle: boolean = false;
+  /** 超分增强开关激活态（激活时球体图标/描边主题色）。 */
+  @Param srEnabled: boolean = false;
+  /** 超分能力是否可用（false 时不渲染开关球，安全降级）。 */
+  @Param srAvailable: boolean = true;
+  @Event onSrToggle: () => void = (): void => {
+  };
   /** 环境光自动亮度是否激活（图标主题色 / 正常色）。 */
   @Param autoBrightness: boolean = false;
   /** 是否跟随系统亮度（激活时滑块与自动亮度不可调）。 */
@@ -308,6 +316,30 @@ export struct FqReaderMenuSideControls {
     })
   }
 
+  /** 右侧超分开关球（与亮度球同款圆形浮球，图标主题色表达开启态）。 */
+  @Builder
+  private srToggleBall() {
+    Stack() {
+      SymbolGlyph($r('sys.symbol.wand_and_stars'))
+        .fontSize(24)
+        .fontColor([this.srEnabled ? appState.accentColor : this.unselectedText()])
+      Text('AI')
+        .fontSize(9)
+        .fontColor(this.srEnabled ? appState.accentColor : this.unselectedText())
+    }
+    .width(52)
+    .height(52)
+    .borderRadius(100)
+    .backgroundColor(this.ballBg())
+    .backdropBlur(24)
+    .borderWidth(1)
+    .borderColor(this.srEnabled ? appState.accentColor : this.panelBorder())
+    .shadow({ radius: 14, color: this.panelShadow(), offsetY: 4 })
+    .onClick((): void => {
+      this.onSrToggle();
+    })
+  }
+
   build() {
     Stack() {
       if (this.visible) {
@@ -323,6 +355,17 @@ export struct FqReaderMenuSideControls {
         if (this.showModePanel) {
           Row() {
             this.modePanel()
+          }
+          .layoutGravity(LocalizedAlignment.END)
+          .margin({ right: 12 })
+          .hitTestBehavior(HitTestMode.Default)
+          .transition(TransitionEffect.translate({ x: 120, y: 0 })
+            .animation({ duration: 280, curve: Curve.EaseOut }))
+        }
+
+        if (this.showSrToggle && this.srAvailable && !this.showModePanel) {
+          Row() {
+            this.srToggleBall()
           }
           .layoutGravity(LocalizedAlignment.END)
           .margin({ right: 12 })

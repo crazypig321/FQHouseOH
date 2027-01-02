@@ -151,6 +151,10 @@ export struct FqSheenSweep {
   @Param sweepOpacity: number = 0.42;
   /** 光带倾斜角度（度）。 */
   @Param sweepAngle: number = 20;
+  /** 光带颜色（默认白色；漫画超分用主题色）。 */
+  @Param fxColor: ResourceColor = '#FFFFFF';
+  /** 扫光次数（-1 无限循环；1 = 只扫一次）。 */
+  @Param fxIterations: number = -1;
   /** 当前位移（驱动扫光）。 */
   @Local sweepX: number = -120;
 
@@ -163,9 +167,9 @@ export struct FqSheenSweep {
           .linearGradient({
             angle: 90,
             colors: [
-              [FqColorUtils.withOpacity('#FFFFFF', 0), 0],
-              [FqColorUtils.withOpacity('#FFFFFF', this.sweepOpacity), 0.5],
-              [FqColorUtils.withOpacity('#FFFFFF', 0), 1],
+              [FqColorUtils.withOpacity(this.fxColor, 0), 0],
+              [FqColorUtils.withOpacity(this.fxColor, this.sweepOpacity), 0.5],
+              [FqColorUtils.withOpacity(this.fxColor, 0), 1],
             ],
           })
           .rotate({ angle: this.sweepAngle })
@@ -202,7 +206,7 @@ export struct FqSheenSweep {
       duration: this.fxDurationMs,
       delay: this.fxDelayMs,
       curve: Curve.EaseInOut,
-      iterations: -1,
+      iterations: this.fxIterations,
       playMode: PlayMode.Normal,
     }, (): void => {
       this.sweepX = this.sweepTravel;

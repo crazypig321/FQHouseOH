@@ -42,49 +42,6 @@ class FqComicCanvasRenderNode extends RenderNode {
     const dst: common2D.Rect = { left: dx, top: dy, right: dx + dw, bottom: dy + dh };
     context.canvas.drawImageRect(pm, dst,
       new drawing.SamplingOptions(drawing.FilterMode.FILTER_MODE_LINEAR));
-    this.drawSrOverlay(context, cw, ch);
-  }
-
-  /**
-   * 超分扫描替换覆盖层：overlay 是 4 倍超分位图，纵横比与主图一致，
-   * 直接复用同一 Contain 公式算它自己的适配矩形（即使两者解码尺寸略有差异也能严丝合缝对齐）；
-   * clip 矩形宽度 = progress × 矩形宽（左→右扫描），再在 clip 右缘画 1vp 纵向引导线，
-   * 对齐自动翻页扫描线的视觉语言。
-   */
-  private drawSrOverlay(context: DrawContext, cw: number, ch: number): void {
-    const overlay: image.PixelMap | null = this.host.srOverlayPixelMap;
-    const progress: number = this.host.srProgress;
-    if (overlay === null || progress <= 0) {
-      return;
-    }
-    const info: image.ImageInfo = overlay.getImageInfoSync();
-    const ow: number = info.size.width;
-    const oh: number = info.size.height;
-    if (ow <= 0 || oh <= 0) {
-      return;
-    }
-    const scale: number = Math.min(cw / ow, ch / oh);
-    const dw: number = ow * scale;
-    const dh: number = oh * scale;
-    const dx: number = (cw - dw) / 2;
-    const dy: number = (ch - dh) / 2;
-    const clamped: number = Math.min(1, Math.max(0, progress));
-    const clipRight: number = dx + dw * clamped;
-    const clipRect: common2D.Rect = { left: dx, top: dy, right: clipRight, bottom: dy + dh };
-    context.canvas.save();
-    context.canvas.clipRect(clipRect);
-    const dst: common2D.Rect = { left: dx, top: dy, right: dx + dw, bottom: dy + dh };
-    context.canvas.drawImageRect(overlay, dst,
-      new drawing.SamplingOptions(drawing.FilterMode.FILTER_MODE_LINEAR));
-    context.canvas.restore();
-    // 引导线：1vp 宽纯白 20% 透明（rgba(255,255,255,0.20)）
-    const pen: drawing.Pen = new drawing.Pen();
-    pen.setStrokeWidth(this.host.densityPx());
-    const lineColor: common2D.Color = { alpha: 51, red: 255, green: 255, blue: 255 };
-    pen.setColor(lineColor);
-    context.canvas.attachPen(pen);
-    context.canvas.drawLine(clipRight, dy, clipRight, dy + dh);
-    context.canvas.detachPen();
   }
 }
 
@@ -99,22 +56,6 @@ export class FqComicCanvasController extends NodeController {
   public heightPx: number = 0;
   /** 待绘位图（null = 空白）。 */
   public pixelMap: image.PixelMap | null = null;
-  /** 超分扫描覆盖位图（null = 无扫描替换动效）。 */
-  public srOverlayPixelMap: image.PixelMap | null = null;
-  /** 扫描进度（0-1，左→右）。 */
-  public srProgress: number = 0;
-
-  /** 密度（px/vp），引导线 1vp 宽换算成 px。 */
-  public densityPx(): number {
-    const ui: UIContext | null = this.ui;
-    if (ui !== null) {
-      const px: number = ui.vp2px(1);
-      if (px > 0) {
-        return px;
-      }
-    }
-    return 1;
-  }
 
   makeNode(uiContext: UIContext): FrameNode {
     this.ui = uiContext;
@@ -188,10 +129,6 @@ export struct FqComicCanvas {
   @Param source: image.PixelMap | string = '';
   /** 绘制区高（vp，与分页图片定高一致）。 */
   @Param heightVp: number = 0;
-  /** 超分扫描覆盖位图（仅当前槽位传入；null = 不做扫描替换绘制）。 */
-  @Param srOverlayPixelMap: image.PixelMap | null = null;
-  /** 超分扫描进度（0-1）。 */
-  @Param srProgress: number = 0;
 
   private controller: FqComicCanvasController = new FqComicCanvasController();
   /** 上次同步进控制器的源（引用比较去重，免重复 invalidate）。 */
@@ -199,28 +136,11 @@ export struct FqComicCanvas {
 
   aboutToAppear(): void {
     this.syncSource();
-    this.syncOverlay();
   }
 
   @Monitor('source')
   onSourceChange(): void {
     this.syncSource();
-  }
-
-  @Monitor('srOverlayPixelMap', 'srProgress')
-  onOverlayChange(): void {
-    this.syncOverlay();
-  }
-
-  /** 覆盖层同步：位图/进度变化标脏常驻节点驱动 Canvas 重绘。 */
-  private syncOverlay(): void {
-    if (this.controller.srOverlayPixelMap === this.srOverlayPixelMap
-      && this.controller.srProgress === this.srProgress) {
-      return;
-    }
-    this.controller.srOverlayPixelMap = this.srOverlayPixelMap;
-    this.controller.srProgress = this.srProgress;
-    this.controller.invalidate();
   }
 
   /** 源同步：PixelMap 入控制器换绘；字符串清空位图（Image 分支接管显示）。 */
