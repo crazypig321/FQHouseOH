@@ -11,6 +11,9 @@ import { common2D, drawing } from '@kit.ArkGraphics2D';
 import { display, DrawContext, FrameNode, NodeController, RenderNode, UIContext } from '@kit.ArkUI';
 import { image } from '@kit.ImageKit';
 
+/** 超分对比揭示：未揭示区域（原图）压暗的黑色遮罩不透明度（0-1）。 */
+const FQ_SR_MASK_ALPHA: number = 0.45;
+
 /** 画布渲染节点：按宿主控制器状态 Contain 适配绘制位图。 */
 class FqComicCanvasRenderNode extends RenderNode {
   private readonly host: FqComicCanvasController;
@@ -42,6 +45,53 @@ class FqComicCanvasRenderNode extends RenderNode {
     const dst: common2D.Rect = { left: dx, top: dy, right: dx + dw, bottom: dy + dh };
     context.canvas.drawImageRect(pm, dst,
       new drawing.SamplingOptions(drawing.FilterMode.FILTER_MODE_LINEAR));
+    this.drawSrOverlay(context, cw, ch);
+  }
+
+  /**
+   * 超分对比揭示覆盖层：overlay 是 4 倍超分位图，纵横比与主图一致，
+   * 直接复用同一 Contain 公式算它自己的适配矩形；clip 宽度 = progress × 矩形宽（左→右揭示）。
+   * 视觉：揭示边界右侧（未扫到）仍是原图并压一层半透明暗色遮罩，左侧（扫过）是明亮超分图，
+   * 形成「擦除暗罩露出超分」的对比；progress=0 时整图压暗，扫满即无遮罩。
+   */
+  private drawSrOverlay(context: DrawContext, cw: number, ch: number): void {
+    const overlay: image.PixelMap | null = this.host.srOverlayPixelMap;
+    if (overlay === null) {
+      return;
+    }
+    const progress: number = this.host.srProgress;
+    const info: image.ImageInfo = overlay.getImageInfoSync();
+    const ow: number = info.size.width;
+    const oh: number = info.size.height;
+    if (ow <= 0 || oh <= 0) {
+      return;
+    }
+    const scale: number = Math.min(cw / ow, ch / oh);
+    const dw: number = ow * scale;
+    const dh: number = oh * scale;
+    const dx: number = (cw - dw) / 2;
+    const dy: number = (ch - dh) / 2;
+    const clamped: number = Math.min(1, Math.max(0, progress));
+    const revealX: number = dx + dw * clamped;
+    // 未揭示区域半透明暗色遮罩（只盖图片绘制矩形内）
+    if (clamped < 1) {
+      const maskRect: common2D.Rect = { left: revealX, top: dy, right: dx + dw, bottom: dy + dh };
+      const brush: drawing.Brush = new drawing.Brush();
+      brush.setColor({ alpha: Math.round(255 * FQ_SR_MASK_ALPHA), red: 0, green: 0, blue: 0 });
+      context.canvas.attachBrush(brush);
+      context.canvas.drawRect(maskRect);
+      context.canvas.detachBrush();
+    }
+    if (clamped <= 0) {
+      return;
+    }
+    const clipRect: common2D.Rect = { left: dx, top: dy, right: revealX, bottom: dy + dh };
+    context.canvas.save();
+    context.canvas.clipRect(clipRect);
+    const dst: common2D.Rect = { left: dx, top: dy, right: dx + dw, bottom: dy + dh };
+    context.canvas.drawImageRect(overlay, dst,
+      new drawing.SamplingOptions(drawing.FilterMode.FILTER_MODE_LINEAR));
+    context.canvas.restore();
   }
 }
 
@@ -56,6 +106,10 @@ export class FqComicCanvasController extends NodeController {
   public heightPx: number = 0;
   /** 待绘位图（null = 空白）。 */
   public pixelMap: image.PixelMap | null = null;
+  /** 超分对比揭示覆盖位图（null = 无揭示）。 */
+  public srOverlayPixelMap: image.PixelMap | null = null;
+  /** 揭示进度（0-1，左→右）。 */
+  public srProgress: number = 0;
 
   makeNode(uiContext: UIContext): FrameNode {
     this.ui = uiContext;
@@ -129,6 +183,10 @@ export struct FqComicCanvas {
   @Param source: image.PixelMap | string = '';
   /** 绘制区高（vp，与分页图片定高一致）。 */
   @Param heightVp: number = 0;
+  /** 超分对比揭示覆盖位图（仅当前槽位传入；null = 不做揭示绘制）。 */
+  @Param srOverlayPixelMap: image.PixelMap | null = null;
+  /** 超分揭示进度（0-1，左→右）。 */
+  @Param srProgress: number = 0;
 
   private controller: FqComicCanvasController = new FqComicCanvasController();
   /** 上次同步进控制器的源（引用比较去重，免重复 invalidate）。 */
@@ -136,11 +194,28 @@ export struct FqComicCanvas {
 
   aboutToAppear(): void {
     this.syncSource();
+    this.syncOverlay();
   }
 
   @Monitor('source')
   onSourceChange(): void {
     this.syncSource();
+  }
+
+  @Monitor('srOverlayPixelMap', 'srProgress')
+  onOverlayChange(): void {
+    this.syncOverlay();
+  }
+
+  /** 覆盖层同步：位图/进度变化标脏常驻节点驱动重绘。 */
+  private syncOverlay(): void {
+    if (this.controller.srOverlayPixelMap === this.srOverlayPixelMap
+      && this.controller.srProgress === this.srProgress) {
+      return;
+    }
+    this.controller.srOverlayPixelMap = this.srOverlayPixelMap;
+    this.controller.srProgress = this.srProgress;
+    this.controller.invalidate();
   }
 
   /** 源同步：PixelMap 入控制器换绘；字符串清空位图（Image 分支接管显示）。 */

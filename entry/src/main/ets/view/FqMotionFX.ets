@@ -155,6 +155,12 @@ export struct FqSheenSweep {
   @Param fxColor: ResourceColor = '#FFFFFF';
   /** 扫光次数（-1 无限循环；1 = 只扫一次）。 */
   @Param fxIterations: number = -1;
+  /** 亮核占光带比例（0-1；1 = 整条柔光带（旧行为），<1 收成细亮线 + 窄辉光）。 */
+  @Param fxCoreRatio: number = 1;
+  /** 受控模式：true 时光带位移完全由 controlledX 驱动（不启动内部补间动画，外部用进度同步）。 */
+  @Param controlled: boolean = false;
+  /** 受控模式下光带位移（vp，相对容器左缘）。 */
+  @Param controlledX: number = -120;
   /** 当前位移（驱动扫光）。 */
   @Local sweepX: number = -120;
 
@@ -166,14 +172,10 @@ export struct FqSheenSweep {
           .height('180%')
           .linearGradient({
             angle: 90,
-            colors: [
-              [FqColorUtils.withOpacity(this.fxColor, 0), 0],
-              [FqColorUtils.withOpacity(this.fxColor, this.sweepOpacity), 0.5],
-              [FqColorUtils.withOpacity(this.fxColor, 0), 1],
-            ],
+            colors: this.sweepGradientColors(),
           })
           .rotate({ angle: this.sweepAngle })
-          .translate({ x: this.sweepX, y: 0 })
+          .translate({ x: this.controlled ? this.controlledX : this.sweepX, y: 0 })
           .position({ x: 0, y: '-40%' })
       }
     }
@@ -182,12 +184,17 @@ export struct FqSheenSweep {
     .clip(true)
     .hitTestBehavior(HitTestMode.None)
     .onAppear((): void => {
-      this.startSweep();
+      if (!this.controlled) {
+        this.startSweep();
+      }
     })
   }
 
   @Monitor('fxActive')
   onActiveChange(): void {
+    if (this.controlled) {
+      return;
+    }
     if (this.fxActive) {
       this.startSweep();
     } else {
@@ -195,6 +202,27 @@ export struct FqSheenSweep {
         this.sweepX = -120;
       });
     }
+  }
+
+  /** 光带渐变：默认整条柔光；fxCoreRatio 收窄时中间细亮核、两侧窄辉光快速衰减。 */
+  private sweepGradientColors(): Array<[ResourceColor, number]> {
+    const core: number = Math.min(1, Math.max(0.08, this.fxCoreRatio));
+    if (core >= 0.999) {
+      return [
+        [FqColorUtils.withOpacity(this.fxColor, 0), 0],
+        [FqColorUtils.withOpacity(this.fxColor, this.sweepOpacity), 0.5],
+        [FqColorUtils.withOpacity(this.fxColor, 0), 1],
+      ];
+    }
+    const half: number = core / 2;
+    const halo: number = this.sweepOpacity * 0.16;
+    return [
+      [FqColorUtils.withOpacity(this.fxColor, 0), 0],
+      [FqColorUtils.withOpacity(this.fxColor, halo), 0.5 - half],
+      [FqColorUtils.withOpacity(this.fxColor, this.sweepOpacity), 0.5],
+      [FqColorUtils.withOpacity(this.fxColor, halo), 0.5 + half],
+      [FqColorUtils.withOpacity(this.fxColor, 0), 1],
+    ];
   }
 
   private startSweep(): void {

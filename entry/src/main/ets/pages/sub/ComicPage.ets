@@ -74,9 +74,11 @@ const FQ_COMIC_BG: string = '#000000';
 const FQ_COMIC_TAG: string = 'FqComicPage';
 /** 漫画眉页/眉脚文字色（黑底白字）。 */
 const FQ_COMIC_TEXT: string = '#E6E6E6';
-/** 超分完成扫光时长（ms）：单次扫过图片（只扫一次；800ms 扫完全屏，约 750vp/s，清晰可感不仓促）。 */
-const FQ_SR_SWEEP_MS: number = 800;
-/** 扫光覆盖层额外保留时长（ms；动画结束后的兜底撤下余量）。 */
+/** 超分对比揭示时长（ms）：从左到右扫过图片（未扫到是原图、扫过是超分图；只扫一次，1100ms 节奏清晰）。 */
+const FQ_SR_SWEEP_MS: number = 1100;
+/** 对比揭示进度推进间隔（ms，约 60fps 重绘）。 */
+const FQ_SR_SWEEP_INTERVAL: number = 16;
+/** 滚动模式扫光覆盖层额外保留时长（ms；动画结束后的兜底撤下余量）。 */
 const FQ_SR_SHEEN_HOLD_MS: number = 120;
 /** 上下滚动模式 SR 缓存文件解码宽度上限（px；框架按此降采样解码，控内存）。 */
 const FQ_SR_SCROLL_DECODE_MAX_W: number = 1600;
@@ -345,8 +347,12 @@ export struct ComicPage {
   @Local comicFooterOffsetVp: number = 0;
   /** 漫画翻页模式是否显示眉页眉脚（镜像 FqReaderStore；关闭 = 区高清零沉浸全屏）。 */
   @Local comicShowHeaderFooter: boolean = true;
-  /** 超分完成扫光开关（一次扫光进行中为 true；覆盖层挂载即触发，结束后自动撤下）。 */
+  /** 超分对比揭示进行中（光带覆盖层挂载中；顺带驱动光带位置）。 */
   @Local srSheenActive: boolean = false;
+  /** 对比揭示覆盖位图（SR 图；null = 无揭示，槽位画主图即可）。 */
+  @Local srSweepOverlayMap: image.PixelMap | null = null;
+  /** 对比揭示进度（0-1，左→右）。 */
+  @Local srSweepProgress: number = 0;
   /** 阅读体高（vp；菜单隐藏时实测校准，0=未测回退全窗高）。
    *  显式定高 + 顶偏移补偿：呼出菜单标题栏下压内容区时，阅读体钉在窗口原位不动。 */
   @Local bodyHeightVp: number = 0;
@@ -427,8 +433,10 @@ export struct ComicPage {
   private srPendingUrls: Set<string> = new Set<string>();
   /** 已替换为超分显示位图的 URL 集合（避免同一页重复解码替换）。 */
   private srAppliedUrls: Set<string> = new Set<string>();
-  /** 超分扫光定时器句柄（-1 = 无在途）。 */
-  private srSweepTimer: number = -1;
+  /** 超分对比揭示进度推进定时器句柄（-1 = 无在途）。 */
+  private srRevealTimer: number = -1;
+  /** 滚动模式扫光覆盖层撤下定时器句柄（-1 = 无在途）。 */
+  private srSheenTimer: number = -1;
   /** 本次开启超分是否已扫过一次光（true = 后续翻页/滚动完成不再重复扫；仅开启开关时重置为 false）。
    *  初始为 true：持久化已开启进入页面不扫，只有显式开启开关后才扫一次。 */
   private srSheenConsumed: boolean = true;
@@ -802,17 +810,21 @@ export struct ComicPage {
               .translate({ y: this.bookmarkPullVp })
           }
 
-          // 超分完成扫光：主题色光带单次扫过图片（只扫一次，覆盖层随 srSheenActive 挂载触发，不拦截触摸）
+          // 超分对比揭示：主题色光带随揭示进度从左到右扫过（受 srSweepProgress 驱动，不拦截触摸）
           if (this.srSheenActive) {
             Column() {
               FqSheenSweep({
                 fxActive: true,
+                controlled: this.comicFlipIndex !== 2,
+                controlledX: -15 + this.srSweepProgress * appState.windowWidthVp,
                 fxDurationMs: FQ_SR_SWEEP_MS,
                 fxDelayMs: 0,
                 fxIterations: 1,
                 fxColor: appState.accentColor,
-                sweepWidth: 96,
-                sweepOpacity: 0.5,
+                fxCoreRatio: 0.12,
+                sweepWidth: 30,
+                sweepOpacity: 0.85,
+                sweepAngle: 0,
                 sweepTravel: Math.max(420, appState.windowWidthVp + 120),
               })
             }
@@ -1012,6 +1024,8 @@ export struct ComicPage {
       FqComicCanvas({
         source: this.slotSources[slot + 1],
         heightVp: this.pagedImageHeightVp,
+        srOverlayPixelMap: slot === 0 ? this.srSweepOverlayMap : null,
+        srProgress: slot === 0 ? this.srSweepProgress : 0,
       })
     }
   }
@@ -1315,6 +1329,9 @@ export struct ComicPage {
         // 磁盘已有 SR 缓存：读文件尺寸后直接换源，不占 NPU 队列
         this.srAppliedUrls.add(item.url);
         this.applyScrollSrPath(i, item, cachedPath);
+        if (item.url === this.verticalCurrentUrl) {
+          this.playScrollSrSheenOnce();
+        }
         continue;
       }
       this.requestScrollSr(i, item);
@@ -1380,9 +1397,9 @@ export struct ComicPage {
     if (this.verticalSource.getData(index) !== item) { return; }
     item.srPath = path;
     this.verticalSource.changeAt(index);
-    // 当前可见页超分上屏：主题色扫光一次（预取邻图静默换源不扫光）
+    // 当前可见页超分上屏：主题色光带扫一次（只扫一次；预取邻图静默换源不扫光）
     if (item.url === this.verticalCurrentUrl) {
-      this.playSrSheenOnce();
+      this.playScrollSrSheenOnce();
     }
   }
 
@@ -1437,10 +1454,11 @@ export struct ComicPage {
     if (!this.urlInUse(url)) {
       return;
     }
-    if (result.cached || url !== this.imageForSlot(0)) {
+    if (url !== this.imageForSlot(0)) {
       this.applySuperResSilently(url, result.path);
       return;
     }
+    // 当前页：无论是否命中磁盘缓存都走上屏流程（本次开启后的首次由 startSrSweep 判定做对比揭示）
     this.startSrSweep(url, result.path);
   }
 
@@ -1463,7 +1481,8 @@ export struct ComicPage {
     });
   }
 
-  /** 超分结果上屏：直接提交 SR 显示位图到槽位，并触发一次主题色扫光（只扫一次，替代原左→右扫描揭示）。 */
+  /** 超分结果上屏（当前页）：本次开启后的首次结果走对比揭示扫光（不管有没有磁盘缓存命中），
+   *  已揭示过 / 翻页已离开则静默替换。 */
   private startSrSweep(url: string, path: string): void {
     fqComicSuperRes.decodeForDisplay(path).then((srMap: image.PixelMap | null): void => {
       if (srMap === null) {
@@ -1480,50 +1499,61 @@ export struct ComicPage {
       }
       if (url !== this.imageForSlot(0)) {
         // 翻页已离开当前槽位：仍在槽位可静默替换，否则释放（不扫光）
-        if (!this.disposed && this.urlInUse(url)) {
+        if (this.urlInUse(url)) {
           this.commitSuperResMap(url, srMap);
         } else {
           this.releasePixelMapQuietly(srMap);
         }
         return;
       }
-      this.commitSuperResMap(url, srMap);
-      this.playSrSheenOnce();
+      if (this.srSheenConsumed) {
+        // 本次开启已揭示过一次：后续（翻页等）静默替换，不再扫光
+        this.commitSuperResMap(url, srMap);
+        return;
+      }
+      this.startSrReveal(url, srMap);
     }).catch((): void => {
     });
   }
 
-  /** 触发一次主题色扫光（仅本次开启超分后的首次上屏有效；扫过即消费，翻页等后续不再重复）。 */
-  private playSrSheenOnce(): void {
-    if (this.srSheenConsumed) {
-      return;
-    }
+  /** 对比揭示扫光：主画面保持原图，SR 位图按进度从左到右裁剪盖出（未扫到是原图、扫过是超分图），
+   *  主题色光带同步右移；扫满后提交 SR 位图并撤下揭示层。 */
+  private startSrReveal(url: string, srMap: image.PixelMap): void {
     this.srSheenConsumed = true;
-    if (this.srSweepTimer >= 0) {
-      clearTimeout(this.srSweepTimer);
-      this.srSweepTimer = -1;
-    }
-    if (this.srSheenActive) {
-      this.srSheenActive = false;
-      this.srSweepTimer = setTimeout((): void => {
-        this.srSweepTimer = -1;
-        this.beginSrSheen();
-      }, 16);
-      return;
-    }
-    this.beginSrSheen();
+    this.cancelSrSweep();
+    this.srSweepOverlayMap = srMap;
+    this.srSweepProgress = 0;
+    this.srSheenActive = true;
+    const startAt: number = Date.now();
+    this.srRevealTimer = setInterval((): void => {
+      if (this.disposed) {
+        this.cancelSrSweep();
+        return;
+      }
+      const elapsed: number = Date.now() - startAt;
+      const progress: number = Math.min(1, elapsed / FQ_SR_SWEEP_MS);
+      this.srSweepProgress = progress;
+      if (progress >= 1) {
+        this.finishSrReveal(url, srMap);
+      }
+    }, FQ_SR_SWEEP_INTERVAL);
   }
 
-  /** 挂载扫光覆盖层（onAppear 触发动画）并定时撤下。 */
-  private beginSrSheen(): void {
-    if (this.disposed) {
+  /** 揭示完成：撤下光带与揭示层，把 SR 位图提交为槽位主图（原图安全释放）；
+   *  若期间翻页/关开关/已超分则释放未提交的 SR 位图（磁盘缓存仍在）。 */
+  private finishSrReveal(url: string, srMap: image.PixelMap): void {
+    if (this.srRevealTimer >= 0) {
+      clearInterval(this.srRevealTimer);
+      this.srRevealTimer = -1;
+    }
+    this.srSheenActive = false;
+    this.srSweepOverlayMap = null;
+    this.srSweepProgress = 0;
+    if (this.disposed || !this.srEnabled || this.srAppliedUrls.has(url) || url !== this.imageForSlot(0)) {
+      this.releasePixelMapQuietly(srMap);
       return;
     }
-    this.srSheenActive = true;
-    this.srSweepTimer = setTimeout((): void => {
-      this.srSweepTimer = -1;
-      this.srSheenActive = false;
-    }, FQ_SR_SWEEP_MS + FQ_SR_SHEEN_HOLD_MS);
+    this.commitSuperResMap(url, srMap);
   }
 
   /** 槽位替换为 SR 显示位图：pixelCache 同步更新该 url 映射并安全释放原位图。 */
@@ -1547,13 +1577,40 @@ export struct ComicPage {
     return this.srAppliedUrls.has(this.imageForSlot(0));
   }
 
-  /** 取消在途扫光（翻页/关开关/离页时撤下覆盖层）。 */
+  /** 滚动模式：本次开启超分后的首次当前可见页换源，主题色光带单次扫过；扫过即消费。 */
+  private playScrollSrSheenOnce(): void {
+    if (this.srSheenConsumed || this.disposed) {
+      return;
+    }
+    this.srSheenConsumed = true;
+    if (this.srSheenTimer >= 0) {
+      clearTimeout(this.srSheenTimer);
+      this.srSheenTimer = -1;
+    }
+    this.srSheenActive = true;
+    this.srSheenTimer = setTimeout((): void => {
+      this.srSheenTimer = -1;
+      this.srSheenActive = false;
+    }, FQ_SR_SWEEP_MS + FQ_SR_SHEEN_HOLD_MS);
+  }
+
+  /** 取消在途对比揭示（翻页/关开关/离页时撤下光带与揭示层，并释放未提交的 SR 位图）。 */
   private cancelSrSweep(): void {
-    if (this.srSweepTimer >= 0) {
-      clearTimeout(this.srSweepTimer);
-      this.srSweepTimer = -1;
+    if (this.srRevealTimer >= 0) {
+      clearInterval(this.srRevealTimer);
+      this.srRevealTimer = -1;
+    }
+    if (this.srSheenTimer >= 0) {
+      clearTimeout(this.srSheenTimer);
+      this.srSheenTimer = -1;
     }
     this.srSheenActive = false;
+    const overlay: image.PixelMap | null = this.srSweepOverlayMap;
+    this.srSweepOverlayMap = null;
+    this.srSweepProgress = 0;
+    if (overlay !== null) {
+      this.releasePixelMapQuietly(overlay);
+    }
   }
 
   /** 槽位图所属章下标（-1 无章）。 */
