@@ -429,6 +429,9 @@ export struct ComicPage {
   private srAppliedUrls: Set<string> = new Set<string>();
   /** 超分扫光定时器句柄（-1 = 无在途）。 */
   private srSweepTimer: number = -1;
+  /** 本次开启超分是否已扫过一次光（true = 后续翻页/滚动完成不再重复扫；仅开启开关时重置为 false）。
+   *  初始为 true：持久化已开启进入页面不扫，只有显式开启开关后才扫一次。 */
+  private srSheenConsumed: boolean = true;
   private disposed: boolean = false;
   /** 页面当前可见（NavDestination onShown/onHidden 维护；被压栈隐藏时注销音量键拦截）。 */
   private pageShown: boolean = true;
@@ -1477,8 +1480,12 @@ export struct ComicPage {
     });
   }
 
-  /** 触发一次主题色扫光（单次扫过，动画结束自动撤下覆盖层；连续触发时先撤再挂保证重新扫一遍）。 */
+  /** 触发一次主题色扫光（仅本次开启超分后的首次上屏有效；扫过即消费，翻页等后续不再重复）。 */
   private playSrSheenOnce(): void {
+    if (this.srSheenConsumed) {
+      return;
+    }
+    this.srSheenConsumed = true;
     if (this.srSweepTimer >= 0) {
       clearTimeout(this.srSweepTimer);
       this.srSweepTimer = -1;
@@ -2500,6 +2507,8 @@ export struct ComicPage {
       this.clearSrQueue();
       return;
     }
+    // 开启超分：重置扫光消费标记，本次开启后首次超分上屏扫光一次
+    this.srSheenConsumed = false;
     fqComicSuperRes.probe().then((ok: boolean): void => {
       if (this.disposed) {
         return;
