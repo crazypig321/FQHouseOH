@@ -258,10 +258,12 @@ export struct FqReaderMenuSideControls {
           SymbolGlyph(this.toggleIcon(key))
             .fontSize(this.toggleFontSize(key))
             .fontColor([this.toggleActive(key) ? appState.accentColor : this.unselectedText()])
+            .opacity(this.toggleDisabled(key) ? 0.4 : 1)
 
           Text(this.toggleLetter(key))
             .fontSize(10)
             .fontColor(this.toggleActive(key) ? appState.accentColor : this.unselectedText())
+            .opacity(this.toggleDisabled(key) ? 0.4 : 1)
         }
         .width(52)
         .height(52)
@@ -271,7 +273,6 @@ export struct FqReaderMenuSideControls {
         .borderWidth(1)
         .borderColor(this.toggleActive(key) ? appState.accentColor : this.panelBorder())
         .shadow({ radius: 14, color: this.panelShadow(), offsetY: 4 })
-        .opacity(this.toggleDisabled(key) ? 0.4 : 1)
         .onClick((): void => {
           if (this.toggleDisabled(key)) {
             this.onFollowSystemBlocked();
