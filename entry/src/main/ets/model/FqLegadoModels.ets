@@ -589,10 +589,27 @@ function fqLegadoRawStatus(rawRec: Record<string, Object> | null, kind: string):
   return -1;
 }
 
+/** 标签文本拆分为多个标签：兼容英文逗号、中文逗号、顿号、换行、斜杠、竖线、分号分隔
+ *  （HTML 书源的 kind/tags 常以换行拼接多标签，如漫画人「热血 \n 冒险 \n 奇幻」），
+ *  逐项清洗去空去重，单项长度上限 20，最多 12 个。 */
+function fqLegadoSplitTagText(raw: string): string[] {
+  const tags: string[] = [];
+  const seen: Set<string> = new Set<string>();
+  const parts: string[] = raw.split(/[,\n\r，、/|;；]+/);
+  for (const part of parts) {
+    const text: string = fqLegadoCleanText(part).trim();
+    if (text.length > 0 && text.length <= 20 && !seen.has(text)) {
+      seen.add(text);
+      tags.push(text);
+    }
+  }
+  return tags.length > 12 ? tags.slice(0, 12) : tags;
+}
+
 /** 源站原始条目标签候选键（七猫为 ptags 数组）。 */
 const FQ_LEGADO_TAG_KEYS: string[] = ['ptags', 'tags', 'labels', 'cats'];
 
-/** 源站原始条目标签（ptags 等键：字符串数组或逗号分隔字符串），清洗去重，上限 12 个。 */
+/** 源站原始条目标签（ptags 等键：字符串数组或分隔字符串），清洗去重，上限 12 个。 */
 function fqLegadoRawTags(rawRec: Record<string, Object> | null): string[] {
   const tags: string[] = [];
   if (rawRec === null) {
@@ -617,10 +634,8 @@ function fqLegadoRawTags(rawRec: Record<string, Object> | null): string[] {
       continue;
     }
     if (typeof raw === 'string') {
-      const parts: string[] = raw.split(',');
-      for (const part of parts) {
-        const text: string = fqLegadoCleanText(part).trim();
-        if (text.length > 0 && text.length <= 20 && !seen.has(text)) {
+      for (const text of fqLegadoSplitTagText(raw)) {
+        if (!seen.has(text)) {
           seen.add(text);
           tags.push(text);
         }
@@ -923,17 +938,11 @@ export function fqLegadoCoverFromRaw(bookJson: string): string {
 
 /** 书源详情 → 统一详情页 FqBookDetail（书源书走番茄详情壳）：
  *  额外信息（随行条目 JSON 提取）优先：作品 ID/评分/状态直接采用，标签优先源站原始
- *  标签（ptags 等），无则按 kind 逗号拆分类目标签（首项作主分类）。 */
+ *  标签（ptags 等），无则按 kind 拆分分类目标签（支持逗号/换行/顿号等分隔，首项作主分类）。 */
 export function fqLegadoBookToDetail(book: FqLegadoBook, extras: FqLegadoRawExtras | null): FqBookDetail {
   let tags: string[] = extras !== null ? extras.tags : [];
   if (tags.length === 0 && book.kind.length > 0) {
-    const parts: string[] = book.kind.split(',');
-    for (const part of parts) {
-      const tag: string = part.trim();
-      if (tag.length > 0) {
-        tags.push(tag);
-      }
-    }
+    tags = fqLegadoSplitTagText(book.kind);
   }
   const scoreText: string = extras !== null && extras.score > 0 ? extras.score.toFixed(1) : '';
   const creationStatus: number = extras !== null ? extras.creationStatus : -1;
