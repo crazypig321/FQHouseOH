@@ -38,6 +38,10 @@ export struct ComicSettingsDialogContent {
   @Param headerOffsetVp: number = 0;
   /** 漫画眉脚上下偏移（vp，-20~20，正值向下）。 */
   @Param footerOffsetVp: number = 0;
+  /** 超分能力是否可用（false 时隐藏「超分增强」行，用户无感降级）。 */
+  @Param srSupported: boolean = false;
+  /** 漫画翻页模式超分增强开关。 */
+  @Param srEnabled: boolean = false;
   @Event flipChange: (index: number) => void = (_index: number): void => {};
   @Event volumeKeyPagingChange: (on: boolean) => void = (_on: boolean): void => {};
   @Event tapPagingModeChange: (mode: number) => void = (_mode: number): void => {};
@@ -47,6 +51,8 @@ export struct ComicSettingsDialogContent {
   /** 调整眉页/眉脚上下偏移（vp，-20~20）。 */
   @Event pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number) => void =
     (_headerOffsetVp: number, _footerOffsetVp: number): void => {};
+  /** 切换超分增强开关。 */
+  @Event srEnabledChange: (on: boolean) => void = (_on: boolean): void => {};
 
   /** 「屏幕方向」行说明文案（按当前档位）。 */
   private orientationDesc(): string {
@@ -260,6 +266,28 @@ export struct ComicSettingsDialogContent {
       }
       .width('100%')
       .alignItems(VerticalAlign.Center)
+
+      if (this.srSupported) {
+        Row({ space: 12 }) {
+          Text('超分增强')
+            .fontSize(14)
+            .fontColor(themeUtils.textColor)
+          Text('翻页模式 AI 重建更清晰；滚动模式不生效，首次每页约 1-2 秒')
+            .fontSize(12)
+            .fontColor(themeUtils.terTextColor)
+            .layoutWeight(1)
+            .maxLines(2)
+            .textOverflow({ overflow: TextOverflow.Ellipsis })
+          Toggle({ type: ToggleType.Switch, isOn: this.srEnabled })
+            .selectedColor(appState.accentColor)
+            .switchPointColor(Color.White)
+            .onChange((isOn: boolean): void => {
+              this.srEnabledChange(isOn);
+            })
+        }
+        .width('100%')
+        .alignItems(VerticalAlign.Center)
+      }
 
       Row({ space: 12 }) {
         Text('眉页位置')

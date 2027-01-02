@@ -25,6 +25,7 @@ import {
   ComicDownloadStatus,
 } from '../../core/FqComicDownloader';
 import { fqStoreBus, FqStoreBus } from '../../core/FqStoreBus';
+import { fqComicSuperRes } from '../../core/FqComicSuperRes';
 import { DialogManager } from '../../utils/DialogUtils';
 import { FQ_DANGER_TINT } from '../../view/FqPageConst';
 
@@ -55,6 +56,7 @@ export struct CachedComicsPage {
   }
 
   aboutToAppear(): void {
+    fqComicSuperRes.init(getContext(this));
     this.refresh();
   }
 
@@ -331,7 +333,9 @@ export struct CachedComicsPage {
     }
   }
 
-  /** 删单话确认（detail.id = 话复合键）。 */
+  /** 删单话确认（detail.id = 话复合键）。
+   *  不删该话 SR 缓存：超分按书目录组织，单话删除后其他话仍可能复用，且整书删除会整目录清理；
+   *  删单话留下的 SR 文件由 256MB LRU 兜底淘汰。 */
   private confirmRemoveChapter(detail: FqCacheDetailItem): void {
     DialogManager.ShowConfirm('删除这一话', '联网后可重新缓存。', '删除',
       (): void => {
@@ -353,6 +357,7 @@ export struct CachedComicsPage {
       (): void => {
         this.dl.removeTasksOf(group.id);
         FqComicCacheStore.removeBook(group.id);
+        fqComicSuperRes.clearBook(group.id);
       });
   }
 
@@ -366,6 +371,7 @@ export struct CachedComicsPage {
           this.dl.removeTask(task.key);
         }
         FqComicCacheStore.clearAll();
+        fqComicSuperRes.clearAll();
       });
   }
 }

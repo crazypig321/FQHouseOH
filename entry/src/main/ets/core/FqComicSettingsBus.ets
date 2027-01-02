@@ -15,6 +15,10 @@ export class FqComicSettingsBus {
   @Trace headerOffsetVp: number = 0;
   /** 漫画眉脚上下偏移（vp，-20~20，正值向下）。 */
   @Trace footerOffsetVp: number = 0;
+  /** 漫画翻页模式超分增强开关（镜像 FqReaderStore.comicSuperResolution）。 */
+  @Trace srEnabled: boolean = false;
+  /** 超分能力是否可用（设备不支持/探测失败为 false，设置弹窗隐藏该条目）。 */
+  @Trace srSupported: boolean = false;
   /** 漫画页注册的变更处理器（aboutToAppear 注册、aboutToDisappear 注销）。 */
   public handler: FqComicSettingsHandler | null = null;
 }
@@ -28,6 +32,8 @@ export interface FqComicSettingsHandler {
   pageLayoutChange: (headerOffsetVp: number, footerOffsetVp: number) => void;
   /** 切换是否显示眉页眉脚：持久化并重算区高（图片重排一次）。 */
   showHeaderFooterChange: (show: boolean) => void;
+  /** 切换超分增强开关：持久化并对当前槽位立即发起超分请求。 */
+  srEnabledChange: (on: boolean) => void;
 }
 
 export const fqComicSettingsBus: FqComicSettingsBus = new FqComicSettingsBus();

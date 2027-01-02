@@ -46,6 +46,7 @@ import { FqAudioCacheStore } from '../core/FqAudioCacheStore';
 import { fqAudioDownloader } from '../core/FqAudioDownloader';
 import { FqComicCacheStore } from '../core/FqComicCacheStore';
 import { fqComicDownloader } from '../core/FqComicDownloader';
+import { fqComicSuperRes } from '../core/FqComicSuperRes';
 import { FqWebDavConfigStore } from '../core/FqWebDavConfigStore';
 import { FqWebDav } from '../core/FqWebDav';
 import { FqLegadoSourcesStore } from '../core/FqLegadoSources';
@@ -112,6 +113,8 @@ export default class EntryAbility extends UIAbility {
     // 漫画离线缓存（图片列表秒开 + 整话离线）初始化
     FqComicCacheStore.init(this.context);
     fqComicDownloader.init(this.context);
+    // 漫画超分磁盘缓存（管理页字节统计与清理需提前拿到 filesDir）
+    fqComicSuperRes.init(this.context);
     // WebDAV 备份配置（备份与恢复-WebDAV）初始化
     FqWebDavConfigStore.init(this.context);
     // Legado 书源库（filesDir/legado/sources.json）：启动即初始化（备份导出需枚举全量书源）

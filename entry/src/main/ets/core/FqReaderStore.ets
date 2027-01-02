@@ -121,6 +121,8 @@ export class FqReaderSettings {
   comicFooterOffsetVp: number = 0;
   /** 漫画翻页模式是否显示眉页眉脚（默认显示；关闭 = 区高清零、图片沉浸全屏；上下滚动模式本就无眉页眉脚）。 */
   comicShowHeaderFooter: boolean = true;
+  /** 漫画翻页模式超分增强开关（端侧 AI 4 倍超分，默认关；滚动模式不生效）。 */
+  comicSuperResolution: boolean = false;
   /** 阅读页/漫画页窗口亮度百分比（0-100；-1 = 未自定义，进入页面按当前屏幕实际亮度）。 */
   readerBrightness: number = -1;
   /** 阅读页/漫画页环境光自动亮度开关。 */
@@ -532,6 +534,10 @@ export class FqReaderStore {
     if (typeof comicShowHeaderFooter === 'boolean') {
       FqReaderStore.settings.comicShowHeaderFooter = comicShowHeaderFooter;
     }
+    const comicSuperResolution: Object | undefined = rec['comicSuperResolution'];
+    if (typeof comicSuperResolution === 'boolean') {
+      FqReaderStore.settings.comicSuperResolution = comicSuperResolution;
+    }
     // 阅读页/漫画页菜单侧边控件（亮度 / 自动亮度 / 阅读模式；旧数据缺省保持默认）
     const readerBrightness: Object | undefined = rec['readerBrightness'];
     if (typeof readerBrightness === 'number') {
@@ -901,6 +907,12 @@ export class FqReaderStore {
   /** 漫画翻页模式眉页眉脚显示开关保存（关闭 = 区高清零沉浸全屏，图片需重排一次）。 */
   public static saveComicShowHeaderFooter(show: boolean): void {
     FqReaderStore.settings.comicShowHeaderFooter = show;
+    FqReaderStore.persistSettings();
+  }
+
+  /** 漫画翻页模式超分增强开关保存（端侧 AI 超分，默认关）。 */
+  public static saveComicSuperResolution(on: boolean): void {
+    FqReaderStore.settings.comicSuperResolution = on;
     FqReaderStore.persistSettings();
   }
 
@@ -2142,6 +2154,7 @@ export class FqReaderStore {
     rec['comicHeaderOffsetVp'] = FqReaderStore.settings.comicHeaderOffsetVp;
     rec['comicFooterOffsetVp'] = FqReaderStore.settings.comicFooterOffsetVp;
     rec['comicShowHeaderFooter'] = FqReaderStore.settings.comicShowHeaderFooter;
+    rec['comicSuperResolution'] = FqReaderStore.settings.comicSuperResolution;
     rec['readerBrightness'] = FqReaderStore.settings.readerBrightness;
     rec['readerAutoBrightness'] = FqReaderStore.settings.readerAutoBrightness;
     rec['readerFollowSystemBrightness'] = FqReaderStore.settings.readerFollowSystemBrightness;

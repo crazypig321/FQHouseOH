@@ -10,7 +10,8 @@
  * - 登录信息：红果收藏导入的账号会话（hongguo_import_session.json）、番茄书架导入的账号采集快照
  *   （fanqie_library_capture.json）与网页登录 Cookie（WebCookieManager 全清，对齐各导入页「退出登录」）；
  * - filesDir 下各数据目录：chapter_cache（章节缓存）、detail_cache（详情缓存）、home_feed_cache（首页流缓存）、
- *   offline_video（剧集离线）、offline_audio（听书离线）、offline_comic（漫画离线）、local_books（本地书籍文件）、
+ *   offline_video（剧集离线）、offline_audio（听书离线）、offline_comic（漫画离线）、
+ *   sr_comic（漫画超分增强缓存）、local_books（本地书籍文件）、
  *   fq_reader_bg（自定义阅读背景图）、category_front（分类页缓存）、legado（Legado 书源库与引擎状态）、
  *   voice_annot_cache（章节说话人/情绪标注缓存）；
  * - 沙箱 cacheDir 临时缓存（更新包中转等）。
@@ -78,6 +79,7 @@ const FQ_DATA_DIR_NAMES: string[] = [
   'offline_video',
   'offline_audio',
   'offline_comic',
+  'sr_comic',
   'local_books',
   'fq_reader_bg',
   'category_front',

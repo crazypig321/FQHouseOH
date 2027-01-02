@@ -130,6 +130,8 @@ export struct FqCacheAccordionList {
   @Param showExportAction: boolean = false;
   /** 列表首部设置条目（统计卡之前；缺省不渲染，剧集缓存页注入「边看边缓存」等）。 */
   @BuilderParam settingsBuilder: () => void = fqAccordionEmptyBuilder;
+  /** 是否注入了设置条目（true 时才渲染首项插槽，避免空 builder 占位导致起始偏移不一致）。 */
+  @Param hasSettings: boolean = false;
   /** 统计卡（列表首项，页面注入含操作按钮的 FqCacheStatsCard）。 */
   @BuilderParam statsBuilder: () => void = fqAccordionEmptyBuilder;
   /** 任务行组（页面 @Builder，绑各页 @Trace 任务列表实时渲染）。 */
@@ -243,9 +245,11 @@ export struct FqCacheAccordionList {
 
   build() {
     List({ space: 10, scroller: this.scroller }) {
-      ListItem() {
-        this.settingsBuilder()
-      }.padding({ bottom: 12 })
+      if (this.hasSettings) {
+        ListItem() {
+          this.settingsBuilder()
+        }.padding({ bottom: 12 })
+      }
 
       ListItem() {
         this.statsBuilder()

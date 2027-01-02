@@ -240,6 +240,7 @@ export struct CachedDramasPage {
           icon: $r('sys.symbol.film'),
           scroller: this.scroller,
           showExportAction: true,
+          hasSettings: true,
           settingsBuilder: (): void => {
             this.SettingsWithHeader()
           },

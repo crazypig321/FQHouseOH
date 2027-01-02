@@ -694,6 +694,8 @@ struct Index {
         showHeaderFooter: fqComicSettingsBus.showHeaderFooter,
         headerOffsetVp: fqComicSettingsBus.headerOffsetVp,
         footerOffsetVp: fqComicSettingsBus.footerOffsetVp,
+        srSupported: fqComicSettingsBus.srSupported,
+        srEnabled: fqComicSettingsBus.srEnabled,
         flipChange: (index: number): void => {
           const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
           if (handler !== null) {
@@ -728,6 +730,14 @@ struct Index {
             handler.pageLayoutChange(headerOffsetVp, footerOffsetVp);
           } else {
             FqReaderStore.saveComicPageLayout(headerOffsetVp, footerOffsetVp);
+          }
+        },
+        srEnabledChange: (on: boolean): void => {
+          const handler: FqComicSettingsHandler | null = fqComicSettingsBus.handler;
+          if (handler !== null) {
+            handler.srEnabledChange(on);
+          } else {
+            FqReaderStore.saveComicSuperResolution(on);
           }
         },
       })

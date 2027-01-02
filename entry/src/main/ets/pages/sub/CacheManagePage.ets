@@ -21,6 +21,7 @@ import { FqChapterCacheStore } from '../../core/FqChapterCacheStore';
 import { FqDramaCacheStore } from '../../core/FqDramaCacheStore';
 import { FqAudioCacheStore } from '../../core/FqAudioCacheStore';
 import { FqComicCacheStore } from '../../core/FqComicCacheStore';
+import { fqComicSuperRes } from '../../core/FqComicSuperRes';
 import { FqBackend } from '../../core/FqBackend';
 import { FqStoreBus, fqStoreBus } from '../../core/FqStoreBus';
 import { fqFormatCacheBytes } from '../../view/FqCacheCommon';
@@ -61,10 +62,14 @@ export struct CacheManagePage {
   @Local dramaBytes: number = 0;
   @Local audioBytes: number = 0;
   @Local comicBytes: number = 0;
+  /** 超分增强缓存占用。 */
+  @Local srBytes: number = 0;
   /** 后端播放代下载缓存（src/）占用；-1 表示尚未取到。 */
   @Local mediaCacheBytes: number = -1;
 
   aboutToAppear(): void {
+    // 超分缓存不经 comicCacheVersion 主动刷新（避免阅读中频繁刷新管理页），进入管理页时重新统计
+    fqComicSuperRes.init(getContext(this));
     this.refreshSizes();
     this.refreshMediaCacheBytes();
   }
@@ -97,6 +102,7 @@ export struct CacheManagePage {
       comicBytes += summary.byteCount;
     }
     this.comicBytes = comicBytes;
+    this.srBytes = fqComicSuperRes.totalBytes();
   }
 
   /** 行副标题：固定说明 + 实时占用（无缓存时只显示说明）。 */
@@ -135,6 +141,26 @@ export struct CacheManagePage {
     this.getUIContext().getPromptAction().showToast({ message: '已清空播放缓存', duration: 2000 });
   }
 
+  /** 清理超分增强缓存（确认弹窗）。 */
+  private confirmClearSrCache(): void {
+    DialogManager.ShowConfirm('清理超分增强缓存',
+      '超分重建产生的缓存图片会被删除，重新阅读开启超分的漫画时会重新生成。', '清理',
+      (): void => {
+        this.clearSrCache();
+      });
+  }
+
+  private async clearSrCache(): Promise<void> {
+    try {
+      fqComicSuperRes.clearAll();
+    } catch (error) {
+      this.getUIContext().getPromptAction().showToast({ message: '清理失败，请稍后重试', duration: 2000 });
+      return;
+    }
+    this.refreshSizes();
+    this.getUIContext().getPromptAction().showToast({ message: '已清理超分缓存', duration: 2000 });
+  }
+
   /** 清空四类离线缓存（确认弹窗）。 */
   private confirmClearAll(): void {
     DialogManager.ShowConfirm('清空全部离线缓存',
@@ -144,6 +170,7 @@ export struct CacheManagePage {
         FqDramaCacheStore.clearAll();
         FqAudioCacheStore.clearAll();
         FqComicCacheStore.clearAll();
+        fqComicSuperRes.clearAll();
         this.refreshSizes();
         this.getUIContext().getPromptAction().showToast({ message: '已清空全部离线缓存', duration: 2000 });
       });
@@ -176,7 +203,8 @@ export struct CacheManagePage {
               })
             this.RowDivider()
             this.CacheRow($r('sys.symbol.picture'), '#FF0EA5E9', '漫画缓存',
-              '已下载的漫画图片' + this.sizeSubtitle(this.comicBytes), (): void => {
+              '已下载的漫画图片' + this.sizeSubtitle(this.comicBytes)
+                + (this.srBytes > 0 ? ` · 超分 ${fqFormatCacheBytes(this.srBytes)}` : ''), (): void => {
                 NavPathUtils.push(ROUTE_CACHED_COMICS);
               })
           }
@@ -189,12 +217,18 @@ export struct CacheManagePage {
             this.MediaCacheRow()
           }
         }
-        if (this.chapterBytes + this.dramaBytes + this.audioBytes + this.comicBytes > 0) {
+        if (this.chapterBytes + this.dramaBytes + this.audioBytes + this.comicBytes + this.srBytes > 0) {
           ListItem() {
             this.SectionHeader('清理')
           }
           ListItem() {
             FqCacheManageCard() {
+              if (this.srBytes > 0) {
+                this.DangerRow('清理超分增强缓存', '删除漫画超分重建的缓存图片，原图缓存不受影响', (): void => {
+                  this.confirmClearSrCache();
+                })
+                this.RowDivider()
+              }
               this.DangerRow('清空全部离线缓存', '删除章节 / 剧集 / 听书 / 漫画的全部已下载内容', (): void => {
                 this.confirmClearAll();
               })
